@@ -1,0 +1,141 @@
+#!/bin/sh
+# Canonical static analysis for desktop-settings.
+# Run inside the Alpine CI image.
+#
+#   sh scripts/static-check.sh [rust|repo|sast|deps|duplicates|sbom|all]
+set -u
+
+ROOT=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
+cd "$ROOT" || exit 2
+. scripts/run-dir.sh
+
+GROUP=${1:-all}
+STATUS=0
+mkdir -p "$RUN_DIR/static" "$RUN_DIR/duplicates" "$RUN_DIR/sbom"
+
+step() { printf '\n==> %s\n' "$*"; }
+run() {
+  step "$*"
+  if ! "$@"; then STATUS=1; fi
+}
+have() { command -v "$1" >/dev/null 2>&1; }
+need() {
+  if ! have "$1"; then
+    step "$1: MISSING - the gate cannot run; use the CI image"
+    STATUS=1
+    return 1
+  fi
+}
+
+rust_group() {
+  if ! cargo clippy --version >/dev/null 2>&1 || ! cargo fmt --version >/dev/null 2>&1; then
+    step "rust lints: clippy/rustfmt missing - run in the CI image"
+    STATUS=1
+    return
+  fi
+  run cargo fmt --all -- --check
+  run sh scripts/test-gate.sh
+  step "cargo doc"
+  if ! RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps; then STATUS=1; fi
+}
+
+repo_group() {
+  need typos && run typos
+  if have editorconfig-checker; then
+    run editorconfig-checker -exclude '(^|/)(\.agents|\.opencode|references|artifacts|target|vendor)/|^Cargo\.lock$'
+  elif have ec; then
+    run ec -exclude '(^|/)(\.agents|\.opencode|references|artifacts|target|vendor)/|^Cargo\.lock$'
+  else
+    step "editorconfig-checker: MISSING - the gate cannot run"
+    STATUS=1
+  fi
+
+  SHELL_FILES=$(find scripts .githooks -type f \( -name '*.sh' -o -name 'pre-commit' \) | sort)
+  if [ -n "$SHELL_FILES" ]; then
+    # shellcheck disable=SC2086 # intentional split of newline-separated paths
+    set -- $SHELL_FILES
+    need shellcheck && run shellcheck -x "$@"
+    need shfmt && run shfmt -d "$@"
+  fi
+
+  need taplo && run taplo fmt --check
+  need actionlint && run actionlint
+  need zizmor && run zizmor .github/workflows
+}
+
+sast_group() {
+  need gitleaks && run gitleaks detect --source "$ROOT" --log-opts=--all --redact --no-banner
+  if need cargo-geiger; then
+    # The crate-level forbid(unsafe_code) is the gate. Full geiger traversal
+    # rebuilds the entire iced/wgpu graph and is not worth the CI time.
+    step "cargo geiger --forbid-only"
+    if ! cargo geiger --forbid-only --output-format Json \
+      >"$RUN_DIR/static/geiger.json" 2>"$RUN_DIR/static/geiger.err"; then
+      STATUS=1
+    fi
+  fi
+}
+
+deps_group() {
+  run cargo deny check advisories licenses bans sources
+
+  # cargo-audit is not target-aware: it also scans macOS/Windows-only crates
+  # that the musl graph never compiles. Keep the deny.toml ignores and add the
+  # known target-only advisory here.
+  ignores=$(sed -n '/^ignore = \[/,/^\]/p' deny.toml | grep -oE 'RUSTSEC-[0-9]{4}-[0-9]{4}')
+  set -- --deny warnings
+  for id in $ignores RUSTSEC-2024-0436; do
+    set -- "$@" --ignore "$id"
+  done
+  run cargo audit "$@"
+
+  run cargo machete
+}
+
+duplicates_group() {
+  run sh scripts/duplicates-gate.sh
+}
+
+sbom_group() {
+  if need cargo-cyclonedx; then
+    step "cargo cyclonedx"
+    SBOM_WORK=$ROOT/$RUN_DIR/sbom/work
+    mkdir -p "$SBOM_WORK"
+    cp Cargo.toml Cargo.lock rust-toolchain.toml "$SBOM_WORK/"
+    cp -R src "$SBOM_WORK/src"
+    if ! cargo cyclonedx --manifest-path "$SBOM_WORK/Cargo.toml" \
+      --format json --all --override-filename desktop-settings --quiet; then
+      STATUS=1
+    fi
+    if [ -f "$SBOM_WORK/desktop-settings.json" ]; then
+      mv "$SBOM_WORK/desktop-settings.json" "$RUN_DIR/sbom/desktop-settings.cdx.json"
+    else
+      step "SBOM missing: desktop-settings.json was not produced"
+      STATUS=1
+    fi
+  fi
+}
+
+case "$GROUP" in
+rust) rust_group ;;
+repo) repo_group ;;
+sast) sast_group ;;
+deps) deps_group ;;
+duplicates) duplicates_group ;;
+sbom) sbom_group ;;
+all)
+  rust_group
+  repo_group
+  sast_group
+  deps_group
+  duplicates_group
+  sbom_group
+  ;;
+*)
+  echo "unknown group: $GROUP" >&2
+  exit 2
+  ;;
+esac
+
+printf '\n==> static-check %s: %s\n' "$GROUP" "$([ "$STATUS" -eq 0 ] && echo PASS || echo FAIL)"
+exit "$STATUS"

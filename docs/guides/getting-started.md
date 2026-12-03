@@ -20,11 +20,18 @@ git config core.hooksPath .githooks
 chmod +x .githooks/pre-commit
 ```
 
-## Workflow
+## Build and gate
 
-Read `docs/PROJECT.md` and `docs/TASKS.md` before changing code. The first
-implementation target is Phase 1: Cargo package, container image, and gate
-scripts.
+```bash
+make container
+make build
+make check
+```
+
+Phase 1 is complete. Phase 2 starts the ashell parser patch and the Niri
+managed-subset model.
+
+Read `docs/PROJECT.md` and `docs/TASKS.md` before changing code.
 
 ## Session memory
 

@@ -1,0 +1,13 @@
+[files]
+extend-exclude = ["references/**", "artifacts/**", "target/**", "vendor/**", ".git/**"]
+
+[default.extend-words]
+ashell = "ashell"
+niri = "niri"
+kdl = "kdl"
+iced = "iced"
+wayland = "wayland"
+skea = "skea"
+
+[type.md]
+extend-ignore-re = ["<!--.*-->"]

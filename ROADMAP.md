@@ -7,8 +7,8 @@
 
 | Ver | Target | Status | What |
 |-----|--------|--------|------|
-| v0.1 | Scaffold | In progress | Cargo package, Alpine CI image, gate scripts, minimal window |
-| v0.2 | Config core | Planned | Ashell parser patch, Niri subset model, lossless edits, validators |
+| v0.1 | Scaffold | Done | Cargo package, Alpine CI image, gate scripts, minimal window |
+| v0.2 | Config core | Next | Ashell parser patch, Niri subset model, lossless edits, validators |
 | v0.3 | Ashell editor | Planned | Full ashell 0.12.1 configuration UI |
 | v0.4 | Niri editor | Planned | Ursine-parity Niri UI |
 | v0.5 | Safety | Planned | Apply, backups, atomic writes, conflict detection, child windows |

@@ -1,0 +1,13 @@
+include = [
+  "Cargo.toml",
+  "rust-toolchain.toml",
+  "deny.toml",
+  "taplo.toml",
+  "UPSTREAM.toml",
+]
+
+[formatting]
+align_entries = false
+array_trailing_comma = true
+compact_arrays = false
+reorder_keys = false

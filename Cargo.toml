@@ -1,0 +1,42 @@
+[package]
+name = "desktop-settings"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+description = "Daemon-free settings GUI for ashell and Niri"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/skea999/desktop-settings"
+authors = [ "skea999" ]
+keywords = [ "wayland", "niri", "ashell", "settings", "iced" ]
+categories = [ "gui" ]
+
+[lib]
+name = "desktop_settings"
+path = "src/lib.rs"
+
+[[bin]]
+name = "desktop-settings"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4.5", features = [ "derive", "env" ] }
+env_logger = "0.11"
+iced = { version = "0.14.0", default-features = false, features = [
+  "wgpu",
+  "tiny-skia",
+  "wayland",
+  "tokio",
+] }
+
+
+[profile.release]
+lto = "thin"
+strip = true
+opt-level = 3
+panic = "abort"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

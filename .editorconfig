@@ -14,5 +14,13 @@ indent_size = 4
 [*.kdl]
 indent_size = 4
 
+[Makefile]
+indent_style = unset
+indent_size = unset
+
+[LICENSE]
+indent_size = unset
+
 [*.md]
 trim_trailing_whitespace = false
+indent_size = unset

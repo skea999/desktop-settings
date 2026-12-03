@@ -37,21 +37,18 @@ configuration of ashell and Niri. No daemon, no IPC, no background service.
 
 ## Commands
 
-Current:
-
 ```bash
 git config core.hooksPath .githooks
-```
-
-Planned (implemented in Phase 1, see `docs/TASKS.md`):
-
-```bash
-make check          # full gate in the container
-make build          # release build
-make run            # run the app
-make fmt            # cargo fmt
+make container      # build the Alpine 3.24 CI image
+make check          # full blocking gate in the container
+make build          # release build in the container
+make run            # run the release binary from the host
+make fmt            # cargo fmt in the container
 make upstream-check # report upstream parser drift
 ```
+
+The gate runs with the project root read-only and only `artifacts/` writable.
+`scripts/verify.sh` is the exact CI sequence.
 
 ## Rules
 
@@ -81,7 +78,8 @@ make upstream-check # report upstream parser drift
 
 ## Deferred
 
-- Fill the `make` targets when Phase 1 lands.
-- Pin the exact iced and Fluent dependency versions in `Cargo.toml`.
-- Confirm whether `cargo geiger` remains meaningful once the parser is vendored;
-  keep it blocking if it is.
+- Pin the exact Fluent dependency versions when i18n lands.
+- Revisit the `lru`, `ttf-parser`, and `paste` advisory ignores when iced or
+  wgpu bump their pinned dependencies.
+- Confirm whether `cargo geiger --forbid-only` stays sufficient once the ashell
+  parser is vendored.

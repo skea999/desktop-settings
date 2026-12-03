@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  CI_IMAGE: desktop-settings-ci:ci
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v3
+
+      - name: Build the CI image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v6
+        with:
+          context: .
+          file: ci/Containerfile
+          load: true
+          tags: ${{ env.CI_IMAGE }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Create the artifact directory
+        run: mkdir -p artifacts
+
+      - name: Verify in the container
+        run: |
+          docker run --rm --network=host \
+            -v "$PWD:/work:ro" \
+            -v "$PWD/artifacts:/work/artifacts:rw" \
+            -w /work \
+            -e CARGO_HOME=/work/artifacts/cargo-home \
+            "$CI_IMAGE" \
+            sh -c 'git config --global --add safe.directory /work && sh scripts/verify.sh'
+
+      - name: Show the latest run summary
+        if: always()
+        run: |
+          latest=$(find artifacts/container-dev -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort | tail -1)
+          if [ -n "$latest" ]; then
+            echo "Artifacts: $latest"
+            find "$latest" -maxdepth 2 -type f | sort | head -50
+          fi

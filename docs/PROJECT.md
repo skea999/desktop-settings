@@ -200,7 +200,7 @@ TOML and KDL.
 
 Single Cargo package. Application code under `src/`.
 
-```
+```text
 src/
 ├── main.rs                 # CLI, logging, iced entry point
 ├── app.rs                  # App state, update, view, subscriptions

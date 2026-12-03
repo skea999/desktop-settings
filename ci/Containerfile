@@ -1,0 +1,42 @@
+# desktop-settings CI/dev image (Alpine 3.24, musl).
+#
+# One image builds the app, runs the blocking gate, performs static analysis,
+# and produces the release binary. The host is never used for builds or tests.
+#
+#   docker build -t desktop-settings-ci:1 -f ci/Containerfile .
+#   docker run --rm --network=host -v "$PWD:/work" -w /work \
+#     -e CARGO_HOME=/work/artifacts/cargo-home desktop-settings-ci:1 \
+#     sh scripts/verify.sh
+FROM alpine:3.24
+
+RUN apk add --no-cache \
+    bash ca-certificates curl git nodejs npm tar \
+    build-base openssl-dev pkgconf \
+    fontconfig-dev freetype-dev libxkbcommon-dev \
+    wayland-dev wayland-protocols \
+    vulkan-loader-dev mesa-dev \
+    libx11-dev libxcursor-dev libxrandr-dev libxi-dev \
+    niri \
+    rustup \
+    cargo-deny cargo-audit cargo-cyclonedx \
+    typos taplo zizmor actionlint shellcheck shfmt editorconfig-checker \
+    && rm -rf /var/cache/apk/*
+
+# Edge is pinned explicitly. It is used only for tools absent from 3.24.
+RUN printf '%s\n' \
+      '@edge https://dl-cdn.alpinelinux.org/alpine/edge/testing' \
+      >> /etc/apk/repositories
+
+RUN apk add --no-cache \
+    gitleaks@edge cargo-geiger@edge cargo-machete@edge \
+    && rm -rf /var/cache/apk/*
+
+# Pinned toolchain, matching rust-toolchain.toml.
+RUN rustup-init -y --no-modify-path --profile minimal \
+    --default-toolchain 1.89.0 -c clippy -c rustfmt
+
+ENV PATH="/root/.cargo/bin:${PATH}"
+ENV CARGO_TARGET_DIR=/work/artifacts/target
+
+RUN npm install -g jscpd@4.3.0 markdownlint-cli2@0.24.0 \
+    && npm cache clean --force

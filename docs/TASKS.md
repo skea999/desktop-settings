@@ -28,27 +28,27 @@ no secrets.
 
 ## Phase 1 — Build skeleton
 
-- [ ] **T1.1** Create `Cargo.toml` for the `desktop-settings` binary, edition
+- [x] **T1.1** Create `Cargo.toml` for the `desktop-settings` binary, edition
   2024, MSRV 1.89, GPL-3.0-or-later metadata.
-- [ ] **T1.2** Add `rust-toolchain.toml`, `rustfmt.toml`, `clippy.toml`,
+- [x] **T1.2** Add `rust-toolchain.toml`, `rustfmt.toml`, `clippy.toml`,
   `deny.toml`, `taplo.toml`, `.jscpd.json`, `typos.toml`, and
   `.editorconfig` rules for Rust and KDL.
-- [ ] **T1.3** Create `src/main.rs` with a minimal iced window and the CLI
+- [x] **T1.3** Create `src/main.rs` with a minimal iced window and the CLI
   surface (`--ashell-config`, `--niri-config`, `--lang`, `--version`).
-- [ ] **T1.4** Create the `Makefile` targets: `check`, `build`, `run`, `fmt`,
-  `vendor-ashell`, `upstream-check`.
-- [ ] **T1.5** Create `ci/Containerfile` on Alpine 3.24 with the pinned Rust
+- [x] **T1.4** Create the `Makefile` targets: `check`, `build`, `run`, `fmt`,
+  `upstream-check`.
+- [x] **T1.5** Create `ci/Containerfile` on Alpine 3.24 with the pinned Rust
   toolchain, build dependencies, and pinned `@edge` tools. Include `niri` for
   `niri validate` tests.
-- [ ] **T1.6** Create the gate scripts:
+- [x] **T1.6** Create the gate scripts:
   `scripts/run-dir.sh`, `scripts/test-gate.sh`, `scripts/static-check.sh`,
   `scripts/upstream-check.sh`, `scripts/upstream-update.sh`,
   `scripts/verify.sh`.
-- [ ] **T1.7** Create GitHub Actions `ci.yml` (push/PR) and `upstream.yml`
+- [x] **T1.7** Create GitHub Actions `ci.yml` (push/PR) and `upstream.yml`
   (schedule/manual).
 
-**Verification:** container builds; `scripts/verify.sh` runs and fails only on
-missing application code.
+**Verification:** container builds; `scripts/verify.sh` passes in a read-only
+mount with only `artifacts/` writable.
 
 ## Phase 2 — Configuration core
 
@@ -186,7 +186,7 @@ blocks invalid files.
 
 ## Dependency graph
 
-```
+```text
 T1 → T2 → T3 → T4 → T6 → T7 → T8
               → T5 → T6
 T2 → T9

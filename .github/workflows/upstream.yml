@@ -1,0 +1,44 @@
+name: Upstream drift
+
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Check pinned parser sources
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p artifacts
+          docker run --rm --network=host \
+            -v "$PWD:/work:ro" \
+            -v "$PWD/artifacts:/work/artifacts:rw" \
+            -w /work \
+            alpine:3.24 \
+            sh -c 'apk add --no-cache curl >/dev/null && sh scripts/upstream-check.sh' \
+            | tee artifacts/upstream-report.txt
+
+      - name: Publish the report
+        if: always()
+        shell: bash
+        run: |
+          if [ -f artifacts/upstream-report.txt ]; then
+            {
+              echo "## Upstream drift"
+              echo '```text'
+              cat artifacts/upstream-report.txt
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi

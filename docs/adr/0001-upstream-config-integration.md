@@ -26,7 +26,7 @@ Niri `config.kdl`, with blocking validation.
 Vendor the upstream `config.rs` byte-for-byte. Keep the parser-only changes in a
 patch series:
 
-```
+```text
 vendor/ashell/config.rs
 patches/ashell/0001-parser-only.patch
 src/schema/ashell.rs   # generated, compiled

@@ -1,0 +1,35 @@
+[ashell]
+repository = "https://github.com/MalpenZibo/ashell"
+tag = "0.12.1"
+version = "0.12.1"
+commit = "650887e71225320d6602e089dc1d228602e1aee9"
+source = "src/config.rs"
+sha256 = "925b119227c1a0db44cf49a6547b53c44997ee44fbdd1e9a3b254c0b8973a2e7"
+vendor = "vendor/ashell/config.rs"
+patch = "patches/ashell/0001-parser-only.patch"
+
+[niri]
+repository = "https://github.com/niri-wm/niri"
+tag = "v25.11"
+version = "25.11.0"
+alpine_package = "25.11-r2"
+commit = "b35bcae35b3f9665043c335e55ed5828af77db85"
+source = "niri-config/src"
+manifest = "niri-config/Cargo.toml"
+manifest_sha256 = "a85e71817b68c7b7003454610a0486fadb8a391c14a952267a8bb6e7f76b6bc1"
+validator = "niri validate -c"
+managed_sections = [
+  "layout",
+  "animations",
+  "input.keyboard",
+  "input.touchpad",
+  "input.mouse",
+  "cursor",
+  "screenshot",
+  "hotkey-overlay",
+  "outputs",
+  "environment",
+  "spawn-at-startup",
+  "binds",
+  "gestures",
+]

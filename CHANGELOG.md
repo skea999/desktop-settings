@@ -6,6 +6,14 @@ All notable changes to this project are documented in this file (Keep a Changelo
 
 ### Added
 - Public repository at <https://github.com/skea999/desktop-settings>.
+- Phase 1 scaffold: Cargo package, iced 0.14 multi-window daemon, CLI surface,
+  binary detection, and the first application shell.
+- Alpine 3.24 CI image with pinned Rust 1.89, Niri 25.11-r2, and the full tool
+  set.
+- Blocking gate scripts (`test-gate`, `static-check`, `duplicates-gate`,
+  `docs-check`, `verify`) and GitHub Actions `ci.yml` plus `upstream.yml`.
+- `UPSTREAM.toml` pins for ashell 0.12.1 and Niri 25.11.
+- Static-pie musl release binary and eight unit tests.
 - Confirmed product intent in `docs/intent/desktop-settings.md`.
 - Product specification in `docs/PROJECT.md` and implementation plan in `docs/TASKS.md`.
 - Architecture decision records for upstream config integration, lossless writes, and multi-window iced.

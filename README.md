@@ -44,8 +44,15 @@ application is not implemented yet.
 
 ## Build
 
-Not available yet. The first build target will be added in Phase 1 of the
-implementation plan.
+All builds and tests run in the Alpine container. The host is not used.
+
+```bash
+make container   # build the CI image
+make build       # release binary in artifacts/target/release/
+make check       # full blocking gate
+```
+
+The release binary is currently a static-pie musl executable.
 
 ## License
 

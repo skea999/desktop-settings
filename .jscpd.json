@@ -1,0 +1,17 @@
+{
+  "threshold": 0,
+  "minTokens": 50,
+  "reporters": ["console"],
+  "format": ["rust", "bash", "shell", "toml", "yaml", "json"],
+  "ignore": [
+    "**/target/**",
+    "**/artifacts/**",
+    "**/references/**",
+    "**/vendor/**",
+    "**/.git/**",
+    "**/.agents/**",
+    "**/.opencode/**",
+    "**/*.lock",
+    "**/*.md"
+  ]
+}
