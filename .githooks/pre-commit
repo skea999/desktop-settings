@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 # Pre-commit hook: scan for secrets + PII.
 # Install: git config core.hooksPath .githooks
 #

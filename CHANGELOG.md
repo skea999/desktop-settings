@@ -5,6 +5,7 @@ All notable changes to this project are documented in this file (Keep a Changelo
 ## [Unreleased] — 2026-12-03
 
 ### Added
+- Public repository at <https://github.com/skea999/desktop-settings>.
 - Confirmed product intent in `docs/intent/desktop-settings.md`.
 - Product specification in `docs/PROJECT.md` and implementation plan in `docs/TASKS.md`.
 - Architecture decision records for upstream config integration, lossless writes, and multi-window iced.
