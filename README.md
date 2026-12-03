@@ -1,0 +1,55 @@
+# desktop-settings
+
+A native settings application for **ashell** and **Niri**, written in Rust with
+iced. It edits configuration files directly. No daemon, no IPC, no background
+service.
+
+**Status:** pre-alpha. Documentation and repository are established; the
+application is not implemented yet.
+
+## Planned behavior
+
+- Full editor for ashell `0.12.1` `~/.config/ashell/config.toml`.
+- Ursine-parity editor for the managed subset of Niri
+  `~/.config/niri/config.kdl`.
+- Sections are hidden when the corresponding binary is not on `PATH`.
+- Lossless edits: comments, ordering, includes, and unknown keys are preserved.
+- Blocking validation before every write.
+- Explicit Apply per component, timestamped backup, atomic replace.
+- Main window plus child windows for confirmations and long lists.
+- English and Italian interface, ready for more translations.
+
+## Stack
+
+- Rust 2024, MSRV 1.89
+- iced 0.14 with wgpu and a tiny-skia fallback
+- Alpine 3.24 build container
+- Nix flake and GitHub release tarball
+- GPL-3.0-or-later
+
+## Target environment
+
+- Niri `25.11-r2` from Alpine 3.24
+- ashell `0.12.1`
+- Wayland
+
+## Documents
+
+- [Intent](docs/intent/desktop-settings.md)
+- [Product specification](docs/PROJECT.md)
+- [Implementation plan](docs/TASKS.md)
+- [Decisions](docs/adr/)
+- [Domain vocabulary](CONTEXT.md)
+- [Roadmap](ROADMAP.md)
+
+## Build
+
+Not available yet. The first build target will be added in Phase 1 of the
+implementation plan.
+
+## License
+
+GPL-3.0-or-later. See [LICENSE](LICENSE).
+
+Ashell and Niri parser sources retain their upstream copyright and GPL
+attribution.

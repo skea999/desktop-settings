@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# Pre-commit hook: scan for secrets + PII.
+# Install: git config core.hooksPath .githooks
+#
+# Known false positives live in .info-scan-allow as exact path:line entries.
+# Never allowlist a real secret. Remove an entry when the source line moves or
+# the upstream file changes.
+set -u
+
+echo "=== Pre-commit: Information Scan ==="
+# Container-only policy: lint, tests, deduplication, security scans, and
+# dependency checks run in containers / containerized CI — NEVER on the host.
+# This hook only performs the pure-bash information scan below.
+
+ALLOW_FILE=".info-scan-allow"
+
+# Patterns to block
+PATTERNS=(
+  'AKIA[0-9A-Z]{16}'                          # AWS Access Key
+  '-----BEGIN[[:space:]]*(RSA|EC|OPENSSH|DSA)[[:space:]]*PRIVATE KEY-----'  # Private key
+  'ghp_[0-9a-zA-Z]{36}'                       # GitHub PAT
+  'gho_[0-9a-zA-Z]{36}'                       # GitHub OAuth
+  'ghu_[0-9a-zA-Z]{36}'                       # GitHub user token
+  'sk-[0-9a-zA-Z]{32,}'                       # OpenAI API key
+  'xox[baprs]-[0-9a-zA-Z]{10,}'               # Slack token
+  'PGP[[:space:]]+PRIVATE[[:space:]]+KEY'     # PGP key
+  $'(password|secret|api_key|apikey)[[:space:]]*[:=][[:space:]]*["\'][^"\']{8,}["\']'  # Generic secret
+)
+
+allowed() {
+  local file=$1 line=$2
+  [ -f "$ALLOW_FILE" ] || return 1
+  awk -v entry="${file}:${line}" '
+    index($0, entry) == 1 {
+      rest = substr($0, length(entry) + 1)
+      if (rest == "" || rest ~ /^[[:space:]]/) found = 1
+    }
+    END { exit(found ? 0 : 1) }
+  ' "$ALLOW_FILE"
+}
+
+# Files staged for commit
+FILES=$(git diff --cached --name-only --diff-filter=ACMR)
+BLOCKED=0
+
+for FILE in $FILES; do
+  [ -f "$FILE" ] || continue
+  for PATTERN in "${PATTERNS[@]}"; do
+    MATCHES=$(git show ":${FILE}" | grep -nEi -- "$PATTERN" || true)
+    [ -n "$MATCHES" ] || continue
+    while IFS= read -r MATCH; do
+      LINE=${MATCH%%:*}
+      if allowed "$FILE" "$LINE"; then
+        echo "allowlisted: $FILE:$LINE"
+      else
+        echo "⚠️  BLOCKED: $FILE:$LINE matches secret pattern"
+        BLOCKED=1
+      fi
+    done <<< "$MATCHES"
+  done
+done
+
+if [ "$BLOCKED" -eq 1 ]; then
+  echo "Commit rejected. Remove secrets and try again."
+  echo "Known false positives: add an exact path:line entry to $ALLOW_FILE with a reason."
+  exit 1
+fi
+
+echo "✓ Information scan passed"
+exit 0

@@ -1,0 +1,351 @@
+# desktop-settings — Product Specification
+
+**Status:** approved for implementation
+**Version:** 0.1 draft
+**Date:** 2026-12-03
+**Intent:** [`docs/intent/desktop-settings.md`](intent/desktop-settings.md)
+**Plan:** [`docs/TASKS.md`](TASKS.md)
+
+## 1. Vision
+
+A small, reliable desktop application that edits the configuration of ashell
+and Niri without a daemon. It behaves like a native settings app: open a window,
+change values, review validation, press Apply. Files remain human-editable
+TOML and KDL.
+
+## 2. Users
+
+- Primary: skea999 on Niri 25.11-r2 with ashell, Alpine 3.24.
+- Secondary: ashell and Niri users who want a graphical config editor without
+  a background service.
+- Not for: Hyprland users, users who want live runtime control of ashell, or
+  users who want to edit Niri window and layer rules.
+
+## 3. Goals
+
+1. Full ashell 0.12.1 configuration coverage.
+2. Ursine-parity Niri coverage for the managed subset.
+3. Hide a component section when its binary is absent from `PATH`.
+4. Lossless edits: comments, ordering, includes, and unknown keys survive.
+5. Blocking validation before any write.
+6. Explicit Apply per component, with backup and atomic replace.
+7. Multi-window UI for confirmations and long lists.
+8. No daemon, no IPC server, no auto-start, no network.
+9. Upstream schema updates are visible and mechanical.
+10. Full Ursine blocking gate plus Nix packaging.
+
+## 4. Non-Goals
+
+- Niri window rules, layer rules, debug options, includes, or raw text editing.
+- Hyprland or other compositors.
+- Ashell process control or IPC actions.
+- Auto-save.
+- APK packaging.
+- Screenshot or visual regression tests.
+- Live preview of the ashell bar or Niri layout.
+
+## 5. Functional Requirements
+
+### 5.1 Startup and detection
+
+- **DS-001** The app opens one main window titled `Desktop Settings`.
+- **DS-002** On startup, detect `ashell` and `niri` by looking for executable
+  files on `PATH`. The detection can be refreshed manually.
+- **DS-003** If `ashell` is not found, the Ashell section is absent from the
+  navigation and no Ashell editor is reachable.
+- **DS-004** If `niri` is not found, the Niri section is absent from the
+  navigation and no Niri editor is reachable.
+- **DS-005** If neither binary is found, the main window shows a single empty
+  state listing the searched commands and a Refresh action.
+- **DS-006** Config-file existence never enables a section. A binary with no
+  config file enables the section and offers to create the config.
+- **DS-007** The About window shows the detected binary paths and versions, the
+  pinned ashell schema version, and the supported Niri range.
+
+### 5.2 Ashell editor
+
+- **DS-010** Cover every field in ashell 0.12.1 `src/config.rs`, including
+  general options, logging, module layout, custom modules, updates, workspaces,
+  window title, keyboard layout and locks, system info, notifications, tray,
+  tempo, settings, appearance, media player, animations, OSD, and `enable_esc_key`.
+- **DS-011** Load `~/.config/ashell/config.toml` by default. A missing file
+  loads defaults. The path can be overridden with `--ashell-config` for tests.
+- **DS-012** Parse the file with the vendored ashell parser. Unknown fields are
+  warnings and are preserved on write.
+- **DS-013** Validate the proposed file by TOML parsing, serde type checking,
+  and ashell's `Config::validate()`. Syntax and type errors block Apply.
+  Semantic normalizations and unknown fields are shown as warnings; a
+  normalization that changes a user value requires confirmation.
+- **DS-014** Write with `toml_edit`. Only fields changed by the user are
+  modified. Comments, ordering, blank lines, and unknown keys survive.
+- **DS-015** Offer an explicit `Reset to defaults` action that rewrites the file
+  canonically after confirmation.
+- **DS-016** After Apply, ashell hot reloads the file. The app shows a short
+  confirmation and never starts, stops, or signals ashell.
+
+### 5.3 Niri editor
+
+- **DS-020** Cover exactly the Ursine managed subset:
+
+| Section | Fields |
+|---------|--------|
+| `layout` | `gaps`, `border.width`, `focus-ring.width`, `struts` left/right/top/bottom |
+| `animations` | `off`, `slowdown`, `window-open` duration and curve, `window-close` duration and curve |
+| `input.keyboard` | `xkb.layout`, `repeat-delay`, `repeat-rate`, `track-layout`, `numlock` |
+| `input.touchpad` | `tap`, `natural-scroll`, `dwt`, `accel-speed`, `accel-profile` |
+| `input.mouse` | `accel-speed`, `accel-profile`, `natural-scroll` |
+| `cursor` | `size`, `theme` |
+| `screenshot` | `path` |
+| `hotkey-overlay` | `skip-at-startup` |
+| `outputs` | name, mode, scale, position, transform, variable refresh rate |
+| `environment` | name/value pairs |
+| `spawn-at-startup` | argv lists |
+| `binds` | key plus one action from the Ursine list or a custom action, with args |
+| `gestures` | hot corners, `hot-corners-off`, `dnd-edge-view-scroll`, `dnd-edge-workspace-switch` |
+
+- **DS-021** Load `~/.config/niri/config.kdl` by default. A missing file loads
+  defaults. The path can be overridden with `--niri-config` for tests.
+- **DS-022** Read and write the root file only. Included files are preserved
+  untouched. Nodes inherited from an include are not edited.
+- **DS-023** Preserve comments, includes, unknown nodes, and ordering by editing
+  only the text ranges of touched nodes and values.
+- **DS-024** Validate the complete proposed file with
+  `niri validate -c <temporary file>`. A non-zero exit blocks Apply and shows the
+  parsed error with line information when available.
+- **DS-025** Support Niri 25.11.x, the version shipped by Alpine 3.24 as
+  `25.11-r2`. Other versions show a warning; the installed binary remains the
+  validator.
+- **DS-026** After Apply, Niri hot reloads the file. The app shows a short
+  confirmation and never controls the compositor.
+
+### 5.4 Apply pipeline
+
+- **DS-030** Edits stay in memory. Each component has its own dirty state and
+  Apply button.
+- **DS-031** Apply is disabled while validation is running, when the component is
+  not dirty, or when a hard validation error exists.
+- **DS-032** Before writing, create a timestamped sibling backup:
+  `<file>.desktop-settings-backup-YYYYMMDDTHHMMSS`. Keep the last five backups
+  per file and delete older ones.
+- **DS-033** Write to a temporary file in the same directory, flush it, preserve
+  the existing mode, then rename it over the target. Resolve symlinks and write
+  the target, so dotfile symlinks stay intact.
+- **DS-034** If the file changed on disk since it was loaded, block Apply and
+  offer `Reload` or `Overwrite`. Overwrite requires confirmation.
+- **DS-035** Failed validation or failed writes leave the original file
+  untouched.
+- **DS-036** Destructive actions require a confirmation child window: reset to
+  defaults, overwrite an externally modified file, delete a custom module, and
+  delete a key binding.
+
+### 5.5 Multi-window behavior
+
+- **DS-040** The main window contains the sidebar, the active section, and the
+  global status bar.
+- **DS-041** Confirmations open in a child window with a clear action name and
+  Cancel.
+- **DS-042** Long lists open in dedicated child windows: custom modules, module
+  layout, workspace names, notification blocklist, ashell color lists, Niri
+  outputs, environment, spawn commands, key bindings, and gestures.
+- **DS-043** Closing a child window discards unapplied edits in that child unless
+  the user confirms.
+- **DS-044** The app keeps window state in one `App`; no daemon or separate
+  process is used.
+
+### 5.6 Internationalization
+
+- **DS-050** All user-visible strings come from Fluent catalogs.
+- **DS-051** Ship `en-US` and `it-IT`. Fall back to `en-US`.
+- **DS-052** The initial language follows `LC_MESSAGES`, `LANG`, then `en-US`.
+- **DS-053** A language switch is available in Preferences and is stored in
+  `~/.config/desktop-settings/preferences.toml`.
+- **DS-054** A test asserts that every key exists in both catalogs.
+
+### 5.7 Upstream maintenance
+
+- **DS-060** Pin ashell `0.12.1` and Niri `25.11`. Record repository, tag,
+  commit, source path, and sha256 in `UPSTREAM.toml`.
+- **DS-061** Keep `vendor/ashell/config.rs` byte-identical to upstream. Keep the
+  parser-only changes in `patches/ashell/0001-parser-only.patch`.
+- **DS-062** Generate `src/schema/ashell.rs` by applying the patch to the pristine
+  file. CI verifies the patch applies cleanly.
+- **DS-063** Do not depend on the `niri-config` crate. Compare the managed Niri
+  sections against upstream `niri-config` source with
+  `scripts/upstream-check.sh`.
+- **DS-064** A scheduled workflow runs the upstream checks weekly and opens or
+  updates one issue with added, removed, or changed fields. It never pushes code.
+- **DS-065** `scripts/upstream-update.sh ashell <tag>` replaces the pristine file,
+  reapplies the patch, updates pins, and runs the schema tests.
+- **DS-066** Track the future upstream ashell command `ashell config validate`.
+  When it exists, remove the stripped parser and call the binary instead.
+
+## 6. Safety Requirements
+
+- **DS-070** No secrets, tokens, or credentials are read or stored.
+- **DS-071** Config paths are canonicalized and must be regular files or
+  symlinks to regular files. Refuse directories, devices, and sockets.
+- **DS-072** Refuse files larger than 1 MiB.
+- **DS-073** Write with the existing file mode; never widen permissions. New
+  files use `0600`.
+- **DS-074** Never run shell commands built from config values. Niri validation
+  passes the config path as one argv element.
+- **DS-075** Temporary files are created in the target directory with a unique
+  name and removed on failure.
+- **DS-076** The app never writes outside the two config paths and the
+  preferences file.
+
+## 7. Architecture
+
+### 7.1 Shape
+
+Single Cargo package. Application code under `src/`.
+
+```
+src/
+├── main.rs                 # CLI, logging, iced entry point
+├── app.rs                  # App state, update, view, subscriptions
+├── app/
+│   └── message.rs          # Message enum
+├── cli.rs                  # --ashell-config, --niri-config, --lang
+├── detect.rs               # binary detection
+├── i18n/                   # Fluent catalogs and loader
+├── schema/
+│   ├── ashell.rs           # generated parser-only ashell schema
+│   └── niri/               # Ursine subset model and KDL path mapping
+├── edit/
+│   ├── toml.rs             # toml_edit patches
+│   └── kdl.rs              # span-based KDL text edits
+├── fs/
+│   ├── atomic.rs           # temp file, fsync, rename
+│   ├── backup.rs           # timestamped rotation
+│   └── guard.rs            # path, size, permission, conflict checks
+├── ui/
+│   ├── shell.rs            # main window, sidebar, status
+│   ├── dialogs.rs          # confirmation windows
+│   ├── lists/              # long-list child windows
+│   └── sections/           # ashell and niri forms
+├── theme.rs
+└── prefs.rs
+```
+
+Tests live inline in `src/`. Integration fixtures live in `tests/`.
+
+### 7.2 Runtime
+
+- iced 0.14 with the Elm architecture: `App`, `Message`, `update`, `view`,
+  `subscription`.
+- Multi-window through `iced::window::{open, close, Id}` and a per-window state
+  map.
+- Renderer: wgpu with a tiny-skia fallback selected at startup.
+- No daemon, no background service, no network, no auto-start, no file watcher.
+- Normal dynamically linked musl binary. The only required runtime programs are
+  the ones being configured.
+
+### 7.3 Ashell integration
+
+- `vendor/ashell/config.rs` is the pristine ashell 0.12.1 parser.
+- `patches/ashell/0001-parser-only.patch` removes the inotify subscription,
+  logging bootstrap, and UI coupling; it exposes `parse_and_validate`.
+- The patch keeps every config type, default, enum, and validation rule.
+- `src/schema/ashell.rs` is generated and compiled. It is never edited by hand.
+- Validation is in-process. There is no `ashell` CLI validator.
+
+### 7.4 Niri integration
+
+- The UI model is the Ursine subset, not the full Niri schema.
+- KDL parsing uses the `kdl` crate with spans. Edits replace only the touched
+  source ranges.
+- Validation shells out to the installed `niri validate -c <temp>`.
+- The app never links `niri-config`, smithay, libinput, or udev.
+- Upstream drift is detected by diffing the managed declarations in
+  `niri-config` source.
+
+### 7.5 Dependencies
+
+- `iced` 0.14, `toml`, `toml_edit`, `serde`, `serde_ignored`, `kdl`, `clap`,
+  `anyhow`, `thiserror`, `log`, `fluent-bundle`, `unic-langid`.
+- Exact versions are pinned in `Cargo.toml` and `Cargo.lock`.
+- No dependency may add a daemon, network listener, or background service.
+
+## 8. Quality Gates
+
+The gate is the same blocking sequence used by Ursine, run in the Alpine
+container:
+
+1. `cargo fmt --all -- --check`
+2. clippy and tests in one pass:
+   `RUSTC_WORKSPACE_WRAPPER=clippy-driver CLIPPY_ARGS=-Dwarnings cargo test --workspace --all-targets --locked`
+3. `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`
+4. `typos`
+5. `editorconfig-checker`
+6. `shellcheck -x` and `shfmt -d` on scripts and hooks
+7. `taplo fmt --check`
+8. `actionlint`
+9. `zizmor .github/workflows`
+10. `gitleaks detect --source . --log-opts=--all --redact --no-banner`
+11. `cargo deny check advisories licenses bans sources`
+12. `cargo audit --deny warnings`
+13. `cargo machete`
+14. `cargo geiger`
+15. `jscpd` with the 50-token, threshold-0 config
+16. `cargo cyclonedx` SBOM
+17. `markdownlint-cli2`
+18. release build
+19. Nix flake checks and package build
+
+A missing tool is a failure. Nothing is skipped silently.
+
+Additional application tests:
+
+- Ashell: full example config parses; every field has a UI mapping; unknown
+  fields warn and survive; invalid syntax and enum values block; whitespace and
+  comments survive a round trip.
+- Niri: every managed section reads and writes; comments and includes survive;
+  invalid KDL blocks; `niri validate` rejects a semantic error; no managed node
+  is duplicated by an edit.
+- Apply: backup rotation, atomic replace, symlink target, mode preservation,
+  external-change conflict, failed validation leaves the file byte-identical.
+- Detection: binary present/absent combinations; config-only does not enable.
+- UI state: dirty transitions, child-window open/close, confirmation gating.
+- i18n: en-US and it-IT key parity.
+
+## 9. Build and Release
+
+- Alpine 3.24 container, pinned Rust 1.89, `@edge` repository pinned to a tag
+  only for tools missing from the base release.
+- `ci/Containerfile` is the single build, test, static-analysis, and packaging
+  image.
+- Nix flake exposes `packages.x86_64-linux.default` and `checks`.
+- Tagged releases publish a tarball containing the binary, desktop entry, icon,
+  README, LICENSE, and a sha256 file.
+- GitHub Actions run the full gate on push and pull requests, and publish on
+  tags.
+
+## 10. Acceptance Criteria
+
+- [ ] App starts on Niri 25.11-r2 and shows both sections.
+- [ ] Ashell section is absent when `ashell` is not on `PATH`; Niri section is
+      absent when `niri` is not on `PATH`.
+- [ ] Every ashell 0.12.1 field is reachable in the UI and round-trips.
+- [ ] Every Ursine Niri managed field is reachable and round-trips.
+- [ ] Comments, includes, ordering, and unknown nodes survive both editors.
+- [ ] Invalid TOML, invalid enum values, and invalid KDL never reach disk.
+- [ ] `niri validate` failure blocks Niri Apply.
+- [ ] Apply writes a backup and atomically replaces the target.
+- [ ] Child windows open for confirmations and long lists.
+- [ ] English and Italian catalogs are complete.
+- [ ] Full blocking gate and Nix package pass.
+- [ ] Tagged release contains the musl binary tarball and checksum.
+- [ ] Repository is public at `skea999/desktop-settings`.
+
+## 11. Risks
+
+| Risk | Impact | Mitigation |
+|------|--------|------------|
+| Ashell parser patch drifts | Build breaks after upstream update | Pin, checksum, patch series, CI apply check, upstream report |
+| Full ashell UI is large | Long implementation | Split sections, generate forms from a field catalog, test coverage per section |
+| KDL lossless editing is hard | Comments or includes damaged | Span-based text replacement, golden fixtures, property tests |
+| Niri output format changes | Validation mismatch | Target 25.11-r2, use official binary, record version in About |
+| wgpu fails in VM | App cannot render | tiny-skia fallback selected at startup |
+| Build time grows | Slow CI | No niri-config/smithay; single container; cache Cargo |
+| External edits race with Apply | User loses changes | Conflict detection, Reload/Overwrite confirmation |

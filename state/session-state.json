@@ -1,0 +1,67 @@
+{
+  "goal": "desktop-settings: a daemon-free Rust/iced GUI that edits ashell and Niri configuration with lossless writes, blocking validation, and explicit Apply.",
+  "status": "docs-complete",
+  "active_goals": [
+    "Documentation, intent, spec, plan, and ADRs committed and pushed.",
+    "Scaffold the Cargo package, Alpine 3.24 build container, and blocking gate scripts.",
+    "Implement the ashell parser-only patch and the Niri Ursine-subset model."
+  ],
+  "decisions": [
+    "Repository: public github.com/skea999/desktop-settings, current folder is project root.",
+    "License: GPL-3.0-or-later; vendored ashell and Niri sources keep upstream attribution.",
+    "Stack: Rust 2024, MSRV 1.89, iced 0.14, multi-window, wgpu with tiny-skia fallback.",
+    "Distribution: normal dynamically linked musl binary; no daemon, IPC server, auto-save, or background watcher.",
+    "Ashell UI: full 0.12.1 config coverage.",
+    "Niri UI: Ursine-parity managed subset, not the full Niri schema.",
+    "Component detection: a section is hidden unless its binary exists on PATH; config-file existence does not enable it.",
+    "Ashell parser: vendor pristine config.rs plus patches/ashell/0001-parser-only.patch; generate src/schema/ashell.rs. No hand edits.",
+    "Ashell validation: in-process TOML parse, serde type checks, Config::validate; hard errors block Apply.",
+    "Niri validation: official niri validate -c, always blocking; no niri-config crate, smithay, libinput, or udev.",
+    "Niri target: 25.11-r2 from Alpine 3.24; record the version and warn on other versions.",
+    "Writes: lossless toml_edit for ashell and span-based KDL edits for Niri; explicit Apply per component.",
+    "Recovery: timestamped sibling backup, keep five, atomic replace, mode preservation, symlink resolution, external-change conflict detection.",
+    "Windows: main window plus child windows for confirmations and long lists.",
+    "i18n: English and Italian Fluent catalogs, ready for more languages.",
+    "Gate: full Ursine blocking gate plus Nix flake/package, Alpine container only.",
+    "Upstream follow-up: propose ashell config validate <path>; if accepted, delete the stripped parser and patch.",
+    "Upstream monitoring: scripts/upstream-check.sh plus a weekly advisory GitHub workflow that opens or updates one issue."
+  ],
+  "risks": [
+    "The ashell config.rs patch can conflict on upstream updates; conflicts are the schema-drift signal.",
+    "Full ashell configuration UI is large; split by section and use a field catalog.",
+    "Lossless KDL editing is the highest technical risk; use spans, golden files, and byte-preservation tests.",
+    "Niri validate output may change between versions; pin 25.11-r2 and show the detected version.",
+    "wgpu may fail in the VM; keep the tiny-skia fallback.",
+    "Alpine 3.24 is newer than the generic template default; keep the container and Nix builds reproducible.",
+    "The upstream ashell validate command does not exist yet."
+  ],
+  "next_actions": [
+    "Create the public GitHub repository and push the documentation commit.",
+    "Phase 1: Cargo package, rust-toolchain, rustfmt/clippy/deny/taplo/jscpd/typos config, minimal iced window.",
+    "Phase 1: ci/Containerfile on Alpine 3.24 with pinned Rust and niri 25.11-r2.",
+    "Phase 1: scripts/run-dir.sh, test-gate.sh, static-check.sh, verify.sh, upstream-check.sh, upstream-update.sh.",
+    "Phase 1: GitHub Actions ci.yml and upstream.yml.",
+    "Phase 2: vendor ashell config.rs, write the parser-only patch, add schema tests.",
+    "Phase 2: implement the Niri managed subset and niri validate invocation.",
+    "Phase 3: detection, main shell, child-window manager, i18n, file guard.",
+    "Phase 4: ashell editor sections.",
+    "Phase 5: Niri editor sections.",
+    "Phase 6: Apply/backup/atomic/conflict pipeline.",
+    "Phase 7: full gate.",
+    "Phase 8: Nix and release."
+  ],
+  "upstream": {
+    "ashell": {
+      "version": "0.12.1",
+      "source": "references/ashell",
+      "policy": "vendor config.rs pristine plus parser-only patch",
+      "follow_up": "propose ashell config validate <path> upstream"
+    },
+    "niri": {
+      "target": "25.11-r2 (Alpine 3.24)",
+      "tag": "v25.11",
+      "source": "references/niri",
+      "policy": "no niri-config dependency; niri validate -c at runtime; diff managed sections for drift"
+    }
+  }
+}

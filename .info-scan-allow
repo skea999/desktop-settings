@@ -1,0 +1,7 @@
+# Information-scan allowlist.
+# Format: exact/path:line  # reason
+# Only known documentation examples. Never add a real credential.
+# Remove an entry when the source line moves or upstream rewrites the file.
+
+.agents/skills/dast-scanning/SKILL.md:121  # upstream documentation example with a placeholder password
+.agents/skills/python-testing-patterns/resources/implementation-playbook.md:451  # upstream test example with a placeholder API key

@@ -1,0 +1,111 @@
+# Changelog
+
+All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
+
+## [Unreleased] — 2026-12-03
+
+### Added
+- Confirmed product intent in `docs/intent/desktop-settings.md`.
+- Product specification in `docs/PROJECT.md` and implementation plan in `docs/TASKS.md`.
+- Architecture decision records for upstream config integration, lossless writes, and multi-window iced.
+- Project domain vocabulary, roadmap, README, contribution terms, and upstream attribution notice.
+- GPL-3.0-or-later license.
+
+### Changed
+- Repository repurposed from the generic template to `desktop-settings`.
+- `AGENTS.md` now documents the Rust/iced stack, parser policy, and project rules.
+- Issue and pull request templates target the desktop application instead of a Node project.
+- `.gitignore` ignores `references/` and Rust/Nix build output.
+- `.editorconfig` uses four-space indentation for Rust and KDL.
+
+### Removed
+- Template `package.json`.
+
+## [Unreleased] — 2026-11-25
+
+### Added
+- `start-project` primary agent: new-project documentation bootstrap chain (`interview-me` → `spec-driven-development` → `planning-and-task-breakdown` → `project-bootstrap` → `adr` → `api-documentation` → `grill-with-docs`); registered in `docs/agents-guide.md` and `.opencode/rules/start-project.md`.
+
+### Changed
+- Trimmed always-loaded `AGENTS.md` to artifacts, docs pointers, and deferred decisions; moved workflow/direct/changelog into `.opencode/rules/workflow.md`, agent/skill provenance into `docs/agents-guide.md` and `docs/update.md`, and git-hook setup into `docs/repo-setup.md`.
+- Moved session-memory commands out of always-loaded `AGENTS.md` into conditionally injected `.opencode/rules/session.md` (keywords include `commit`, `push`, `tag`).
+- Moved the new-project start workflow out of always-loaded `AGENTS.md` into conditionally injected `.opencode/rules/start-project.md`.
+- Moved container execution policy and docker/compose/helm hardening out of always-loaded `AGENTS.md` and `coding-standards` into `.opencode/rules/containers.md`, injected only on container/CI/test context.
+- Removed the per-agent `steps` cap from every `.opencode/agents/*.md` frontmatter; agents now run without an explicit model-step limit.
+- Local branch fast-forwarded `d72a090` → `57c8341` (`origin/opencode-template`); the remote already carried the researcher split, so the local custom/pack reseparation was dropped in favor of the pushed version.
+- Harness refreshed per `docs/update.md`: caveman + cavecrew reinstalled globally, template packs `quality` + `security` reinstalled (10 agents) and promoted flat, universal skills updated (11 refreshed).
+- context-mode `2.1.10` (plugin-only) → `2.2.3`: plugin supplies hooks, `mcp.context-mode` supplies the 9 tools. Global config renamed `opencode.jsonc` → `opencode.json` (doctor reads only that filename); `ctx_doctor` now reports every check PASS.
+
+### Fixed
+- Pre-commit hook passed patterns starting with `-` as grep options; added `--` so the private-key regex actually runs instead of silently erroring.
+- Agent split confirmed: pack `researcher` stays installer-managed; the custom Context7 agent lives in `.opencode/agents/custom-researcher.md` and stays out of the manifest.
+- `docs/global-setup.md` §3 corrected: OpenCode v2 needs plugin hooks **and** the MCP tools server, not the plugin only.
+
+## [Unreleased] — 2026-11-13
+
+### Changed
+- `AGENTS.md` synced with current harness: Direct path `researcher` → `custom-researcher` (pack 4.3.5 researcher is `mode: subagent`, not Tab-selectable), user-created list updated, Session section switched to `memory.sh` (Linux host, .sh variants exist), stale `customize-opencode` external skill removed, docs descriptions refreshed.
+
+### Changed
+- Host configuration aligned with `docs/global-setup.md`: global permissions restored the privilege-escalation hard rule (sudo/doas denies before the wildcard allow — the previous global config had none), extra `external_directory` allow rule removed (V2 default, no-op). ast-grep 0.51.2 verified present (nix profile) + skills `ast-grep`/`ast-grep-outline` installed global + `<!-- ast-grep-begin -->` block added to global AGENTS.md. Guide §2 snippet fixed: deny-before-wildcard order (first-match-wins) + context-mode plugin entry.
+- context-mode installed globally (2.1.10, `opencode plugin add`): plugin loads, `ctx_stats` live-verified. `ctx_doctor` plugin check false-negatives against the v2 `plugins` key name (upstream lags) — log load line + live call are authoritative. TS sandbox needs bun/tsx (JS/shell/python work). Routing block `<!-- context-mode-begin -->` added to global AGENTS.md.
+- `docs/global-setup.md`: rewritten as imperative setup guide — no host-state annotations, every entry states what to install; context-mode §3 = full install section with hard rule + doctor caveat.
+
+### Changed
+- Harness updated for OpenCode v2 (clean redo from `d72a090`): agents-opencode pack → 4.3.5 (v2 target), `.opencode` dep `@opencode-ai/plugin` → 1.19.5, universal skills refreshed (22), 69 agent/command files converted V1→V2 frontmatter (permission maps → ordered `permissions` lists, `bash`→`shell`, `task`→`subagent`, temperature dropped), `opencode.json` → v2-native (`permissions` array, `agents`, `plugins`).
+- `docs/update.md` rewritten: node24 wrapper required for every npx tool call (node18 silently resolves old V1-era pack), skills-update `.claude`/`.continue` cleanup, caveman global-only install, template-agent step removed, post-update v2 checklist (frontmatter reconversion, v1/v2 key invariant, global caveman shim + legacy plugin key), verify section.
+- `.gitignore`: `.claude/` and `.continue/` ignored — `skills update` links every detected agent (no scoping option); repo is opencode-only.
+
+### Fixed
+- `agents-opencode` failed with `Duplicate plugin ID` on reload/TUI open: the pack installer had left a full copy at `$HOME/.opencode` (ancestor discovery + global copy + project copy = same ID three times). Removed the stray `$HOME/.opencode` (backup: `/tmp/opencode/home-opencode-backup-20261114T0022.tgz`), then removed the global `~/.config/opencode/plugins/agents-opencode.ts` copy — per `docs/global-setup.md` the plugin is project-only (`.opencode/plugins/agents-opencode.ts`). `/api/plugin` reports 0 failed plugins; live runs verified at `$HOME` and in the repo. Hazard documented in `docs/global-setup.md` §1 (post-install fixes).
+- `researcher.md` re-added to `.agents-opencode-manifest.json` by pack 4.3.5 → entry removed again; next update would have clobbered the custom version.
+- Global `~/.config/opencode/opencode.json`: legacy `permission`/`plugin` keys re-introduced by installers → removed, V2 keys only; caveman plugin `index.js` shim re-created after caveman reinstall (v2 discovery ignores `package.json` `main`).
+
+### Removed
+- Skill `improve-codebase-architecture` (upstream `anomalyco/opencode` dead, unmaintained): removed from `.agents/skills/` and `skills-lock.json`. Covered by pack skills `refactoring` (systematic refactor plans, code smells) + `code-simplification` + `adr`.
+
+### Docs
+- `docs/global-setup.md` §3: context-mode verified installable on OpenCode V2 (`context-mode@2.1.10`, native `opencode plugin add`, Node ≥ 24.15 required) — section rewritten from "parked/pending" to verified-not-installed with install/verify commands.
+- `docs/global-setup.md` rewritten for OpenCode V2 (was V1 1.15.10/Alpine-era): v2 config shape (`opencode.json`, `plugins`/`permissions` arrays, `mcp.servers`), node24 wrapper for npx calls, caveman post-install fixes (index.js shim, legacy key cleanup), service-based verify section. Alpine install instructions kept; parallel `nix profile install` path added for OpenCode CLI and ast-grep (installable on any distro). context-mode marked parked/not-installed; memory-plugin notes updated for V2.
+- `docs/update.md`: see Changed above.
+
+## [Unreleased] — 2026-10-16
+
+### Changed
+- opencode: removed static `model` overrides from `code-reviewer`, `information-scan`, `vulnerability-scan` in `opencode.json` — all agents and subagents now use the model selected in opencode (no agent md file carried a model override). Verified in merged config: zero agents with model override.
+- opencode permissions (global + project): everything allowed except privilege escalation — `sudo`/`sudo *`/`doas`/`doas *` bash patterns denied (doas included: it is Alpine's sudo-equivalent). Verified in merged config.
+- ast-grep installed globally on the host (`apk`, Alpine pkg v0.28.1 — npm/GitHub ship gnu-only builds, no musl; project-local npm install impossible on this host). Agent skill installed globally (`~/.agents/skills/`: `ast-grep` + `ast-grep-outline` — opencode loads that dir natively). Preference rules in global `AGENTS.md` (`ast-grep-begin` block). Documented in `docs/global-setup.md` §4.
+- `context-mode` v1.0.169 installed as a GLOBAL plugin (`~/.config/opencode/opencode.jsonc` plugin array; never `mcp.context-mode` — both together register zero `ctx_*` tools). Routing note added to global `AGENTS.md` (`context-mode-begin` block). Verified in merged config; live check = `ctx stats` in a session.
+- `compaction: {auto: true}` restored in global config (accidentally dropped during the context-mode config rewrite).
+- `docs/global-setup.md` rewritten: version snapshot (opencode 1.15.10, agents-opencode 2.6.0, skills split project/global, context-mode 1.0.169, ast-grep 0.28.1), context-mode + ast-grep sections, stale caveman patching caveats removed (upstream fixed), memory-plugin evaluation notes (agentmemory rejected — V2/Windows-only; mathew-cf rejected — global store; opencode-memory-pro parked as per-project candidate).
+- Rules/workflows synced with v2.6.0 agents and updated skills: `rules/workflow.md` skill-chain now includes `decision-grounding` (planning), `code-change-impact` (pre-implementation blast radius), `security-audit` (security lens), `adr` (architecture docs); agent-chain notes `@review` lens dispatch (Pattern 8) and full review parallel set. `AGENTS.md` Direct path lists exactly the Tab-selectable agents and points to `decision-grounding`/`adr` skills.
+- `opencode.json`: orchestrator can now delegate to `legacy-modernizer`, `compliance-auditor`, `smart-contract-auditor`.
+- `docs/agents-guide.md`: restructured — "drive directly" (Tab: `plan`, `build`, `codebase`, `planner`, `legal-advisor`, `researcher`, `blogger`, `em-advisor`, `orchestrator`) vs "subagents" (dispatched via `task`, not user-callable). Old doc wrongly said all agents were `@name`-invocable.
+- Harness updates (per `docs/update.md`): universal skills updated (41 checked via `npx skills update`), agents-opencode package updated to v2.6.0 (47 files), caveman + cavecrew global components reinstalled (22 skills, new `ultracave`/`megacave` commands), template agents reinstalled (quality + security packs).
+- Upstream cavecrew agent files no longer need the `tools`-object or `hidden: true` fixes from `docs/global-setup.md` — frontmatter now uses `mode: subagent` and no `tools` array.
+- `.opencode/.agents-opencode-manifest.json`: removed `researcher.md` entry — user-created agent, must not be overwritten by `npx agents-opencode --update`.
+- Harness policy: container-only execution — CI pipelines, code tests, deduplication, security checks (secrets/PII/SAST/vuln), and dependency checks run inside containers only. The host is never touched.
+- Harness policy: all artifacts and temp files (build output, test results, scan reports, logs) go under `artifacts/<tool-or-task>/`, which is fully gitignored. Host `/tmp` is never used.
+- Harness policy: container/compose volumes must map into `artifacts/` only; never mount host `/tmp` or paths outside the workspace.
+- Harness policy: keep only the last 3 artifact versions per subfolder; prune older runs to avoid filling the host disk.
+- `AGENTS.md` no longer receives change logs — `CHANGELOG.md` is the single source for notable changes.
+
+### Fixed
+- `researcher` agent restored from git after v2.6.0 update overwrote the custom version (manifest had it listed as managed).
+- Template agents pack installed into `.opencode/agents/devtools/` and `.opencode/agents/security/` subdirs, which opencode does not load — the 3 new agents (`legacy-modernizer`, `compliance-auditor`, `smart-contract-auditor`) were invisible. Promoted them to flat `.opencode/agents/`, removed the pack dirs (7 remaining files were byte-identical duplicates of manifest-managed agents).
+- `.gitignore`: `!artifacts/.gitkeep` negation did not work (`artifacts/` excluded the whole dir); now `artifacts/*` + `!artifacts/.gitkeep` — verified with `git check-ignore`.
+- `.gitignore`: env pattern now `.env*` + `!.env.example` (previously `.env.development`/`.env.production` were not ignored).
+- `.githooks/pre-commit`: removed host-side `npx lint-staged` (violated container-only policy); hook keeps only the pure-bash secrets/PII scan.
+
+### Removed
+- Stale skill reference files replaced upstream (old checklists/`.gitkeep` files under `.agents/skills/`).
+
+### Docs
+- `docs/agents-guide.md`: added the 3 new agents, updated `@review` (lens briefs) and `@em-advisor` (meetings instructions) descriptions.
+- `AGENTS.md`: added Changelog Policy, Container-Only Execution, Artifacts and Temp Files, Artifact Retention sections; caveman-style pass on the new policy sections (wording only, rules unchanged).
+- `handoff/latest.md`: milestone log now points to `CHANGELOG.md` instead of `AGENTS.md`.
+
+### Notes
+- Upstream deleted skill `improve-codebase-architecture` (from `anomalyco/opencode`); local copy kept, deletion skipped in non-interactive mode.
+- New untracked marker `.opencode-agents-version` at repo root (written by agents-opencode v2.6.0) — decide: track or gitignore.
+- Local git identity for this repo: `skea999 <sket999@disroot.org>` (repo-only config).
