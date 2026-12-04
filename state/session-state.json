@@ -6,7 +6,7 @@
     "Phase 1 scaffold complete: Cargo, iced shell, Alpine 3.24 image, gate scripts, CI.",
     "Phase 2 complete: six-crate workspace, ashell-validate, typed models, core services, i18n, dsctl, GUI wiring.",
     "Phase 3 complete: shell, child windows, preferences, dirty state, Apply/Reload, close guard.",
-    "Phase 4 in progress: Ashell editor. General, Logging, OSD, Updates, Workspaces, Window Title, and Keyboard sections are editable."
+    "Phase 4 in progress: Ashell editor. General, Logging, OSD, Updates, Workspaces, Window Title, Keyboard, System Info, and Notifications sections are editable."
   ],
   "decisions": [
     "Repository: public github.com/skea999/desktop-settings, current folder is project root.",
@@ -49,8 +49,6 @@
   "next_actions": [
     "T4.3 module layout child window.",
     "T4.4 custom modules child window.",
-    "T4.6 system info section.",
-    "T4.7 notifications section and blocklist.",
     "T4.8 tray, tempo, settings, media player.",
     "T4.9 appearance section.",
     "T4.10 reset-to-defaults confirmation.",

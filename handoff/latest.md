@@ -10,8 +10,8 @@ About/Preferences child windows, confirmation dialogs, dirty state, per-componen
 Apply/Reload, external-change overwrite confirmation, and a close guard.
 
 Phase 4 has started. The Ashell editor currently exposes General, Logging,
-Animations, OSD, Updates, Workspaces, Window Title, and Keyboard sections. Every
-edit is rendered through the lossless TOML model.
+Animations, OSD, Updates, Workspaces, Window Title, Keyboard, System Info, and
+Notifications sections. Every edit is rendered through the lossless TOML model.
 
 `sh scripts/verify.sh` passes inside the Alpine CI image.
 
@@ -29,9 +29,9 @@ edit is rendered through the lossless TOML model.
 
 ## Next work
 
-Continue Phase 4: module layout and custom module child windows, then system
-info, notifications, tray/tempo/settings/media player, appearance, and reset to
-defaults. Phase 5 follows with the Niri editor.
+Continue Phase 4: module layout and custom module child windows, then
+tray/tempo/settings/media player, appearance, and reset to defaults. Phase 5
+follows with the Niri editor.
 
 ## Read next
 
