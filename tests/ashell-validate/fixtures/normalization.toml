@@ -1,0 +1,17 @@
+[system_info]
+interval = 0
+
+[system_info.cpu]
+warn_threshold = 90
+alert_threshold = 80
+
+[settings]
+max_volume = 0
+volume_step = 0
+
+[notifications]
+history_limit = 0
+toast_limit = 5
+
+[appearance.bar]
+margin = -1.0

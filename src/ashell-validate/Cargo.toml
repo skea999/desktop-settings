@@ -26,6 +26,10 @@ path = "../../tests/ashell-validate/parser.rs"
 name = "cli"
 path = "../../tests/ashell-validate/cli.rs"
 
+[[test]]
+name = "fixtures"
+path = "../../tests/ashell-validate/fixtures.rs"
+
 [dependencies]
 hex_color.workspace = true
 regex.workspace = true

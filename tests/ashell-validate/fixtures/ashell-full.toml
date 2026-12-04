@@ -1,0 +1,260 @@
+# Full ashell 0.12.1 configuration fixture.
+# Every field the validator knows is set explicitly; parser tests expect no
+# errors and no warnings.
+
+language = "en-US"
+region = "it-IT"
+outputs = { Targets = [ "eDP-1", "HDMI-A-1" ] }
+position = "Bottom"
+layer = "Overlay"
+enable_esc_key = true
+
+[logging]
+level = "debug"
+target = "stdout"
+directory = "/tmp/ashell-logs"
+
+[modules]
+left = [ [ "appLauncher", "Updates", "Workspaces" ] ]
+center = [ "WindowTitle" ]
+right = [ "SystemInfo", "MediaPlayer", [ "Tray", "Tempo", "Privacy", "Settings" ] ]
+
+[updates]
+check_cmd = "checkupdates"
+update_cmd = "alacritty -e bash -c 'paru'"
+interval = 600
+
+[workspaces]
+visibility_mode = "MonitorSpecificExclusive"
+indicator_format = "NameAndIcons"
+group_by_monitor = true
+enable_workspace_filling = true
+disable_special_workspaces = true
+max_workspaces = 10
+workspace_names = [ "one", "two", "three" ]
+enable_virtual_desktops = true
+invert_scroll_direction = "Trackpad"
+
+[[CustomModule]]
+name = "appLauncher"
+command = "walker"
+icon = "A"
+listen_cmd = "walker --listen"
+icons = { "^spotify" = "S", "^firefox" = "F" }
+alert = "^urgent"
+type = "Text"
+on_right_click = "walker --right"
+on_middle_click = "walker --middle"
+on_scroll_up = "walker --up"
+on_scroll_down = "walker --down"
+
+[window_title]
+mode = "InitialClass"
+truncate_title_after_length = 120
+
+[keyboard_layout]
+labels = { "English (US)" = "EN", "Italian" = "IT" }
+
+[system_info]
+indicators = [
+  "Cpu",
+  "Memory",
+  "MemorySwap",
+  "Temperature",
+  "IpAddress",
+  "DownloadSpeed",
+  "UploadSpeed",
+  { Disk = "/", Name = "Root" },
+]
+interval = 10
+
+[system_info.cpu]
+warn_threshold = 50
+alert_threshold = 75
+format = "Frequency"
+
+[system_info.memory]
+warn_threshold = 65
+alert_threshold = 80
+format = "Amount"
+
+[system_info.temperature]
+warn_threshold = 55
+alert_threshold = 75
+sensor = "acpitz temp1"
+units = "Fahrenheit"
+
+[system_info.disk]
+warn_threshold = 70
+alert_threshold = 85
+format = "Fraction"
+mounts = [ "/", "/home" ]
+
+[media_player]
+indicator_format = "CoverAndText"
+indicator_fields = [ "Artist", "Title", "Album" ]
+max_text_length = 80
+indicator_visualizer = "Background"
+menu_visualizer = true
+visualizer_framerate = 60
+
+[media_player.indicator_controls]
+left = "PlayPause"
+middle = "Menu"
+right = "Next"
+scroll = "Volume"
+
+[tray]
+blocklist = [ "^steam$", "^discord$" ]
+right_click = "Menu"
+
+[tempo]
+clock_format = "%Y-%m-%d %H:%M:%S"
+formats = [ "%H:%M", "%Y-%m-%d %H:%M:%S" ]
+timezones = [ "UTC", "Europe/Rome" ]
+weather_location = { Coordinates = [ 41.9, 12.5 ] }
+weather_indicator = "Icon"
+wind_speed_unit = "Ms"
+
+[notifications]
+format = "%H:%M:%S"
+show_timestamps = false
+show_bodies = false
+grouped = true
+toast = false
+toast_position = "BottomCenter"
+toast_timeout = 4000
+toast_limit = 3
+toast_max_height = 200
+history_limit = 50
+toast_timeout_bar = true
+blocklist = [ "^mpd$" ]
+
+[settings]
+lock_cmd = "hyprlock"
+shutdown_cmd = "poweroff"
+suspend_cmd = "systemctl suspend"
+hibernate_cmd = "systemctl hibernate"
+reboot_cmd = "systemctl reboot"
+logout_cmd = "loginctl kill-user $(whoami)"
+battery_format = "IconAndPercentageAndTime"
+battery_hide_when_full = true
+peripheral_indicators = { Specific = [ "Keyboard", "Mouse" ] }
+peripheral_battery_format = "IconAndTime"
+peripheral_expanded_by_default = true
+battery_health = false
+volume_step = 10
+max_volume = 150
+audio_indicator_format = "IconAndPercentage"
+microphone_indicator_format = "Percentage"
+network_indicator_format = "IconAndName"
+network_backend = "disabled"
+wifi_password_agent = false
+bluetooth_indicator_format = "Name"
+brightness_indicator_format = "Icon"
+audio_sinks_more_cmd = "pavucontrol -t 3"
+audio_sources_more_cmd = "pavucontrol -t 4"
+audio_sink_post_switch_cmd = "systemctl --user restart wireplumber"
+audio_source_post_switch_cmd = "systemctl --user restart wireplumber"
+wifi_more_cmd = "nm-connection-editor"
+vpn_more_cmd = "nm-connection-editor"
+bluetooth_more_cmd = "blueberry"
+remove_airplane_btn = true
+remove_idle_btn = true
+remove_dnd_btn = true
+enable_tooltips = false
+indicators = [
+  "IdleInhibitor",
+  "PowerProfile",
+  "Audio",
+  "Microphone",
+  "Bluetooth",
+  "Network",
+  "Vpn",
+  "Battery",
+  "PeripheralBattery",
+  "Brightness",
+]
+keyboard_backlight_slider = true
+
+[[settings.CustomButton]]
+name = "Virtual Keyboard"
+icon = "K"
+command = "toggle-keyboard"
+status_command = "check-keyboard"
+tooltip = "Toggle on-screen keyboard"
+
+[osd]
+enabled = true
+timeout = 2000
+show_volume_percentage = true
+show_brightness_percentage = true
+
+[animations]
+enabled = true
+
+[appearance]
+font_name = "Noto Sans"
+font_weight = "medium"
+scale_factor = 1.25
+opacity = { default = 0.95, bar = 0.9, menu = 0.98, osd = 0.9, notifications = 0.92 }
+blur = "always"
+primary_color = { base = "#7aa2f7", strong = "#5f7fd9", weak = "#a8c7ff", text = "#ffffff" }
+success_color = "#9ece6a"
+warning_color = "#e0af68"
+danger_color = "#f7768e"
+text_color = "#a9b1d6"
+workspace_colors = [ "#7aa2f7", "#9ece6a" ]
+special_workspace_colors = [ "#bb9af7", "#7dcfff" ]
+
+[appearance.bar]
+surface = "solid"
+radius = "lg"
+margin = "md"
+padding = [ "xs", "sm" ]
+border = { width = 1.5, color = "background.strong" }
+
+[appearance.menu]
+backdrop = 0.3
+
+[appearance.modules.default]
+radius = "lg"
+padding = "xs"
+border = { width = 1.0, color = "primary" }
+background = "background"
+
+[appearance.modules.group]
+radius = "md"
+padding = "none"
+border = { width = 0.0, color = "background.strong" }
+background = "background.weak"
+spacing = "xs"
+
+[appearance.modules.system_info]
+radius = "sm"
+padding = "xxs"
+border = { width = 1.0, color = "primary" }
+background = "#101010"
+spacing = "xs"
+text_color = "text"
+font_size = "md"
+
+[appearance.modules.custom.appLauncher]
+radius = "none"
+padding = "none"
+border = { width = 0.0, color = "background.strong" }
+background = "background.strong"
+spacing = "none"
+text_color = "primary"
+font_size = "lg"
+
+[appearance.background_color]
+base = "#1a1b26"
+weakest = "#000000"
+weaker = "#111111"
+weak = "#24273a"
+neutral = "#333333"
+strong = "#414868"
+stronger = "#555555"
+strongest = "#777777"
+text = "#ffffff"
