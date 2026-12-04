@@ -13,7 +13,7 @@ use desktop_settings_core::validate::{
     self, ASHELL_SCHEMA_VERSION, NIRI_TARGET_VERSION, ValidationReport,
 };
 use desktop_settings_i18n::{Locale, Translator};
-use desktop_settings_model::ashell::{self, AshellConfig, AshellValues};
+use desktop_settings_model::ashell::{self, AshellConfig, AshellValues, CustomModule};
 use iced::widget::{button, checkbox, column, container, row, scrollable, text, text_input};
 use iced::{Element, Fill, Length, Size, Subscription, Task, Theme, window};
 
@@ -49,6 +49,21 @@ struct AshellForm {
     baseline: AshellConfig,
     values: AshellValues,
     error: Option<String>,
+}
+
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CustomModuleField {
+    Name,
+    Command,
+    Icon,
+    ListenCommand,
+    Alert,
+    Kind,
+    RightClick,
+    MiddleClick,
+    ScrollUp,
+    ScrollDown,
 }
 
 #[doc(hidden)]
@@ -224,6 +239,7 @@ pub enum WindowKind {
     About,
     Preferences,
     ModuleLayout,
+    CustomModules,
     Confirm(ConfirmKind),
 }
 
@@ -232,6 +248,7 @@ pub enum WindowKind {
 pub enum ConfirmKind {
     Overwrite(Component),
     ResetDefaults(Component),
+    DeleteCustomModule(usize),
     DiscardAndQuit,
 }
 
@@ -262,6 +279,11 @@ pub enum Message {
     OpenAbout,
     OpenPreferences,
     OpenModuleLayout,
+    OpenCustomModules,
+    CustomModuleAdd,
+    CustomModuleText(usize, CustomModuleField, String),
+    CustomModuleDelete(usize),
+    CustomModuleMove(usize, i32),
     Confirm(window::Id),
     Cancel(window::Id),
     Quit,
@@ -399,6 +421,24 @@ impl App {
             Message::OpenAbout => Self::open_child(WindowKind::About, (520.0, 420.0)),
             Message::OpenPreferences => Self::open_child(WindowKind::Preferences, (420.0, 260.0)),
             Message::OpenModuleLayout => Self::open_child(WindowKind::ModuleLayout, (620.0, 420.0)),
+            Message::OpenCustomModules => {
+                Self::open_child(WindowKind::CustomModules, (720.0, 560.0))
+            }
+            Message::CustomModuleAdd => {
+                self.add_custom_module();
+                Task::none()
+            }
+            Message::CustomModuleText(index, field, value) => {
+                self.update_custom_module(index, field, &value);
+                Task::none()
+            }
+            Message::CustomModuleDelete(index) => {
+                self.open_confirm(ConfirmKind::DeleteCustomModule(index))
+            }
+            Message::CustomModuleMove(index, direction) => {
+                self.move_custom_module(index, direction);
+                Task::none()
+            }
             Message::Confirm(id) => self.confirm(id),
             Message::Cancel(id) => window::close(id),
             Message::Quit => {
@@ -483,6 +523,10 @@ impl App {
             ConfirmKind::ResetDefaults(component) => {
                 self.set_draft(component, Vec::new());
                 Task::batch([close, self.apply_component(component, false)])
+            }
+            ConfirmKind::DeleteCustomModule(index) => {
+                self.delete_custom_module(index);
+                Task::batch([close, self.apply_component(Component::Ashell, false)])
             }
             ConfirmKind::DiscardAndQuit => {
                 self.editors.clear();
@@ -1709,6 +1753,7 @@ impl App {
             Some(WindowKind::About) => self.tr("about-title", &[]),
             Some(WindowKind::Preferences) => self.tr("preferences-title", &[]),
             Some(WindowKind::ModuleLayout) => self.tr("module-layout", &[]),
+            Some(WindowKind::CustomModules) => self.tr("custom-modules", &[]),
             Some(WindowKind::Confirm(_)) => self.tr("confirm-title", &[]),
             None => self.tr("app-title", &[]),
         }
@@ -1720,6 +1765,7 @@ impl App {
             Some(WindowKind::About) => self.view_about(window_id),
             Some(WindowKind::Preferences) => self.view_preferences(window_id),
             Some(WindowKind::ModuleLayout) => self.view_module_layout(window_id),
+            Some(WindowKind::CustomModules) => self.view_custom_modules(window_id),
             Some(WindowKind::Confirm(kind)) => self.view_confirm(window_id, *kind),
             None => container(text("")).into(),
         }
@@ -3410,6 +3456,11 @@ impl App {
                 .style(theme::sidebar_button)
                 .on_press(Message::OpenModuleLayout),
         );
+        items = items.push(
+            button(text(self.tr("custom-modules", &[])))
+                .style(theme::sidebar_button)
+                .on_press(Message::OpenCustomModules),
+        );
         if let Some(state) = &self.validation
             && state.component == Component::Ashell
         {
@@ -3500,6 +3551,189 @@ impl App {
         container(items).padding(24).width(Fill).into()
     }
 
+    fn add_custom_module(&mut self) {
+        if let Some(form) = &mut self.ashell_form {
+            form.values
+                .custom_modules
+                .get_or_insert_with(Vec::new)
+                .push(CustomModule {
+                    name: Some("custom".to_owned()),
+                    ..CustomModule::default()
+                });
+        }
+        self.render_ashell_draft();
+    }
+
+    fn update_custom_module(&mut self, index: usize, field: CustomModuleField, value: &str) {
+        let Some(form) = &mut self.ashell_form else {
+            return;
+        };
+        let Some(module) = form
+            .values
+            .custom_modules
+            .as_mut()
+            .and_then(|modules| modules.get_mut(index))
+        else {
+            return;
+        };
+        let value = (!value.is_empty()).then(|| value.to_owned());
+        match field {
+            CustomModuleField::Name => module.name = value,
+            CustomModuleField::Command => module.command = value,
+            CustomModuleField::Icon => module.icon = value,
+            CustomModuleField::ListenCommand => module.listen_cmd = value,
+            CustomModuleField::Alert => module.alert = value,
+            CustomModuleField::Kind => module.kind = value,
+            CustomModuleField::RightClick => module.on_right_click = value,
+            CustomModuleField::MiddleClick => module.on_middle_click = value,
+            CustomModuleField::ScrollUp => module.on_scroll_up = value,
+            CustomModuleField::ScrollDown => module.on_scroll_down = value,
+        }
+        self.render_ashell_draft();
+    }
+
+    fn delete_custom_module(&mut self, index: usize) {
+        if let Some(form) = &mut self.ashell_form
+            && let Some(modules) = form.values.custom_modules.as_mut()
+            && index < modules.len()
+        {
+            modules.remove(index);
+        }
+        self.render_ashell_draft();
+    }
+
+    fn move_custom_module(&mut self, index: usize, direction: i32) {
+        let Some(form) = &mut self.ashell_form else {
+            return;
+        };
+        let Some(modules) = form.values.custom_modules.as_mut() else {
+            return;
+        };
+        let target = index as i32 + direction;
+        if target < 0 || target as usize >= modules.len() {
+            return;
+        }
+        modules.swap(index, target as usize);
+        self.render_ashell_draft();
+    }
+
+    fn custom_text_field(
+        &self,
+        label: &str,
+        value: impl Into<String>,
+        index: usize,
+        field: CustomModuleField,
+    ) -> Element<'_, Message> {
+        let value: String = value.into();
+        row![
+            text(self.tr(label, &[])),
+            text_input("", &value)
+                .on_input(move |value| Message::CustomModuleText(index, field, value))
+                .width(Fill),
+        ]
+        .spacing(8)
+        .into()
+    }
+
+    fn view_custom_modules(&self, id: window::Id) -> Element<'_, Message> {
+        let modules = self
+            .ashell_form
+            .as_ref()
+            .and_then(|form| form.values.custom_modules.clone())
+            .unwrap_or_default();
+        let mut items = column![
+            text(self.tr("custom-modules", &[])).size(24),
+            text(self.tr("custom-modules-hint", &[])),
+        ]
+        .spacing(10);
+        for (index, module) in modules.iter().enumerate() {
+            items = items.push(text(format!("#{}", index + 1)).size(18));
+            items = items.push(self.custom_text_field(
+                "custom-module-name",
+                module.name.as_deref().unwrap_or_default(),
+                index,
+                CustomModuleField::Name,
+            ));
+            items = items.push(self.custom_text_field(
+                "custom-module-command",
+                module.command.as_deref().unwrap_or_default(),
+                index,
+                CustomModuleField::Command,
+            ));
+            items = items.push(self.custom_text_field(
+                "custom-module-icon",
+                module.icon.as_deref().unwrap_or_default(),
+                index,
+                CustomModuleField::Icon,
+            ));
+            items = items.push(self.custom_text_field(
+                "custom-module-listen",
+                module.listen_cmd.as_deref().unwrap_or_default(),
+                index,
+                CustomModuleField::ListenCommand,
+            ));
+            items = items.push(self.custom_text_field(
+                "custom-module-alert",
+                module.alert.as_deref().unwrap_or_default(),
+                index,
+                CustomModuleField::Alert,
+            ));
+            items = items.push(self.custom_text_field(
+                "custom-module-type",
+                module.kind.as_deref().unwrap_or_default(),
+                index,
+                CustomModuleField::Kind,
+            ));
+            items = items.push(self.custom_text_field(
+                "custom-module-right-click",
+                module.on_right_click.as_deref().unwrap_or_default(),
+                index,
+                CustomModuleField::RightClick,
+            ));
+            items = items.push(self.custom_text_field(
+                "custom-module-middle-click",
+                module.on_middle_click.as_deref().unwrap_or_default(),
+                index,
+                CustomModuleField::MiddleClick,
+            ));
+            items = items.push(self.custom_text_field(
+                "custom-module-scroll-up",
+                module.on_scroll_up.as_deref().unwrap_or_default(),
+                index,
+                CustomModuleField::ScrollUp,
+            ));
+            items = items.push(self.custom_text_field(
+                "custom-module-scroll-down",
+                module.on_scroll_down.as_deref().unwrap_or_default(),
+                index,
+                CustomModuleField::ScrollDown,
+            ));
+            items = items.push(
+                row![
+                    button(text("↑")).on_press(Message::CustomModuleMove(index, -1)),
+                    button(text("↓")).on_press(Message::CustomModuleMove(index, 1)),
+                    button(text(self.tr("delete", &[])))
+                        .style(theme::danger_button)
+                        .on_press(Message::CustomModuleDelete(index)),
+                ]
+                .spacing(8),
+            );
+        }
+        items = items.push(
+            button(text(self.tr("custom-module-add", &[])))
+                .style(theme::primary_button)
+                .on_press(Message::CustomModuleAdd),
+        );
+        items = items.push(
+            button(text(self.tr("cancel", &[])))
+                .style(theme::sidebar_button)
+                .on_press(Message::Cancel(id)),
+        );
+        scrollable(container(items).padding(24).width(Fill))
+            .height(Fill)
+            .into()
+    }
+
     fn view_module_layout(&self, id: window::Id) -> Element<'_, Message> {
         let modules = self
             .ashell_form
@@ -3550,6 +3784,10 @@ impl App {
             | ConfirmKind::ResetDefaults(Component::Niri) => (
                 self.tr("confirm-reset", &[]),
                 self.tr("confirm-reset-action", &[]),
+            ),
+            ConfirmKind::DeleteCustomModule(_) => (
+                self.tr("confirm-delete-module", &[]),
+                self.tr("confirm-delete-module-action", &[]),
             ),
             ConfirmKind::DiscardAndQuit => (
                 self.tr("confirm-discard", &[]),

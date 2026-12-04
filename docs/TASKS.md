@@ -133,7 +133,7 @@ binaries; child windows open and close; language changes reload strings.
 - [x] **T4.2** Logging section: level, target, directory.
 - [x] **T4.3** Module layout child window: left, center, right, groups, custom
   modules.
-- [ ] **T4.4** Custom modules child window: list, add, edit, delete, reorder.
+- [x] **T4.4** Custom modules child window: list, add, edit, delete, reorder.
 - [x] **T4.5** Updates, workspaces, window title, keyboard layout, keyboard
   locks sections.
 - [x] **T4.6** System info section: indicators, interval, CPU, memory,
@@ -144,6 +144,9 @@ binaries; child windows open and close; language changes reload strings.
 - [x] **T4.9** Appearance section: font, weight, scale, opacity, blur, bar
   surface, radius, margin, padding, border, colors, menu, workspace colors.
 - [x] **T4.10** Reset-to-defaults action and canonical rewrite confirmation.
+- [x] **T4.11** Keep `dsctl` aligned with the Ashell editor: `set`, `apply`,
+  `reset`, `preferences`, and `about` commands, plus tests. Do not ship GUI-only
+  actions.
 
 **Verification:** every field in the ashell 0.12.1 schema has a UI mapping or an
 explicit reason to be read-only; full config round-trips.

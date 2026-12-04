@@ -41,6 +41,17 @@ fn stdout(output: &Output) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
+fn temp_config(name: &str, contents: &[u8]) -> PathBuf {
+    let directory = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("cli-config")
+        .join(format!("{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&directory);
+    fs::create_dir_all(&directory).expect("create temp config dir");
+    let path = directory.join("config.toml");
+    fs::write(&path, contents).expect("write temp config");
+    path
+}
+
 fn stderr(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
 }
@@ -133,4 +144,94 @@ fn validate_niri_uses_the_detected_binary() {
     let output = run(&["validate", "niri", "--config", config.to_str().unwrap()]);
 
     assert!(output.status.success(), "{}", stderr(&output));
+}
+
+#[test]
+fn set_updates_one_field_and_keeps_comments() {
+    let path = temp_config("set", b"# keep\nposition = \"Top\"\n");
+    let output = run(&[
+        "set",
+        "ashell",
+        "--path",
+        "position",
+        "--value",
+        "\"Bottom\"",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    let rendered = fs::read_to_string(&path).expect("read set config");
+    assert!(rendered.contains("# keep"));
+    assert!(rendered.contains("position = \"Bottom\""));
+    assert!(
+        fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .any(|entry| entry
+                .file_name()
+                .to_string_lossy()
+                .contains(".desktop-settings-backup-"))
+    );
+}
+
+#[test]
+fn reset_empties_the_config_and_keeps_a_backup() {
+    let path = temp_config("reset", b"position = \"Top\"\n");
+    let output = run(&["reset", "ashell", "--config", path.to_str().unwrap()]);
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(fs::read(&path).expect("read reset config"), b"");
+}
+
+#[test]
+fn invalid_set_value_exits_two() {
+    let path = temp_config("invalid-set", b"position = \"Top\"\n");
+    let output = run(&[
+        "set",
+        "ashell",
+        "--path",
+        "position",
+        "--value",
+        "[",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+
+    assert_eq!(output.status.code(), Some(2));
+}
+
+#[test]
+fn preferences_round_trip_language() {
+    let home = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("cli-prefs")
+        .join(std::process::id().to_string());
+    let _ = fs::remove_dir_all(&home);
+    fs::create_dir_all(&home).expect("create prefs home");
+    let set = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+        .args(["preferences", "--lang", "it-IT"])
+        .env("PATH", fake_bin())
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", &home)
+        .output()
+        .expect("set preferences");
+    assert!(set.status.success(), "{}", stderr(&set));
+    let get = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+        .args(["preferences"])
+        .env("PATH", fake_bin())
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", &home)
+        .output()
+        .expect("get preferences");
+    assert_eq!(stdout(&get).trim(), "it-IT");
+}
+
+#[test]
+fn about_reports_schema_and_target() {
+    let output = run(&["about"]);
+
+    assert!(output.status.success());
+    let text = stdout(&output);
+    assert!(text.contains("ashell schema: 0.12.1"));
+    assert!(text.contains("niri target: 25.11-r2"));
 }

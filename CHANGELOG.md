@@ -38,8 +38,10 @@ All notable changes to this project are documented in this file (Keep a Changelo
 - Ashell editor starts with typed General, Logging, Animations, OSD, Updates,
   Workspaces, Window Title, Keyboard, System Info, Notifications, Tray, Tempo,
   Media Player, Settings, and Appearance fields, rendered through the lossless
-  TOML model. Module layout is a child window; reset-to-defaults requires
-  confirmation.
+  TOML model. Module layout and custom modules are child windows;
+  reset-to-defaults requires confirmation.
+- CLI parity rule and commands: `dsctl set`, `reset`, `preferences`, and
+  `about` now mirror the GUI editor/application surface.
 
 ### Changed
 - Architecture respec via ADR 0004: six-crate workspace split by

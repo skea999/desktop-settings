@@ -203,6 +203,8 @@ TOML and KDL.
   name and removed on failure.
 - **DS-076** The app never writes outside the two config paths and the
   preferences file.
+- **DS-077** Every GUI capability has a headless `dsctl` equivalent. A feature
+  is not complete until both surfaces expose it.
 
 ## 7. Architecture
 

@@ -67,6 +67,8 @@ The gate runs with the project root read-only and only `artifacts/` writable.
 
 ## Rules
 
+- CLI parity: `dsctl` must expose every GUI capability. Add the CLI command in
+  the same change as each new GUI feature; never leave a GUI-only action.
 - Container-only execution: builds, tests, lint, duplication, secrets/PII scans,
   SAST, vulnerability scans, and dependency checks run in containers or
   containerized CI. The host is never touched.

@@ -29,6 +29,7 @@ desktop-settings-i18n.workspace = true
 desktop-settings-model.workspace = true
 serde_json.workspace = true
 toml.workspace = true
+toml_edit.workspace = true
 
 [lints]
 workspace = true
