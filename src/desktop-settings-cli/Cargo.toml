@@ -1,0 +1,25 @@
+[package]
+name = "desktop-settings-cli"
+description = "Headless dsctl for desktop-settings"
+keywords = [ "wayland", "niri", "ashell", "cli" ]
+categories = [ "command-line-utilities" ]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[lib]
+name = "desktop_settings_cli"
+path = "lib.rs"
+
+[[bin]]
+name = "dsctl"
+path = "main.rs"
+
+[dependencies]
+clap.workspace = true
+
+[lints]
+workspace = true

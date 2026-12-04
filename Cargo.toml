@@ -1,33 +1,48 @@
-[package]
-name = "desktop-settings"
+[workspace]
+resolver = "2"
+members = [
+  "src/ashell-validate",
+  "src/desktop-settings-model",
+  "src/desktop-settings-core",
+  "src/desktop-settings-i18n",
+  "src/desktop-settings-gui",
+  "src/desktop-settings-cli",
+]
+
+[workspace.package]
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.89"
-description = "Daemon-free settings GUI for ashell and Niri"
 license = "GPL-3.0-or-later"
-repository = "https://github.com/skea999/desktop-settings"
 authors = [ "skea999" ]
-keywords = [ "wayland", "niri", "ashell", "settings", "iced" ]
-categories = [ "gui" ]
+repository = "https://github.com/skea999/desktop-settings"
 
-[lib]
-name = "desktop_settings"
-path = "src/lib.rs"
+[workspace.dependencies]
+desktop-settings-core = { version = "0.1.0", path = "src/desktop-settings-core" }
+desktop-settings-model = { version = "0.1.0", path = "src/desktop-settings-model" }
+desktop-settings-i18n = { version = "0.1.0", path = "src/desktop-settings-i18n" }
 
-[[bin]]
-name = "desktop-settings"
-path = "src/main.rs"
-
-[dependencies]
+anyhow = "1"
 clap = { version = "4.5", features = [ "derive", "env" ] }
 env_logger = "0.11"
+fluent-bundle = "0.15"
+hex_color = { version = "3", features = [ "serde" ] }
 iced = { version = "0.14.0", default-features = false, features = [
   "wgpu",
   "tiny-skia",
   "wayland",
   "tokio",
 ] }
-
+kdl = "=6.5.0"
+log = "0.4"
+regex = "1"
+serde = { version = "1.0", features = [ "derive" ] }
+serde_ignored = "0.1"
+serde_json = "1"
+thiserror = "2"
+toml = "1"
+toml_edit = "0.23"
+unic-langid = "0.9"
 
 [profile.release]
 lto = "thin"
@@ -35,8 +50,8 @@ strip = true
 opt-level = 3
 panic = "abort"
 
-[lints.rust]
+[workspace.lints.rust]
 unsafe_code = "forbid"
 
-[lints.clippy]
+[workspace.lints.clippy]
 all = { level = "warn", priority = -1 }

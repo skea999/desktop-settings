@@ -1,0 +1,23 @@
+[package]
+name = "desktop-settings-core"
+description = "Detection, paths, preferences, validation, and apply pipeline"
+keywords = [ "wayland", "niri", "ashell", "configuration" ]
+categories = [ "config" ]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[[test]]
+name = "detect"
+path = "../../tests/desktop-settings-core/detect.rs"
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+
+[lints]
+workspace = true

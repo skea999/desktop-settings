@@ -1,0 +1,24 @@
+[package]
+name = "ashell-validate"
+description = "Standalone ashell configuration validator"
+keywords = [ "ashell", "configuration", "validator" ]
+categories = [ "command-line-utilities" ]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[lib]
+name = "ashell_validate"
+path = "lib.rs"
+
+[[bin]]
+name = "ashell-validate"
+path = "main.rs"
+
+[dependencies]
+
+[lints]
+workspace = true

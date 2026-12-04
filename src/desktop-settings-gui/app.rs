@@ -3,11 +3,11 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use desktop_settings_core::detect::{Component, Detection};
 use iced::widget::{button, column, container, row, scrollable, text};
 use iced::{Element, Fill, Length, Size, Subscription, Task, Theme, window};
 
 use crate::cli::Args;
-use crate::detect::{Component, Detection};
 
 const APP_TITLE: &str = "Desktop Settings";
 
@@ -36,7 +36,7 @@ enum WindowKind {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Section {
+pub enum Section {
     Overview,
     Ashell,
     Niri,
@@ -75,7 +75,21 @@ impl App {
         )
     }
 
-    fn update(&mut self, message: Message) -> Task<Message> {
+    /// Build an `App` without opening a window. Test and CLI code use this.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn for_test(args: Args, detection: Detection) -> Self {
+        Self {
+            args,
+            detection,
+            section: Section::Overview,
+            windows: BTreeMap::new(),
+            main_window: None,
+        }
+    }
+
+    /// Apply one message. Exposed for tests and the app shell.
+    pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::WindowOpened(_) => Task::none(),
             Message::WindowClosed(id) => {
@@ -106,6 +120,20 @@ impl App {
             }
             Message::Quit => iced::exit(),
         }
+    }
+
+    /// Replace detection results and hide an unavailable active section.
+    pub fn set_detection(&mut self, detection: Detection) {
+        self.detection = detection;
+        if !self.section_available() {
+            self.section = Section::Overview;
+        }
+    }
+
+    /// Current section, exposed for tests.
+    #[must_use]
+    pub fn section(&self) -> Section {
+        self.section
     }
 
     fn view(&self, window_id: window::Id) -> Element<'_, Message> {
@@ -239,13 +267,6 @@ impl App {
         items.into()
     }
 
-    fn set_detection(&mut self, detection: Detection) {
-        self.detection = detection;
-        if !self.section_available() {
-            self.section = Section::Overview;
-        }
-    }
-
     fn section_available(&self) -> bool {
         match self.section {
             Section::Overview => true,
@@ -274,59 +295,5 @@ impl App {
 
     fn subscription(&self) -> Subscription<Message> {
         window::close_events().map(Message::WindowClosed)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::detect::Detection;
-
-    fn app_with(detection: Detection) -> App {
-        App {
-            args: Args {
-                ashell_config: None,
-                niri_config: None,
-                lang: None,
-            },
-            detection,
-            section: Section::Overview,
-            windows: BTreeMap::new(),
-            main_window: None,
-        }
-    }
-
-    #[test]
-    fn selecting_an_unavailable_component_does_nothing() {
-        let mut app = app_with(Detection::default());
-
-        let _ = app.update(Message::SelectComponent(Component::Ashell));
-
-        assert_eq!(app.section, Section::Overview);
-    }
-
-    #[test]
-    fn selecting_an_available_component_changes_section() {
-        let mut app = app_with(Detection {
-            ashell: Some("/bin/ashell".into()),
-            niri: None,
-        });
-
-        let _ = app.update(Message::SelectComponent(Component::Ashell));
-
-        assert_eq!(app.section, Section::Ashell);
-    }
-
-    #[test]
-    fn refresh_hides_a_section_that_disappeared() {
-        let mut app = app_with(Detection {
-            ashell: Some("/bin/ashell".into()),
-            niri: None,
-        });
-        app.section = Section::Ashell;
-
-        app.set_detection(Detection::default());
-
-        assert_eq!(app.section, Section::Overview);
     }
 }

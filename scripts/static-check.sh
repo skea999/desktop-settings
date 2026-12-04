@@ -69,10 +69,15 @@ sast_group() {
     # The crate-level forbid(unsafe_code) is the gate. Full geiger traversal
     # rebuilds the entire iced/wgpu graph and is not worth the CI time.
     step "cargo geiger --forbid-only"
-    if ! cargo geiger --forbid-only --output-format Json \
-      >"$RUN_DIR/static/geiger.json" 2>"$RUN_DIR/static/geiger.err"; then
-      STATUS=1
-    fi
+    for manifest in "$ROOT"/src/*/Cargo.toml; do
+      crate=$(basename "$(dirname "$manifest")")
+      if ! cargo geiger --forbid-only --output-format Json \
+        --manifest-path "$manifest" \
+        >"$RUN_DIR/static/geiger-$crate.json" 2>"$RUN_DIR/static/geiger-$crate.err"; then
+        STATUS=1
+        cat "$RUN_DIR/static/geiger-$crate.err" >&2
+      fi
+    done
   fi
 }
 
@@ -103,14 +108,24 @@ sbom_group() {
     mkdir -p "$SBOM_WORK"
     cp Cargo.toml Cargo.lock rust-toolchain.toml "$SBOM_WORK/"
     cp -R src "$SBOM_WORK/src"
-    if ! cargo cyclonedx --manifest-path "$SBOM_WORK/Cargo.toml" \
-      --format json --all --override-filename desktop-settings --quiet; then
+    cargo cyclonedx --manifest-path "$SBOM_WORK/Cargo.toml" \
+      --format json --all --override-filename desktop-settings --quiet \
+      >"$RUN_DIR/sbom/cyclonedx.log" 2>&1
+    rc=$?
+    printf 'cyclonedx exit: %s\n' "$rc" >>"$RUN_DIR/sbom/cyclonedx.log"
+    if [ "$rc" -ne 0 ]; then
       STATUS=1
+      cat "$RUN_DIR/sbom/cyclonedx.log" >&2
     fi
-    if [ -f "$SBOM_WORK/desktop-settings.json" ]; then
-      mv "$SBOM_WORK/desktop-settings.json" "$RUN_DIR/sbom/desktop-settings.cdx.json"
-    else
-      step "SBOM missing: desktop-settings.json was not produced"
+    found=0
+    for manifest in "$SBOM_WORK"/src/*/desktop-settings.json; do
+      [ -f "$manifest" ] || continue
+      crate=$(basename "$(dirname "$manifest")")
+      mv "$manifest" "$RUN_DIR/sbom/${crate}.cdx.json"
+      found=1
+    done
+    if [ "$found" -eq 0 ]; then
+      step "SBOM missing: cargo cyclonedx produced no crate SBOM"
       STATUS=1
     fi
   fi

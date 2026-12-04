@@ -33,14 +33,15 @@ configuration of ashell and Niri. No daemon, no IPC, no background service.
 - `desktop-settings` never contains ashell upstream code.
 - Dependency direction: `gui -> core -> model`; `cli -> core -> model`;
   `gui, cli -> i18n`; `ashell-validate` stands alone. No cycles.
-- `src/` directories contain compiled code only. All tests and fixtures live in
+- Crate roots live under `src/<crate>/` and hold `Cargo.toml` plus compiled
+  source files directly, with no nested `src/`. All tests and fixtures live in
   the workspace `tests/` tree, wired per crate with explicit `[[test]]`
-  entries. No `#[cfg(test)]` modules inside `src/`.
+  entries. No `#[cfg(test)]` modules inside crate roots.
 
 ## Upstream policy
 
 - Record repository, tag, commit, source path, and sha256 in `UPSTREAM.toml`.
-- Ashell-derived code lives only in `crates/ashell-validate`. Keep its parser
+- Ashell-derived code lives only in `src/ashell-validate`. Keep its parser
   module close to upstream `config.rs` so the PR stays a minimal diff.
 - `desktop-settings-model` is hand-written typed code, not upstream code. Keep
   it in sync with the validator through fixture tests.

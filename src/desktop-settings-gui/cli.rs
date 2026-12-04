@@ -1,0 +1,23 @@
+//! Command-line surface. Paths are optional; the defaults are resolved by the
+//! schema modules when they land.
+
+use std::path::PathBuf;
+
+use clap::Parser;
+
+/// Daemon-free settings GUI for ashell and Niri.
+#[derive(Debug, Clone, Parser)]
+#[command(name = "desktop-settings", version, about)]
+pub struct Args {
+    /// Override the ashell config path for tests or alternate profiles.
+    #[arg(long, value_name = "PATH", env = "DESKTOP_SETTINGS_ASHELL_CONFIG")]
+    pub ashell_config: Option<PathBuf>,
+
+    /// Override the Niri config path for tests or alternate profiles.
+    #[arg(long, value_name = "PATH", env = "DESKTOP_SETTINGS_NIRI_CONFIG")]
+    pub niri_config: Option<PathBuf>,
+
+    /// Override the interface language (for example `en-US` or `it-IT`).
+    #[arg(long, value_name = "LANG", env = "DESKTOP_SETTINGS_LANG")]
+    pub lang: Option<String>,
+}

@@ -27,14 +27,17 @@ parser drift inside the app.
 Use a six-crate workspace split by responsibility:
 
 ```text
-crates/
-  ashell-validate          standalone validator; the only crate with ashell-derived code
-  desktop-settings-model   hand-written typed models plus lossless readers/appliers
-  desktop-settings-core    detection, paths, prefs, validation orchestration, apply pipeline
-  desktop-settings-i18n    Fluent catalogs plus loader
-  desktop-settings-gui     iced GUI; imports core and model, never ashell upstream code
-  desktop-settings-cli     headless dsctl; imports core and model
+src/
+  ashell-validate/          standalone validator; the only crate with ashell-derived code
+  desktop-settings-model/   hand-written typed models plus lossless readers/appliers
+  desktop-settings-core/    detection, paths, prefs, validation orchestration, apply pipeline
+  desktop-settings-i18n/    Fluent catalogs plus loader
+  desktop-settings-gui/     iced GUI; imports core and model, never ashell upstream code
+  desktop-settings-cli/     headless dsctl; imports core and model
 ```
+
+Each crate root holds `Cargo.toml` and its source files directly. There is no
+nested per-crate `src/` directory.
 
 Dependency direction is one-way with no cycles:
 

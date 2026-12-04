@@ -57,7 +57,7 @@ daemon-free GUI that edits both configurations while preserving the files.
 - iced 0.14, wgpu renderer with tiny-skia fallback.
 - Cargo workspace: `desktop-settings` (GUI), `desktop-settings-model`
   (hand-written typed models), `ashell-validate` (standalone validator). All
-  application code lives under `crates/`.
+  application code lives under `src/<crate>/`.
 - Alpine 3.24 container build with pinned `@edge` packages where Alpine lacks a
   tool.
 - English and Italian Fluent catalogs, ready for more translations.

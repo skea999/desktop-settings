@@ -1,0 +1,19 @@
+[package]
+name = "desktop-settings-i18n"
+description = "Fluent catalogs and loader for desktop-settings"
+keywords = [ "wayland", "niri", "ashell", "i18n" ]
+categories = [ "localization" ]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+
+[lints]
+workspace = true

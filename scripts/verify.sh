@@ -21,8 +21,17 @@ if [ ! -x "$BIN" ]; then
   exit 1
 fi
 
+for extra in dsctl ashell-validate; do
+  if [ ! -x "$ROOT/artifacts/target/release/$extra" ]; then
+    echo "verify: release binary missing: $extra" >&2
+    exit 1
+  fi
+done
+
 printf '\n==> binary smoke\n'
 "$BIN" --version
+"$ROOT/artifacts/target/release/dsctl" --version
+"$ROOT/artifacts/target/release/ashell-validate" --version
 file "$BIN"
 if ldd "$BIN" 2>&1 | grep -q 'not found'; then
   echo "verify: missing shared library" >&2

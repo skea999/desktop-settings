@@ -1,0 +1,32 @@
+[package]
+name = "desktop-settings-gui"
+description = "Daemon-free settings GUI for ashell and Niri"
+keywords = [ "wayland", "niri", "ashell", "settings", "iced" ]
+categories = [ "gui" ]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[lib]
+name = "desktop_settings_gui"
+path = "lib.rs"
+
+[[bin]]
+name = "desktop-settings"
+path = "main.rs"
+
+[[test]]
+name = "app"
+path = "../../tests/desktop-settings-gui/app.rs"
+
+[dependencies]
+clap.workspace = true
+desktop-settings-core.workspace = true
+env_logger.workspace = true
+iced.workspace = true
+
+[lints]
+workspace = true

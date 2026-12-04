@@ -56,12 +56,13 @@ Architecture: [ADR 0004](adr/0004-validator-and-model-workspace.md). Six
 crates, three binaries. Ashell-derived code lives only in `ashell-validate`.
 
 - [ ] **T2.0** Convert to a six-crate Cargo workspace:
-  `crates/ashell-validate`, `crates/desktop-settings-model`,
-  `crates/desktop-settings-core`, `crates/desktop-settings-i18n`,
-  `crates/desktop-settings-gui`, `crates/desktop-settings-cli`. GUI and CLI
-  are lib + thin bin; core, model, and i18n are library-only. Move every
-  existing test out of `src/` into the workspace `tests/` tree with explicit
-  `[[test]]` entries; `src/` keeps compiled code only. Keep every gate green
+  `src/ashell-validate`, `src/desktop-settings-model`,
+  `src/desktop-settings-core`, `src/desktop-settings-i18n`,
+  `src/desktop-settings-gui`, `src/desktop-settings-cli`. Each crate root
+  holds `Cargo.toml` and its source files directly. GUI and CLI are lib +
+  thin bin; core, model, and i18n are library-only. Move every existing test
+  out of crate roots into the workspace `tests/` tree with explicit `[[test]]`
+  entries; crate roots keep compiled code only. Keep every gate green
   after the move; no behavior change.
 - [ ] **T2.1** Create `ashell-validate`: derive the parser from ashell
   `0.12.1` `config.rs`, strip iced/watcher/UI coupling, keep the layout close to

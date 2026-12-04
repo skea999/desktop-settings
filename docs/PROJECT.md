@@ -230,51 +230,54 @@ gui, cli -> i18n
 ashell-validate: standalone, depends on nothing of ours
 ```
 
-`src/` directories hold compiled code only; tests and fixtures live in the
-workspace `tests/` tree. Shared versions come from `[workspace.dependencies]`;
-shared metadata from `[workspace.package]`.
+Crate roots live under `src/<crate>/`: each crate holds `Cargo.toml` and its
+compiled source files directly, with no nested `src/` directory. Tests and
+fixtures live in the workspace `tests/` tree. Shared versions come from
+`[workspace.dependencies]`; shared metadata from `[workspace.package]`.
 
 ```text
-crates/
-├── desktop-settings-gui/        # GUI application (bin: desktop-settings)
-│   └── src/
-│       ├── lib.rs               # run(), app, view wiring
-│       ├── main.rs              # thin: parse CLI, init logging, run
-│       ├── app.rs               # App state, update, view, subscriptions
-│       ├── ui/                  # shell, dialogs, lists, typed sections
-│       └── theme.rs
-├── desktop-settings-cli/        # headless CLI (bin: dsctl)
-│   └── src/
-│       ├── lib.rs               # run(): command dispatch
-│       └── main.rs              # thin: parse args, init logging, run
+src/
+├── desktop-settings-gui/        # GUI crate (bin: desktop-settings)
+│   ├── Cargo.toml
+│   ├── lib.rs                   # run(), app, view wiring
+│   ├── main.rs                  # thin: parse CLI, init logging, run
+│   ├── app.rs                   # App state, update, view, subscriptions
+│   ├── cli.rs                   # GUI argument surface
+│   └── ui/                      # shell, dialogs, lists, typed sections
+├── desktop-settings-cli/        # headless CLI crate (bin: dsctl)
+│   ├── Cargo.toml
+│   ├── lib.rs                   # run(): command dispatch
+│   └── main.rs                  # thin: parse args, init logging, run
 ├── desktop-settings-core/       # framework-agnostic logic
-│   └── src/
-│       ├── lib.rs
-│       ├── detect.rs            # binary detection (ashell, ashell-validate, niri)
-│       ├── paths.rs             # config path resolution + overrides
-│       ├── prefs.rs             # app preferences file
-│       ├── validate.rs          # subprocess wrappers: ashell-validate, niri validate
-│       └── fs/                  # atomic write, backup rotation, conflict guards
+│   ├── Cargo.toml
+│   ├── lib.rs
+│   ├── detect.rs                # binary detection (ashell, ashell-validate, niri)
+│   ├── paths.rs                 # config path resolution + overrides
+│   ├── prefs.rs                 # app preferences file
+│   ├── validate.rs              # subprocess wrappers: ashell-validate, niri validate
+│   └── fs/                      # atomic write, backup rotation, conflict guards
 ├── desktop-settings-model/      # typed models + lossless readers/appliers
-│   └── src/
-│       ├── lib.rs
-│       ├── error.rs
-│       ├── ashell/{values,read,apply}.rs
-│       └── niri/{values,read,apply}.rs
+│   ├── Cargo.toml
+│   ├── lib.rs
+│   ├── error.rs
+│   ├── ashell/{values,read,apply}.rs
+│   └── niri/{values,read,apply}.rs
 ├── desktop-settings-i18n/       # Fluent catalogs + loader
-│   ├── locales/                 # en-US, it-IT (include_str!, compiled in)
-│   └── src/lib.rs
-└── ashell-validate/             # validator binary (ashell-derived code lives here only)
-    └── src/
-        ├── lib.rs               # exposes parse_and_validate + report types
-        ├── main.rs              # thin CLI: <path> [--json], exit codes
-        ├── config.rs            # ashell 0.12.1 schema + validation, no GUI deps
-        └── report.rs            # ValidationReport, JSON types
+│   ├── Cargo.toml
+│   ├── lib.rs
+│   └── locales/                 # en-US, it-IT (include_str!, compiled in)
+└── ashell-validate/             # validator crate (ashell-derived code lives here only)
+    ├── Cargo.toml
+    ├── lib.rs                   # exposes parse_and_validate + report types
+    ├── main.rs                  # thin CLI: <path> [--json], exit codes
+    ├── config.rs                # ashell 0.12.1 schema + validation, no GUI deps
+    └── report.rs                # ValidationReport, JSON types
 ```
 
-Tests never live under `src/`. `src/` contains compiled code only. All tests
-and fixtures live in the workspace `tests/` tree and are wired to their crate
-with explicit `[[test]]` entries, following the Ursine layout:
+Tests never live under `src/<crate>/`. Crate roots contain compiled code and
+their manifest only. All tests and fixtures live in the workspace `tests/`
+tree and are wired to their crate with explicit `[[test]]` entries, following
+the Ursine layout:
 
 ```text
 tests/
@@ -320,7 +323,7 @@ Each crate declares its tests with `[[test]] name = "..." path =
 
 ### 7.3 Ashell integration
 
-- `crates/ashell-validate` owns the ashell schema and validation derived from
+- `src/ashell-validate` owns the ashell schema and validation derived from
   ashell `0.12.1` `config.rs`.
 - The validator runs as a subprocess on any proposed file; exit `1` blocks
   Apply.
