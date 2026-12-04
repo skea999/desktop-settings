@@ -1,3 +1,78 @@
-//! Apply orchestration: model apply, validate, backup, atomic write.
+//! Apply orchestration: validate, back up, atomically replace.
 
-// Implemented in Phase 2, step 8.
+use std::path::PathBuf;
+
+use crate::validate::{ValidationError, ValidationReport};
+
+use super::atomic::{self, AtomicError};
+use super::backup::{self, BackupError};
+use super::guard::{self, GuardError};
+
+/// Result of one successful apply.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApplyOutcome {
+    /// Canonical file that was written.
+    pub target: PathBuf,
+    /// Timestamped backup, when the file already existed.
+    pub backup: Option<PathBuf>,
+    /// Number of bytes written.
+    pub written: usize,
+}
+
+/// Validate `proposed`, back up the current file, and replace it atomically.
+///
+/// `original` is the content that was loaded into the editor. When the file on
+/// disk no longer matches it, Apply is blocked unless `overwrite` is true.
+pub fn apply(
+    path: &std::path::Path,
+    original: &[u8],
+    proposed: &[u8],
+    overwrite: bool,
+    validate: impl FnOnce(&[u8]) -> Result<ValidationReport, ValidationError>,
+) -> Result<ApplyOutcome, ApplyError> {
+    let target = guard::resolve_target(path)?;
+    let current = guard::read(&target)?;
+    if !overwrite && current != original {
+        return Err(ApplyError::ExternalChange);
+    }
+    if proposed == current {
+        return Ok(ApplyOutcome {
+            target,
+            backup: None,
+            written: 0,
+        });
+    }
+
+    let report = validate(proposed)?;
+    if !report.is_valid() {
+        return Err(ApplyError::ValidationRejected(report));
+    }
+    if !overwrite && guard::changed(&target, original)? {
+        return Err(ApplyError::ExternalChange);
+    }
+
+    let backup = backup::create(&target)?;
+    atomic::write(&target, proposed, 0o600)?;
+    Ok(ApplyOutcome {
+        target,
+        backup,
+        written: proposed.len(),
+    })
+}
+
+/// Failure while applying a config.
+#[derive(Debug, thiserror::Error)]
+pub enum ApplyError {
+    #[error(transparent)]
+    Guard(#[from] GuardError),
+    #[error("configuration changed on disk; reload or overwrite")]
+    ExternalChange,
+    #[error("validation rejected the proposed configuration")]
+    ValidationRejected(ValidationReport),
+    #[error(transparent)]
+    Validation(#[from] ValidationError),
+    #[error(transparent)]
+    Backup(#[from] BackupError),
+    #[error(transparent)]
+    Atomic(#[from] AtomicError),
+}

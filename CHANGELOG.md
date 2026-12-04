@@ -16,6 +16,8 @@ All notable changes to this project are documented in this file (Keep a Changelo
   preserves comments and unknown keys on apply.
 - Core validator orchestration with private `0600` temp files, a 10 s timeout,
   a 64 KiB output cap, and shell-free argv execution.
+- Core apply pipeline with external-change guards, timestamped five-deep
+  backups, symlink resolution, and atomic mode-preserving replacement.
 
 ### Changed
 - Architecture respec via ADR 0004: six-crate workspace split by
