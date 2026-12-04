@@ -5,10 +5,13 @@ All notable changes to this project are documented in this file (Keep a Changelo
 ## [Unreleased] — 2026-12-04
 
 ### Changed
-- Architecture respec via ADR 0004: three-crate workspace (`ashell-validate`,
-  `desktop-settings-model`, `desktop-settings`).
-- Crate roles fixed: GUI and validator are lib + thin bin and ship two binaries;
-  the model crate is library-only. Dependency direction is GUI → model only.
+- Architecture respec via ADR 0004: six-crate workspace split by
+  responsibility (`gui`, `cli`, `core`, `model`, `i18n`, `ashell-validate`),
+  three shipped binaries (`desktop-settings`, `dsctl`, `ashell-validate`).
+  GUI and CLI are thin adapters over `core`; `core` is framework-agnostic.
+- Crate roles fixed: GUI and validator are lib + thin bin and ship binaries;
+  model, core, and i18n crates are library-only. Dependency direction is
+  `gui -> core -> model`; `cli -> core -> model`; `gui,cli -> i18n`.
 - Test layout policy: `src/` keeps compiled code only; every test and fixture
   moves to the workspace `tests/` tree with per-crate `[[test]]` entries.
 - Ashell validation moves to the standalone `ashell-validate` binary; the GUI

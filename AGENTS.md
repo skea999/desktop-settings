@@ -6,10 +6,11 @@ configuration of ashell and Niri. No daemon, no IPC, no background service.
 ## Stack
 
 - Rust 2024, MSRV 1.89.
-- Cargo workspace: `desktop-settings` (GUI app: lib + thin bin),
-  `desktop-settings-model` (hand-written typed models, library only),
-  `ashell-validate` (standalone validator: lib + thin bin). Two shipped
-  binaries: `desktop-settings` and `ashell-validate`.
+- Cargo workspace, six crates, three binaries:
+  `desktop-settings-gui` (bin `desktop-settings`), `desktop-settings-cli`
+  (bin `dsctl`), `ashell-validate` (bin `ashell-validate`); libraries:
+  `desktop-settings-core`, `desktop-settings-model`, `desktop-settings-i18n`.
+  GUI and CLI are thin adapters over `core`; `core` is framework-agnostic.
 - iced 0.14, multi-window, wgpu renderer with tiny-skia fallback.
 - Alpine 3.24 container build.
 - Nix flake and GitHub release tarball.
@@ -30,6 +31,8 @@ configuration of ashell and Niri. No daemon, no IPC, no background service.
 - The Ashell section is hidden unless `ashell` **and** `ashell-validate` are on
   `PATH`. The Niri section is hidden without `niri`.
 - `desktop-settings` never contains ashell upstream code.
+- Dependency direction: `gui -> core -> model`; `cli -> core -> model`;
+  `gui, cli -> i18n`; `ashell-validate` stands alone. No cycles.
 - `src/` directories contain compiled code only. All tests and fixtures live in
   the workspace `tests/` tree, wired per crate with explicit `[[test]]`
   entries. No `#[cfg(test)]` modules inside `src/`.
