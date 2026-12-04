@@ -13,6 +13,8 @@ componente = "componente"
 Preferenze = "Preferenze"
 Applicato = "Applicato"
 Impossibile = "Impossibile"
+Comando = "Comando"
+indicatore = "indicatore"
 
 [type.md]
 extend-ignore-re = ["<!--.*-->"]

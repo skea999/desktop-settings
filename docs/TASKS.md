@@ -134,7 +134,7 @@ binaries; child windows open and close; language changes reload strings.
 - [ ] **T4.3** Module layout child window: left, center, right, groups, custom
   modules.
 - [ ] **T4.4** Custom modules child window: list, add, edit, delete, reorder.
-- [ ] **T4.5** Updates, workspaces, window title, keyboard layout, keyboard
+- [x] **T4.5** Updates, workspaces, window title, keyboard layout, keyboard
   locks sections.
 - [ ] **T4.6** System info section: indicators, interval, CPU, memory,
   temperature, disk, mounts, thresholds.

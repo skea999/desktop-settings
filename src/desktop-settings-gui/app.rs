@@ -68,6 +68,24 @@ pub enum AshellField {
     OsdTimeout,
     OsdVolumePercentage,
     OsdBrightnessPercentage,
+    UpdatesCheckCommand,
+    UpdatesUpdateCommand,
+    UpdatesInterval,
+    WorkspacesVisibility,
+    WorkspacesIndicator,
+    WorkspacesGroupByMonitor,
+    WorkspacesFilling,
+    WorkspacesSpecial,
+    WorkspacesMax,
+    WorkspacesNames,
+    WorkspacesVirtual,
+    WorkspacesInvertScroll,
+    WindowTitleMode,
+    WindowTitleTruncate,
+    KeyboardLayoutLabels,
+    KeyboardLocksCaps,
+    KeyboardLocksNum,
+    KeyboardLocksScroll,
 }
 
 #[derive(Debug, Clone)]
@@ -578,12 +596,117 @@ impl App {
                     form.values.osd.get_or_insert_with(Default::default).timeout = Some(timeout);
                 }
             }
+            AshellField::UpdatesCheckCommand => {
+                form.values
+                    .updates
+                    .get_or_insert_with(Default::default)
+                    .check_cmd = option;
+            }
+            AshellField::UpdatesUpdateCommand => {
+                form.values
+                    .updates
+                    .get_or_insert_with(Default::default)
+                    .update_cmd = option;
+            }
+            AshellField::UpdatesInterval => {
+                if let Ok(interval) = value.parse::<u64>() {
+                    form.values
+                        .updates
+                        .get_or_insert_with(Default::default)
+                        .interval = Some(interval);
+                }
+            }
+            AshellField::WorkspacesVisibility => {
+                form.values
+                    .workspaces
+                    .get_or_insert_with(Default::default)
+                    .visibility_mode = option;
+            }
+            AshellField::WorkspacesIndicator => {
+                form.values
+                    .workspaces
+                    .get_or_insert_with(Default::default)
+                    .indicator_format = option;
+            }
+            AshellField::WorkspacesMax => {
+                if let Ok(max) = value.parse::<u32>() {
+                    form.values
+                        .workspaces
+                        .get_or_insert_with(Default::default)
+                        .max_workspaces = Some(max);
+                }
+            }
+            AshellField::WorkspacesNames => {
+                let names = value
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|name| !name.is_empty())
+                    .map(str::to_owned)
+                    .collect();
+                form.values
+                    .workspaces
+                    .get_or_insert_with(Default::default)
+                    .workspace_names = Some(names);
+            }
+            AshellField::WorkspacesInvertScroll => {
+                form.values
+                    .workspaces
+                    .get_or_insert_with(Default::default)
+                    .invert_scroll_direction = option;
+            }
+            AshellField::WindowTitleMode => {
+                form.values
+                    .window_title
+                    .get_or_insert_with(Default::default)
+                    .mode = option;
+            }
+            AshellField::WindowTitleTruncate => {
+                if let Ok(length) = value.parse::<u32>() {
+                    form.values
+                        .window_title
+                        .get_or_insert_with(Default::default)
+                        .truncate_title_after_length = Some(length);
+                }
+            }
+            AshellField::KeyboardLayoutLabels => {
+                let labels = value
+                    .lines()
+                    .filter_map(|line| line.split_once('='))
+                    .map(|(name, label)| (name.trim().to_owned(), label.trim().to_owned()))
+                    .collect();
+                form.values
+                    .keyboard_layout
+                    .get_or_insert_with(Default::default)
+                    .labels = Some(labels);
+            }
+            AshellField::KeyboardLocksCaps => {
+                form.values
+                    .keyboard_locks
+                    .get_or_insert_with(Default::default)
+                    .caps_lock = option;
+            }
+            AshellField::KeyboardLocksNum => {
+                form.values
+                    .keyboard_locks
+                    .get_or_insert_with(Default::default)
+                    .num_lock = option;
+            }
+            AshellField::KeyboardLocksScroll => {
+                form.values
+                    .keyboard_locks
+                    .get_or_insert_with(Default::default)
+                    .scroll_lock = option;
+            }
             AshellField::Outputs
             | AshellField::EscKey
             | AshellField::AnimationsEnabled
             | AshellField::OsdEnabled
             | AshellField::OsdVolumePercentage
-            | AshellField::OsdBrightnessPercentage => {}
+            | AshellField::OsdBrightnessPercentage
+            | AshellField::WorkspacesGroupByMonitor
+            | AshellField::WorkspacesFilling
+            | AshellField::WorkspacesSpecial
+            | AshellField::WorkspacesVirtual => {}
         }
         self.render_ashell_draft();
     }
@@ -614,6 +737,30 @@ impl App {
                     .osd
                     .get_or_insert_with(Default::default)
                     .show_brightness_percentage = Some(value);
+            }
+            AshellField::WorkspacesGroupByMonitor => {
+                form.values
+                    .workspaces
+                    .get_or_insert_with(Default::default)
+                    .group_by_monitor = Some(value);
+            }
+            AshellField::WorkspacesFilling => {
+                form.values
+                    .workspaces
+                    .get_or_insert_with(Default::default)
+                    .enable_workspace_filling = Some(value);
+            }
+            AshellField::WorkspacesSpecial => {
+                form.values
+                    .workspaces
+                    .get_or_insert_with(Default::default)
+                    .disable_special_workspaces = Some(value);
+            }
+            AshellField::WorkspacesVirtual => {
+                form.values
+                    .workspaces
+                    .get_or_insert_with(Default::default)
+                    .enable_virtual_desktops = Some(value);
             }
             _ => {}
         }
@@ -1039,6 +1186,223 @@ impl App {
             )
             .label(self.tr("ashell-osd-brightness", &[]))
             .on_toggle(|value| Message::AshellBool(AshellField::OsdBrightnessPercentage, value)),
+        );
+
+        items = items.push(text(self.tr("ashell-updates", &[])).size(20));
+        items = items.push(
+            self.text_field(
+                "ashell-updates-check",
+                values
+                    .updates
+                    .as_ref()
+                    .and_then(|updates| updates.check_cmd.as_deref())
+                    .unwrap_or_default(),
+                AshellField::UpdatesCheckCommand,
+            ),
+        );
+        items = items.push(
+            self.text_field(
+                "ashell-updates-update",
+                values
+                    .updates
+                    .as_ref()
+                    .and_then(|updates| updates.update_cmd.as_deref())
+                    .unwrap_or_default(),
+                AshellField::UpdatesUpdateCommand,
+            ),
+        );
+        items = items.push(
+            self.text_field(
+                "ashell-updates-interval",
+                values
+                    .updates
+                    .as_ref()
+                    .and_then(|updates| updates.interval)
+                    .map(|interval| interval.to_string())
+                    .unwrap_or_default(),
+                AshellField::UpdatesInterval,
+            ),
+        );
+
+        items = items.push(text(self.tr("ashell-workspaces", &[])).size(20));
+        items = items.push(
+            self.text_field(
+                "ashell-workspaces-visibility",
+                values
+                    .workspaces
+                    .as_ref()
+                    .and_then(|workspaces| workspaces.visibility_mode.as_deref())
+                    .unwrap_or_default(),
+                AshellField::WorkspacesVisibility,
+            ),
+        );
+        items = items.push(
+            self.text_field(
+                "ashell-workspaces-indicator",
+                values
+                    .workspaces
+                    .as_ref()
+                    .and_then(|workspaces| workspaces.indicator_format.as_deref())
+                    .unwrap_or_default(),
+                AshellField::WorkspacesIndicator,
+            ),
+        );
+        items = items.push(
+            self.text_field(
+                "ashell-workspaces-max",
+                values
+                    .workspaces
+                    .as_ref()
+                    .and_then(|workspaces| workspaces.max_workspaces)
+                    .map(|max| max.to_string())
+                    .unwrap_or_default(),
+                AshellField::WorkspacesMax,
+            ),
+        );
+        items = items.push(
+            self.text_field(
+                "ashell-workspaces-names",
+                values
+                    .workspaces
+                    .as_ref()
+                    .and_then(|workspaces| workspaces.workspace_names.as_ref())
+                    .map(|names| names.join(", "))
+                    .unwrap_or_default(),
+                AshellField::WorkspacesNames,
+            ),
+        );
+        items = items.push(
+            self.text_field(
+                "ashell-workspaces-invert",
+                values
+                    .workspaces
+                    .as_ref()
+                    .and_then(|workspaces| workspaces.invert_scroll_direction.as_deref())
+                    .unwrap_or_default(),
+                AshellField::WorkspacesInvertScroll,
+            ),
+        );
+        items = items.push(
+            checkbox(
+                values
+                    .workspaces
+                    .as_ref()
+                    .and_then(|workspaces| workspaces.group_by_monitor)
+                    .unwrap_or(false),
+            )
+            .label(self.tr("ashell-workspaces-group", &[]))
+            .on_toggle(|value| Message::AshellBool(AshellField::WorkspacesGroupByMonitor, value)),
+        );
+        items = items.push(
+            checkbox(
+                values
+                    .workspaces
+                    .as_ref()
+                    .and_then(|workspaces| workspaces.enable_workspace_filling)
+                    .unwrap_or(false),
+            )
+            .label(self.tr("ashell-workspaces-filling", &[]))
+            .on_toggle(|value| Message::AshellBool(AshellField::WorkspacesFilling, value)),
+        );
+        items = items.push(
+            checkbox(
+                values
+                    .workspaces
+                    .as_ref()
+                    .and_then(|workspaces| workspaces.disable_special_workspaces)
+                    .unwrap_or(false),
+            )
+            .label(self.tr("ashell-workspaces-special", &[]))
+            .on_toggle(|value| Message::AshellBool(AshellField::WorkspacesSpecial, value)),
+        );
+        items = items.push(
+            checkbox(
+                values
+                    .workspaces
+                    .as_ref()
+                    .and_then(|workspaces| workspaces.enable_virtual_desktops)
+                    .unwrap_or(false),
+            )
+            .label(self.tr("ashell-workspaces-virtual", &[]))
+            .on_toggle(|value| Message::AshellBool(AshellField::WorkspacesVirtual, value)),
+        );
+
+        items = items.push(text(self.tr("ashell-window-title", &[])).size(20));
+        items = items.push(
+            self.text_field(
+                "ashell-window-title-mode",
+                values
+                    .window_title
+                    .as_ref()
+                    .and_then(|window_title| window_title.mode.as_deref())
+                    .unwrap_or_default(),
+                AshellField::WindowTitleMode,
+            ),
+        );
+        items = items.push(
+            self.text_field(
+                "ashell-window-title-truncate",
+                values
+                    .window_title
+                    .as_ref()
+                    .and_then(|window_title| window_title.truncate_title_after_length)
+                    .map(|length| length.to_string())
+                    .unwrap_or_default(),
+                AshellField::WindowTitleTruncate,
+            ),
+        );
+
+        items = items.push(text(self.tr("ashell-keyboard", &[])).size(20));
+        items = items.push(
+            self.text_field(
+                "ashell-keyboard-labels",
+                values
+                    .keyboard_layout
+                    .as_ref()
+                    .and_then(|keyboard| keyboard.labels.as_ref())
+                    .map(|labels| {
+                        labels
+                            .iter()
+                            .map(|(name, label)| format!("{name}={label}"))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    })
+                    .unwrap_or_default(),
+                AshellField::KeyboardLayoutLabels,
+            ),
+        );
+        items = items.push(
+            self.text_field(
+                "ashell-keyboard-caps",
+                values
+                    .keyboard_locks
+                    .as_ref()
+                    .and_then(|locks| locks.caps_lock.as_deref())
+                    .unwrap_or_default(),
+                AshellField::KeyboardLocksCaps,
+            ),
+        );
+        items = items.push(
+            self.text_field(
+                "ashell-keyboard-num",
+                values
+                    .keyboard_locks
+                    .as_ref()
+                    .and_then(|locks| locks.num_lock.as_deref())
+                    .unwrap_or_default(),
+                AshellField::KeyboardLocksNum,
+            ),
+        );
+        items = items.push(
+            self.text_field(
+                "ashell-keyboard-scroll",
+                values
+                    .keyboard_locks
+                    .as_ref()
+                    .and_then(|locks| locks.scroll_lock.as_deref())
+                    .unwrap_or_default(),
+                AshellField::KeyboardLocksScroll,
+            ),
         );
 
         items = items.push(text(self.tr("ashell-more", &[])).size(12));
