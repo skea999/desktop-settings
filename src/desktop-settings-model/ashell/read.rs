@@ -1,3 +1,49 @@
-//! Lossless ashell TOML reader.
+//! Lossless Ashell TOML reader.
 
-// Implemented in Phase 2, step 6.
+use toml_edit::DocumentMut;
+
+use super::values::AshellValues;
+use crate::error::Error;
+
+/// Parsed ashell document plus the typed values read from it.
+#[derive(Debug, Clone)]
+pub struct AshellConfig {
+    pub(crate) source: String,
+    pub(crate) document: DocumentMut,
+    pub(crate) values: AshellValues,
+}
+
+impl AshellConfig {
+    /// Parse an ashell config and read the typed values.
+    pub fn parse(source: impl Into<String>) -> Result<Self, Error> {
+        let source = source.into();
+        let document = source
+            .parse::<DocumentMut>()
+            .map_err(|error| Error::Invalid(format!("invalid TOML: {error}")))?;
+        let values = toml_edit::de::from_document(document.clone())
+            .map_err(|error| Error::Invalid(format!("invalid ashell config: {error}")))?;
+        Ok(Self {
+            source,
+            document,
+            values,
+        })
+    }
+
+    /// Original source text.
+    #[must_use]
+    pub fn source(&self) -> &str {
+        &self.source
+    }
+
+    /// Typed values read from the source.
+    #[must_use]
+    pub fn values(&self) -> &AshellValues {
+        &self.values
+    }
+
+    /// Consume the document and return the typed values.
+    #[must_use]
+    pub fn into_values(self) -> AshellValues {
+        self.values
+    }
+}

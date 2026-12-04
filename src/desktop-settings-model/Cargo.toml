@@ -17,9 +17,16 @@ path = "lib.rs"
 name = "niri"
 path = "../../tests/desktop-settings-model/niri.rs"
 
+[[test]]
+name = "ashell"
+path = "../../tests/desktop-settings-model/ashell.rs"
+
 [dependencies]
 kdl = { workspace = true, features = [ "v1-fallback" ] }
+serde.workspace = true
 thiserror.workspace = true
+toml.workspace = true
+toml_edit = { workspace = true, features = [ "serde" ] }
 
 [lints]
 workspace = true

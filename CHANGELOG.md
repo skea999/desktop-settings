@@ -12,6 +12,8 @@ All notable changes to this project are documented in this file (Keep a Changelo
 - Atomic preferences file with `0700` directories and `0600` new files.
 - Niri typed model for the managed subset, with a format-preserving KDL
   reader and applier.
+- Ashell typed model for the full 0.12.1 surface, with a TOML reader that
+  preserves comments and unknown keys on apply.
 
 ### Changed
 - Architecture respec via ADR 0004: six-crate workspace split by

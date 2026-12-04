@@ -1,0 +1,142 @@
+//! Ashell model reading and lossless apply.
+
+use desktop_settings_model::Error;
+use desktop_settings_model::ashell::{AshellConfig, AshellValues, Settings, apply::apply};
+
+const FULL: &str = include_str!("../ashell-validate/fixtures/ashell-full.toml");
+
+fn parsed() -> AshellConfig {
+    AshellConfig::parse(FULL).expect("parse fixture")
+}
+
+#[test]
+fn reads_the_full_config() {
+    let config = parsed();
+    let values = config.values();
+
+    assert_eq!(values.language.as_deref(), Some("en-US"));
+    assert_eq!(values.region.as_deref(), Some("it-IT"));
+    assert_eq!(values.position.as_deref(), Some("Bottom"));
+    assert_eq!(values.layer.as_deref(), Some("Overlay"));
+    assert_eq!(values.enable_esc_key, Some(true));
+    assert_eq!(
+        values
+            .logging
+            .as_ref()
+            .and_then(|value| value.level.as_deref()),
+        Some("debug")
+    );
+    assert_eq!(values.custom_modules.as_ref().map(Vec::len), Some(1));
+    assert_eq!(
+        values.custom_modules.as_ref().unwrap()[0].kind.as_deref(),
+        Some("Text")
+    );
+    assert_eq!(values.workspaces.as_ref().unwrap().max_workspaces, Some(10));
+    assert_eq!(values.system_info.as_ref().unwrap().interval, Some(10));
+    assert_eq!(
+        values.notifications.as_ref().unwrap().toast_timeout,
+        Some(4000)
+    );
+    assert_eq!(values.settings.as_ref().unwrap().max_volume, Some(150));
+    assert_eq!(
+        values
+            .settings
+            .as_ref()
+            .unwrap()
+            .custom_buttons
+            .as_ref()
+            .map(Vec::len),
+        Some(1)
+    );
+    assert_eq!(
+        values.appearance.as_ref().unwrap().blur.as_deref(),
+        Some("always")
+    );
+    assert_eq!(
+        values.media_player.as_ref().unwrap().visualizer_framerate,
+        Some(60)
+    );
+    assert_eq!(values.osd.as_ref().unwrap().timeout, Some(2000));
+}
+
+#[test]
+fn unchanged_apply_is_byte_identical() {
+    let config = parsed();
+
+    let rendered = apply(&config, config.values()).expect("apply unchanged");
+
+    assert_eq!(rendered, FULL);
+}
+
+#[test]
+fn changing_scalars_preserves_comments_and_unknown_keys() {
+    let source = r#"# keep this comment
+language = "en-US"
+unknown_key = { nested = [1, 2, 3] }
+
+[settings]
+max_volume = 100 # inline note
+volume_step = 5
+"#;
+    let config = AshellConfig::parse(source).expect("parse source");
+    let mut values = config.values().clone();
+    values.language = Some("it-IT".to_owned());
+    values.settings = Some(Settings {
+        max_volume: Some(150),
+        ..values.settings.clone().unwrap_or_default()
+    });
+
+    let rendered = apply(&config, &values).expect("apply changes");
+
+    assert!(rendered.contains("# keep this comment"));
+    assert!(rendered.contains("unknown_key = { nested = [1, 2, 3] }"));
+    assert!(
+        rendered.contains("max_volume = 150 # inline note"),
+        "rendered:\n{rendered}"
+    );
+    assert!(rendered.contains("volume_step = 5"));
+    let reparsed = AshellConfig::parse(&rendered).expect("reparse");
+    assert_eq!(reparsed.values().language.as_deref(), Some("it-IT"));
+    assert_eq!(
+        reparsed.values().settings.as_ref().unwrap().max_volume,
+        Some(150)
+    );
+}
+
+#[test]
+fn missing_sections_are_inserted() {
+    let config = AshellConfig::parse("").expect("parse empty");
+    let values = AshellValues {
+        language: Some("it-IT".to_owned()),
+        settings: Some(Settings {
+            max_volume: Some(120),
+            ..Settings::default()
+        }),
+        ..AshellValues::default()
+    };
+
+    let rendered = apply(&config, &values).expect("apply into empty");
+    let reparsed = AshellConfig::parse(&rendered).expect("reparse inserted config");
+
+    assert_eq!(reparsed.values(), &values);
+}
+
+#[test]
+fn removed_known_key_is_removed_but_unknown_stays() {
+    let source = "language = \"en-US\"\nunknown = 1\n";
+    let config = AshellConfig::parse(source).expect("parse source");
+    let mut values = config.values().clone();
+    values.language = None;
+
+    let rendered = apply(&config, &values).expect("remove language");
+
+    assert!(!rendered.contains("language"));
+    assert!(rendered.contains("unknown = 1"));
+}
+
+#[test]
+fn invalid_toml_is_an_error() {
+    let error = AshellConfig::parse("settings = [\n").expect_err("invalid TOML");
+
+    assert!(matches!(error, Error::Invalid(_)));
+}
