@@ -6,8 +6,10 @@ configuration of ashell and Niri. No daemon, no IPC, no background service.
 ## Stack
 
 - Rust 2024, MSRV 1.89.
-- Cargo workspace: `desktop-settings` (GUI), `desktop-settings-model`
-  (hand-written typed models), `ashell-validate` (standalone validator).
+- Cargo workspace: `desktop-settings` (GUI app: lib + thin bin),
+  `desktop-settings-model` (hand-written typed models, library only),
+  `ashell-validate` (standalone validator: lib + thin bin). Two shipped
+  binaries: `desktop-settings` and `ashell-validate`.
 - iced 0.14, multi-window, wgpu renderer with tiny-skia fallback.
 - Alpine 3.24 container build.
 - Nix flake and GitHub release tarball.

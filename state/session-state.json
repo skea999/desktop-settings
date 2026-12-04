@@ -20,6 +20,7 @@
     "Niri UI: Ursine-parity managed subset, not the full Niri schema.",
     "Component detection: Niri section needs niri on PATH; Ashell section needs ashell AND ashell-validate on PATH; config-file existence never enables a section.",
     "Workspace: desktop-settings (GUI), desktop-settings-model (hand-written typed AshellValues/NiriValues + lossless readers/appliers), ashell-validate (only crate with ashell-derived code, PR candidate).",
+    "Crate roles: GUI crate is lib + thin bin and ships the desktop-settings binary; model crate is library-only and ships nothing; validator crate is lib + thin bin and ships ashell-validate. GUI -> model dependency only; validator stands alone. Each crate's src/ holds compiled code only.",
     "Ashell validation: standalone ashell-validate <path> [--json] subprocess; exit 1 blocks Apply; GUI never links the validator.",
     "Niri validation: official niri validate -c, always blocking; no niri-config crate, smithay, libinput, or udev.",
     "Niri target: 25.11-r2 from Alpine 3.24; record the version and warn on other versions.",

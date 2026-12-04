@@ -7,6 +7,8 @@ All notable changes to this project are documented in this file (Keep a Changelo
 ### Changed
 - Architecture respec via ADR 0004: three-crate workspace (`ashell-validate`,
   `desktop-settings-model`, `desktop-settings`).
+- Crate roles fixed: GUI and validator are lib + thin bin and ship two binaries;
+  the model crate is library-only. Dependency direction is GUI → model only.
 - Test layout policy: `src/` keeps compiled code only; every test and fixture
   moves to the workspace `tests/` tree with per-crate `[[test]]` entries.
 - Ashell validation moves to the standalone `ashell-validate` binary; the GUI

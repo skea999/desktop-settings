@@ -208,35 +208,51 @@ TOML and KDL.
 
 ### 7.1 Shape
 
-Cargo workspace with three crates. See
+Cargo workspace with three crates and two shipped binaries. See
 [ADR 0004](adr/0004-validator-and-model-workspace.md).
+
+| Crate | Kind | Ships | Contains |
+|-------|------|-------|----------|
+| `desktop-settings` | lib + thin bin | binary `desktop-settings` (the GUI app) | iced UI, app state, CLI, subprocess wrappers |
+| `desktop-settings-model` | library only | nothing | hand-written typed models + lossless readers/appliers |
+| `ashell-validate` | lib + thin bin | binary `ashell-validate` (validator CLI) | ashell-derived schema + validation (PR candidate) |
+
+Dependency direction is one-way: `desktop-settings` → `desktop-settings-model`.
+`ashell-validate` depends on nothing of ours; the GUI and the model never link
+it. `src/` directories hold compiled code only; tests and fixtures live in the
+workspace `tests/` tree.
 
 ```text
 crates/
-├── ashell-validate/        # standalone validator binary (ashell-derived code lives here only)
+├── ashell-validate/            # validator binary (ashell-derived code lives here only)
 │   └── src/
-│       ├── main.rs         # CLI, exit codes, JSON report
-│       └── config.rs       # ashell 0.12.1 schema + validation, no GUI deps
-├── desktop-settings-model/ # hand-written typed models, no iced, no ashell upstream code
+│       ├── lib.rs              # exposes config::parse_and_validate + report types
+│       ├── main.rs             # thin CLI: <path> [--json], exit codes
+│       ├── config.rs           # ashell 0.12.1 schema + validation, no GUI deps
+│       └── report.rs           # ValidationReport, JSON types
+├── desktop-settings-model/     # library only, no binary
 │   └── src/
+│       ├── lib.rs
+│       ├── error.rs
 │       ├── ashell/
-│       │   ├── values.rs   # AshellValues and typed enums
-│       │   ├── read.rs     # TOML -> AshellValues (lossless base)
-│       │   └── apply.rs    # AshellValues -> toml_edit patches
+│       │   ├── values.rs       # AshellValues and typed enums
+│       │   ├── read.rs         # TOML -> AshellValues (lossless base)
+│       │   └── apply.rs        # AshellValues -> toml_edit patches
 │       └── niri/
-│           ├── values.rs   # NiriValues and typed enums (Ursine subset)
-│           ├── read.rs     # KDL -> NiriValues
-│           └── apply.rs    # NiriValues -> kdl span patches
-└── desktop-settings/       # iced GUI
+│           ├── values.rs       # NiriValues and typed enums (Ursine subset)
+│           ├── read.rs         # KDL -> NiriValues
+│           └── apply.rs        # NiriValues -> kdl span patches
+└── desktop-settings/           # GUI application (lib + thin bin)
     └── src/
-        ├── main.rs         # CLI, logging, entry point
-        ├── app.rs          # App state, update, view, subscriptions
-        ├── cli.rs          # --ashell-config, --niri-config, --lang
-        ├── detect.rs       # binary detection
-        ├── validate.rs     # subprocess wrappers for ashell-validate and niri validate
-        ├── i18n/           # Fluent catalogs and loader
-        ├── fs/             # atomic writes, backups, guards
-        ├── ui/             # shell, dialogs, lists, typed sections
+        ├── lib.rs              # app, cli, detect, validate, fs, i18n, ui, theme, prefs
+        ├── main.rs             # thin entry point: parse CLI, init logging, run
+        ├── app.rs              # App state, update, view, subscriptions
+        ├── cli.rs              # --ashell-config, --niri-config, --lang
+        ├── detect.rs           # binary detection
+        ├── validate.rs         # subprocess wrappers for ashell-validate / niri validate
+        ├── fs/                 # atomic writes, backups, guards
+        ├── i18n/               # Fluent catalogs and loader
+        ├── ui/                 # shell, dialogs, lists, typed sections
         ├── theme.rs
         └── prefs.rs
 ```
