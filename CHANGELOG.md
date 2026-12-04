@@ -10,6 +10,8 @@ All notable changes to this project are documented in this file (Keep a Changelo
   0.12.1, JSON report, exit codes `0/1/2`, 1 MiB cap, and full-field fixtures.
 - Core config path resolution from XDG directories or explicit overrides.
 - Atomic preferences file with `0700` directories and `0600` new files.
+- Niri typed model for the managed subset, with a format-preserving KDL
+  reader and applier.
 
 ### Changed
 - Architecture respec via ADR 0004: six-crate workspace split by

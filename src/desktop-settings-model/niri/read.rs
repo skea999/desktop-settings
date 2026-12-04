@@ -1,3 +1,315 @@
 //! Lossless Niri KDL reader.
 
-// Implemented in Phase 2, step 5.
+use kdl::{KdlDocument, KdlNode, KdlValue};
+
+use super::values::{
+    NiriBindAction, NiriEdgeGesture, NiriEnvVar, NiriGestures, NiriKeybind, NiriOutput,
+    NiriPosition, NiriSpawn, NiriStruts, NiriValues, NiriVrr,
+};
+use crate::error::Error;
+
+/// Parsed Niri document plus the managed values read from it.
+#[derive(Debug, Clone)]
+pub struct NiriConfig {
+    pub(crate) source: String,
+    pub(crate) document: KdlDocument,
+    pub(crate) values: NiriValues,
+}
+
+impl NiriConfig {
+    /// Parse a Niri config and read the managed subset.
+    pub fn parse(source: impl Into<String>) -> Result<Self, Error> {
+        let source = source.into();
+        let document =
+            KdlDocument::parse(&source).map_err(|error| Error::Kdl(error.to_string()))?;
+        let values = parse_values(&document);
+        Ok(Self {
+            source,
+            document,
+            values,
+        })
+    }
+
+    /// Original source text.
+    #[must_use]
+    pub fn source(&self) -> &str {
+        &self.source
+    }
+
+    /// Managed values read from the source.
+    #[must_use]
+    pub fn values(&self) -> &NiriValues {
+        &self.values
+    }
+
+    /// Consume the document and return the managed values.
+    #[must_use]
+    pub fn into_values(self) -> NiriValues {
+        self.values
+    }
+}
+
+fn parse_values(doc: &KdlDocument) -> NiriValues {
+    NiriValues {
+        layout_gaps: number(child(doc, "layout", "gaps")),
+        animations_off: flag(child(doc, "animations", "off")),
+        animations_slowdown: number(child(doc, "animations", "slowdown")),
+        animations_window_open_ms: u32_value(nested(
+            doc,
+            "animations",
+            "window-open",
+            "duration-ms",
+        )),
+        animations_window_open_curve: string(nested(doc, "animations", "window-open", "curve")),
+        animations_window_close_ms: u32_value(nested(
+            doc,
+            "animations",
+            "window-close",
+            "duration-ms",
+        )),
+        animations_window_close_curve: string(nested(doc, "animations", "window-close", "curve")),
+        touchpad_tap: flag(nested(doc, "input", "touchpad", "tap")),
+        touchpad_natural_scroll: flag(nested(doc, "input", "touchpad", "natural-scroll")),
+        touchpad_dwt: flag(nested(doc, "input", "touchpad", "dwt")),
+        touchpad_accel_speed: number(nested(doc, "input", "touchpad", "accel-speed")),
+        touchpad_accel_profile: string(nested(doc, "input", "touchpad", "accel-profile")),
+        mouse_accel_speed: number(nested(doc, "input", "mouse", "accel-speed")),
+        mouse_accel_profile: string(nested(doc, "input", "mouse", "accel-profile")),
+        mouse_natural_scroll: flag(nested(doc, "input", "mouse", "natural-scroll")),
+        cursor_size: u32_value(child(doc, "cursor", "xcursor-size")),
+        cursor_theme: string(child(doc, "cursor", "xcursor-theme")),
+        keyboard_layout: string(
+            nested(doc, "input", "keyboard", "xkb")
+                .and_then(|xkb| xkb.children().and_then(|children| children.get("layout"))),
+        ),
+        keyboard_repeat_delay: u32_value(nested(doc, "input", "keyboard", "repeat-delay")),
+        keyboard_repeat_rate: u32_value(nested(doc, "input", "keyboard", "repeat-rate")),
+        keyboard_track_layout: string(nested(doc, "input", "keyboard", "track-layout")),
+        keyboard_numlock: flag(nested(doc, "input", "keyboard", "numlock")),
+        layout_border_width: number(nested(doc, "layout", "border", "width")),
+        layout_focus_ring_width: number(nested(doc, "layout", "focus-ring", "width")),
+        layout_struts: struts(doc),
+        screenshot_path: string(node(doc, "screenshot-path")),
+        hotkey_overlay_skip_at_startup: flag(child(doc, "hotkey-overlay", "skip-at-startup")),
+        outputs: outputs(doc),
+        environment: environment(doc),
+        spawn_at_startup: spawn_at_startup(doc),
+        keybinds: keybinds(doc),
+        gestures: gestures(doc),
+    }
+}
+
+fn node<'a>(doc: &'a KdlDocument, name: &str) -> Option<&'a KdlNode> {
+    doc.get(name)
+}
+
+fn child<'a>(doc: &'a KdlDocument, section: &str, key: &str) -> Option<&'a KdlNode> {
+    node(doc, section)?.children()?.get(key)
+}
+
+fn nested<'a>(doc: &'a KdlDocument, section: &str, parent: &str, key: &str) -> Option<&'a KdlNode> {
+    child(doc, section, parent)?.children()?.get(key)
+}
+
+fn value(node: &KdlNode) -> Option<&KdlValue> {
+    node.entries().first().map(kdl::KdlEntry::value)
+}
+
+fn number(node: Option<&KdlNode>) -> Option<f64> {
+    match value(node?)? {
+        KdlValue::Float(number) => Some(*number),
+        KdlValue::Integer(number) => Some(*number as f64),
+        KdlValue::String(_) | KdlValue::Bool(_) | KdlValue::Null => None,
+    }
+}
+
+fn integer(node: Option<&KdlNode>) -> Option<i128> {
+    match value(node?)? {
+        KdlValue::Integer(number) => Some(*number),
+        KdlValue::Float(number) if number.fract() == 0.0 => Some(*number as i128),
+        KdlValue::Float(_) | KdlValue::String(_) | KdlValue::Bool(_) | KdlValue::Null => None,
+    }
+}
+
+fn u32_value(node: Option<&KdlNode>) -> Option<u32> {
+    u32::try_from(integer(node)?).ok()
+}
+
+fn string(node: Option<&KdlNode>) -> Option<String> {
+    value(node?)?.as_string().map(str::to_owned)
+}
+
+fn flag(node: Option<&KdlNode>) -> Option<bool> {
+    Some(value(node?)?.as_bool().unwrap_or(true))
+}
+
+fn position(node: &KdlNode) -> NiriPosition {
+    let mut position = NiriPosition { x: 0, y: 0 };
+    for entry in node.entries() {
+        let Some(name) = entry.name() else {
+            continue;
+        };
+        let Some(coordinate) = entry.value().as_integer() else {
+            continue;
+        };
+        let Ok(coordinate) = i32::try_from(coordinate) else {
+            continue;
+        };
+        match name.value() {
+            "x" => position.x = coordinate,
+            "y" => position.y = coordinate,
+            _ => {}
+        }
+    }
+    position
+}
+
+fn outputs(doc: &KdlDocument) -> Vec<NiriOutput> {
+    doc.nodes()
+        .iter()
+        .filter(|node| node.name().value() == "output")
+        .filter_map(|node| {
+            let name = value(node)?.as_string()?.to_owned();
+            let children = node.children();
+            let position = children
+                .and_then(|children| children.get("position"))
+                .map(position);
+            Some(NiriOutput {
+                name,
+                mode: string(children.and_then(|children| children.get("mode"))),
+                scale: number(children.and_then(|children| children.get("scale"))),
+                position,
+                transform: string(children.and_then(|children| children.get("transform"))),
+                variable_refresh_rate: children
+                    .and_then(|children| children.get("variable-refresh-rate"))
+                    .map(vrr),
+            })
+        })
+        .collect()
+}
+
+fn vrr(node: &KdlNode) -> NiriVrr {
+    let on_demand = node.entries().iter().any(|entry| {
+        entry.name().is_some_and(|name| name.value() == "on-demand")
+            && entry.value().as_bool() == Some(true)
+    });
+    if on_demand {
+        NiriVrr::OnDemand
+    } else {
+        NiriVrr::Always
+    }
+}
+
+fn environment(doc: &KdlDocument) -> Vec<NiriEnvVar> {
+    doc.get("environment")
+        .and_then(|node| node.children())
+        .map(|children| {
+            children
+                .nodes()
+                .iter()
+                .map(|node| NiriEnvVar {
+                    name: node.name().value().to_owned(),
+                    value: value(node)
+                        .and_then(KdlValue::as_string)
+                        .unwrap_or_default()
+                        .to_owned(),
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn spawn_at_startup(doc: &KdlDocument) -> Vec<NiriSpawn> {
+    doc.nodes()
+        .iter()
+        .filter(|node| node.name().value() == "spawn-at-startup")
+        .map(|node| NiriSpawn {
+            command: node
+                .entries()
+                .iter()
+                .filter_map(|entry| entry.value().as_string().map(str::to_owned))
+                .collect(),
+        })
+        .filter(|spawn| !spawn.command.is_empty())
+        .collect()
+}
+
+fn keybinds(doc: &KdlDocument) -> Vec<NiriKeybind> {
+    doc.get("binds")
+        .and_then(|node| node.children())
+        .map(|children| {
+            children
+                .nodes()
+                .iter()
+                .map(|node| NiriKeybind {
+                    key: node.name().value().to_owned(),
+                    actions: node
+                        .children()
+                        .map(|actions| {
+                            actions
+                                .nodes()
+                                .iter()
+                                .map(|action| NiriBindAction {
+                                    name: action.name().value().to_owned(),
+                                    args: action
+                                        .entries()
+                                        .iter()
+                                        .filter_map(|entry| {
+                                            entry.value().as_string().map(str::to_owned)
+                                        })
+                                        .collect(),
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default(),
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn gestures(doc: &KdlDocument) -> NiriGestures {
+    let Some(children) = doc.get("gestures").and_then(|node| node.children()) else {
+        return NiriGestures::default();
+    };
+    let hot = children.get("hot-corners").and_then(|node| node.children());
+    NiriGestures {
+        hot_corners: hot
+            .map(|children| {
+                children
+                    .nodes()
+                    .iter()
+                    .map(|node| node.name().value().to_owned())
+                    .filter(|name| name != "off")
+                    .collect()
+            })
+            .unwrap_or_default(),
+        hot_corners_off: hot.is_some_and(|children| children.get("off").is_some()),
+        dnd_edge_view_scroll: edge_gesture(children, "dnd-edge-view-scroll"),
+        dnd_edge_workspace_switch: edge_gesture(children, "dnd-edge-workspace-switch"),
+    }
+}
+
+fn edge_gesture(doc: &KdlDocument, name: &str) -> NiriEdgeGesture {
+    let Some(children) = doc.get(name).and_then(|node| node.children()) else {
+        return NiriEdgeGesture::default();
+    };
+    NiriEdgeGesture {
+        trigger_width: number(children.get("trigger-width")),
+        trigger_height: number(children.get("trigger-height")),
+        delay_ms: u32_value(children.get("delay-ms")),
+        max_speed: number(children.get("max-speed")),
+    }
+}
+
+fn struts(doc: &KdlDocument) -> NiriStruts {
+    let Some(children) = child(doc, "layout", "struts").and_then(|node| node.children()) else {
+        return NiriStruts::default();
+    };
+    NiriStruts {
+        left: number(children.get("left")),
+        right: number(children.get("right")),
+        top: number(children.get("top")),
+        bottom: number(children.get("bottom")),
+    }
+}

@@ -1,3 +1,810 @@
 //! Lossless Niri KDL applier.
 
-// Implemented in Phase 2, step 5.
+use kdl::{KdlDocument, KdlEntry, KdlNode, KdlValue};
+
+use super::read::NiriConfig;
+use super::values::{
+    NiriBindAction, NiriEdgeGesture, NiriEnvVar, NiriGestures, NiriKeybind, NiriOutput,
+    NiriPosition, NiriSpawn, NiriStruts, NiriValues, NiriVrr,
+};
+use crate::error::Error;
+
+/// Render `values` into the document, changing only fields that differ.
+pub fn apply(config: &NiriConfig, values: &NiriValues) -> Result<String, Error> {
+    validate(values)?;
+    if &config.values == values {
+        return Ok(config.source.clone());
+    }
+
+    let mut document = config.document.clone();
+    apply_scalars(&mut document, &config.values, values);
+    if values.outputs != config.values.outputs {
+        apply_outputs(&mut document, &config.values.outputs, &values.outputs);
+    }
+    if values.environment != config.values.environment {
+        apply_environment(&mut document, &values.environment);
+    }
+    if values.spawn_at_startup != config.values.spawn_at_startup {
+        apply_spawn(&mut document, &values.spawn_at_startup);
+    }
+    if values.keybinds != config.values.keybinds {
+        apply_keybinds(&mut document, &values.keybinds);
+    }
+    apply_gestures(&mut document, &config.values.gestures, &values.gestures);
+
+    Ok(document.to_string())
+}
+
+fn apply_scalars(document: &mut KdlDocument, current: &NiriValues, desired: &NiriValues) {
+    if differs(desired.layout_gaps, current.layout_gaps) {
+        set_number(
+            document,
+            &["layout", "gaps"],
+            desired.layout_gaps.expect("checked"),
+        );
+    }
+    if differs(desired.animations_off, current.animations_off) {
+        set_flag(
+            document,
+            &["animations", "off"],
+            desired.animations_off == Some(true),
+        );
+    }
+    if differs(desired.animations_slowdown, current.animations_slowdown) {
+        set_number(
+            document,
+            &["animations", "slowdown"],
+            desired.animations_slowdown.expect("checked"),
+        );
+    }
+    if differs(
+        desired.animations_window_open_ms,
+        current.animations_window_open_ms,
+    ) {
+        set_integer(
+            document,
+            &["animations", "window-open", "duration-ms"],
+            desired.animations_window_open_ms.expect("checked"),
+        );
+    }
+    if differs_ref(
+        desired.animations_window_open_curve.as_deref(),
+        current.animations_window_open_curve.as_deref(),
+    ) {
+        set_string(
+            document,
+            &["animations", "window-open", "curve"],
+            desired
+                .animations_window_open_curve
+                .as_deref()
+                .expect("checked"),
+        );
+    }
+    if differs(
+        desired.animations_window_close_ms,
+        current.animations_window_close_ms,
+    ) {
+        set_integer(
+            document,
+            &["animations", "window-close", "duration-ms"],
+            desired.animations_window_close_ms.expect("checked"),
+        );
+    }
+    if differs_ref(
+        desired.animations_window_close_curve.as_deref(),
+        current.animations_window_close_curve.as_deref(),
+    ) {
+        set_string(
+            document,
+            &["animations", "window-close", "curve"],
+            desired
+                .animations_window_close_curve
+                .as_deref()
+                .expect("checked"),
+        );
+    }
+    for (desired, current, path) in [
+        (
+            desired.touchpad_tap,
+            current.touchpad_tap,
+            &["input", "touchpad", "tap"][..],
+        ),
+        (
+            desired.touchpad_natural_scroll,
+            current.touchpad_natural_scroll,
+            &["input", "touchpad", "natural-scroll"][..],
+        ),
+        (
+            desired.touchpad_dwt,
+            current.touchpad_dwt,
+            &["input", "touchpad", "dwt"][..],
+        ),
+        (
+            desired.mouse_natural_scroll,
+            current.mouse_natural_scroll,
+            &["input", "mouse", "natural-scroll"][..],
+        ),
+        (
+            desired.keyboard_numlock,
+            current.keyboard_numlock,
+            &["input", "keyboard", "numlock"][..],
+        ),
+        (
+            desired.hotkey_overlay_skip_at_startup,
+            current.hotkey_overlay_skip_at_startup,
+            &["hotkey-overlay", "skip-at-startup"][..],
+        ),
+    ] {
+        if differs(desired, current) {
+            set_flag(document, path, desired == Some(true));
+        }
+    }
+    if differs(desired.touchpad_accel_speed, current.touchpad_accel_speed) {
+        set_number(
+            document,
+            &["input", "touchpad", "accel-speed"],
+            desired.touchpad_accel_speed.expect("checked"),
+        );
+    }
+    if differs_ref(
+        desired.touchpad_accel_profile.as_deref(),
+        current.touchpad_accel_profile.as_deref(),
+    ) {
+        set_string(
+            document,
+            &["input", "touchpad", "accel-profile"],
+            desired.touchpad_accel_profile.as_deref().expect("checked"),
+        );
+    }
+    if differs(desired.mouse_accel_speed, current.mouse_accel_speed) {
+        set_number(
+            document,
+            &["input", "mouse", "accel-speed"],
+            desired.mouse_accel_speed.expect("checked"),
+        );
+    }
+    if differs_ref(
+        desired.mouse_accel_profile.as_deref(),
+        current.mouse_accel_profile.as_deref(),
+    ) {
+        set_string(
+            document,
+            &["input", "mouse", "accel-profile"],
+            desired.mouse_accel_profile.as_deref().expect("checked"),
+        );
+    }
+    if differs(desired.cursor_size, current.cursor_size) {
+        set_integer(
+            document,
+            &["cursor", "xcursor-size"],
+            desired.cursor_size.expect("checked"),
+        );
+    }
+    if differs_ref(
+        desired.cursor_theme.as_deref(),
+        current.cursor_theme.as_deref(),
+    ) {
+        set_string(
+            document,
+            &["cursor", "xcursor-theme"],
+            desired.cursor_theme.as_deref().expect("checked"),
+        );
+    }
+    if differs_ref(
+        desired.keyboard_layout.as_deref(),
+        current.keyboard_layout.as_deref(),
+    ) {
+        let path = ["input", "keyboard", "xkb", "layout"];
+        let layout = desired.keyboard_layout.as_deref().expect("checked");
+        if layout.is_empty() {
+            remove_path(document, &path);
+        } else {
+            set_string(document, &path, layout);
+        }
+    }
+    if differs(desired.keyboard_repeat_delay, current.keyboard_repeat_delay) {
+        set_integer(
+            document,
+            &["input", "keyboard", "repeat-delay"],
+            desired.keyboard_repeat_delay.expect("checked"),
+        );
+    }
+    if differs(desired.keyboard_repeat_rate, current.keyboard_repeat_rate) {
+        set_integer(
+            document,
+            &["input", "keyboard", "repeat-rate"],
+            desired.keyboard_repeat_rate.expect("checked"),
+        );
+    }
+    if differs_ref(
+        desired.keyboard_track_layout.as_deref(),
+        current.keyboard_track_layout.as_deref(),
+    ) {
+        set_string(
+            document,
+            &["input", "keyboard", "track-layout"],
+            desired.keyboard_track_layout.as_deref().expect("checked"),
+        );
+    }
+    if differs(desired.layout_border_width, current.layout_border_width) {
+        set_number(
+            document,
+            &["layout", "border", "width"],
+            desired.layout_border_width.expect("checked"),
+        );
+    }
+    if differs(
+        desired.layout_focus_ring_width,
+        current.layout_focus_ring_width,
+    ) {
+        set_number(
+            document,
+            &["layout", "focus-ring", "width"],
+            desired.layout_focus_ring_width.expect("checked"),
+        );
+    }
+    if differs_ref(
+        desired.screenshot_path.as_deref(),
+        current.screenshot_path.as_deref(),
+    ) {
+        set_string(
+            document,
+            &["screenshot-path"],
+            desired.screenshot_path.as_deref().expect("checked"),
+        );
+    }
+    apply_struts(document, &current.layout_struts, &desired.layout_struts);
+}
+
+fn apply_struts(document: &mut KdlDocument, current: &NiriStruts, desired: &NiriStruts) {
+    for (desired, current, name) in [
+        (desired.left, current.left, "left"),
+        (desired.right, current.right, "right"),
+        (desired.top, current.top, "top"),
+        (desired.bottom, current.bottom, "bottom"),
+    ] {
+        if differs(desired, current) {
+            set_number(
+                document,
+                &["layout", "struts", name],
+                desired.expect("checked"),
+            );
+        }
+    }
+}
+
+fn apply_outputs(document: &mut KdlDocument, current: &[NiriOutput], desired: &[NiriOutput]) {
+    let names: Vec<&str> = desired.iter().map(|output| output.name.as_str()).collect();
+    document.nodes_mut().retain(|node| {
+        if node.name().value() != "output" {
+            return true;
+        }
+        node.entries()
+            .first()
+            .and_then(|entry| entry.value().as_string())
+            .is_none_or(|name| names.contains(&name))
+    });
+
+    for output in desired {
+        let previous = current.iter().find(|item| item.name == output.name);
+        let node = ensure_output(document, &output.name);
+        if (previous.is_none() || previous.is_some_and(|item| item.mode != output.mode))
+            && let Some(mode) = &output.mode
+        {
+            set_child_string(node, "mode", mode);
+        }
+        if (previous.is_none() || previous.is_some_and(|item| item.scale != output.scale))
+            && let Some(scale) = output.scale
+        {
+            set_child_number(node, "scale", scale);
+        }
+        if (previous.is_none() || previous.is_some_and(|item| item.transform != output.transform))
+            && let Some(transform) = &output.transform
+        {
+            set_child_string(node, "transform", transform);
+        }
+        if (previous.is_none() || previous.is_some_and(|item| item.position != output.position))
+            && let Some(position) = output.position
+        {
+            set_position(node, position);
+        }
+        if (previous.is_none()
+            || previous
+                .is_some_and(|item| item.variable_refresh_rate != output.variable_refresh_rate))
+            && let Some(vrr) = output.variable_refresh_rate
+        {
+            set_vrr(node, vrr);
+        }
+    }
+}
+
+fn ensure_output<'a>(document: &'a mut KdlDocument, name: &str) -> &'a mut KdlNode {
+    let existing = document.nodes().iter().position(|node| {
+        node.name().value() == "output"
+            && node
+                .entries()
+                .first()
+                .and_then(|entry| entry.value().as_string())
+                == Some(name)
+    });
+    let index = match existing {
+        Some(index) => index,
+        None => {
+            let mut node = KdlNode::new("output");
+            node.push(KdlValue::String(name.to_owned()));
+            document.nodes_mut().push(node);
+            document.nodes().len() - 1
+        }
+    };
+    &mut document.nodes_mut()[index]
+}
+
+fn set_position(node: &mut KdlNode, position: NiriPosition) {
+    let children = node.ensure_children();
+    let node = ensure_child(children, "position");
+    set_property(node, "x", KdlValue::Integer(i128::from(position.x)));
+    set_property(node, "y", KdlValue::Integer(i128::from(position.y)));
+}
+
+fn set_vrr(node: &mut KdlNode, vrr: NiriVrr) {
+    let children = node.ensure_children();
+    let node = ensure_child(children, "variable-refresh-rate");
+    match vrr {
+        NiriVrr::Always => {
+            node.entries_mut()
+                .retain(|entry| entry.name().is_none_or(|name| name.value() != "on-demand"));
+        }
+        NiriVrr::OnDemand => set_property(node, "on-demand", KdlValue::Bool(true)),
+    }
+}
+
+fn apply_environment(document: &mut KdlDocument, desired: &[NiriEnvVar]) {
+    let root = ensure_node(document, "environment");
+    let children = root.ensure_children();
+    let names: Vec<&str> = desired.iter().map(|item| item.name.as_str()).collect();
+    children
+        .nodes_mut()
+        .retain(|node| names.contains(&node.name().value()));
+    for variable in desired {
+        let node = ensure_child(children, &variable.name);
+        set_arg(node, KdlValue::String(variable.value.clone()));
+    }
+}
+
+fn apply_spawn(document: &mut KdlDocument, desired: &[NiriSpawn]) {
+    let index = document
+        .nodes()
+        .iter()
+        .position(|node| node.name().value() == "spawn-at-startup");
+    document
+        .nodes_mut()
+        .retain(|node| node.name().value() != "spawn-at-startup");
+    let nodes: Vec<KdlNode> = desired
+        .iter()
+        .map(|spawn| {
+            let mut node = KdlNode::new("spawn-at-startup");
+            for argument in &spawn.command {
+                node.push(KdlValue::String(argument.clone()));
+            }
+            node
+        })
+        .collect();
+    match index {
+        Some(index) => {
+            for (offset, node) in nodes.into_iter().enumerate() {
+                document.nodes_mut().insert(index + offset, node);
+            }
+        }
+        None => document.nodes_mut().extend(nodes),
+    }
+}
+
+fn apply_keybinds(document: &mut KdlDocument, desired: &[NiriKeybind]) {
+    let root = ensure_node(document, "binds");
+    let children = root.ensure_children();
+    let keys: Vec<&str> = desired.iter().map(|bind| bind.key.as_str()).collect();
+    children
+        .nodes_mut()
+        .retain(|node| keys.contains(&node.name().value()));
+    for bind in desired {
+        let index = children
+            .nodes()
+            .iter()
+            .position(|node| node.name().value() == bind.key);
+        let node = match index {
+            Some(index) => &mut children.nodes_mut()[index],
+            None => {
+                children.nodes_mut().push(KdlNode::new(bind.key.as_str()));
+                let last = children.nodes().len() - 1;
+                &mut children.nodes_mut()[last]
+            }
+        };
+        let mut actions = KdlDocument::new();
+        for action in &bind.actions {
+            let mut action_node = KdlNode::new(action.name.as_str());
+            for argument in &action.args {
+                action_node.push(KdlValue::String(argument.clone()));
+            }
+            actions.nodes_mut().push(action_node);
+        }
+        node.set_children(actions);
+    }
+}
+
+fn apply_gestures(document: &mut KdlDocument, current: &NiriGestures, desired: &NiriGestures) {
+    if current.hot_corners != desired.hot_corners
+        || current.hot_corners_off != desired.hot_corners_off
+    {
+        let root = ensure_node(document, "gestures");
+        let children = root.ensure_children();
+        let hot = ensure_child(children, "hot-corners");
+        let hot_children = hot.ensure_children();
+        hot_children.nodes_mut().clear();
+        if desired.hot_corners_off {
+            hot_children.nodes_mut().push(KdlNode::new("off"));
+        } else {
+            for corner in &desired.hot_corners {
+                hot_children.nodes_mut().push(KdlNode::new(corner.as_str()));
+            }
+        }
+    }
+    apply_edge_gesture(
+        document,
+        "dnd-edge-view-scroll",
+        &current.dnd_edge_view_scroll,
+        &desired.dnd_edge_view_scroll,
+    );
+    apply_edge_gesture(
+        document,
+        "dnd-edge-workspace-switch",
+        &current.dnd_edge_workspace_switch,
+        &desired.dnd_edge_workspace_switch,
+    );
+}
+
+fn apply_edge_gesture(
+    document: &mut KdlDocument,
+    name: &str,
+    current: &NiriEdgeGesture,
+    desired: &NiriEdgeGesture,
+) {
+    for (desired, current, field) in [
+        (
+            desired.trigger_width,
+            current.trigger_width,
+            "trigger-width",
+        ),
+        (
+            desired.trigger_height,
+            current.trigger_height,
+            "trigger-height",
+        ),
+        (
+            desired.delay_ms.map(f64::from),
+            current.delay_ms.map(f64::from),
+            "delay-ms",
+        ),
+        (desired.max_speed, current.max_speed, "max-speed"),
+    ] {
+        if differs(desired, current) {
+            let value = desired.expect("checked");
+            let path = ["gestures", name, field];
+            if field == "delay-ms" {
+                set_integer(
+                    document,
+                    &path,
+                    u32::try_from(value as i128).expect("validated delay"),
+                );
+            } else {
+                set_number(document, &path, value);
+            }
+        }
+    }
+}
+
+fn set_child_string(node: &mut KdlNode, name: &str, value: &str) {
+    let children = node.ensure_children();
+    let child = ensure_child(children, name);
+    set_arg(child, KdlValue::String(value.to_owned()));
+}
+
+fn set_child_number(node: &mut KdlNode, name: &str, value: f64) {
+    let children = node.ensure_children();
+    let child = ensure_child(children, name);
+    set_arg(child, number_value(value));
+}
+
+fn ensure_node<'a>(document: &'a mut KdlDocument, name: &str) -> &'a mut KdlNode {
+    if document.get(name).is_none() {
+        document.nodes_mut().push(KdlNode::new(name));
+    }
+    document.get_mut(name).expect("node was just inserted")
+}
+
+fn ensure_child<'a>(document: &'a mut KdlDocument, name: &str) -> &'a mut KdlNode {
+    if document.get(name).is_none() {
+        document.nodes_mut().push(KdlNode::new(name));
+    }
+    document.get_mut(name).expect("child was just inserted")
+}
+
+fn ensure_path<'a>(document: &'a mut KdlDocument, path: &[&str]) -> &'a mut KdlNode {
+    let (first, rest) = path.split_first().expect("path is not empty");
+    let node = ensure_child(document, first);
+    if rest.is_empty() {
+        node
+    } else {
+        ensure_path(node.ensure_children(), rest)
+    }
+}
+
+fn remove_path(document: &mut KdlDocument, path: &[&str]) {
+    let Some((first, rest)) = path.split_first() else {
+        return;
+    };
+    if rest.is_empty() {
+        document
+            .nodes_mut()
+            .retain(|node| node.name().value() != *first);
+    } else if let Some(children) = document
+        .get_mut(first)
+        .and_then(|node| node.children_mut().as_mut())
+    {
+        remove_path(children, rest);
+    }
+}
+
+fn set_flag(document: &mut KdlDocument, path: &[&str], on: bool) {
+    if on {
+        ensure_path(document, path);
+    } else {
+        remove_path(document, path);
+    }
+}
+
+fn set_string(document: &mut KdlDocument, path: &[&str], value: &str) {
+    let node = ensure_path(document, path);
+    set_arg(node, KdlValue::String(value.to_owned()));
+}
+
+fn set_integer(document: &mut KdlDocument, path: &[&str], value: u32) {
+    let node = ensure_path(document, path);
+    set_arg(node, KdlValue::Integer(i128::from(value)));
+}
+
+fn set_number(document: &mut KdlDocument, path: &[&str], value: f64) {
+    let node = ensure_path(document, path);
+    set_arg(node, number_value(value));
+}
+
+fn set_arg(node: &mut KdlNode, value: KdlValue) {
+    if let Some(entry) = node.entries_mut().first_mut() {
+        update_entry(entry, value);
+    } else {
+        node.push(value);
+    }
+}
+
+fn set_property(node: &mut KdlNode, name: &str, value: KdlValue) {
+    if let Some(entry) = node.entries_mut().iter_mut().find(|entry| {
+        entry
+            .name()
+            .is_some_and(|entry_name| entry_name.value() == name)
+    }) {
+        update_entry(entry, value);
+    } else {
+        node.push(KdlEntry::new_prop(name, value));
+    }
+}
+
+fn update_entry(entry: &mut KdlEntry, value: KdlValue) {
+    let repr = value.to_string();
+    *entry.value_mut() = value;
+    if let Some(format) = entry.format_mut() {
+        format.value_repr = repr;
+    }
+}
+
+fn number_value(value: f64) -> KdlValue {
+    if value.fract() == 0.0 && value.abs() < 1.0e15 {
+        KdlValue::Integer(value as i128)
+    } else {
+        KdlValue::Float(value)
+    }
+}
+
+fn differs<T: PartialEq>(desired: Option<T>, current: Option<T>) -> bool {
+    desired.is_some_and(|value| current != Some(value))
+}
+
+fn differs_ref<T: PartialEq + ?Sized>(desired: Option<&T>, current: Option<&T>) -> bool {
+    desired.is_some_and(|value| current != Some(value))
+}
+
+fn validate(values: &NiriValues) -> Result<(), Error> {
+    check_number(values.layout_gaps, 0.0, 65535.0, "layout.gaps")?;
+    check_number(values.animations_slowdown, 0.0, 10.0, "animations.slowdown")?;
+    check_number(
+        values.touchpad_accel_speed,
+        -1.0,
+        1.0,
+        "input.touchpad.accel-speed",
+    )?;
+    check_number(
+        values.mouse_accel_speed,
+        -1.0,
+        1.0,
+        "input.mouse.accel-speed",
+    )?;
+    check_number(
+        values.layout_border_width,
+        0.0,
+        65535.0,
+        "layout.border.width",
+    )?;
+    check_number(
+        values.layout_focus_ring_width,
+        0.0,
+        65535.0,
+        "layout.focus-ring.width",
+    )?;
+    for (value, name) in [
+        (values.layout_struts.left, "layout.struts.left"),
+        (values.layout_struts.right, "layout.struts.right"),
+        (values.layout_struts.top, "layout.struts.top"),
+        (values.layout_struts.bottom, "layout.struts.bottom"),
+    ] {
+        check_number(value, -65535.0, 65535.0, name)?;
+    }
+    check_u32(values.animations_window_open_ms, 60_000, "window-open")?;
+    check_u32(values.animations_window_close_ms, 60_000, "window-close")?;
+    check_u32(values.cursor_size, 512, "cursor.size")?;
+    check_u32(values.keyboard_repeat_delay, 5000, "keyboard.repeat-delay")?;
+    check_u32(values.keyboard_repeat_rate, 5000, "keyboard.repeat-rate")?;
+    check_optional_string(
+        values.animations_window_open_curve.as_deref(),
+        64,
+        "window-open.curve",
+    )?;
+    check_optional_string(
+        values.animations_window_close_curve.as_deref(),
+        64,
+        "window-close.curve",
+    )?;
+    check_optional_string(
+        values.touchpad_accel_profile.as_deref(),
+        32,
+        "touchpad.accel-profile",
+    )?;
+    check_optional_string(
+        values.mouse_accel_profile.as_deref(),
+        32,
+        "mouse.accel-profile",
+    )?;
+    check_optional_string(values.cursor_theme.as_deref(), 256, "cursor.theme")?;
+    check_optional_string(values.keyboard_layout.as_deref(), 256, "keyboard.layout")?;
+    check_optional_string(
+        values.keyboard_track_layout.as_deref(),
+        16,
+        "keyboard.track-layout",
+    )?;
+    check_optional_string(values.screenshot_path.as_deref(), 4096, "screenshot-path")?;
+
+    for output in &values.outputs {
+        check_name(&output.name, 128, "output name")?;
+        check_optional_string(output.mode.as_deref(), 128, "output.mode")?;
+        check_optional_string(output.transform.as_deref(), 32, "output.transform")?;
+        check_number(output.scale, 0.0, 10.0, "output.scale")?;
+    }
+    for variable in &values.environment {
+        check_name(&variable.name, 128, "environment name")?;
+        check_string(&variable.value, 4096, "environment value")?;
+    }
+    for spawn in &values.spawn_at_startup {
+        if spawn.command.is_empty() || spawn.command.len() > 64 {
+            return Err(Error::Invalid(
+                "spawn-at-startup needs 1..=64 arguments".into(),
+            ));
+        }
+        for argument in &spawn.command {
+            check_string(argument, 4096, "spawn-at-startup argument")?;
+        }
+    }
+    for bind in &values.keybinds {
+        check_keybind(bind)?;
+    }
+    check_edge_gesture(
+        &values.gestures.dnd_edge_view_scroll,
+        "dnd-edge-view-scroll",
+    )?;
+    check_edge_gesture(
+        &values.gestures.dnd_edge_workspace_switch,
+        "dnd-edge-workspace-switch",
+    )?;
+    Ok(())
+}
+
+fn check_keybind(bind: &NiriKeybind) -> Result<(), Error> {
+    if bind.key.is_empty()
+        || bind.key.len() > 128
+        || !bind
+            .key
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || "+-_ :".contains(character))
+    {
+        return Err(Error::Invalid("invalid key combination".into()));
+    }
+    if bind.actions.is_empty() {
+        return Err(Error::Invalid("keybind needs at least one action".into()));
+    }
+    for action in &bind.actions {
+        check_action(action)?;
+    }
+    Ok(())
+}
+
+fn check_action(action: &NiriBindAction) -> Result<(), Error> {
+    if action.name.is_empty()
+        || action.name.len() > 128
+        || !action
+            .name
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || "-_".contains(character))
+    {
+        return Err(Error::Invalid("invalid bind action".into()));
+    }
+    if action.args.len() > 64 {
+        return Err(Error::Invalid("too many bind action arguments".into()));
+    }
+    for argument in &action.args {
+        check_string(argument, 4096, "bind action argument")?;
+    }
+    Ok(())
+}
+
+fn check_edge_gesture(gesture: &NiriEdgeGesture, name: &str) -> Result<(), Error> {
+    check_number(gesture.trigger_width, 0.0, 65535.0, name)?;
+    check_number(gesture.trigger_height, 0.0, 65535.0, name)?;
+    check_u32(gesture.delay_ms, 60_000, name)?;
+    check_number(gesture.max_speed, 0.0, 1_000_000.0, name)
+}
+
+fn check_name(value: &str, max: usize, name: &str) -> Result<(), Error> {
+    check_string(value, max, name)?;
+    if value.is_empty() {
+        return Err(Error::Invalid(format!("{name} cannot be empty")));
+    }
+    Ok(())
+}
+
+fn check_string(value: &str, max: usize, name: &str) -> Result<(), Error> {
+    if value.len() > max {
+        return Err(Error::Invalid(format!("{name} is too long")));
+    }
+    Ok(())
+}
+
+fn check_optional_string(value: Option<&str>, max: usize, name: &str) -> Result<(), Error> {
+    if let Some(value) = value {
+        check_string(value, max, name)?;
+    }
+    Ok(())
+}
+
+fn check_u32(value: Option<u32>, max: u32, name: &str) -> Result<(), Error> {
+    if let Some(value) = value
+        && value > max
+    {
+        return Err(Error::Invalid(format!("{name} is out of range")));
+    }
+    Ok(())
+}
+
+fn check_number(value: Option<f64>, min: f64, max: f64, name: &str) -> Result<(), Error> {
+    if let Some(value) = value
+        && (!value.is_finite() || value < min || value > max)
+    {
+        return Err(Error::Invalid(format!("{name} is out of range")));
+    }
+    Ok(())
+}

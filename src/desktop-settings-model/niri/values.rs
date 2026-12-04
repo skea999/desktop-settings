@@ -1,3 +1,120 @@
-//! Typed Niri values.
+//! Typed Niri values for the Ursine-parity managed subset.
 
-// Implemented in Phase 2, step 5.
+/// Form values for the managed Niri sections.
+///
+/// Every scalar is optional: `None` means "leave the file alone", so the model
+/// never removes or rewrites a setting the user did not edit.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct NiriValues {
+    pub layout_gaps: Option<f64>,
+    pub animations_off: Option<bool>,
+    pub animations_slowdown: Option<f64>,
+    pub animations_window_open_ms: Option<u32>,
+    pub animations_window_open_curve: Option<String>,
+    pub animations_window_close_ms: Option<u32>,
+    pub animations_window_close_curve: Option<String>,
+    pub touchpad_tap: Option<bool>,
+    pub touchpad_natural_scroll: Option<bool>,
+    pub touchpad_dwt: Option<bool>,
+    pub touchpad_accel_speed: Option<f64>,
+    pub touchpad_accel_profile: Option<String>,
+    pub mouse_accel_speed: Option<f64>,
+    pub mouse_accel_profile: Option<String>,
+    pub mouse_natural_scroll: Option<bool>,
+    pub cursor_size: Option<u32>,
+    pub cursor_theme: Option<String>,
+    pub keyboard_layout: Option<String>,
+    pub keyboard_repeat_delay: Option<u32>,
+    pub keyboard_repeat_rate: Option<u32>,
+    pub keyboard_track_layout: Option<String>,
+    pub keyboard_numlock: Option<bool>,
+    pub layout_border_width: Option<f64>,
+    pub layout_focus_ring_width: Option<f64>,
+    pub layout_struts: NiriStruts,
+    pub screenshot_path: Option<String>,
+    pub hotkey_overlay_skip_at_startup: Option<bool>,
+    pub outputs: Vec<NiriOutput>,
+    pub environment: Vec<NiriEnvVar>,
+    pub spawn_at_startup: Vec<NiriSpawn>,
+    pub keybinds: Vec<NiriKeybind>,
+    pub gestures: NiriGestures,
+}
+
+/// One Niri key binding.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NiriKeybind {
+    pub key: String,
+    pub actions: Vec<NiriBindAction>,
+}
+
+/// One action inside a key binding.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NiriBindAction {
+    pub name: String,
+    pub args: Vec<String>,
+}
+
+/// Managed Niri gesture settings.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct NiriGestures {
+    pub hot_corners: Vec<String>,
+    pub hot_corners_off: bool,
+    pub dnd_edge_view_scroll: NiriEdgeGesture,
+    pub dnd_edge_workspace_switch: NiriEdgeGesture,
+}
+
+/// Edge-scroll gesture tuning.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct NiriEdgeGesture {
+    pub trigger_width: Option<f64>,
+    pub trigger_height: Option<f64>,
+    pub delay_ms: Option<u32>,
+    pub max_speed: Option<f64>,
+}
+
+/// One managed `spawn-at-startup` command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NiriSpawn {
+    pub command: Vec<String>,
+}
+
+/// One managed Niri environment variable.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NiriEnvVar {
+    pub name: String,
+    pub value: String,
+}
+
+/// One managed Niri output.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NiriOutput {
+    pub name: String,
+    pub mode: Option<String>,
+    pub scale: Option<f64>,
+    pub position: Option<NiriPosition>,
+    pub transform: Option<String>,
+    pub variable_refresh_rate: Option<NiriVrr>,
+}
+
+/// Physical position of an output in the layout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NiriPosition {
+    pub x: i32,
+    pub y: i32,
+}
+
+/// Variable-refresh-rate mode for one output.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NiriVrr {
+    Always,
+    OnDemand,
+}
+
+/// Logical-pixel struts around the layout.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct NiriStruts {
+    pub left: Option<f64>,
+    pub right: Option<f64>,
+    pub top: Option<f64>,
+    pub bottom: Option<f64>,
+}

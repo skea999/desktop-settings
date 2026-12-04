@@ -3,3 +3,9 @@
 pub mod apply;
 pub mod read;
 pub mod values;
+
+pub use read::NiriConfig;
+pub use values::{
+    NiriBindAction, NiriEdgeGesture, NiriEnvVar, NiriGestures, NiriKeybind, NiriOutput,
+    NiriPosition, NiriSpawn, NiriStruts, NiriValues, NiriVrr,
+};
