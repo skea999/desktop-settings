@@ -293,10 +293,15 @@ tests/
 │   ├── sync.rs             # model <-> ashell-validate sync tests
 │   └── fixtures/
 │       └── niri/*.kdl
-└── desktop-settings/
-    ├── cli.rs              # CLI surface tests (crate: desktop-settings)
-    ├── detect.rs           # detection matrix (crate: desktop-settings)
-    └── app.rs              # update/selection state tests
+├── desktop-settings-core/
+│   ├── detect.rs           # detection matrix (crate: desktop-settings-core)
+│   ├── pipeline.rs         # backup/atomic/conflict tests
+│   ├── validate.rs         # subprocess orchestration with fake binaries
+│   └── fixtures/fake-bin/  # fake ashell-validate / niri executables
+├── desktop-settings-cli/
+│   └── cli.rs              # dsctl commands (crate: desktop-settings-cli)
+└── desktop-settings-gui/
+    └── app.rs              # selection/refresh state (crate: desktop-settings-gui)
 ```
 
 Each crate declares its tests with `[[test]] name = "..." path =
