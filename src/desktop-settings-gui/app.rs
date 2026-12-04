@@ -2,25 +2,28 @@
 
 use std::collections::BTreeMap;
 use std::env;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use desktop_settings_core::detect::{Component, Detection};
+use desktop_settings_core::fs::apply::{self, ApplyError};
 use desktop_settings_core::fs::guard;
 use desktop_settings_core::paths::{ConfigPaths, PathOverrides};
 use desktop_settings_core::prefs::Preferences;
-use desktop_settings_core::validate::{self, ValidationReport};
+use desktop_settings_core::validate::{
+    self, ASHELL_SCHEMA_VERSION, NIRI_TARGET_VERSION, ValidationReport,
+};
 use desktop_settings_i18n::{Locale, Translator};
 use iced::widget::{button, column, container, row, scrollable, text};
 use iced::{Element, Fill, Length, Size, Subscription, Task, Theme, window};
 
 use crate::cli::Args;
+use crate::theme;
 
 /// Start the iced daemon. A daemon is used because child windows are a core
 /// feature; the app still runs as one process with no background service.
 pub fn run(args: Args) -> iced::Result {
-    let title = translator(initial_locale(&args)).text("app-title");
     iced::daemon(move || App::new(args.clone()), App::update, App::view)
-        .title(move |_: &App, _: window::Id| title.clone())
+        .title(App::window_title)
         .theme(App::theme)
         .subscription(App::subscription)
         .run()
@@ -35,6 +38,7 @@ pub struct App {
     paths: Result<ConfigPaths, desktop_settings_core::paths::PathError>,
     locale: Locale,
     translator: Translator,
+    editors: BTreeMap<Component, EditorState>,
     validation: Option<ValidationState>,
 }
 
@@ -44,9 +48,39 @@ pub struct ValidationState {
     pub result: Result<ValidationReport, String>,
 }
 
+#[derive(Debug, Clone, Default)]
+struct EditorState {
+    original: Vec<u8>,
+    draft: Vec<u8>,
+    dirty: bool,
+    read_error: Option<String>,
+    notice: Option<String>,
+}
+
+impl EditorState {
+    fn new(original: Vec<u8>) -> Self {
+        Self {
+            draft: original.clone(),
+            original,
+            ..Self::default()
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum WindowKind {
+#[doc(hidden)]
+pub enum WindowKind {
     Main,
+    About,
+    Preferences,
+    Confirm(ConfirmKind),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[doc(hidden)]
+pub enum ConfirmKind {
+    Overwrite(Component),
+    DiscardAndQuit,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,12 +93,20 @@ pub enum Section {
 #[derive(Debug, Clone)]
 pub enum Message {
     WindowOpened(window::Id),
+    ChildOpened(window::Id, WindowKind),
     WindowClosed(window::Id),
+    WindowCloseRequested(window::Id),
     RefreshDetection,
     ShowOverview,
     SelectComponent(Component),
     ValidateCurrent,
+    Apply(Component),
+    Reload(Component),
     SetLanguage(String),
+    OpenAbout,
+    OpenPreferences,
+    Confirm(window::Id),
+    Cancel(window::Id),
     Quit,
 }
 
@@ -91,6 +133,7 @@ impl App {
                 paths,
                 locale,
                 translator: translator(locale),
+                editors: BTreeMap::new(),
                 validation: None,
             },
             open.map(Message::WindowOpened),
@@ -117,6 +160,7 @@ impl App {
             paths,
             locale,
             translator: translator(locale),
+            editors: BTreeMap::new(),
             validation: None,
         }
     }
@@ -124,7 +168,14 @@ impl App {
     /// Apply one message. Exposed for tests and the app shell.
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
-            Message::WindowOpened(_) => Task::none(),
+            Message::WindowOpened(id) => {
+                self.windows.entry(id).or_insert(WindowKind::Main);
+                Task::none()
+            }
+            Message::ChildOpened(id, kind) => {
+                self.windows.insert(id, kind);
+                Task::none()
+            }
             Message::WindowClosed(id) => {
                 self.windows.remove(&id);
                 if self.main_window == Some(id) {
@@ -134,6 +185,12 @@ impl App {
                     Task::none()
                 }
             }
+            Message::WindowCloseRequested(id) => match self.windows.get(&id).copied() {
+                Some(WindowKind::Main) if self.any_dirty() => {
+                    self.open_confirm(ConfirmKind::DiscardAndQuit)
+                }
+                _ => window::close(id),
+            },
             Message::RefreshDetection => {
                 self.set_detection(Detection::detect());
                 Task::none()
@@ -144,6 +201,7 @@ impl App {
             }
             Message::SelectComponent(component) => {
                 if self.detection.is_available(component) {
+                    self.ensure_editor(component);
                     self.section = match component {
                         Component::Ashell => Section::Ashell,
                         Component::Niri => Section::Niri,
@@ -155,11 +213,26 @@ impl App {
                 self.validate_current();
                 Task::none()
             }
+            Message::Apply(component) => self.apply_component(component, false),
+            Message::Reload(component) => {
+                self.reload_component(component);
+                Task::none()
+            }
             Message::SetLanguage(tag) => {
                 self.set_language(&tag);
                 Task::none()
             }
-            Message::Quit => iced::exit(),
+            Message::OpenAbout => Self::open_child(WindowKind::About, (520.0, 420.0)),
+            Message::OpenPreferences => Self::open_child(WindowKind::Preferences, (420.0, 260.0)),
+            Message::Confirm(id) => self.confirm(id),
+            Message::Cancel(id) => window::close(id),
+            Message::Quit => {
+                if self.any_dirty() {
+                    self.open_confirm(ConfirmKind::DiscardAndQuit)
+                } else {
+                    iced::exit()
+                }
+            }
         }
     }
 
@@ -189,39 +262,124 @@ impl App {
         self.validation.as_ref()
     }
 
+    /// Whether one component has unsaved edits.
+    #[must_use]
+    pub fn is_dirty(&self, component: Component) -> bool {
+        self.editors
+            .get(&component)
+            .is_some_and(|editor| editor.dirty)
+    }
+
+    /// Install a draft for tests and future section editors.
+    #[doc(hidden)]
+    pub fn set_draft(&mut self, component: Component, draft: Vec<u8>) {
+        self.ensure_editor(component);
+        if let Some(editor) = self.editors.get_mut(&component) {
+            editor.draft = draft;
+            editor.dirty = editor.draft != editor.original;
+            editor.notice = None;
+        }
+    }
+
+    fn open_child(kind: WindowKind, size: (f32, f32)) -> Task<Message> {
+        let (_, open) = window::open(window::Settings {
+            size: Size::new(size.0, size.1),
+            ..window::Settings::default()
+        });
+        open.map(move |id| Message::ChildOpened(id, kind))
+    }
+
+    fn open_confirm(&self, kind: ConfirmKind) -> Task<Message> {
+        Self::open_child(WindowKind::Confirm(kind), (460.0, 220.0))
+    }
+
+    fn confirm(&mut self, id: window::Id) -> Task<Message> {
+        let Some(WindowKind::Confirm(kind)) = self.windows.get(&id).copied() else {
+            return Task::none();
+        };
+        let close = window::close(id);
+        match kind {
+            ConfirmKind::Overwrite(component) => {
+                Task::batch([close, self.apply_component(component, true)])
+            }
+            ConfirmKind::DiscardAndQuit => {
+                self.editors.clear();
+                Task::batch([close, iced::exit()])
+            }
+        }
+    }
+
+    fn ensure_editor(&mut self, component: Component) {
+        if self.editors.contains_key(&component) {
+            return;
+        }
+        let editor = self.load_editor(component);
+        self.editors.insert(component, editor);
+    }
+
+    fn reload_component(&mut self, component: Component) {
+        let editor = self.load_editor(component);
+        self.editors.insert(component, editor);
+        self.validation = None;
+    }
+
+    fn load_editor(&self, component: Component) -> EditorState {
+        let (bytes, read_error) = match self.component_path(component) {
+            Ok(path) => match guard::read(&path) {
+                Ok(bytes) => (bytes, None),
+                Err(error) => (Vec::new(), Some(error.to_string())),
+            },
+            Err(error) => (Vec::new(), Some(error)),
+        };
+        EditorState {
+            read_error,
+            ..EditorState::new(bytes)
+        }
+    }
+
+    fn component_path(&self, component: Component) -> Result<PathBuf, String> {
+        let paths = self.paths.as_ref().map_err(ToString::to_string)?;
+        Ok(match component {
+            Component::Ashell => paths.ashell.clone(),
+            Component::Niri => paths.niri.clone(),
+        })
+    }
+
+    fn edit_state(&mut self, component: Component) -> &mut EditorState {
+        self.ensure_editor(component);
+        self.editors
+            .get_mut(&component)
+            .expect("editor was just inserted")
+    }
+
     fn validate_current(&mut self) {
         let Some(component) = self.section.component() else {
             return;
         };
-        let path = match &self.paths {
-            Ok(paths) => match component {
-                Component::Ashell => paths.ashell.clone(),
-                Component::Niri => paths.niri.clone(),
-            },
-            Err(error) => {
-                self.validation = Some(ValidationState {
-                    component,
-                    result: Err(error.to_string()),
-                });
-                return;
-            }
-        };
-        let result = self.run_validation(component, &path);
+        let editor = self.edit_state(component);
+        if let Some(error) = &editor.read_error {
+            self.validation = Some(ValidationState {
+                component,
+                result: Err(error.clone()),
+            });
+            return;
+        }
+        let draft = editor.draft.clone();
+        let result = self.run_validation(component, &draft);
         self.validation = Some(ValidationState { component, result });
     }
 
     fn run_validation(
         &self,
         component: Component,
-        path: &Path,
+        content: &[u8],
     ) -> Result<ValidationReport, String> {
-        let source = guard::read(path).map_err(|error| error.to_string())?;
         match component {
             Component::Ashell => {
                 let validator = self.detection.ashell_validate.as_deref().ok_or_else(|| {
                     self.tr("validate-not-found", &[("binary", "ashell-validate")])
                 })?;
-                validate::validate_ashell(validator, &source).map_err(|error| error.to_string())
+                validate::validate_ashell(validator, content).map_err(|error| error.to_string())
             }
             Component::Niri => {
                 let niri = self
@@ -229,9 +387,87 @@ impl App {
                     .niri
                     .as_deref()
                     .ok_or_else(|| self.tr("validate-not-found", &[("binary", "niri")]))?;
-                validate::validate_niri(niri, &source).map_err(|error| error.to_string())
+                validate::validate_niri(niri, content).map_err(|error| error.to_string())
             }
         }
+    }
+
+    fn apply_component(&mut self, component: Component, overwrite: bool) -> Task<Message> {
+        self.ensure_editor(component);
+        let Some(editor) = self.editors.get(&component) else {
+            return Task::none();
+        };
+        if !editor.dirty && !overwrite {
+            return Task::none();
+        }
+        let original = editor.original.clone();
+        let draft = editor.draft.clone();
+        let path = match self.component_path(component) {
+            Ok(path) => path,
+            Err(error) => {
+                self.set_read_error(component, error);
+                return Task::none();
+            }
+        };
+        let report = match self.run_validation(component, &draft) {
+            Ok(report) => report,
+            Err(error) => {
+                self.validation = Some(ValidationState {
+                    component,
+                    result: Err(error.clone()),
+                });
+                self.set_read_error(component, error);
+                return Task::none();
+            }
+        };
+        if !report.is_valid() {
+            self.validation = Some(ValidationState {
+                component,
+                result: Ok(report),
+            });
+            return Task::none();
+        }
+
+        let report_for_apply = report.clone();
+        let result = apply::apply(&path, &original, &draft, overwrite, move |_| {
+            Ok(report_for_apply)
+        });
+        match result {
+            Ok(_) => {
+                let success = self.tr("apply-success", &[]);
+                if let Some(editor) = self.editors.get_mut(&component) {
+                    editor.original = draft;
+                    editor.draft = editor.original.clone();
+                    editor.dirty = false;
+                    editor.read_error = None;
+                    editor.notice = Some(success);
+                }
+                self.validation = Some(ValidationState {
+                    component,
+                    result: Ok(report),
+                });
+                Task::none()
+            }
+            Err(ApplyError::ExternalChange) => self.open_confirm(ConfirmKind::Overwrite(component)),
+            Err(error) => {
+                self.validation = Some(ValidationState {
+                    component,
+                    result: Err(error.to_string()),
+                });
+                self.set_read_error(component, error.to_string());
+                Task::none()
+            }
+        }
+    }
+
+    fn set_read_error(&mut self, component: Component, error: String) {
+        if let Some(editor) = self.editors.get_mut(&component) {
+            editor.read_error = Some(error);
+        }
+    }
+
+    fn any_dirty(&self) -> bool {
+        self.editors.values().any(|editor| editor.dirty)
     }
 
     fn set_language(&mut self, tag: &str) {
@@ -251,11 +487,27 @@ impl App {
         }
     }
 
-    fn view(&self, window_id: window::Id) -> Element<'_, Message> {
-        if !matches!(self.windows.get(&window_id), Some(WindowKind::Main)) {
-            return container(text("")).into();
+    fn window_title(&self, id: window::Id) -> String {
+        match self.windows.get(&id) {
+            Some(WindowKind::Main) => self.tr("app-title", &[]),
+            Some(WindowKind::About) => self.tr("about-title", &[]),
+            Some(WindowKind::Preferences) => self.tr("preferences-title", &[]),
+            Some(WindowKind::Confirm(_)) => self.tr("confirm-title", &[]),
+            None => self.tr("app-title", &[]),
         }
+    }
 
+    fn view(&self, window_id: window::Id) -> Element<'_, Message> {
+        match self.windows.get(&window_id) {
+            Some(WindowKind::Main) => self.view_main(),
+            Some(WindowKind::About) => self.view_about(window_id),
+            Some(WindowKind::Preferences) => self.view_preferences(window_id),
+            Some(WindowKind::Confirm(kind)) => self.view_confirm(window_id, *kind),
+            None => container(text("")).into(),
+        }
+    }
+
+    fn view_main(&self) -> Element<'_, Message> {
         let sidebar = self.view_sidebar();
         let content = self.view_content();
         let status = container(text(self.status_text()))
@@ -278,6 +530,7 @@ impl App {
 
         items = items.push(
             button(text(self.tr("nav-overview", &[])))
+                .style(theme::sidebar_button)
                 .width(Fill)
                 .on_press(Message::ShowOverview),
         );
@@ -286,6 +539,7 @@ impl App {
             if self.detection.is_available(component) {
                 items = items.push(
                     button(text(self.component_name(component)))
+                        .style(theme::sidebar_button)
                         .width(Fill)
                         .on_press(Message::SelectComponent(component)),
                 );
@@ -294,11 +548,25 @@ impl App {
 
         items = items.push(
             button(text(self.tr("nav-refresh", &[])))
+                .style(theme::sidebar_button)
                 .width(Fill)
                 .on_press(Message::RefreshDetection),
         );
         items = items.push(
+            button(text(self.tr("nav-about", &[])))
+                .style(theme::sidebar_button)
+                .width(Fill)
+                .on_press(Message::OpenAbout),
+        );
+        items = items.push(
+            button(text(self.tr("nav-preferences", &[])))
+                .style(theme::sidebar_button)
+                .width(Fill)
+                .on_press(Message::OpenPreferences),
+        );
+        items = items.push(
             button(text(self.tr("nav-quit", &[])))
+                .style(theme::sidebar_button)
                 .width(Fill)
                 .on_press(Message::Quit),
         );
@@ -378,6 +646,8 @@ impl App {
         description: &str,
         override_path: Option<&Path>,
     ) -> Element<'_, Message> {
+        let editor = self.editors.get(&component);
+        let dirty = editor.is_some_and(|editor| editor.dirty);
         let mut items = column![
             text(self.component_name(component)).size(32),
             text(description.to_owned())
@@ -389,17 +659,137 @@ impl App {
                 self.tr("section-override", &[("path", &path.display().to_string())]),
             ));
         }
+        if let Some(error) = editor.and_then(|editor| editor.read_error.as_deref()) {
+            items = items.push(text(self.tr("read-error", &[("error", error)])));
+        }
+        items = items.push(text(if dirty {
+            self.tr("dirty", &[])
+        } else {
+            self.tr("clean", &[])
+        }));
 
         items = items.push(
-            button(text(self.tr("validate-current", &[]))).on_press(Message::ValidateCurrent),
+            row![
+                button(text(self.tr("validate-current", &[])))
+                    .style(theme::sidebar_button)
+                    .on_press(Message::ValidateCurrent),
+                button(text(self.tr("apply", &[])))
+                    .style(theme::primary_button)
+                    .on_press_maybe(dirty.then_some(Message::Apply(component))),
+                button(text(self.tr("reload", &[])))
+                    .style(theme::sidebar_button)
+                    .on_press(Message::Reload(component)),
+            ]
+            .spacing(8),
         );
+
         if let Some(state) = &self.validation
             && state.component == component
         {
             items = items.push(text(self.validation_text(state)));
         }
+        if let Some(notice) = editor.and_then(|editor| editor.notice.as_deref()) {
+            items = items.push(text(notice.to_owned()));
+        }
 
         items.into()
+    }
+
+    fn view_about(&self, id: window::Id) -> Element<'_, Message> {
+        let mut items = column![
+            text(self.tr("about-title", &[])).size(28),
+            text(self.tr("about-version", &[("version", env!("CARGO_PKG_VERSION"))])),
+            text(self.tr("about-schema", &[("schema", ASHELL_SCHEMA_VERSION)])),
+            text(self.tr("about-niri", &[("version", NIRI_TARGET_VERSION)])),
+            text(""),
+            text(self.tr("about-detected", &[])).size(20),
+        ]
+        .spacing(8);
+
+        for component in Component::ALL {
+            let name = self.component_name(component);
+            match self.detection.binary(component) {
+                Some(path) => {
+                    items = items.push(text(self.tr(
+                        "overview-component",
+                        &[
+                            ("name", name.as_str()),
+                            ("path", &path.display().to_string()),
+                        ],
+                    )))
+                }
+                None => {
+                    items = items.push(text(
+                        self.tr("overview-missing", &[("name", name.as_str())]),
+                    ))
+                }
+            }
+        }
+
+        items = items.push(text(""));
+        items = items.push(
+            button(text(self.tr("cancel", &[])))
+                .style(theme::sidebar_button)
+                .on_press(Message::Cancel(id)),
+        );
+
+        container(items).padding(24).width(Fill).into()
+    }
+
+    fn view_preferences(&self, id: window::Id) -> Element<'_, Message> {
+        let items = column![
+            text(self.tr("preferences-title", &[])).size(28),
+            text(self.tr("preferences-language", &[])).size(20),
+            button(text(self.tr("preferences-en", &[])))
+                .style(theme::sidebar_button)
+                .on_press(Message::SetLanguage("en-US".to_owned())),
+            button(text(self.tr("preferences-it", &[])))
+                .style(theme::sidebar_button)
+                .on_press(Message::SetLanguage("it-IT".to_owned())),
+            text(format!(
+                "{}: {}",
+                self.tr("preferences-language", &[]),
+                self.locale.tag()
+            )),
+            button(text(self.tr("cancel", &[])))
+                .style(theme::sidebar_button)
+                .on_press(Message::Cancel(id)),
+        ]
+        .spacing(10);
+
+        container(items).padding(24).width(Fill).into()
+    }
+
+    fn view_confirm(&self, id: window::Id, kind: ConfirmKind) -> Element<'_, Message> {
+        let (message, action) = match kind {
+            ConfirmKind::Overwrite(Component::Ashell) | ConfirmKind::Overwrite(Component::Niri) => {
+                (
+                    self.tr("confirm-overwrite", &[]),
+                    self.tr("confirm-overwrite-action", &[]),
+                )
+            }
+            ConfirmKind::DiscardAndQuit => (
+                self.tr("confirm-discard", &[]),
+                self.tr("confirm-discard-action", &[]),
+            ),
+        };
+
+        let items = column![
+            text(self.tr("confirm-title", &[])).size(24),
+            text(message),
+            row![
+                button(text(self.tr("cancel", &[])))
+                    .style(theme::sidebar_button)
+                    .on_press(Message::Cancel(id)),
+                button(text(action))
+                    .style(theme::danger_button)
+                    .on_press(Message::Confirm(id)),
+            ]
+            .spacing(8),
+        ]
+        .spacing(12);
+
+        container(items).padding(24).width(Fill).into()
     }
 
     fn validation_text(&self, state: &ValidationState) -> String {
@@ -440,10 +830,15 @@ impl App {
                 ));
             }
         }
-        if let Some(state) = &self.validation
-            && state.component == self.section.component().unwrap_or(Component::Ashell)
-        {
-            parts.push(self.validation_text(state));
+        if let Some(component) = self.section.component() {
+            if self.is_dirty(component) {
+                parts.push(self.tr("dirty", &[]));
+            }
+            if let Some(state) = &self.validation
+                && state.component == component
+            {
+                parts.push(self.validation_text(state));
+            }
         }
         parts.push(self.tr("status-no-daemon", &[]));
         parts.join(" | ")
@@ -460,7 +855,10 @@ impl App {
     }
 
     fn subscription(&self) -> Subscription<Message> {
-        window::close_events().map(Message::WindowClosed)
+        Subscription::batch([
+            window::close_events().map(Message::WindowClosed),
+            window::close_requests().map(Message::WindowCloseRequested),
+        ])
     }
 }
 

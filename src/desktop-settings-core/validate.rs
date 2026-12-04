@@ -16,6 +16,12 @@ static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 const TEMP_PREFIX: &str = "desktop-settings-validate";
 
+/// Pinned ashell schema version shown in the About window.
+pub const ASHELL_SCHEMA_VERSION: &str = "0.12.1";
+
+/// Niri version shipped by Alpine 3.24.
+pub const NIRI_TARGET_VERSION: &str = "25.11-r2";
+
 /// Timeout and output limits for one validation run.
 #[derive(Debug, Clone, Copy)]
 pub struct ValidationLimits {

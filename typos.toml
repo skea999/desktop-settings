@@ -10,6 +10,9 @@ wayland = "wayland"
 skea = "skea"
 Fase = "Fase"
 componente = "componente"
+Preferenze = "Preferenze"
+Applicato = "Applicato"
+Impossibile = "Impossibile"
 
 [type.md]
 extend-ignore-re = ["<!--.*-->"]

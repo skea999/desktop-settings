@@ -111,16 +111,16 @@ round-trips are byte-identical outside touched values; `dsctl detect`,
 
 ## Phase 3 — Application shell
 
-- [ ] **T3.1** Implement binary detection and the hidden-section rule.
-- [ ] **T3.2** Implement the main window shell: sidebar, active section,
+- [x] **T3.1** Implement binary detection and the hidden-section rule.
+- [x] **T3.2** Implement the main window shell: sidebar, active section,
   status bar, Refresh, About.
-- [ ] **T3.3** Implement the child-window manager and confirmation dialogs.
-- [ ] **T3.4** Implement the theme and widget primitives.
-- [ ] **T3.5** Implement Fluent loading, English and Italian catalogs, locale
+- [x] **T3.3** Implement the child-window manager and confirmation dialogs.
+- [x] **T3.4** Implement the theme and widget primitives.
+- [x] **T3.5** Implement Fluent loading, English and Italian catalogs, locale
   detection, and the Preferences window.
-- [ ] **T3.6** Implement dirty state, per-component Apply, and the global
+- [x] **T3.6** Implement dirty state, per-component Apply, and the global
   unsaved-changes guard on close.
-- [ ] **T3.7** Implement the file guard: path, size, permissions, symlink,
+- [x] **T3.7** Implement the file guard: path, size, permissions, symlink,
   external-change detection.
 
 **Verification:** app launches; sections appear and disappear with fake

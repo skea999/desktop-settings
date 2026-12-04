@@ -32,6 +32,9 @@ All notable changes to this project are documented in this file (Keep a Changelo
 - `ashell-validate` hardened for PR review: upstream `config.rs` tests ported,
   local upstream-type shims isolated, bounded file reads, and symlink/UTF-8
   coverage.
+- Application shell: About and Preferences child windows, themed sidebar
+  primitives, per-component dirty state, Apply/Reload actions, external-change
+  overwrite confirmation, and a dirty-close guard.
 
 ### Changed
 - Architecture respec via ADR 0004: six-crate workspace split by

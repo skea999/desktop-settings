@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use desktop_settings_core::detect::{Component, Detection};
+use desktop_settings_gui::app::{ConfirmKind, WindowKind};
 use desktop_settings_gui::{App, Args, Message, Section};
 
 fn args() -> Args {
@@ -140,5 +141,111 @@ fn validation_uses_the_detected_validator() {
 
     let state = app.validation().expect("validation state");
     assert_eq!(state.component, Component::Ashell);
+    assert!(state.result.as_ref().is_ok_and(|report| report.is_valid()));
+}
+
+fn temp_config(name: &str, contents: &[u8]) -> PathBuf {
+    let directory = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("gui")
+        .join(format!("{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).expect("create temp config dir");
+    let path = directory.join("config.toml");
+    std::fs::write(&path, contents).expect("write temp config");
+    path
+}
+
+fn validator() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join("tests/desktop-settings-cli/fixtures/fake-bin/ashell-validate")
+}
+
+fn ashell_app(path: PathBuf) -> App {
+    App::for_test(
+        Args {
+            ashell_config: Some(path),
+            niri_config: None,
+            lang: None,
+        },
+        Detection {
+            ashell: Some(PathBuf::from("/bin/ashell")),
+            ashell_validate: Some(validator()),
+            niri: None,
+        },
+    )
+}
+
+#[test]
+fn dirty_draft_applies_and_clears_dirty_state() {
+    let path = temp_config("apply", b"position = \"Top\"\n");
+    let mut app = ashell_app(path.clone());
+    let _ = app.update(Message::SelectComponent(Component::Ashell));
+    app.set_draft(Component::Ashell, b"position = \"Bottom\"\n".to_vec());
+    assert!(app.is_dirty(Component::Ashell));
+
+    let _ = app.update(Message::Apply(Component::Ashell));
+
+    assert!(!app.is_dirty(Component::Ashell));
+    assert_eq!(
+        std::fs::read(&path).expect("read applied config"),
+        b"position = \"Bottom\"\n"
+    );
+    let backups = std::fs::read_dir(path.parent().unwrap())
+        .unwrap()
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .contains(".desktop-settings-backup-")
+        })
+        .count();
+    assert_eq!(backups, 1);
+}
+
+#[test]
+fn external_change_opens_overwrite_confirmation() {
+    let path = temp_config("external", b"position = \"Top\"\n");
+    let mut app = ashell_app(path.clone());
+    let _ = app.update(Message::SelectComponent(Component::Ashell));
+    std::fs::write(&path, b"position = \"Left\"\n").expect("external change");
+    app.set_draft(Component::Ashell, b"position = \"Bottom\"\n".to_vec());
+
+    let _ = app.update(Message::Apply(Component::Ashell));
+
+    assert!(app.is_dirty(Component::Ashell));
+    assert_eq!(
+        std::fs::read(&path).expect("read unchanged"),
+        b"position = \"Left\"\n"
+    );
+
+    let confirm = iced::window::Id::unique();
+    let _ = app.update(Message::ChildOpened(
+        confirm,
+        WindowKind::Confirm(ConfirmKind::Overwrite(Component::Ashell)),
+    ));
+    let _ = app.update(Message::Confirm(confirm));
+
+    assert!(!app.is_dirty(Component::Ashell));
+    assert_eq!(
+        std::fs::read(&path).expect("read overwritten"),
+        b"position = \"Bottom\"\n"
+    );
+}
+
+#[test]
+fn reload_discards_the_draft() {
+    let path = temp_config("reload", b"position = \"Top\"\n");
+    let mut app = ashell_app(path.clone());
+    let _ = app.update(Message::SelectComponent(Component::Ashell));
+    app.set_draft(Component::Ashell, b"position = \"Bottom\"\n".to_vec());
+    std::fs::write(&path, b"position = \"Left\"\n").expect("external change");
+
+    let _ = app.update(Message::Reload(Component::Ashell));
+
+    assert!(!app.is_dirty(Component::Ashell));
+    let _ = app.update(Message::ValidateCurrent);
+    let state = app.validation().expect("validation state");
     assert!(state.result.as_ref().is_ok_and(|report| report.is_valid()));
 }
