@@ -1,11 +1,12 @@
 {
   "goal": "desktop-settings: a daemon-free Rust/iced GUI that edits ashell and Niri configuration with lossless writes, blocking validation, and explicit Apply.",
-  "status": "phase-2-complete",
+  "status": "phase-4-in-progress",
   "repository": "https://github.com/skea999/desktop-settings",
   "active_goals": [
     "Phase 1 scaffold complete: Cargo, iced shell, Alpine 3.24 image, gate scripts, CI.",
     "Phase 2 complete: six-crate workspace, ashell-validate, typed models, core services, i18n, dsctl, GUI wiring.",
-    "Phase 3: application shell, typed Ashell/Niri sections, child windows, and Apply UI."
+    "Phase 3 complete: shell, child windows, preferences, dirty state, Apply/Reload, close guard.",
+    "Phase 4 in progress: Ashell editor. General, Logging, OSD, Updates, Workspaces, Window Title, and Keyboard sections are editable."
   ],
   "decisions": [
     "Repository: public github.com/skea999/desktop-settings, current folder is project root.",
@@ -46,13 +47,14 @@
     "The upstream ashell validate command does not exist yet."
   ],
   "next_actions": [
-    "P3.1 shell: main window, sidebar, Overview, and child-window infrastructure.",
-    "P3.2 Ashell sections: general, logging, modules, custom modules, updates, workspaces, window title.",
-    "P3.3 Ashell sections: system info, notifications, tray, tempo, media player, settings, appearance, animations, OSD.",
-    "P3.4 Niri sections: layout, animations, input, cursor, screenshot, hotkey overlay, outputs, environment, startup, binds, gestures.",
-    "P3.5 Apply UI: dirty state per component, validation gating, confirmation windows, reload/overwrite.",
-    "P3.6 Preferences language switch and full Fluent catalog coverage.",
-    "Phase 4+: packaging, Nix, release, and upstream follow-up."
+    "T4.3 module layout child window.",
+    "T4.4 custom modules child window.",
+    "T4.6 system info section.",
+    "T4.7 notifications section and blocklist.",
+    "T4.8 tray, tempo, settings, media player.",
+    "T4.9 appearance section.",
+    "T4.10 reset-to-defaults confirmation.",
+    "Phase 5: Niri editor."
   ],
   "upstream": {
     "ashell": {

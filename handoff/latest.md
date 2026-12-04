@@ -5,41 +5,37 @@
 
 ## Current position
 
-Phase 2 is complete and green. The workspace has six crates and three shipped
-binaries (`desktop-settings`, `dsctl`, `ashell-validate`), hand-written typed
-models, core validation/apply services, Fluent i18n, and a headless CLI.
+Phase 3 is complete and green. The GUI has a main window, sidebar, status bar,
+About/Preferences child windows, confirmation dialogs, dirty state, per-component
+Apply/Reload, external-change overwrite confirmation, and a close guard.
 
-`sh scripts/verify.sh` passes inside the Alpine CI image. Phase 3 starts the
-application shell: typed Ashell/Niri sections, child windows, and the Apply UI.
+Phase 4 has started. The Ashell editor currently exposes General, Logging,
+Animations, OSD, Updates, Workspaces, Window Title, and Keyboard sections. Every
+edit is rendered through the lossless TOML model.
+
+`sh scripts/verify.sh` passes inside the Alpine CI image.
 
 ## Key decisions
 
-- `ashell-validate` is the only crate containing ashell-derived code. The
-  parser is derived in `src/ashell-validate/config.rs`; there is no vendored
-  copy or patch series.
+- `ashell-validate` is the only crate containing ashell-derived code. Its
+  upstream parser tests are mirrored in `tests/ashell-validate/upstream.rs`.
 - `desktop-settings-model` holds hand-written `AshellValues` and `NiriValues`
-  plus lossless readers/appliers. No upstream ashell code.
-- Ashell writes diff typed values into the original TOML, preserving comments,
-  order, and unknown keys. Niri writes through the `kdl` AST and format fields.
-- `desktop-settings-core` owns detection, paths, preferences, validation
-  orchestration, backups, guards, and atomic apply. It never links the
-  validator crate.
-- GUI and CLI are thin adapters over core and model.
-- `desktop-settings-i18n` provides `en-US`/`it-IT` Fluent catalogs to GUI and
-  CLI, with key-parity tests.
-- Validation always runs as a subprocess: `ashell-validate` for ashell,
-  `niri validate -c` for Niri. Temp files are private, output is capped, and
-  runs time out after 10 s.
-- The Ashell section needs `ashell` **and** `ashell-validate` on `PATH`.
+  plus lossless readers/appliers.
+- `desktop-settings-core` owns detection, paths, preferences, validation,
+  backups, guards, and atomic apply.
+- GUI edits are drafts in memory. Apply validates, backs up, and atomically
+  replaces; external changes open an overwrite confirmation.
+- Child windows share one `App`; no daemon or IPC.
 
-## Next phase
+## Next work
 
-Phase 3: application shell. Build the Overview and child-window flow, then the
-Ashell/Niri section editors and Apply pipeline on top of the Phase 2 services.
+Continue Phase 4: module layout and custom module child windows, then system
+info, notifications, tray/tempo/settings/media player, appearance, and reset to
+defaults. Phase 5 follows with the Niri editor.
 
 ## Read next
 
 1. `docs/adr/0004-validator-and-model-workspace.md`
-2. `docs/PROJECT.md` §5 and §7
-3. `docs/TASKS.md` Phase 3
+2. `docs/PROJECT.md` §5
+3. `docs/TASKS.md` Phase 4
 4. `state/session-state.json`
