@@ -1,0 +1,225 @@
+//! Niri managed-subset parsing, lossless apply, and validation.
+
+use desktop_settings_model::Error;
+use desktop_settings_model::niri::{
+    NiriBindAction, NiriConfig, NiriEnvVar, NiriKeybind, NiriOutput, NiriPosition, NiriSpawn,
+    NiriValues, NiriVrr, apply::apply,
+};
+
+const FULL: &str = include_str!("fixtures/niri-full.kdl");
+
+fn parsed() -> NiriConfig {
+    NiriConfig::parse(FULL).expect("parse fixture")
+}
+
+#[test]
+fn reads_every_managed_field() {
+    let config = parsed();
+    let values = config.values();
+
+    assert_eq!(values.layout_gaps, Some(8.0));
+    assert_eq!(values.layout_border_width, Some(2.0));
+    assert_eq!(values.layout_focus_ring_width, Some(4.0));
+    assert_eq!(values.layout_struts.left, Some(10.0));
+    assert_eq!(values.layout_struts.bottom, Some(20.0));
+    assert_eq!(values.animations_slowdown, Some(1.5));
+    assert_eq!(values.animations_window_open_ms, Some(120));
+    assert_eq!(
+        values.animations_window_open_curve.as_deref(),
+        Some("ease-out-expo")
+    );
+    assert_eq!(values.animations_window_close_ms, Some(140));
+    assert_eq!(
+        values.animations_window_close_curve.as_deref(),
+        Some("ease-out-quad")
+    );
+    assert_eq!(values.keyboard_layout.as_deref(), Some("us,it"));
+    assert_eq!(values.keyboard_repeat_delay, Some(300));
+    assert_eq!(values.keyboard_repeat_rate, Some(40));
+    assert_eq!(values.keyboard_track_layout.as_deref(), Some("global"));
+    assert_eq!(values.keyboard_numlock, Some(true));
+    assert_eq!(values.touchpad_tap, Some(true));
+    assert_eq!(values.touchpad_natural_scroll, Some(true));
+    assert_eq!(values.touchpad_dwt, Some(true));
+    assert_eq!(values.touchpad_accel_speed, Some(0.2));
+    assert_eq!(values.touchpad_accel_profile.as_deref(), Some("adaptive"));
+    assert_eq!(values.mouse_accel_speed, Some(-0.1));
+    assert_eq!(values.cursor_size, Some(24));
+    assert_eq!(values.cursor_theme.as_deref(), Some("Adwaita"));
+    assert_eq!(
+        values.screenshot_path.as_deref(),
+        Some("~/Pictures/Screenshots/%Y.png")
+    );
+    assert_eq!(values.hotkey_overlay_skip_at_startup, Some(true));
+    assert_eq!(values.outputs.len(), 2);
+    assert_eq!(values.outputs[0].name, "eDP-1");
+    assert_eq!(values.outputs[0].scale, Some(1.5));
+    assert_eq!(
+        values.outputs[0].variable_refresh_rate,
+        Some(NiriVrr::OnDemand)
+    );
+    assert_eq!(
+        values.outputs[1].variable_refresh_rate,
+        Some(NiriVrr::Always)
+    );
+    assert_eq!(values.environment.len(), 2);
+    assert_eq!(values.environment[1].name, "DISPLAY");
+    assert_eq!(values.spawn_at_startup.len(), 1);
+    assert_eq!(values.keybinds.len(), 2);
+    assert_eq!(values.keybinds[0].actions[0].name, "spawn");
+    assert_eq!(values.gestures.hot_corners, ["top-left", "top-right"]);
+    assert_eq!(values.gestures.dnd_edge_view_scroll.delay_ms, Some(100));
+    assert_eq!(
+        values.gestures.dnd_edge_workspace_switch.trigger_height,
+        Some(50.0)
+    );
+}
+
+#[test]
+fn unchanged_apply_is_byte_identical() {
+    let config = parsed();
+
+    let rendered = apply(&config, config.values()).expect("apply unchanged");
+
+    assert_eq!(rendered, FULL);
+}
+
+#[test]
+fn changing_scalars_preserves_comments_and_unknown_nodes() {
+    let config = parsed();
+    let mut values = config.values().clone();
+    values.layout_gaps = Some(24.0);
+    values.screenshot_path = Some("~/Pictures/new.png".to_owned());
+    values.touchpad_tap = Some(false);
+    values.animations_window_open_ms = Some(200);
+
+    let rendered = apply(&config, &values).expect("apply changes");
+
+    assert!(rendered.contains("gaps 24"));
+    assert!(rendered.contains("duration-ms 200"));
+    assert!(rendered.contains("screenshot-path \"~/Pictures/new.png\""));
+    assert!(rendered.contains("// keep me"));
+    assert!(rendered.contains("include \"extra.kdl\""));
+    assert!(rendered.contains("background-color \"#000000\""));
+    assert!(!rendered.contains("        tap\n"));
+
+    let reparsed = NiriConfig::parse(&rendered).expect("reparse");
+    assert_eq!(reparsed.values().layout_gaps, Some(24.0));
+    assert_eq!(reparsed.values().touchpad_tap, None);
+    assert_eq!(
+        reparsed.values().screenshot_path.as_deref(),
+        Some("~/Pictures/new.png")
+    );
+}
+
+#[test]
+fn missing_managed_nodes_are_inserted() {
+    let config = NiriConfig::parse("// empty\n").expect("parse empty");
+    let values = NiriValues {
+        layout_gaps: Some(16.0),
+        keyboard_layout: Some("us".to_owned()),
+        animations_off: Some(true),
+        screenshot_path: Some("~/shot.png".to_owned()),
+        ..NiriValues::default()
+    };
+
+    let rendered = apply(&config, &values).expect("apply into empty");
+    let reparsed = NiriConfig::parse(&rendered).expect("reparse inserted config");
+
+    assert!(rendered.starts_with("// empty\n"));
+    assert_eq!(reparsed.values().layout_gaps, Some(16.0));
+    assert_eq!(reparsed.values().keyboard_layout.as_deref(), Some("us"));
+    assert_eq!(reparsed.values().animations_off, Some(true));
+    assert_eq!(
+        reparsed.values().screenshot_path.as_deref(),
+        Some("~/shot.png")
+    );
+}
+
+#[test]
+fn outputs_environment_spawn_and_binds_round_trip() {
+    let config = parsed();
+    let mut values = config.values().clone();
+    values.outputs[0].scale = Some(2.0);
+    values.outputs[0].position = Some(NiriPosition { x: 100, y: 50 });
+    values.outputs[0].variable_refresh_rate = Some(NiriVrr::Always);
+    values.outputs.push(NiriOutput {
+        name: "DP-1".to_owned(),
+        mode: Some("2560x1440@144".to_owned()),
+        scale: Some(1.0),
+        position: Some(NiriPosition { x: 1920, y: 0 }),
+        transform: Some("normal".to_owned()),
+        variable_refresh_rate: Some(NiriVrr::OnDemand),
+    });
+    values.environment.push(NiriEnvVar {
+        name: "MOZ_ENABLE_WAYLAND".to_owned(),
+        value: "1".to_owned(),
+    });
+    values.spawn_at_startup.push(NiriSpawn {
+        command: vec!["swaybg".to_owned(), "-i".to_owned(), "wall.png".to_owned()],
+    });
+    values.keybinds.push(NiriKeybind {
+        key: "Mod+Return".to_owned(),
+        actions: vec![NiriBindAction {
+            name: "spawn".to_owned(),
+            args: vec!["foot".to_owned()],
+        }],
+    });
+    values.gestures.hot_corners = vec!["bottom-right".to_owned()];
+    values.gestures.dnd_edge_view_scroll.max_speed = Some(2000.0);
+
+    let rendered = apply(&config, &values).expect("apply lists");
+    let reparsed = NiriConfig::parse(&rendered).expect("reparse lists");
+
+    assert_eq!(reparsed.values(), &values);
+    assert!(rendered.contains("// unknown output setting, preserved"));
+}
+
+#[test]
+fn removing_an_output_keeps_the_rest() {
+    let config = parsed();
+    let mut values = config.values().clone();
+    values.outputs.retain(|output| output.name == "eDP-1");
+
+    let rendered = apply(&config, &values).expect("remove output");
+    let reparsed = NiriConfig::parse(&rendered).expect("reparse removed output");
+
+    assert_eq!(reparsed.values().outputs, values.outputs);
+    assert!(!rendered.contains("HDMI-A-1"));
+}
+
+#[test]
+fn invalid_kdl_is_an_error() {
+    let error = NiriConfig::parse("layout {\n").expect_err("invalid KDL");
+
+    assert!(matches!(error, Error::Kdl(_)));
+}
+
+#[test]
+fn invalid_values_are_rejected_before_rendering() {
+    let config = NiriConfig::parse("").expect("parse empty");
+    let values = NiriValues {
+        layout_gaps: Some(-1.0),
+        ..NiriValues::default()
+    };
+
+    let error = apply(&config, &values).expect_err("negative gaps");
+
+    assert!(matches!(error, Error::Invalid(_)));
+}
+
+#[test]
+fn malformed_keybind_is_rejected() {
+    let config = NiriConfig::parse("").expect("parse empty");
+    let values = NiriValues {
+        keybinds: vec![NiriKeybind {
+            key: "Mod+Q".to_owned(),
+            actions: Vec::new(),
+        }],
+        ..NiriValues::default()
+    };
+
+    let error = apply(&config, &values).expect_err("empty action list");
+
+    assert!(matches!(error, Error::Invalid(_)));
+}

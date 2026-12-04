@@ -13,8 +13,12 @@ repository.workspace = true
 [lib]
 path = "lib.rs"
 
+[[test]]
+name = "niri"
+path = "../../tests/desktop-settings-model/niri.rs"
+
 [dependencies]
-kdl.workspace = true
+kdl = { workspace = true, features = [ "v1-fallback" ] }
 thiserror.workspace = true
 
 [lints]

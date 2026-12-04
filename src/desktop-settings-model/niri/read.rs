@@ -140,7 +140,12 @@ fn string(node: Option<&KdlNode>) -> Option<String> {
 }
 
 fn flag(node: Option<&KdlNode>) -> Option<bool> {
-    Some(value(node?)?.as_bool().unwrap_or(true))
+    let node = node?;
+    Some(
+        node.entries()
+            .first()
+            .is_none_or(|entry| entry.value().as_bool().unwrap_or(true)),
+    )
 }
 
 fn position(node: &KdlNode) -> NiriPosition {

@@ -1,0 +1,129 @@
+// leading comment that must survive every edit
+include "extra.kdl"
+
+layout {
+    gaps 8
+
+    border {
+        width 2
+    }
+
+    focus-ring {
+        width 4
+    }
+
+    struts {
+        left 10
+        right 10
+        top 20
+        bottom 20
+    }
+
+    // keep me
+    center-focused-column "never"
+}
+
+animations {
+    slowdown 1.5
+
+    window-open {
+        duration-ms 120
+        curve "ease-out-expo"
+    }
+
+    window-close {
+        duration-ms 140
+        curve "ease-out-quad"
+    }
+}
+
+input {
+    keyboard {
+        xkb {
+            layout "us,it"
+        }
+
+        repeat-delay 300
+        repeat-rate 40
+        track-layout "global"
+        numlock
+    }
+
+    touchpad {
+        tap
+        natural-scroll
+        dwt
+        accel-speed 0.2
+        accel-profile "adaptive"
+    }
+
+    mouse {
+        accel-speed -0.1
+        accel-profile "flat"
+        natural-scroll
+    }
+}
+
+cursor {
+    xcursor-size 24
+    xcursor-theme "Adwaita"
+}
+
+screenshot-path "~/Pictures/Screenshots/%Y.png"
+
+hotkey-overlay {
+    skip-at-startup
+}
+
+output "eDP-1" {
+    mode "1920x1080@60"
+    scale 1.5
+    position x=0 y=0
+    transform "normal"
+    variable-refresh-rate on-demand=true
+
+    // unknown output setting, preserved
+    background-color "#000000"
+}
+
+output "HDMI-A-1" {
+    scale 1
+    transform "90"
+    variable-refresh-rate
+}
+
+environment {
+    QT_QPA_PLATFORM "wayland"
+    DISPLAY null
+}
+
+spawn-at-startup "waybar" "-b" "top"
+
+binds {
+    Mod+T {
+        spawn "alacritty"
+    }
+
+    Mod+Q {
+        close-window
+    }
+}
+
+gestures {
+    dnd-edge-view-scroll {
+        trigger-width 30
+        delay-ms 100
+        max-speed 1500
+    }
+
+    dnd-edge-workspace-switch {
+        trigger-height 50
+        delay-ms 100
+        max-speed 1500
+    }
+
+    hot-corners {
+        top-left
+        top-right
+    }
+}

@@ -4,3 +4,5 @@
 pub mod ashell;
 pub mod error;
 pub mod niri;
+
+pub use error::Error;
