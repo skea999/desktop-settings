@@ -1,5 +1,9 @@
 //! Ashell model reading and lossless apply.
 
+use std::fs;
+use std::path::PathBuf;
+use std::process::Command;
+
 use desktop_settings_model::Error;
 use desktop_settings_model::ashell::{AshellConfig, AshellValues, Settings, apply::apply};
 
@@ -7,6 +11,20 @@ const FULL: &str = include_str!("../ashell-validate/fixtures/ashell-full.toml");
 
 fn parsed() -> AshellConfig {
     AshellConfig::parse(FULL).expect("parse fixture")
+}
+
+fn validator() -> PathBuf {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let target = std::env::var_os("CARGO_TARGET_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("artifacts/target"));
+    let path = target.join("debug/ashell-validate");
+    assert!(
+        path.is_file(),
+        "ashell-validate binary missing at {}",
+        path.display()
+    );
+    path
 }
 
 #[test]
@@ -139,4 +157,33 @@ fn invalid_toml_is_an_error() {
     let error = AshellConfig::parse("settings = [\n").expect_err("invalid TOML");
 
     assert!(matches!(error, Error::Invalid(_)));
+}
+
+#[test]
+fn validator_accepts_the_rendered_full_config() {
+    let config = parsed();
+    let mut values = config.values().clone();
+    values.language = Some("it-IT".to_owned());
+    let rendered = apply(&config, &values).expect("apply change");
+
+    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("ashell-sync.toml");
+    fs::write(&path, &rendered).expect("write rendered config");
+    let output = Command::new(validator())
+        .arg(&path)
+        .arg("--json")
+        .output()
+        .expect("run ashell-validate");
+
+    assert!(
+        output.status.success(),
+        "validator rejected the model output: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("\"valid\": true"),
+        "unexpected report: {}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let reparsed = AshellConfig::parse(&rendered).expect("reparse");
+    assert_eq!(reparsed.values().language.as_deref(), Some("it-IT"));
 }
