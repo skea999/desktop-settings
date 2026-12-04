@@ -131,7 +131,7 @@ binaries; child windows open and close; language changes reload strings.
 - [x] **T4.1** General section: language, region, position, layer, outputs,
   `enable_esc_key`, animations, OSD.
 - [x] **T4.2** Logging section: level, target, directory.
-- [ ] **T4.3** Module layout child window: left, center, right, groups, custom
+- [x] **T4.3** Module layout child window: left, center, right, groups, custom
   modules.
 - [ ] **T4.4** Custom modules child window: list, add, edit, delete, reorder.
 - [x] **T4.5** Updates, workspaces, window title, keyboard layout, keyboard
@@ -140,10 +140,10 @@ binaries; child windows open and close; language changes reload strings.
   temperature, disk, mounts, thresholds.
 - [x] **T4.7** Notifications section: format, timestamps, grouping, toasts,
   history, blocklist child window.
-- [ ] **T4.8** Tray, Tempo, Settings, Media Player sections.
-- [ ] **T4.9** Appearance section: font, weight, scale, opacity, blur, bar
+- [x] **T4.8** Tray, Tempo, Settings, Media Player sections.
+- [x] **T4.9** Appearance section: font, weight, scale, opacity, blur, bar
   surface, radius, margin, padding, border, colors, menu, workspace colors.
-- [ ] **T4.10** Reset-to-defaults action and canonical rewrite confirmation.
+- [x] **T4.10** Reset-to-defaults action and canonical rewrite confirmation.
 
 **Verification:** every field in the ashell 0.12.1 schema has a UI mapping or an
 explicit reason to be read-only; full config round-trips.

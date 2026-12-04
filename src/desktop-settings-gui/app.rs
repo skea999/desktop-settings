@@ -114,6 +114,82 @@ pub enum AshellField {
     NotificationsHistoryLimit,
     NotificationsToastTimeoutBar,
     NotificationsBlocklist,
+    TrayBlocklist,
+    TrayRightClick,
+    TempoClockFormat,
+    TempoFormats,
+    TempoTimezones,
+    TempoWeatherLocation,
+    TempoWeatherIndicator,
+    TempoWindSpeedUnit,
+    MediaIndicatorFormat,
+    MediaIndicatorFields,
+    MediaMaxTextLength,
+    MediaVisualizer,
+    MediaMenuVisualizer,
+    MediaFramerate,
+    MediaControlLeft,
+    MediaControlMiddle,
+    MediaControlRight,
+    MediaControlScroll,
+    SettingsLockCmd,
+    SettingsShutdownCmd,
+    SettingsSuspendCmd,
+    SettingsHibernateCmd,
+    SettingsRebootCmd,
+    SettingsLogoutCmd,
+    SettingsBatteryFormat,
+    SettingsPeripheralBatteryFormat,
+    SettingsAudioIndicatorFormat,
+    SettingsMicrophoneIndicatorFormat,
+    SettingsNetworkIndicatorFormat,
+    SettingsNetworkBackend,
+    SettingsBluetoothIndicatorFormat,
+    SettingsBrightnessIndicatorFormat,
+    SettingsAudioSinksMoreCmd,
+    SettingsAudioSourcesMoreCmd,
+    SettingsAudioSinkPostSwitchCmd,
+    SettingsAudioSourcePostSwitchCmd,
+    SettingsWifiMoreCmd,
+    SettingsVpnMoreCmd,
+    SettingsBluetoothMoreCmd,
+    SettingsVolumeStep,
+    SettingsMaxVolume,
+    SettingsPeripheralIndicators,
+    SettingsIndicators,
+    SettingsBatteryHideWhenFull,
+    SettingsPeripheralExpanded,
+    SettingsBatteryHealth,
+    SettingsWifiPasswordAgent,
+    SettingsRemoveAirplane,
+    SettingsRemoveIdle,
+    SettingsRemoveDnd,
+    SettingsEnableTooltips,
+    SettingsKeyboardBacklight,
+    AppearanceFontName,
+    AppearanceFontWeight,
+    AppearanceScaleFactor,
+    AppearanceOpacity,
+    AppearanceBackgroundColor,
+    AppearancePrimaryColor,
+    AppearanceSuccessColor,
+    AppearanceWarningColor,
+    AppearanceDangerColor,
+    AppearanceTextColor,
+    AppearanceWorkspaceColors,
+    AppearanceSpecialWorkspaceColors,
+    AppearanceBlur,
+    AppearanceModules,
+    AppearanceBarSurface,
+    AppearanceBarRadius,
+    AppearanceBarMargin,
+    AppearanceBarPadding,
+    AppearanceBarBorderWidth,
+    AppearanceBarBorderColor,
+    AppearanceMenuBackdrop,
+    ModulesLeft,
+    ModulesCenter,
+    ModulesRight,
 }
 
 #[derive(Debug, Clone)]
@@ -147,6 +223,7 @@ pub enum WindowKind {
     Main,
     About,
     Preferences,
+    ModuleLayout,
     Confirm(ConfirmKind),
 }
 
@@ -154,6 +231,7 @@ pub enum WindowKind {
 #[doc(hidden)]
 pub enum ConfirmKind {
     Overwrite(Component),
+    ResetDefaults(Component),
     DiscardAndQuit,
 }
 
@@ -176,12 +254,14 @@ pub enum Message {
     ValidateCurrent,
     Apply(Component),
     Reload(Component),
+    ResetDefaults(Component),
     AshellText(AshellField, String),
     AshellBool(AshellField, bool),
     AshellOutputs(String),
     SetLanguage(String),
     OpenAbout,
     OpenPreferences,
+    OpenModuleLayout,
     Confirm(window::Id),
     Cancel(window::Id),
     Quit,
@@ -297,6 +377,9 @@ impl App {
                 self.reload_component(component);
                 Task::none()
             }
+            Message::ResetDefaults(component) => {
+                self.open_confirm(ConfirmKind::ResetDefaults(component))
+            }
             Message::AshellText(field, value) => {
                 self.update_ashell_text(field, &value);
                 Task::none()
@@ -315,6 +398,7 @@ impl App {
             }
             Message::OpenAbout => Self::open_child(WindowKind::About, (520.0, 420.0)),
             Message::OpenPreferences => Self::open_child(WindowKind::Preferences, (420.0, 260.0)),
+            Message::OpenModuleLayout => Self::open_child(WindowKind::ModuleLayout, (620.0, 420.0)),
             Message::Confirm(id) => self.confirm(id),
             Message::Cancel(id) => window::close(id),
             Message::Quit => {
@@ -395,6 +479,10 @@ impl App {
         match kind {
             ConfirmKind::Overwrite(component) => {
                 Task::batch([close, self.apply_component(component, true)])
+            }
+            ConfirmKind::ResetDefaults(component) => {
+                self.set_draft(component, Vec::new());
+                Task::batch([close, self.apply_component(component, false)])
             }
             ConfirmKind::DiscardAndQuit => {
                 self.editors.clear();
@@ -929,6 +1017,466 @@ impl App {
                     .get_or_insert_with(Default::default)
                     .blocklist = Some(blocklist);
             }
+            AshellField::TrayBlocklist => {
+                let blocklist = value
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|entry| !entry.is_empty())
+                    .map(str::to_owned)
+                    .collect();
+                form.values
+                    .tray
+                    .get_or_insert_with(Default::default)
+                    .blocklist = Some(blocklist);
+            }
+            AshellField::TrayRightClick => {
+                form.values
+                    .tray
+                    .get_or_insert_with(Default::default)
+                    .right_click = option;
+            }
+            AshellField::TempoClockFormat => {
+                form.values
+                    .tempo
+                    .get_or_insert_with(Default::default)
+                    .clock_format = option;
+            }
+            AshellField::TempoFormats => {
+                let formats = value
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|entry| !entry.is_empty())
+                    .map(str::to_owned)
+                    .collect();
+                form.values
+                    .tempo
+                    .get_or_insert_with(Default::default)
+                    .formats = Some(formats);
+            }
+            AshellField::TempoTimezones => {
+                let timezones = value
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|entry| !entry.is_empty())
+                    .map(str::to_owned)
+                    .collect();
+                form.values
+                    .tempo
+                    .get_or_insert_with(Default::default)
+                    .timezones = Some(timezones);
+            }
+            AshellField::TempoWeatherLocation => {
+                form.values
+                    .tempo
+                    .get_or_insert_with(Default::default)
+                    .weather_location = parse_toml_value(value);
+            }
+            AshellField::TempoWeatherIndicator => {
+                form.values
+                    .tempo
+                    .get_or_insert_with(Default::default)
+                    .weather_indicator = option;
+            }
+            AshellField::TempoWindSpeedUnit => {
+                form.values
+                    .tempo
+                    .get_or_insert_with(Default::default)
+                    .wind_speed_unit = option;
+            }
+            AshellField::MediaIndicatorFormat => {
+                form.values
+                    .media_player
+                    .get_or_insert_with(Default::default)
+                    .indicator_format = option;
+            }
+            AshellField::MediaIndicatorFields => {
+                let fields = value
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|entry| !entry.is_empty())
+                    .map(str::to_owned)
+                    .collect();
+                form.values
+                    .media_player
+                    .get_or_insert_with(Default::default)
+                    .indicator_fields = Some(fields);
+            }
+            AshellField::MediaMaxTextLength => {
+                if let Ok(length) = value.parse::<u32>() {
+                    form.values
+                        .media_player
+                        .get_or_insert_with(Default::default)
+                        .max_text_length = Some(length);
+                }
+            }
+            AshellField::MediaVisualizer => {
+                form.values
+                    .media_player
+                    .get_or_insert_with(Default::default)
+                    .indicator_visualizer = option;
+            }
+            AshellField::MediaFramerate => {
+                if let Ok(framerate) = value.parse::<u32>() {
+                    form.values
+                        .media_player
+                        .get_or_insert_with(Default::default)
+                        .visualizer_framerate = Some(framerate);
+                }
+            }
+            AshellField::MediaControlLeft => {
+                form.values
+                    .media_player
+                    .get_or_insert_with(Default::default)
+                    .indicator_controls
+                    .get_or_insert_with(Default::default)
+                    .left = option;
+            }
+            AshellField::MediaControlMiddle => {
+                form.values
+                    .media_player
+                    .get_or_insert_with(Default::default)
+                    .indicator_controls
+                    .get_or_insert_with(Default::default)
+                    .middle = option;
+            }
+            AshellField::MediaControlRight => {
+                form.values
+                    .media_player
+                    .get_or_insert_with(Default::default)
+                    .indicator_controls
+                    .get_or_insert_with(Default::default)
+                    .right = option;
+            }
+            AshellField::MediaControlScroll => {
+                form.values
+                    .media_player
+                    .get_or_insert_with(Default::default)
+                    .indicator_controls
+                    .get_or_insert_with(Default::default)
+                    .scroll = option;
+            }
+            AshellField::SettingsLockCmd => {
+                form.values
+                    .settings
+                    .get_or_insert_with(Default::default)
+                    .lock_cmd = option;
+            }
+            AshellField::SettingsShutdownCmd => {
+                form.values
+                    .settings
+                    .get_or_insert_with(Default::default)
+                    .shutdown_cmd = option;
+            }
+            AshellField::SettingsSuspendCmd => {
+                form.values
+                    .settings
+                    .get_or_insert_with(Default::default)
+                    .suspend_cmd = option;
+            }
+            AshellField::SettingsHibernateCmd => {
+                form.values
+                    .settings
+                    .get_or_insert_with(Default::default)
+                    .hibernate_cmd = option;
+            }
+            AshellField::SettingsRebootCmd => {
+                form.values
+                    .settings
+                    .get_or_insert_with(Default::default)
+                    .reboot_cmd = option;
+            }
+            AshellField::SettingsLogoutCmd => {
+                form.values
+                    .settings
+                    .get_or_insert_with(Default::default)
+                    .logout_cmd = option;
+            }
+            AshellField::SettingsBatteryFormat => {
+                form.values
+                    .settings
+                    .get_or_insert_with(Default::default)
+                    .battery_format = option;
+            }
+            AshellField::SettingsPeripheralBatteryFormat => {
+                form.values
+                    .settings
+                    .get_or_insert_with(Default::default)
+                    .peripheral_battery_format = option;
+            }
+            AshellField::SettingsAudioIndicatorFormat => {
+                form.values
+                    .settings
+                    .get_or_insert_with(Default::default)
+                    .audio_indicator_format = option;
+            }
+            AshellField::SettingsMicrophoneIndicatorFormat => {
+                form.values
+                    .settings
+                    .get_or_insert_with(Default::default)
+                    .microphone_indicator_format = option;
+            }
+            AshellField::SettingsNetworkIndicatorFormat => {
+                form.values
+                    .settings
+                    .get_or_insert_with(Default::default)
+                    .network_indicator_format = option;
+            }
+            AshellField::SettingsNetworkBackend => {
+                form.values
+                    .settings
+                    .get_or_insert_with(Default::default)
+                    .network_backend = option;
+            }
+            AshellField::SettingsBluetoothIndicatorFormat => {
+                form.values
+                    .settings
+                    .get_or_insert_with(Default::default)
+                    .bluetooth_indicator_format = option;
+            }
+            AshellField::SettingsBrightnessIndicatorFormat => {
+                form.values
+                    .settings
+                    .get_or_insert_with(Default::default)
+                    .brightness_indicator_format = option;
+            }
+            AshellField::SettingsAudioSinksMoreCmd => {
+                form.values
+                    .settings
+                    .get_or_insert_with(Default::default)
+                    .audio_sinks_more_cmd = option;
+            }
+            AshellField::SettingsAudioSourcesMoreCmd => {
+                form.values
+                    .settings
+                    .get_or_insert_with(Default::default)
+                    .audio_sources_more_cmd = option;
+            }
+            AshellField::SettingsAudioSinkPostSwitchCmd => {
+                form.values
+                    .settings
+                    .get_or_insert_with(Default::default)
+                    .audio_sink_post_switch_cmd = option;
+            }
+            AshellField::SettingsAudioSourcePostSwitchCmd => {
+                form.values
+                    .settings
+                    .get_or_insert_with(Default::default)
+                    .audio_source_post_switch_cmd = option;
+            }
+            AshellField::SettingsWifiMoreCmd => {
+                form.values
+                    .settings
+                    .get_or_insert_with(Default::default)
+                    .wifi_more_cmd = option;
+            }
+            AshellField::SettingsVpnMoreCmd => {
+                form.values
+                    .settings
+                    .get_or_insert_with(Default::default)
+                    .vpn_more_cmd = option;
+            }
+            AshellField::SettingsBluetoothMoreCmd => {
+                form.values
+                    .settings
+                    .get_or_insert_with(Default::default)
+                    .bluetooth_more_cmd = option;
+            }
+            AshellField::SettingsVolumeStep => {
+                if let Ok(value) = value.parse::<u8>() {
+                    form.values
+                        .settings
+                        .get_or_insert_with(Default::default)
+                        .volume_step = Some(value);
+                }
+            }
+            AshellField::SettingsMaxVolume => {
+                if let Ok(value) = value.parse::<u8>() {
+                    form.values
+                        .settings
+                        .get_or_insert_with(Default::default)
+                        .max_volume = Some(value);
+                }
+            }
+            AshellField::SettingsPeripheralIndicators => {
+                form.values
+                    .settings
+                    .get_or_insert_with(Default::default)
+                    .peripheral_indicators = parse_toml_value(value);
+            }
+            AshellField::SettingsIndicators => {
+                form.values
+                    .settings
+                    .get_or_insert_with(Default::default)
+                    .indicators = parse_toml_value(value);
+            }
+            AshellField::AppearanceFontName => {
+                form.values
+                    .appearance
+                    .get_or_insert_with(Default::default)
+                    .font_name = option;
+            }
+            AshellField::AppearanceFontWeight => {
+                form.values
+                    .appearance
+                    .get_or_insert_with(Default::default)
+                    .font_weight = option;
+            }
+            AshellField::AppearanceScaleFactor => {
+                if let Ok(value) = value.parse::<f64>() {
+                    form.values
+                        .appearance
+                        .get_or_insert_with(Default::default)
+                        .scale_factor = Some(value);
+                }
+            }
+            AshellField::AppearanceOpacity => {
+                form.values
+                    .appearance
+                    .get_or_insert_with(Default::default)
+                    .opacity = parse_toml_value(value);
+            }
+            AshellField::AppearanceBackgroundColor => {
+                form.values
+                    .appearance
+                    .get_or_insert_with(Default::default)
+                    .background_color = parse_toml_value(value);
+            }
+            AshellField::AppearancePrimaryColor => {
+                form.values
+                    .appearance
+                    .get_or_insert_with(Default::default)
+                    .primary_color = parse_toml_value(value);
+            }
+            AshellField::AppearanceSuccessColor => {
+                form.values
+                    .appearance
+                    .get_or_insert_with(Default::default)
+                    .success_color = parse_toml_value(value);
+            }
+            AshellField::AppearanceWarningColor => {
+                form.values
+                    .appearance
+                    .get_or_insert_with(Default::default)
+                    .warning_color = parse_toml_value(value);
+            }
+            AshellField::AppearanceDangerColor => {
+                form.values
+                    .appearance
+                    .get_or_insert_with(Default::default)
+                    .danger_color = parse_toml_value(value);
+            }
+            AshellField::AppearanceTextColor => {
+                form.values
+                    .appearance
+                    .get_or_insert_with(Default::default)
+                    .text_color = parse_toml_value(value);
+            }
+            AshellField::AppearanceWorkspaceColors => {
+                form.values
+                    .appearance
+                    .get_or_insert_with(Default::default)
+                    .workspace_colors = parse_toml_array(value);
+            }
+            AshellField::AppearanceSpecialWorkspaceColors => {
+                form.values
+                    .appearance
+                    .get_or_insert_with(Default::default)
+                    .special_workspace_colors = parse_toml_array(value);
+            }
+            AshellField::AppearanceBlur => {
+                form.values
+                    .appearance
+                    .get_or_insert_with(Default::default)
+                    .blur = option;
+            }
+            AshellField::AppearanceModules => {
+                form.values
+                    .appearance
+                    .get_or_insert_with(Default::default)
+                    .modules = parse_toml_value(value);
+            }
+            AshellField::AppearanceBarSurface => {
+                form.values
+                    .appearance
+                    .get_or_insert_with(Default::default)
+                    .bar
+                    .get_or_insert_with(Default::default)
+                    .surface = option;
+            }
+            AshellField::AppearanceBarRadius => {
+                form.values
+                    .appearance
+                    .get_or_insert_with(Default::default)
+                    .bar
+                    .get_or_insert_with(Default::default)
+                    .radius = parse_toml_value(value);
+            }
+            AshellField::AppearanceBarMargin => {
+                form.values
+                    .appearance
+                    .get_or_insert_with(Default::default)
+                    .bar
+                    .get_or_insert_with(Default::default)
+                    .margin = parse_toml_value(value);
+            }
+            AshellField::AppearanceBarPadding => {
+                form.values
+                    .appearance
+                    .get_or_insert_with(Default::default)
+                    .bar
+                    .get_or_insert_with(Default::default)
+                    .padding = parse_toml_value(value);
+            }
+            AshellField::AppearanceBarBorderWidth => {
+                if let Ok(width) = value.parse::<f64>() {
+                    form.values
+                        .appearance
+                        .get_or_insert_with(Default::default)
+                        .bar
+                        .get_or_insert_with(Default::default)
+                        .border
+                        .get_or_insert_with(Default::default)
+                        .width = Some(width);
+                }
+            }
+            AshellField::AppearanceBarBorderColor => {
+                form.values
+                    .appearance
+                    .get_or_insert_with(Default::default)
+                    .bar
+                    .get_or_insert_with(Default::default)
+                    .border
+                    .get_or_insert_with(Default::default)
+                    .color = option;
+            }
+            AshellField::AppearanceMenuBackdrop => {
+                if let Ok(backdrop) = value.parse::<f64>() {
+                    form.values
+                        .appearance
+                        .get_or_insert_with(Default::default)
+                        .menu
+                        .get_or_insert_with(Default::default)
+                        .backdrop = Some(backdrop);
+                }
+            }
+            AshellField::ModulesLeft => {
+                form.values
+                    .modules
+                    .get_or_insert_with(Default::default)
+                    .left = parse_toml_value(value);
+            }
+            AshellField::ModulesCenter => {
+                form.values
+                    .modules
+                    .get_or_insert_with(Default::default)
+                    .center = parse_toml_value(value);
+            }
+            AshellField::ModulesRight => {
+                form.values
+                    .modules
+                    .get_or_insert_with(Default::default)
+                    .right = parse_toml_value(value);
+            }
             AshellField::Outputs
             | AshellField::EscKey
             | AshellField::AnimationsEnabled
@@ -943,7 +1491,17 @@ impl App {
             | AshellField::NotificationsShowBodies
             | AshellField::NotificationsGrouped
             | AshellField::NotificationsToast
-            | AshellField::NotificationsToastTimeoutBar => {}
+            | AshellField::NotificationsToastTimeoutBar
+            | AshellField::MediaMenuVisualizer
+            | AshellField::SettingsBatteryHideWhenFull
+            | AshellField::SettingsPeripheralExpanded
+            | AshellField::SettingsBatteryHealth
+            | AshellField::SettingsWifiPasswordAgent
+            | AshellField::SettingsRemoveAirplane
+            | AshellField::SettingsRemoveIdle
+            | AshellField::SettingsRemoveDnd
+            | AshellField::SettingsEnableTooltips
+            | AshellField::SettingsKeyboardBacklight => {}
         }
         self.render_ashell_draft();
     }
@@ -1029,6 +1587,66 @@ impl App {
                     .get_or_insert_with(Default::default)
                     .toast_timeout_bar = Some(value);
             }
+            AshellField::MediaMenuVisualizer => {
+                form.values
+                    .media_player
+                    .get_or_insert_with(Default::default)
+                    .menu_visualizer = Some(value);
+            }
+            AshellField::SettingsBatteryHideWhenFull => {
+                form.values
+                    .settings
+                    .get_or_insert_with(Default::default)
+                    .battery_hide_when_full = Some(value);
+            }
+            AshellField::SettingsPeripheralExpanded => {
+                form.values
+                    .settings
+                    .get_or_insert_with(Default::default)
+                    .peripheral_expanded_by_default = Some(value);
+            }
+            AshellField::SettingsBatteryHealth => {
+                form.values
+                    .settings
+                    .get_or_insert_with(Default::default)
+                    .battery_health = Some(value);
+            }
+            AshellField::SettingsWifiPasswordAgent => {
+                form.values
+                    .settings
+                    .get_or_insert_with(Default::default)
+                    .wifi_password_agent = Some(value);
+            }
+            AshellField::SettingsRemoveAirplane => {
+                form.values
+                    .settings
+                    .get_or_insert_with(Default::default)
+                    .remove_airplane_btn = Some(value);
+            }
+            AshellField::SettingsRemoveIdle => {
+                form.values
+                    .settings
+                    .get_or_insert_with(Default::default)
+                    .remove_idle_btn = Some(value);
+            }
+            AshellField::SettingsRemoveDnd => {
+                form.values
+                    .settings
+                    .get_or_insert_with(Default::default)
+                    .remove_dnd_btn = Some(value);
+            }
+            AshellField::SettingsEnableTooltips => {
+                form.values
+                    .settings
+                    .get_or_insert_with(Default::default)
+                    .enable_tooltips = Some(value);
+            }
+            AshellField::SettingsKeyboardBacklight => {
+                form.values
+                    .settings
+                    .get_or_insert_with(Default::default)
+                    .keyboard_backlight_slider = Some(value);
+            }
             _ => {}
         }
         self.render_ashell_draft();
@@ -1090,6 +1708,7 @@ impl App {
             Some(WindowKind::Main) => self.tr("app-title", &[]),
             Some(WindowKind::About) => self.tr("about-title", &[]),
             Some(WindowKind::Preferences) => self.tr("preferences-title", &[]),
+            Some(WindowKind::ModuleLayout) => self.tr("module-layout", &[]),
             Some(WindowKind::Confirm(_)) => self.tr("confirm-title", &[]),
             None => self.tr("app-title", &[]),
         }
@@ -1100,6 +1719,7 @@ impl App {
             Some(WindowKind::Main) => self.view_main(),
             Some(WindowKind::About) => self.view_about(window_id),
             Some(WindowKind::Preferences) => self.view_preferences(window_id),
+            Some(WindowKind::ModuleLayout) => self.view_module_layout(window_id),
             Some(WindowKind::Confirm(kind)) => self.view_confirm(window_id, *kind),
             None => container(text("")).into(),
         }
@@ -1286,6 +1906,9 @@ impl App {
             button(text(self.tr("reload", &[])))
                 .style(theme::sidebar_button)
                 .on_press(Message::Reload(component)),
+            button(text(self.tr("reset-defaults", &[])))
+                .style(theme::danger_button)
+                .on_press(Message::ResetDefaults(component)),
         ]
         .spacing(8)
         .into()
@@ -2007,8 +2630,786 @@ impl App {
             items = items.push(self.text_field(label, value, field));
         }
 
+        items = items.push(text(self.tr("ashell-tray", &[])).size(20));
+        for (label, value, field) in [
+            (
+                "ashell-tray-blocklist",
+                values
+                    .tray
+                    .as_ref()
+                    .and_then(|tray| tray.blocklist.as_ref())
+                    .map(|blocklist| blocklist.join(", "))
+                    .unwrap_or_default(),
+                AshellField::TrayBlocklist,
+            ),
+            (
+                "ashell-tray-right-click",
+                values
+                    .tray
+                    .as_ref()
+                    .and_then(|tray| tray.right_click.as_deref())
+                    .unwrap_or_default()
+                    .to_owned(),
+                AshellField::TrayRightClick,
+            ),
+        ] {
+            items = items.push(self.text_field(label, value, field));
+        }
+
+        items = items.push(text(self.tr("ashell-tempo", &[])).size(20));
+        for (label, value, field) in [
+            (
+                "ashell-tempo-clock",
+                values
+                    .tempo
+                    .as_ref()
+                    .and_then(|tempo| tempo.clock_format.as_deref())
+                    .unwrap_or_default()
+                    .to_owned(),
+                AshellField::TempoClockFormat,
+            ),
+            (
+                "ashell-tempo-formats",
+                values
+                    .tempo
+                    .as_ref()
+                    .and_then(|tempo| tempo.formats.as_ref())
+                    .map(|formats| formats.join(", "))
+                    .unwrap_or_default(),
+                AshellField::TempoFormats,
+            ),
+            (
+                "ashell-tempo-timezones",
+                values
+                    .tempo
+                    .as_ref()
+                    .and_then(|tempo| tempo.timezones.as_ref())
+                    .map(|timezones| timezones.join(", "))
+                    .unwrap_or_default(),
+                AshellField::TempoTimezones,
+            ),
+            (
+                "ashell-tempo-weather-location",
+                toml_display(
+                    values
+                        .tempo
+                        .as_ref()
+                        .and_then(|tempo| tempo.weather_location.as_ref()),
+                ),
+                AshellField::TempoWeatherLocation,
+            ),
+            (
+                "ashell-tempo-weather-indicator",
+                values
+                    .tempo
+                    .as_ref()
+                    .and_then(|tempo| tempo.weather_indicator.as_deref())
+                    .unwrap_or_default()
+                    .to_owned(),
+                AshellField::TempoWeatherIndicator,
+            ),
+            (
+                "ashell-tempo-wind-unit",
+                values
+                    .tempo
+                    .as_ref()
+                    .and_then(|tempo| tempo.wind_speed_unit.as_deref())
+                    .unwrap_or_default()
+                    .to_owned(),
+                AshellField::TempoWindSpeedUnit,
+            ),
+        ] {
+            items = items.push(self.text_field(label, value, field));
+        }
+
+        items = items.push(text(self.tr("ashell-media-player", &[])).size(20));
+        items = items.push(
+            checkbox(
+                values
+                    .media_player
+                    .as_ref()
+                    .and_then(|media| media.menu_visualizer)
+                    .unwrap_or(false),
+            )
+            .label(self.tr("ashell-media-menu-visualizer", &[]))
+            .on_toggle(|value| Message::AshellBool(AshellField::MediaMenuVisualizer, value)),
+        );
+        for (label, value, field) in [
+            (
+                "ashell-media-format",
+                values
+                    .media_player
+                    .as_ref()
+                    .and_then(|media| media.indicator_format.as_deref())
+                    .unwrap_or_default()
+                    .to_owned(),
+                AshellField::MediaIndicatorFormat,
+            ),
+            (
+                "ashell-media-fields",
+                values
+                    .media_player
+                    .as_ref()
+                    .and_then(|media| media.indicator_fields.as_ref())
+                    .map(|fields| fields.join(", "))
+                    .unwrap_or_default(),
+                AshellField::MediaIndicatorFields,
+            ),
+            (
+                "ashell-media-max-length",
+                values
+                    .media_player
+                    .as_ref()
+                    .and_then(|media| media.max_text_length)
+                    .map(|length| length.to_string())
+                    .unwrap_or_default(),
+                AshellField::MediaMaxTextLength,
+            ),
+            (
+                "ashell-media-visualizer",
+                values
+                    .media_player
+                    .as_ref()
+                    .and_then(|media| media.indicator_visualizer.as_deref())
+                    .unwrap_or_default()
+                    .to_owned(),
+                AshellField::MediaVisualizer,
+            ),
+            (
+                "ashell-media-framerate",
+                values
+                    .media_player
+                    .as_ref()
+                    .and_then(|media| media.visualizer_framerate)
+                    .map(|framerate| framerate.to_string())
+                    .unwrap_or_default(),
+                AshellField::MediaFramerate,
+            ),
+            (
+                "ashell-media-control-left",
+                values
+                    .media_player
+                    .as_ref()
+                    .and_then(|media| media.indicator_controls.as_ref())
+                    .and_then(|controls| controls.left.as_deref())
+                    .unwrap_or_default()
+                    .to_owned(),
+                AshellField::MediaControlLeft,
+            ),
+            (
+                "ashell-media-control-middle",
+                values
+                    .media_player
+                    .as_ref()
+                    .and_then(|media| media.indicator_controls.as_ref())
+                    .and_then(|controls| controls.middle.as_deref())
+                    .unwrap_or_default()
+                    .to_owned(),
+                AshellField::MediaControlMiddle,
+            ),
+            (
+                "ashell-media-control-right",
+                values
+                    .media_player
+                    .as_ref()
+                    .and_then(|media| media.indicator_controls.as_ref())
+                    .and_then(|controls| controls.right.as_deref())
+                    .unwrap_or_default()
+                    .to_owned(),
+                AshellField::MediaControlRight,
+            ),
+            (
+                "ashell-media-control-scroll",
+                values
+                    .media_player
+                    .as_ref()
+                    .and_then(|media| media.indicator_controls.as_ref())
+                    .and_then(|controls| controls.scroll.as_deref())
+                    .unwrap_or_default()
+                    .to_owned(),
+                AshellField::MediaControlScroll,
+            ),
+        ] {
+            items = items.push(self.text_field(label, value, field));
+        }
+
+        items = items.push(text(self.tr("ashell-settings", &[])).size(20));
+        for (label, value, field) in [
+            (
+                "ashell-settings-lock-cmd",
+                values
+                    .settings
+                    .as_ref()
+                    .and_then(|settings| settings.lock_cmd.as_deref())
+                    .unwrap_or_default()
+                    .to_owned(),
+                AshellField::SettingsLockCmd,
+            ),
+            (
+                "ashell-settings-shutdown-cmd",
+                values
+                    .settings
+                    .as_ref()
+                    .and_then(|settings| settings.shutdown_cmd.as_deref())
+                    .unwrap_or_default()
+                    .to_owned(),
+                AshellField::SettingsShutdownCmd,
+            ),
+            (
+                "ashell-settings-suspend-cmd",
+                values
+                    .settings
+                    .as_ref()
+                    .and_then(|settings| settings.suspend_cmd.as_deref())
+                    .unwrap_or_default()
+                    .to_owned(),
+                AshellField::SettingsSuspendCmd,
+            ),
+            (
+                "ashell-settings-hibernate-cmd",
+                values
+                    .settings
+                    .as_ref()
+                    .and_then(|settings| settings.hibernate_cmd.as_deref())
+                    .unwrap_or_default()
+                    .to_owned(),
+                AshellField::SettingsHibernateCmd,
+            ),
+            (
+                "ashell-settings-reboot-cmd",
+                values
+                    .settings
+                    .as_ref()
+                    .and_then(|settings| settings.reboot_cmd.as_deref())
+                    .unwrap_or_default()
+                    .to_owned(),
+                AshellField::SettingsRebootCmd,
+            ),
+            (
+                "ashell-settings-logout-cmd",
+                values
+                    .settings
+                    .as_ref()
+                    .and_then(|settings| settings.logout_cmd.as_deref())
+                    .unwrap_or_default()
+                    .to_owned(),
+                AshellField::SettingsLogoutCmd,
+            ),
+            (
+                "ashell-settings-battery-format",
+                values
+                    .settings
+                    .as_ref()
+                    .and_then(|settings| settings.battery_format.as_deref())
+                    .unwrap_or_default()
+                    .to_owned(),
+                AshellField::SettingsBatteryFormat,
+            ),
+            (
+                "ashell-settings-peripheral-battery-format",
+                values
+                    .settings
+                    .as_ref()
+                    .and_then(|settings| settings.peripheral_battery_format.as_deref())
+                    .unwrap_or_default()
+                    .to_owned(),
+                AshellField::SettingsPeripheralBatteryFormat,
+            ),
+            (
+                "ashell-settings-audio-format",
+                values
+                    .settings
+                    .as_ref()
+                    .and_then(|settings| settings.audio_indicator_format.as_deref())
+                    .unwrap_or_default()
+                    .to_owned(),
+                AshellField::SettingsAudioIndicatorFormat,
+            ),
+            (
+                "ashell-settings-microphone-format",
+                values
+                    .settings
+                    .as_ref()
+                    .and_then(|settings| settings.microphone_indicator_format.as_deref())
+                    .unwrap_or_default()
+                    .to_owned(),
+                AshellField::SettingsMicrophoneIndicatorFormat,
+            ),
+            (
+                "ashell-settings-network-format",
+                values
+                    .settings
+                    .as_ref()
+                    .and_then(|settings| settings.network_indicator_format.as_deref())
+                    .unwrap_or_default()
+                    .to_owned(),
+                AshellField::SettingsNetworkIndicatorFormat,
+            ),
+            (
+                "ashell-settings-network-backend",
+                values
+                    .settings
+                    .as_ref()
+                    .and_then(|settings| settings.network_backend.as_deref())
+                    .unwrap_or_default()
+                    .to_owned(),
+                AshellField::SettingsNetworkBackend,
+            ),
+            (
+                "ashell-settings-bluetooth-format",
+                values
+                    .settings
+                    .as_ref()
+                    .and_then(|settings| settings.bluetooth_indicator_format.as_deref())
+                    .unwrap_or_default()
+                    .to_owned(),
+                AshellField::SettingsBluetoothIndicatorFormat,
+            ),
+            (
+                "ashell-settings-brightness-format",
+                values
+                    .settings
+                    .as_ref()
+                    .and_then(|settings| settings.brightness_indicator_format.as_deref())
+                    .unwrap_or_default()
+                    .to_owned(),
+                AshellField::SettingsBrightnessIndicatorFormat,
+            ),
+            (
+                "ashell-settings-audio-sinks-cmd",
+                values
+                    .settings
+                    .as_ref()
+                    .and_then(|settings| settings.audio_sinks_more_cmd.as_deref())
+                    .unwrap_or_default()
+                    .to_owned(),
+                AshellField::SettingsAudioSinksMoreCmd,
+            ),
+            (
+                "ashell-settings-audio-sources-cmd",
+                values
+                    .settings
+                    .as_ref()
+                    .and_then(|settings| settings.audio_sources_more_cmd.as_deref())
+                    .unwrap_or_default()
+                    .to_owned(),
+                AshellField::SettingsAudioSourcesMoreCmd,
+            ),
+            (
+                "ashell-settings-audio-sink-post-cmd",
+                values
+                    .settings
+                    .as_ref()
+                    .and_then(|settings| settings.audio_sink_post_switch_cmd.as_deref())
+                    .unwrap_or_default()
+                    .to_owned(),
+                AshellField::SettingsAudioSinkPostSwitchCmd,
+            ),
+            (
+                "ashell-settings-audio-source-post-cmd",
+                values
+                    .settings
+                    .as_ref()
+                    .and_then(|settings| settings.audio_source_post_switch_cmd.as_deref())
+                    .unwrap_or_default()
+                    .to_owned(),
+                AshellField::SettingsAudioSourcePostSwitchCmd,
+            ),
+            (
+                "ashell-settings-wifi-cmd",
+                values
+                    .settings
+                    .as_ref()
+                    .and_then(|settings| settings.wifi_more_cmd.as_deref())
+                    .unwrap_or_default()
+                    .to_owned(),
+                AshellField::SettingsWifiMoreCmd,
+            ),
+            (
+                "ashell-settings-vpn-cmd",
+                values
+                    .settings
+                    .as_ref()
+                    .and_then(|settings| settings.vpn_more_cmd.as_deref())
+                    .unwrap_or_default()
+                    .to_owned(),
+                AshellField::SettingsVpnMoreCmd,
+            ),
+            (
+                "ashell-settings-bluetooth-cmd",
+                values
+                    .settings
+                    .as_ref()
+                    .and_then(|settings| settings.bluetooth_more_cmd.as_deref())
+                    .unwrap_or_default()
+                    .to_owned(),
+                AshellField::SettingsBluetoothMoreCmd,
+            ),
+            (
+                "ashell-settings-volume-step",
+                values
+                    .settings
+                    .as_ref()
+                    .and_then(|settings| settings.volume_step)
+                    .map(|value| value.to_string())
+                    .unwrap_or_default(),
+                AshellField::SettingsVolumeStep,
+            ),
+            (
+                "ashell-settings-max-volume",
+                values
+                    .settings
+                    .as_ref()
+                    .and_then(|settings| settings.max_volume)
+                    .map(|value| value.to_string())
+                    .unwrap_or_default(),
+                AshellField::SettingsMaxVolume,
+            ),
+            (
+                "ashell-settings-peripheral-indicators",
+                toml_display(
+                    values
+                        .settings
+                        .as_ref()
+                        .and_then(|settings| settings.peripheral_indicators.as_ref()),
+                ),
+                AshellField::SettingsPeripheralIndicators,
+            ),
+            (
+                "ashell-settings-indicators",
+                toml_display(
+                    values
+                        .settings
+                        .as_ref()
+                        .and_then(|settings| settings.indicators.as_ref()),
+                ),
+                AshellField::SettingsIndicators,
+            ),
+        ] {
+            items = items.push(self.text_field(label, value, field));
+        }
+        for (label, checked, field) in [
+            (
+                "ashell-settings-battery-hide-full",
+                values
+                    .settings
+                    .as_ref()
+                    .and_then(|settings| settings.battery_hide_when_full)
+                    .unwrap_or(false),
+                AshellField::SettingsBatteryHideWhenFull,
+            ),
+            (
+                "ashell-settings-peripheral-expanded",
+                values
+                    .settings
+                    .as_ref()
+                    .and_then(|settings| settings.peripheral_expanded_by_default)
+                    .unwrap_or(false),
+                AshellField::SettingsPeripheralExpanded,
+            ),
+            (
+                "ashell-settings-battery-health",
+                values
+                    .settings
+                    .as_ref()
+                    .and_then(|settings| settings.battery_health)
+                    .unwrap_or(false),
+                AshellField::SettingsBatteryHealth,
+            ),
+            (
+                "ashell-settings-wifi-password-agent",
+                values
+                    .settings
+                    .as_ref()
+                    .and_then(|settings| settings.wifi_password_agent)
+                    .unwrap_or(false),
+                AshellField::SettingsWifiPasswordAgent,
+            ),
+            (
+                "ashell-settings-remove-airplane",
+                values
+                    .settings
+                    .as_ref()
+                    .and_then(|settings| settings.remove_airplane_btn)
+                    .unwrap_or(false),
+                AshellField::SettingsRemoveAirplane,
+            ),
+            (
+                "ashell-settings-remove-idle",
+                values
+                    .settings
+                    .as_ref()
+                    .and_then(|settings| settings.remove_idle_btn)
+                    .unwrap_or(false),
+                AshellField::SettingsRemoveIdle,
+            ),
+            (
+                "ashell-settings-remove-dnd",
+                values
+                    .settings
+                    .as_ref()
+                    .and_then(|settings| settings.remove_dnd_btn)
+                    .unwrap_or(false),
+                AshellField::SettingsRemoveDnd,
+            ),
+            (
+                "ashell-settings-tooltips",
+                values
+                    .settings
+                    .as_ref()
+                    .and_then(|settings| settings.enable_tooltips)
+                    .unwrap_or(false),
+                AshellField::SettingsEnableTooltips,
+            ),
+            (
+                "ashell-settings-keyboard-backlight",
+                values
+                    .settings
+                    .as_ref()
+                    .and_then(|settings| settings.keyboard_backlight_slider)
+                    .unwrap_or(false),
+                AshellField::SettingsKeyboardBacklight,
+            ),
+        ] {
+            items = items.push(
+                checkbox(checked)
+                    .label(self.tr(label, &[]))
+                    .on_toggle(move |value| Message::AshellBool(field, value)),
+            );
+        }
+
+        items = items.push(text(self.tr("ashell-appearance", &[])).size(20));
+        for (label, value, field) in [
+            (
+                "ashell-appearance-font",
+                values
+                    .appearance
+                    .as_ref()
+                    .and_then(|appearance| appearance.font_name.as_deref())
+                    .unwrap_or_default()
+                    .to_owned(),
+                AshellField::AppearanceFontName,
+            ),
+            (
+                "ashell-appearance-weight",
+                values
+                    .appearance
+                    .as_ref()
+                    .and_then(|appearance| appearance.font_weight.as_deref())
+                    .unwrap_or_default()
+                    .to_owned(),
+                AshellField::AppearanceFontWeight,
+            ),
+            (
+                "ashell-appearance-scale",
+                values
+                    .appearance
+                    .as_ref()
+                    .and_then(|appearance| appearance.scale_factor)
+                    .map(|value| value.to_string())
+                    .unwrap_or_default(),
+                AshellField::AppearanceScaleFactor,
+            ),
+            (
+                "ashell-appearance-opacity",
+                toml_display(
+                    values
+                        .appearance
+                        .as_ref()
+                        .and_then(|appearance| appearance.opacity.as_ref()),
+                ),
+                AshellField::AppearanceOpacity,
+            ),
+            (
+                "ashell-appearance-background",
+                toml_display(
+                    values
+                        .appearance
+                        .as_ref()
+                        .and_then(|appearance| appearance.background_color.as_ref()),
+                ),
+                AshellField::AppearanceBackgroundColor,
+            ),
+            (
+                "ashell-appearance-primary",
+                toml_display(
+                    values
+                        .appearance
+                        .as_ref()
+                        .and_then(|appearance| appearance.primary_color.as_ref()),
+                ),
+                AshellField::AppearancePrimaryColor,
+            ),
+            (
+                "ashell-appearance-success",
+                toml_display(
+                    values
+                        .appearance
+                        .as_ref()
+                        .and_then(|appearance| appearance.success_color.as_ref()),
+                ),
+                AshellField::AppearanceSuccessColor,
+            ),
+            (
+                "ashell-appearance-warning",
+                toml_display(
+                    values
+                        .appearance
+                        .as_ref()
+                        .and_then(|appearance| appearance.warning_color.as_ref()),
+                ),
+                AshellField::AppearanceWarningColor,
+            ),
+            (
+                "ashell-appearance-danger",
+                toml_display(
+                    values
+                        .appearance
+                        .as_ref()
+                        .and_then(|appearance| appearance.danger_color.as_ref()),
+                ),
+                AshellField::AppearanceDangerColor,
+            ),
+            (
+                "ashell-appearance-text",
+                toml_display(
+                    values
+                        .appearance
+                        .as_ref()
+                        .and_then(|appearance| appearance.text_color.as_ref()),
+                ),
+                AshellField::AppearanceTextColor,
+            ),
+            (
+                "ashell-appearance-workspace-colors",
+                toml_list_display(
+                    values
+                        .appearance
+                        .as_ref()
+                        .and_then(|appearance| appearance.workspace_colors.as_ref()),
+                ),
+                AshellField::AppearanceWorkspaceColors,
+            ),
+            (
+                "ashell-appearance-special-colors",
+                toml_list_display(
+                    values
+                        .appearance
+                        .as_ref()
+                        .and_then(|appearance| appearance.special_workspace_colors.as_ref()),
+                ),
+                AshellField::AppearanceSpecialWorkspaceColors,
+            ),
+            (
+                "ashell-appearance-blur",
+                values
+                    .appearance
+                    .as_ref()
+                    .and_then(|appearance| appearance.blur.as_deref())
+                    .unwrap_or_default()
+                    .to_owned(),
+                AshellField::AppearanceBlur,
+            ),
+            (
+                "ashell-appearance-modules",
+                toml_display(
+                    values
+                        .appearance
+                        .as_ref()
+                        .and_then(|appearance| appearance.modules.as_ref()),
+                ),
+                AshellField::AppearanceModules,
+            ),
+            (
+                "ashell-appearance-bar-surface",
+                values
+                    .appearance
+                    .as_ref()
+                    .and_then(|appearance| appearance.bar.as_ref())
+                    .and_then(|bar| bar.surface.as_deref())
+                    .unwrap_or_default()
+                    .to_owned(),
+                AshellField::AppearanceBarSurface,
+            ),
+            (
+                "ashell-appearance-bar-radius",
+                toml_display(
+                    values
+                        .appearance
+                        .as_ref()
+                        .and_then(|appearance| appearance.bar.as_ref())
+                        .and_then(|bar| bar.radius.as_ref()),
+                ),
+                AshellField::AppearanceBarRadius,
+            ),
+            (
+                "ashell-appearance-bar-margin",
+                toml_display(
+                    values
+                        .appearance
+                        .as_ref()
+                        .and_then(|appearance| appearance.bar.as_ref())
+                        .and_then(|bar| bar.margin.as_ref()),
+                ),
+                AshellField::AppearanceBarMargin,
+            ),
+            (
+                "ashell-appearance-bar-padding",
+                toml_display(
+                    values
+                        .appearance
+                        .as_ref()
+                        .and_then(|appearance| appearance.bar.as_ref())
+                        .and_then(|bar| bar.padding.as_ref()),
+                ),
+                AshellField::AppearanceBarPadding,
+            ),
+            (
+                "ashell-appearance-border-width",
+                values
+                    .appearance
+                    .as_ref()
+                    .and_then(|appearance| appearance.bar.as_ref())
+                    .and_then(|bar| bar.border.as_ref())
+                    .and_then(|border| border.width)
+                    .map(|width| width.to_string())
+                    .unwrap_or_default(),
+                AshellField::AppearanceBarBorderWidth,
+            ),
+            (
+                "ashell-appearance-border-color",
+                values
+                    .appearance
+                    .as_ref()
+                    .and_then(|appearance| appearance.bar.as_ref())
+                    .and_then(|bar| bar.border.as_ref())
+                    .and_then(|border| border.color.as_deref())
+                    .unwrap_or_default()
+                    .to_owned(),
+                AshellField::AppearanceBarBorderColor,
+            ),
+            (
+                "ashell-appearance-menu-backdrop",
+                values
+                    .appearance
+                    .as_ref()
+                    .and_then(|appearance| appearance.menu.as_ref())
+                    .and_then(|menu| menu.backdrop)
+                    .map(|backdrop| backdrop.to_string())
+                    .unwrap_or_default(),
+                AshellField::AppearanceMenuBackdrop,
+            ),
+        ] {
+            items = items.push(self.text_field(label, value, field));
+        }
+
         items = items.push(text(self.tr("ashell-more", &[])).size(12));
         items = items.push(self.view_editor_actions(Component::Ashell, dirty));
+        items = items.push(
+            button(text(self.tr("module-layout", &[])))
+                .style(theme::sidebar_button)
+                .on_press(Message::OpenModuleLayout),
+        );
         if let Some(state) = &self.validation
             && state.component == Component::Ashell
         {
@@ -2099,6 +3500,44 @@ impl App {
         container(items).padding(24).width(Fill).into()
     }
 
+    fn view_module_layout(&self, id: window::Id) -> Element<'_, Message> {
+        let modules = self
+            .ashell_form
+            .as_ref()
+            .and_then(|form| form.values.modules.as_ref());
+        let rows = [
+            (
+                "module-layout-left",
+                modules.and_then(|modules| modules.left.as_ref()),
+                AshellField::ModulesLeft,
+            ),
+            (
+                "module-layout-center",
+                modules.and_then(|modules| modules.center.as_ref()),
+                AshellField::ModulesCenter,
+            ),
+            (
+                "module-layout-right",
+                modules.and_then(|modules| modules.right.as_ref()),
+                AshellField::ModulesRight,
+            ),
+        ];
+        let mut items = column![
+            text(self.tr("module-layout", &[])).size(24),
+            text(self.tr("module-layout-hint", &[])),
+        ]
+        .spacing(10);
+        for (label, value, field) in rows {
+            items = items.push(self.text_field(label, toml_display(value), field));
+        }
+        items = items.push(
+            button(text(self.tr("cancel", &[])))
+                .style(theme::sidebar_button)
+                .on_press(Message::Cancel(id)),
+        );
+        container(items).padding(24).width(Fill).into()
+    }
+
     fn view_confirm(&self, id: window::Id, kind: ConfirmKind) -> Element<'_, Message> {
         let (message, action) = match kind {
             ConfirmKind::Overwrite(Component::Ashell) | ConfirmKind::Overwrite(Component::Niri) => {
@@ -2107,6 +3546,11 @@ impl App {
                     self.tr("confirm-overwrite-action", &[]),
                 )
             }
+            ConfirmKind::ResetDefaults(Component::Ashell)
+            | ConfirmKind::ResetDefaults(Component::Niri) => (
+                self.tr("confirm-reset", &[]),
+                self.tr("confirm-reset-action", &[]),
+            ),
             ConfirmKind::DiscardAndQuit => (
                 self.tr("confirm-discard", &[]),
                 self.tr("confirm-discard-action", &[]),
@@ -2211,6 +3655,21 @@ impl Section {
     }
 }
 
+fn toml_list_display(value: Option<&Vec<toml::Value>>) -> String {
+    value
+        .map(|values| {
+            values
+                .iter()
+                .map(|value| match value {
+                    toml::Value::String(value) => format!("\"{value}\""),
+                    value => toml::to_string(value).unwrap_or_default().trim().to_owned(),
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        })
+        .unwrap_or_default()
+}
+
 fn toml_display(value: Option<&toml::Value>) -> String {
     value
         .map(|value| match value {
@@ -2218,6 +3677,13 @@ fn toml_display(value: Option<&toml::Value>) -> String {
             value => toml::to_string(value).unwrap_or_default().trim().to_owned(),
         })
         .unwrap_or_default()
+}
+
+fn parse_toml_array(value: &str) -> Option<Vec<toml::Value>> {
+    match parse_toml_value(&format!("[{value}]"))? {
+        toml::Value::Array(values) => Some(values),
+        _ => None,
+    }
 }
 
 fn parse_toml_value(value: &str) -> Option<toml::Value> {
