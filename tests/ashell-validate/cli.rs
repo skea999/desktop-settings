@@ -126,3 +126,52 @@ fn version_exits_zero() {
     assert_eq!(output.status.code(), Some(0));
     assert!(String::from_utf8_lossy(&output.stdout).contains(env!("CARGO_PKG_VERSION")));
 }
+
+#[test]
+fn help_exits_zero() {
+    let output = run(&[OsStr::new("--help")]);
+
+    assert_eq!(output.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("usage:"));
+}
+
+#[test]
+fn invalid_utf8_exits_one() {
+    let path = fixture("invalid-utf8.toml", &[0xff, 0xfe]);
+
+    let output = run(&[path.as_os_str()]);
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("UTF-8"));
+}
+
+#[cfg(unix)]
+#[test]
+fn symlink_to_regular_file_is_accepted() {
+    use std::os::unix::fs::symlink;
+
+    let target = fixture("symlink-target.toml", b"");
+    let link = target.with_file_name("symlink.toml");
+    symlink(&target, &link).expect("create symlink");
+
+    let output = run(&[link.as_os_str()]);
+
+    assert_eq!(output.status.code(), Some(0));
+}
+
+#[cfg(unix)]
+#[test]
+fn symlink_to_directory_is_rejected() {
+    use std::os::unix::fs::symlink;
+
+    let directory = fixture("symlink-dir", b"");
+    fs::remove_file(&directory).expect("remove fixture");
+    fs::create_dir(&directory).expect("create directory");
+    let link = directory.with_file_name("symlink-dir-link");
+    symlink(&directory, &link).expect("create symlink");
+
+    let output = run(&[link.as_os_str()]);
+
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("not a regular file"));
+}

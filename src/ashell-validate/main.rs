@@ -5,6 +5,7 @@
 
 use std::ffi::OsString;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -116,13 +117,33 @@ fn parse_args(args: impl Iterator<Item = OsString>) -> Result<Command, String> {
 fn read_config(path: &Path) -> Result<Vec<u8>, String> {
     let metadata =
         fs::metadata(path).map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+    check_metadata(path, &metadata)?;
+
+    let file =
+        fs::File::open(path).map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+    let metadata = file
+        .metadata()
+        .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+    check_metadata(path, &metadata)?;
+
+    let mut bytes = Vec::new();
+    file.take(MAX_CONFIG_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+    if bytes.len() as u64 > MAX_CONFIG_BYTES {
+        return Err(format!("file is larger than 1 MiB: {}", path.display()));
+    }
+    Ok(bytes)
+}
+
+fn check_metadata(path: &Path, metadata: &fs::Metadata) -> Result<(), String> {
     if !metadata.is_file() {
         return Err(format!("not a regular file: {}", path.display()));
     }
     if metadata.len() > MAX_CONFIG_BYTES {
         return Err(format!("file is larger than 1 MiB: {}", path.display()));
     }
-    fs::read(path).map_err(|error| format!("cannot read {}: {error}", path.display()))
+    Ok(())
 }
 
 fn print_report(report: &ValidationReport) {

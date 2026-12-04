@@ -29,6 +29,9 @@ All notable changes to this project are documented in this file (Keep a Changelo
 - Upstream bookkeeping moved to the validator-owned parser; `UPSTREAM.toml`,
   check/update scripts, task plan, handoff, and session state now reflect the
   six-crate layout and Phase 2 completion.
+- `ashell-validate` hardened for PR review: upstream `config.rs` tests ported,
+  local upstream-type shims isolated, bounded file reads, and symlink/UTF-8
+  coverage.
 
 ### Changed
 - Architecture respec via ADR 0004: six-crate workspace split by

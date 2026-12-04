@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::ops::Deref;
 use std::path::PathBuf;
 
+use crate::shim::{PeripheralDeviceKind, TemperatureUnit, UnitSystem, unit_system};
 use hex_color::HexColor;
 use regex::Regex;
 use serde::{
@@ -24,40 +25,6 @@ macro_rules! warn {
     ($($arg:tt)*) => {{
         VALIDATION_WARNINGS.with(|warnings| warnings.borrow_mut().push(format!($($arg)*)));
     }};
-}
-
-/// Unit override for temperature indicators.
-#[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum TemperatureUnit {
-    Celsius,
-    Fahrenheit,
-}
-
-impl TemperatureUnit {
-    #[must_use]
-    pub fn symbol(self) -> &'static str {
-        match self {
-            Self::Celsius => "\u{00b0}C",
-            Self::Fahrenheit => "\u{00b0}F",
-        }
-    }
-
-    #[must_use]
-    pub fn convert_celsius(self, celsius: i32) -> i32 {
-        match self {
-            Self::Celsius => celsius,
-            Self::Fahrenheit => celsius * 9 / 5 + 32,
-        }
-    }
-}
-
-/// Peripheral kind used by the settings indicators list.
-#[derive(Deserialize, Copy, Clone, Debug, PartialEq, Eq)]
-pub enum PeripheralDeviceKind {
-    Keyboard,
-    Mouse,
-    Headphones,
-    Gamepad,
 }
 
 pub const DEFAULT_CONFIG_FILE_PATH: &str = "~/.config/ashell/config.toml";
@@ -358,7 +325,8 @@ pub struct SystemInfoTemperature {
 
 impl SystemInfoTemperature {
     pub fn resolved_units(&self) -> TemperatureUnit {
-        self.units.unwrap_or(TemperatureUnit::Celsius)
+        self.units
+            .unwrap_or_else(|| unit_system().temperature_unit())
     }
 
     pub fn warn_threshold(&self) -> i32 {
@@ -597,7 +565,13 @@ pub struct TempoModuleConfig {
 
 impl TempoModuleConfig {
     pub fn resolved_wind_speed_unit(&self) -> WindSpeedUnit {
-        self.wind_speed_unit.unwrap_or(WindSpeedUnit::Kmh)
+        match self.wind_speed_unit {
+            Some(unit) => unit,
+            None => match unit_system() {
+                UnitSystem::Imperial => WindSpeedUnit::Mph,
+                UnitSystem::Metric => WindSpeedUnit::Kmh,
+            },
+        }
     }
 
     fn validate(&mut self) {
@@ -2015,7 +1989,9 @@ impl Default for OsdConfig {
 }
 
 /// Parse and validate a config string.
-pub(crate) fn parse(content: &str) -> Result<(Config, Vec<String>, Vec<String>), toml::de::Error> {
+///
+/// Returns the typed config, unknown-field paths, and normalization warnings.
+pub fn parse(content: &str) -> Result<(Config, Vec<String>, Vec<String>), toml::de::Error> {
     let de = toml::Deserializer::parse(content)?;
     let mut unknown = Vec::new();
     let mut config: Config = serde_ignored::deserialize(de, |path| {
