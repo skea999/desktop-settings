@@ -14,6 +14,8 @@ All notable changes to this project are documented in this file (Keep a Changelo
   reader and applier.
 - Ashell typed model for the full 0.12.1 surface, with a TOML reader that
   preserves comments and unknown keys on apply.
+- Core validator orchestration with private `0600` temp files, a 10 s timeout,
+  a 64 KiB output cap, and shell-free argv execution.
 
 ### Changed
 - Architecture respec via ADR 0004: six-crate workspace split by
