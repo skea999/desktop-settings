@@ -24,6 +24,8 @@ All notable changes to this project are documented in this file (Keep a Changelo
   typed model and is accepted by `ashell-validate`.
 - Headless `dsctl` with `detect`, `show`, and `validate` commands, `--config`
   overrides, `--lang`, and `0/1/2` exit codes.
+- GUI wired to Fluent strings, stored preferences, config paths, and core
+  validation with localized results.
 
 ### Changed
 - Architecture respec via ADR 0004: six-crate workspace split by

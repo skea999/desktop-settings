@@ -1,33 +1,47 @@
 //! Application state and the Elm update/view cycle.
 
 use std::collections::BTreeMap;
+use std::env;
 use std::path::Path;
 
 use desktop_settings_core::detect::{Component, Detection};
+use desktop_settings_core::fs::guard;
+use desktop_settings_core::paths::{ConfigPaths, PathOverrides};
+use desktop_settings_core::prefs::Preferences;
+use desktop_settings_core::validate::{self, ValidationReport};
+use desktop_settings_i18n::{Locale, Translator};
 use iced::widget::{button, column, container, row, scrollable, text};
 use iced::{Element, Fill, Length, Size, Subscription, Task, Theme, window};
 
 use crate::cli::Args;
 
-const APP_TITLE: &str = "Desktop Settings";
-
 /// Start the iced daemon. A daemon is used because child windows are a core
 /// feature; the app still runs as one process with no background service.
 pub fn run(args: Args) -> iced::Result {
+    let title = translator(initial_locale(&args)).text("app-title");
     iced::daemon(move || App::new(args.clone()), App::update, App::view)
-        .title(APP_TITLE)
+        .title(move |_: &App, _: window::Id| title.clone())
         .theme(App::theme)
         .subscription(App::subscription)
         .run()
 }
 
-#[derive(Debug)]
 pub struct App {
     args: Args,
     detection: Detection,
     section: Section,
     windows: BTreeMap<window::Id, WindowKind>,
     main_window: Option<window::Id>,
+    paths: Result<ConfigPaths, desktop_settings_core::paths::PathError>,
+    locale: Locale,
+    translator: Translator,
+    validation: Option<ValidationState>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ValidationState {
+    pub component: Component,
+    pub result: Result<ValidationReport, String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,6 +63,8 @@ pub enum Message {
     RefreshDetection,
     ShowOverview,
     SelectComponent(Component),
+    ValidateCurrent,
+    SetLanguage(String),
     Quit,
 }
 
@@ -62,6 +78,8 @@ impl App {
 
         let mut windows = BTreeMap::new();
         windows.insert(id, WindowKind::Main);
+        let paths = ConfigPaths::resolve(&overrides(&args));
+        let locale = initial_locale(&args);
 
         (
             Self {
@@ -70,6 +88,10 @@ impl App {
                 section: Section::Overview,
                 windows,
                 main_window: Some(id),
+                paths,
+                locale,
+                translator: translator(locale),
+                validation: None,
             },
             open.map(Message::WindowOpened),
         )
@@ -79,12 +101,23 @@ impl App {
     #[doc(hidden)]
     #[must_use]
     pub fn for_test(args: Args, detection: Detection) -> Self {
+        let paths =
+            ConfigPaths::from_dirs(Some(Path::new("/nonexistent")), None, &overrides(&args));
+        let locale = args
+            .lang
+            .as_deref()
+            .and_then(Locale::from_tag)
+            .unwrap_or(Locale::EnUs);
         Self {
             args,
             detection,
             section: Section::Overview,
             windows: BTreeMap::new(),
             main_window: None,
+            paths,
+            locale,
+            translator: translator(locale),
+            validation: None,
         }
     }
 
@@ -118,6 +151,14 @@ impl App {
                 }
                 Task::none()
             }
+            Message::ValidateCurrent => {
+                self.validate_current();
+                Task::none()
+            }
+            Message::SetLanguage(tag) => {
+                self.set_language(&tag);
+                Task::none()
+            }
             Message::Quit => iced::exit(),
         }
     }
@@ -134,6 +175,80 @@ impl App {
     #[must_use]
     pub fn section(&self) -> Section {
         self.section
+    }
+
+    /// Current locale, exposed for tests.
+    #[must_use]
+    pub fn locale(&self) -> Locale {
+        self.locale
+    }
+
+    /// Last validation result, exposed for tests.
+    #[must_use]
+    pub fn validation(&self) -> Option<&ValidationState> {
+        self.validation.as_ref()
+    }
+
+    fn validate_current(&mut self) {
+        let Some(component) = self.section.component() else {
+            return;
+        };
+        let path = match &self.paths {
+            Ok(paths) => match component {
+                Component::Ashell => paths.ashell.clone(),
+                Component::Niri => paths.niri.clone(),
+            },
+            Err(error) => {
+                self.validation = Some(ValidationState {
+                    component,
+                    result: Err(error.to_string()),
+                });
+                return;
+            }
+        };
+        let result = self.run_validation(component, &path);
+        self.validation = Some(ValidationState { component, result });
+    }
+
+    fn run_validation(
+        &self,
+        component: Component,
+        path: &Path,
+    ) -> Result<ValidationReport, String> {
+        let source = guard::read(path).map_err(|error| error.to_string())?;
+        match component {
+            Component::Ashell => {
+                let validator = self.detection.ashell_validate.as_deref().ok_or_else(|| {
+                    self.tr("validate-not-found", &[("binary", "ashell-validate")])
+                })?;
+                validate::validate_ashell(validator, &source).map_err(|error| error.to_string())
+            }
+            Component::Niri => {
+                let niri = self
+                    .detection
+                    .niri
+                    .as_deref()
+                    .ok_or_else(|| self.tr("validate-not-found", &[("binary", "niri")]))?;
+                validate::validate_niri(niri, &source).map_err(|error| error.to_string())
+            }
+        }
+    }
+
+    fn set_language(&mut self, tag: &str) {
+        let Some(locale) = Locale::from_tag(tag) else {
+            return;
+        };
+        let Ok(next) = Translator::new(locale) else {
+            return;
+        };
+        self.locale = locale;
+        self.translator = next;
+        if let Ok(paths) = &self.paths {
+            let preferences = Preferences {
+                language: Some(locale.tag().to_owned()),
+            };
+            let _ = preferences.save(&paths.preferences);
+        }
     }
 
     fn view(&self, window_id: window::Id) -> Element<'_, Message> {
@@ -154,12 +269,15 @@ impl App {
     }
 
     fn view_sidebar(&self) -> Element<'_, Message> {
-        let mut items = column![text(APP_TITLE).size(24), text("Phase 1 scaffold").size(12),]
-            .spacing(12)
-            .padding(16);
+        let mut items = column![
+            text(self.tr("app-title", &[])).size(24),
+            text(self.tr("phase-label", &[])).size(12),
+        ]
+        .spacing(12)
+        .padding(16);
 
         items = items.push(
-            button(text("Overview"))
+            button(text(self.tr("nav-overview", &[])))
                 .width(Fill)
                 .on_press(Message::ShowOverview),
         );
@@ -167,7 +285,7 @@ impl App {
         for component in Component::ALL {
             if self.detection.is_available(component) {
                 items = items.push(
-                    button(text(component.label()))
+                    button(text(self.component_name(component)))
                         .width(Fill)
                         .on_press(Message::SelectComponent(component)),
                 );
@@ -175,11 +293,15 @@ impl App {
         }
 
         items = items.push(
-            button(text("Refresh detection"))
+            button(text(self.tr("nav-refresh", &[])))
                 .width(Fill)
                 .on_press(Message::RefreshDetection),
         );
-        items = items.push(button(text("Quit")).width(Fill).on_press(Message::Quit));
+        items = items.push(
+            button(text(self.tr("nav-quit", &[])))
+                .width(Fill)
+                .on_press(Message::Quit),
+        );
 
         container(items)
             .width(Length::Fixed(230.0))
@@ -192,13 +314,13 @@ impl App {
         let body: Element<'_, Message> = match self.section {
             Section::Overview => self.view_overview(),
             Section::Ashell => self.view_placeholder(
-                "Ashell",
-                "Full ashell 0.12.1 configuration editor lands in Phase 4.",
+                Component::Ashell,
+                self.tr("section-ashell-desc", &[]).as_str(),
                 self.args.ashell_config.as_deref(),
             ),
             Section::Niri => self.view_placeholder(
-                "Niri",
-                "Ursine-parity editor and niri validate integration land in Phase 5.",
+                Component::Niri,
+                self.tr("section-niri-desc", &[]).as_str(),
                 self.args.niri_config.as_deref(),
             ),
         };
@@ -211,60 +333,91 @@ impl App {
 
     fn view_overview(&self) -> Element<'_, Message> {
         let mut items = column![
-            text("Desktop Settings").size(32),
-            text("A daemon-free configuration editor for ashell and Niri."),
+            text(self.tr("overview-title", &[])).size(32),
+            text(self.tr("overview-subtitle", &[])),
             text(""),
-            text("Detected components").size(20),
+            text(self.tr("overview-detected", &[])).size(20),
         ]
         .spacing(10);
 
         let mut found = false;
         for component in Component::ALL {
+            let name = self.component_name(component);
             match self.detection.binary(component) {
                 Some(path) => {
                     found = true;
-                    items = items.push(text(format!("{}: {}", component.label(), path.display())));
+                    items = items.push(text(self.tr(
+                        "overview-component",
+                        &[
+                            ("name", name.as_str()),
+                            ("path", &path.display().to_string()),
+                        ],
+                    )));
                 }
                 None => {
-                    items = items.push(text(format!(
-                        "{}: not found on PATH (section hidden)",
-                        component.label()
-                    )));
+                    items = items.push(text(
+                        self.tr("overview-missing", &[("name", name.as_str())]),
+                    ));
                 }
             }
         }
 
         if !found {
-            items = items.push(text(
-                "No supported component found. Install ashell or Niri, then refresh.",
-            ));
+            items = items.push(text(self.tr("overview-none", &[])));
         }
 
         items = items.push(text(""));
-        items = items.push(text(
-            "Sections are hidden unless the component binary exists on PATH.",
-        ));
+        items = items.push(text(self.tr("overview-hidden-hint", &[])));
 
         items.into()
     }
 
     fn view_placeholder(
         &self,
-        title: &str,
+        component: Component,
         description: &str,
         override_path: Option<&Path>,
     ) -> Element<'_, Message> {
         let mut items = column![
-            text(title.to_owned()).size(32),
+            text(self.component_name(component)).size(32),
             text(description.to_owned())
         ]
         .spacing(10);
 
         if let Some(path) = override_path {
-            items = items.push(text(format!("Override path: {}", path.display())));
+            items = items.push(text(
+                self.tr("section-override", &[("path", &path.display().to_string())]),
+            ));
+        }
+
+        items = items.push(
+            button(text(self.tr("validate-current", &[]))).on_press(Message::ValidateCurrent),
+        );
+        if let Some(state) = &self.validation
+            && state.component == component
+        {
+            items = items.push(text(self.validation_text(state)));
         }
 
         items.into()
+    }
+
+    fn validation_text(&self, state: &ValidationState) -> String {
+        match &state.result {
+            Ok(report) if report.is_valid() => self.tr("validate-valid", &[]),
+            Ok(_) => self.tr("validate-invalid", &[]),
+            Err(error) => self.tr("validate-error", &[("error", error)]),
+        }
+    }
+
+    fn component_name(&self, component: Component) -> String {
+        self.tr(
+            match component {
+                Component::Ashell => "section-ashell-title",
+                Component::Niri => "section-niri-title",
+            },
+            &[],
+        )
     }
 
     fn section_available(&self) -> bool {
@@ -276,17 +429,30 @@ impl App {
     }
 
     fn status_text(&self) -> String {
-        let ashell = if self.detection.is_available(Component::Ashell) {
-            "ashell"
-        } else {
-            "ashell hidden"
-        };
-        let niri = if self.detection.is_available(Component::Niri) {
-            "niri"
-        } else {
-            "niri hidden"
-        };
-        format!("{ashell} | {niri} | no daemon")
+        let mut parts = Vec::new();
+        for component in Component::ALL {
+            if self.detection.is_available(component) {
+                parts.push(self.component_name(component));
+            } else {
+                parts.push(self.tr(
+                    "status-hidden",
+                    &[("name", self.component_name(component).as_str())],
+                ));
+            }
+        }
+        if let Some(state) = &self.validation
+            && state.component == self.section.component().unwrap_or(Component::Ashell)
+        {
+            parts.push(self.validation_text(state));
+        }
+        parts.push(self.tr("status-no-daemon", &[]));
+        parts.join(" | ")
+    }
+
+    fn tr(&self, key: &str, args: &[(&str, &str)]) -> String {
+        self.translator
+            .format_args(key, args)
+            .unwrap_or_else(|| key.to_owned())
     }
 
     fn theme(&self, _window: window::Id) -> Option<Theme> {
@@ -296,4 +462,40 @@ impl App {
     fn subscription(&self) -> Subscription<Message> {
         window::close_events().map(Message::WindowClosed)
     }
+}
+
+impl Section {
+    fn component(self) -> Option<Component> {
+        match self {
+            Self::Overview => None,
+            Self::Ashell => Some(Component::Ashell),
+            Self::Niri => Some(Component::Niri),
+        }
+    }
+}
+
+fn overrides(args: &Args) -> PathOverrides {
+    PathOverrides {
+        ashell: args.ashell_config.clone(),
+        niri: args.niri_config.clone(),
+    }
+}
+
+fn initial_locale(args: &Args) -> Locale {
+    let stored = ConfigPaths::resolve(&overrides(args))
+        .ok()
+        .and_then(|paths| Preferences::load(&paths.preferences).ok())
+        .and_then(|preferences| preferences.language);
+    let lc_messages = env::var("LC_MESSAGES").ok();
+    let lang = env::var("LANG").ok();
+    args.lang
+        .as_deref()
+        .and_then(Locale::from_tag)
+        .or_else(|| stored.as_deref().and_then(Locale::from_tag))
+        .unwrap_or_else(|| Locale::resolve(None, lc_messages.as_deref(), lang.as_deref()))
+}
+
+fn translator(locale: Locale) -> Translator {
+    Translator::new(locale)
+        .unwrap_or_else(|_| Translator::new(Locale::EnUs).expect("en-US catalog must load"))
 }

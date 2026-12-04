@@ -103,3 +103,42 @@ fn cli_accepts_explicit_paths_and_language() {
     );
     assert_eq!(parsed.lang.as_deref(), Some("it-IT"));
 }
+
+#[test]
+fn explicit_language_selects_the_catalog() {
+    let args = Args {
+        ashell_config: None,
+        niri_config: None,
+        lang: Some("it-IT".to_owned()),
+    };
+
+    let app = App::for_test(args, Detection::default());
+
+    assert_eq!(app.locale(), desktop_settings_i18n::Locale::ItIt);
+}
+
+#[test]
+fn validation_uses_the_detected_validator() {
+    let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let fixture = workspace.join("tests/ashell-validate/fixtures/ashell-full.toml");
+    let validator = workspace.join("tests/desktop-settings-cli/fixtures/fake-bin/ashell-validate");
+    let mut app = App::for_test(
+        Args {
+            ashell_config: Some(fixture),
+            niri_config: None,
+            lang: None,
+        },
+        Detection {
+            ashell: Some(PathBuf::from("/bin/ashell")),
+            ashell_validate: Some(validator),
+            niri: None,
+        },
+    );
+    let _ = app.update(Message::SelectComponent(Component::Ashell));
+
+    let _ = app.update(Message::ValidateCurrent);
+
+    let state = app.validation().expect("validation state");
+    assert_eq!(state.component, Component::Ashell);
+    assert!(state.result.as_ref().is_ok_and(|report| report.is_valid()));
+}

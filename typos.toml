@@ -8,6 +8,8 @@ kdl = "kdl"
 iced = "iced"
 wayland = "wayland"
 skea = "skea"
+Fase = "Fase"
+componente = "componente"
 
 [type.md]
 extend-ignore-re = ["<!--.*-->"]

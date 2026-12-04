@@ -135,6 +135,16 @@ impl Translator {
                 .into_owned(),
         )
     }
+
+    /// Translate a key with string arguments.
+    #[must_use]
+    pub fn format_args(&self, key: &str, args: &[(&str, &str)]) -> Option<String> {
+        let mut fluent = FluentArgs::new();
+        for (name, value) in args {
+            fluent.set(*name, *value);
+        }
+        self.format(key, Some(&fluent))
+    }
 }
 
 /// Failure while loading a catalog.

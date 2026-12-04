@@ -575,6 +575,7 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "desktop-settings-core",
+ "desktop-settings-i18n",
  "env_logger",
  "iced",
 ]
