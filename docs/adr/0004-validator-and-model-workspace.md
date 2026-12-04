@@ -24,14 +24,30 @@ parser drift inside the app.
 
 ## Decision
 
-Use a three-crate workspace that copies the Ursine model:
+Use a six-crate workspace split by responsibility:
 
 ```text
 crates/
-  ashell-validate        standalone binary; the only crate with ashell-derived code
-  desktop-settings-model hand-written typed models plus lossless readers/appliers
-  desktop-settings       iced GUI; imports the model, never ashell upstream code
+  ashell-validate          standalone validator; the only crate with ashell-derived code
+  desktop-settings-model   hand-written typed models plus lossless readers/appliers
+  desktop-settings-core    detection, paths, prefs, validation orchestration, apply pipeline
+  desktop-settings-i18n    Fluent catalogs plus loader
+  desktop-settings-gui     iced GUI; imports core and model, never ashell upstream code
+  desktop-settings-cli     headless dsctl; imports core and model
 ```
+
+Dependency direction is one-way with no cycles:
+
+```text
+gui -> core -> model
+cli -> core -> model
+gui, cli -> i18n
+ashell-validate: standalone, depends on nothing of ours
+```
+
+Three binaries ship: `desktop-settings` (GUI), `dsctl` (headless), and
+`ashell-validate`. The GUI and CLI crates are lib plus thin bin; `core`,
+`model`, and `i18n` are library-only.
 
 ### `ashell-validate`
 
@@ -59,12 +75,30 @@ crates/
   - `kdl` spans for niri
 - No dependency on `ashell-validate`, no upstream ashell code, no iced.
 
-### `desktop-settings`
+### `desktop-settings-core`
+
+- Framework-agnostic: detection, config paths, preferences, validation
+  orchestration, backup/atomic/apply.
+- Runs validators as subprocesses; never links `ashell-validate`.
+- Depends on `desktop-settings-model`; never on iced, clap, or Fluent.
+
+### `desktop-settings-i18n`
+
+- Fluent catalogs compiled in with `include_str!`; no catalogs on disk.
+- Locale resolution from `$LC_MESSAGES`/`$LANG` with `en-US` fallback.
+- Shared by GUI and CLI; depends on nothing of ours.
+
+### `desktop-settings-gui`
 
 - Renders typed model state per field, like Ursine's `NiriState`.
-- Validates any proposed file by running `ashell-validate` as a subprocess.
-- Niri validation keeps running `niri validate -c` as a subprocess.
-- Never links the validator crate.
+- Validates any proposed file through core, which runs `ashell-validate` as a
+  subprocess. Niri validation keeps running `niri validate -c`.
+- Never links the validator crate or upstream ashell code.
+
+### `desktop-settings-cli`
+
+- Headless `dsctl` with `detect`, `show`, and `validate`.
+- Thin adapter over core and model; no iced dependency.
 
 ## Component visibility
 

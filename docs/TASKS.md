@@ -52,11 +52,14 @@ mount with only `artifacts/` writable.
 
 ## Phase 2 — Validator, models, and configuration core
 
-Architecture: [ADR 0004](adr/0004-validator-and-model-workspace.md). Three
-crates. Ashell-derived code lives only in `ashell-validate`.
+Architecture: [ADR 0004](adr/0004-validator-and-model-workspace.md). Six
+crates, three binaries. Ashell-derived code lives only in `ashell-validate`.
 
-- [ ] **T2.0** Convert to a Cargo workspace: `crates/ashell-validate`,
-  `crates/desktop-settings-model`, `crates/desktop-settings`. Move every
+- [ ] **T2.0** Convert to a six-crate Cargo workspace:
+  `crates/ashell-validate`, `crates/desktop-settings-model`,
+  `crates/desktop-settings-core`, `crates/desktop-settings-i18n`,
+  `crates/desktop-settings-gui`, `crates/desktop-settings-cli`. GUI and CLI
+  are lib + thin bin; core, model, and i18n are library-only. Move every
   existing test out of `src/` into the workspace `tests/` tree with explicit
   `[[test]]` entries; `src/` keeps compiled code only. Keep every gate green
   after the move; no behavior change.
@@ -69,27 +72,41 @@ crates. Ashell-derived code lives only in `ashell-validate`.
   `tests/ashell-validate/`: `fixtures/ashell-full.toml`, syntax errors, bad
   enums, unknown fields, missing file, normalization warnings, CLI exit codes,
   JSON report.
-- [ ] **T2.4** Create `desktop-settings-model` with the Niri typed model
+- [ ] **T2.4** Create `desktop-settings-core` detection, config paths, and
+  preferences: pure `PATH` lookup, XDG resolution with explicit overrides,
+  atomic preferences file with `0700` directories.
+- [ ] **T2.5** Create `desktop-settings-model` with the Niri typed model
   (`NiriValues` subset), KDL reader, and KDL span applier, following the Ursine
   model.
-- [ ] **T2.5** Add Niri tests and fixtures under
+- [ ] **T2.6** Add Niri tests and fixtures under
   `tests/desktop-settings-model/`: managed sections, comments, includes,
   invalid KDL, round-trip cases.
-- [ ] **T2.6** Add the Ashell typed model (`AshellValues`) covering every field
+- [ ] **T2.7** Add the Ashell typed model (`AshellValues`) covering every field
   in ashell 0.12.1, with the TOML lossless reader and applier.
-- [ ] **T2.7** Add the ashell full-field fixture and sync tests under
+- [ ] **T2.8** Add core subprocess validation orchestration: private temp
+  files, 10s timeout, 64 KiB output cap, exit mapping, fake-binary tests.
+- [ ] **T2.9** Add core apply pipeline: timestamped backup rotation, atomic
+  replace, symlink resolution, external-change guard; failed validation or
+  write leaves the original byte-identical.
+- [ ] **T2.10** Create `desktop-settings-i18n`: Fluent loader over
+  `include_str!` catalogs, locale resolution with `en-US` fallback, key parity
+  tests.
+- [ ] **T2.11** Add the ashell full-field fixture and sync tests under
   `tests/desktop-settings-model/`: read → values → apply → `ashell-validate`
   accepts; untouched bytes preserved.
-- [ ] **T2.8** Add drift checks: validator parser vs upstream `config.rs` pin,
-  model fixture coverage vs validator acceptance.
-- [ ] **T2.9** Update `upstream-check.sh`, `upstream-update.sh`, and
-  `UPSTREAM.toml` for the validator-owned reference.
-- [ ] **T2.10** Update ADR, spec, plan, and AGENTS with the workspace
-  architecture (docs follow code, not before).
+- [ ] **T2.12** Implement `dsctl`: `detect`, `show ashell|niri`, and
+  `validate ashell|niri` with `--config` and `--lang`, exit `0/1/2`.
+- [ ] **T2.13** Wire the GUI to core detection and validation, i18n strings, and
+  preferences; Ashell requires `ashell` and `ashell-validate`, Niri requires
+  `niri`.
+- [ ] **T2.14** Update `upstream-check.sh`, `upstream-update.sh`,
+  `UPSTREAM.toml`, handoff, session state, and ADR/spec/plan for the
+  validator-owned reference (docs follow code).
 
-**Verification:** `sh scripts/verify.sh` passes with three crates; validator
+**Verification:** `sh scripts/verify.sh` passes with six crates; validator
 accepts the full fixture and rejects every invalid fixture; lossless
-round-trips are byte-identical outside touched values.
+round-trips are byte-identical outside touched values; `dsctl detect`,
+`dsctl show`, and `dsctl validate` work headless.
 
 ## Phase 3 — Application shell
 

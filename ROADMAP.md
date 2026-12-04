@@ -1,7 +1,7 @@
 # Roadmap
 
-**Status:** pre-alpha — documentation and repository established
-**Updated:** 2026-12-03
+**Status:** pre-alpha — Phase 2 six-crate workspace in progress
+**Updated:** 2026-12-04
 
 ## Milestones
 
@@ -20,8 +20,9 @@
 | Feature | Prio | Status | Notes |
 |---------|------|--------|-------|
 | Documentation and intent | P0 | Done | First push |
-| Build skeleton | P0 | Next | Cargo, container, scripts |
-| Ashell parser patch | P0 | Planned | Pristine vendor plus patch |
+| Build skeleton | P0 | Done | Cargo, container, scripts |
+| Six-crate workspace | P0 | Next | core, model, i18n, CLI, validator |
+| `ashell-validate` binary | P0 | Next | Parser plus JSON report |
 | Niri subset | P0 | Planned | `niri validate` as oracle |
 | Multi-window shell | P0 | Planned | iced 0.14 child windows |
 | Full ashell UI | P0 | Planned | Large surface |
@@ -29,7 +30,7 @@
 | Apply pipeline | P0 | Planned | Lossless, backup, atomic |
 | Full gate | P0 | Planned | Ursine parity |
 | Nix and release | P1 | Planned | Package and tarball |
-| Upstream `ashell config validate` | P2 | Backlog | Drop the parser patch if accepted |
+| Upstream `ashell config validate` | P2 | Backlog | Drop the validator crate if accepted |
 
 ## Timeline
 
