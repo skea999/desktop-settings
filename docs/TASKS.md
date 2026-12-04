@@ -128,9 +128,9 @@ binaries; child windows open and close; language changes reload strings.
 
 ## Phase 4 — Ashell editor
 
-- [ ] **T4.1** General section: language, region, position, layer, outputs,
+- [x] **T4.1** General section: language, region, position, layer, outputs,
   `enable_esc_key`, animations, OSD.
-- [ ] **T4.2** Logging section: level, target, directory.
+- [x] **T4.2** Logging section: level, target, directory.
 - [ ] **T4.3** Module layout child window: left, center, right, groups, custom
   modules.
 - [ ] **T4.4** Custom modules child window: list, add, edit, delete, reorder.

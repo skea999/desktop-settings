@@ -13,7 +13,8 @@ use desktop_settings_core::validate::{
     self, ASHELL_SCHEMA_VERSION, NIRI_TARGET_VERSION, ValidationReport,
 };
 use desktop_settings_i18n::{Locale, Translator};
-use iced::widget::{button, column, container, row, scrollable, text};
+use desktop_settings_model::ashell::{self, AshellConfig, AshellValues};
+use iced::widget::{button, checkbox, column, container, row, scrollable, text, text_input};
 use iced::{Element, Fill, Length, Size, Subscription, Task, Theme, window};
 
 use crate::cli::Args;
@@ -39,7 +40,34 @@ pub struct App {
     locale: Locale,
     translator: Translator,
     editors: BTreeMap<Component, EditorState>,
+    ashell_form: Option<AshellForm>,
     validation: Option<ValidationState>,
+}
+
+#[derive(Debug, Clone)]
+struct AshellForm {
+    baseline: AshellConfig,
+    values: AshellValues,
+    error: Option<String>,
+}
+
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AshellField {
+    Language,
+    Region,
+    Position,
+    Layer,
+    Outputs,
+    EscKey,
+    AnimationsEnabled,
+    LoggingLevel,
+    LoggingTarget,
+    LoggingDirectory,
+    OsdEnabled,
+    OsdTimeout,
+    OsdVolumePercentage,
+    OsdBrightnessPercentage,
 }
 
 #[derive(Debug, Clone)]
@@ -102,6 +130,9 @@ pub enum Message {
     ValidateCurrent,
     Apply(Component),
     Reload(Component),
+    AshellText(AshellField, String),
+    AshellBool(AshellField, bool),
+    AshellOutputs(String),
     SetLanguage(String),
     OpenAbout,
     OpenPreferences,
@@ -134,6 +165,7 @@ impl App {
                 locale,
                 translator: translator(locale),
                 editors: BTreeMap::new(),
+                ashell_form: None,
                 validation: None,
             },
             open.map(Message::WindowOpened),
@@ -161,6 +193,7 @@ impl App {
             locale,
             translator: translator(locale),
             editors: BTreeMap::new(),
+            ashell_form: None,
             validation: None,
         }
     }
@@ -216,6 +249,18 @@ impl App {
             Message::Apply(component) => self.apply_component(component, false),
             Message::Reload(component) => {
                 self.reload_component(component);
+                Task::none()
+            }
+            Message::AshellText(field, value) => {
+                self.update_ashell_text(field, &value);
+                Task::none()
+            }
+            Message::AshellBool(field, value) => {
+                self.update_ashell_bool(field, value);
+                Task::none()
+            }
+            Message::AshellOutputs(value) => {
+                self.update_ashell_outputs(&value);
                 Task::none()
             }
             Message::SetLanguage(tag) => {
@@ -279,6 +324,9 @@ impl App {
             editor.dirty = editor.draft != editor.original;
             editor.notice = None;
         }
+        if component == Component::Ashell {
+            self.rebuild_ashell_form();
+        }
     }
 
     fn open_child(kind: WindowKind, size: (f32, f32)) -> Task<Message> {
@@ -315,12 +363,18 @@ impl App {
         }
         let editor = self.load_editor(component);
         self.editors.insert(component, editor);
+        if component == Component::Ashell {
+            self.rebuild_ashell_form();
+        }
     }
 
     fn reload_component(&mut self, component: Component) {
         let editor = self.load_editor(component);
         self.editors.insert(component, editor);
         self.validation = None;
+        if component == Component::Ashell {
+            self.rebuild_ashell_form();
+        }
     }
 
     fn load_editor(&self, component: Component) -> EditorState {
@@ -446,6 +500,9 @@ impl App {
                     component,
                     result: Ok(report),
                 });
+                if component == Component::Ashell {
+                    self.rebuild_ashell_form();
+                }
                 Task::none()
             }
             Err(ApplyError::ExternalChange) => self.open_confirm(ConfirmKind::Overwrite(component)),
@@ -457,6 +514,136 @@ impl App {
                 self.set_read_error(component, error.to_string());
                 Task::none()
             }
+        }
+    }
+
+    fn rebuild_ashell_form(&mut self) {
+        let Some(editor) = self.editors.get(&Component::Ashell) else {
+            self.ashell_form = None;
+            return;
+        };
+        let source = String::from_utf8(editor.draft.clone());
+        let form = match source {
+            Ok(source) => match AshellConfig::parse(source) {
+                Ok(baseline) => AshellForm {
+                    values: baseline.values().clone(),
+                    baseline,
+                    error: None,
+                },
+                Err(error) => AshellForm {
+                    baseline: AshellConfig::parse("").expect("empty config parses"),
+                    values: AshellValues::default(),
+                    error: Some(error.to_string()),
+                },
+            },
+            Err(error) => AshellForm {
+                baseline: AshellConfig::parse("").expect("empty config parses"),
+                values: AshellValues::default(),
+                error: Some(error.to_string()),
+            },
+        };
+        self.ashell_form = Some(form);
+    }
+
+    fn update_ashell_text(&mut self, field: AshellField, value: &str) {
+        let Some(form) = &mut self.ashell_form else {
+            return;
+        };
+        let option = (!value.is_empty()).then(|| value.to_owned());
+        match field {
+            AshellField::Language => form.values.language = option,
+            AshellField::Region => form.values.region = option,
+            AshellField::Position => form.values.position = option,
+            AshellField::Layer => form.values.layer = option,
+            AshellField::LoggingLevel => {
+                form.values
+                    .logging
+                    .get_or_insert_with(Default::default)
+                    .level = option;
+            }
+            AshellField::LoggingTarget => {
+                form.values
+                    .logging
+                    .get_or_insert_with(Default::default)
+                    .target = option;
+            }
+            AshellField::LoggingDirectory => {
+                form.values
+                    .logging
+                    .get_or_insert_with(Default::default)
+                    .directory = option;
+            }
+            AshellField::OsdTimeout => {
+                if let Ok(timeout) = value.parse::<u64>() {
+                    form.values.osd.get_or_insert_with(Default::default).timeout = Some(timeout);
+                }
+            }
+            AshellField::Outputs
+            | AshellField::EscKey
+            | AshellField::AnimationsEnabled
+            | AshellField::OsdEnabled
+            | AshellField::OsdVolumePercentage
+            | AshellField::OsdBrightnessPercentage => {}
+        }
+        self.render_ashell_draft();
+    }
+
+    fn update_ashell_bool(&mut self, field: AshellField, value: bool) {
+        let Some(form) = &mut self.ashell_form else {
+            return;
+        };
+        match field {
+            AshellField::EscKey => form.values.enable_esc_key = Some(value),
+            AshellField::AnimationsEnabled => {
+                form.values
+                    .animations
+                    .get_or_insert_with(Default::default)
+                    .enabled = Some(value);
+            }
+            AshellField::OsdEnabled => {
+                form.values.osd.get_or_insert_with(Default::default).enabled = Some(value);
+            }
+            AshellField::OsdVolumePercentage => {
+                form.values
+                    .osd
+                    .get_or_insert_with(Default::default)
+                    .show_volume_percentage = Some(value);
+            }
+            AshellField::OsdBrightnessPercentage => {
+                form.values
+                    .osd
+                    .get_or_insert_with(Default::default)
+                    .show_brightness_percentage = Some(value);
+            }
+            _ => {}
+        }
+        self.render_ashell_draft();
+    }
+
+    fn update_ashell_outputs(&mut self, value: &str) {
+        let Some(form) = &mut self.ashell_form else {
+            return;
+        };
+        let source = format!("__value = {value}");
+        if let Ok(parsed) = toml::from_str::<toml::Value>(&source)
+            && let Some(outputs) = parsed.get("__value")
+        {
+            form.values.outputs = Some(outputs.clone());
+            self.render_ashell_draft();
+        }
+    }
+
+    fn render_ashell_draft(&mut self) {
+        let Some(form) = &self.ashell_form else {
+            return;
+        };
+        let Ok(draft) = ashell::apply::apply(&form.baseline, &form.values) else {
+            return;
+        };
+        if let Some(editor) = self.editors.get_mut(&Component::Ashell) {
+            editor.draft = draft.into_bytes();
+            editor.dirty = editor.draft != editor.original;
+            editor.notice = None;
         }
     }
 
@@ -581,11 +768,7 @@ impl App {
     fn view_content(&self) -> Element<'_, Message> {
         let body: Element<'_, Message> = match self.section {
             Section::Overview => self.view_overview(),
-            Section::Ashell => self.view_placeholder(
-                Component::Ashell,
-                self.tr("section-ashell-desc", &[]).as_str(),
-                self.args.ashell_config.as_deref(),
-            ),
+            Section::Ashell => self.view_ashell(),
             Section::Niri => self.view_placeholder(
                 Component::Niri,
                 self.tr("section-niri-desc", &[]).as_str(),
@@ -668,21 +851,7 @@ impl App {
             self.tr("clean", &[])
         }));
 
-        items = items.push(
-            row![
-                button(text(self.tr("validate-current", &[])))
-                    .style(theme::sidebar_button)
-                    .on_press(Message::ValidateCurrent),
-                button(text(self.tr("apply", &[])))
-                    .style(theme::primary_button)
-                    .on_press_maybe(dirty.then_some(Message::Apply(component))),
-                button(text(self.tr("reload", &[])))
-                    .style(theme::sidebar_button)
-                    .on_press(Message::Reload(component)),
-            ]
-            .spacing(8),
-        );
-
+        items = items.push(self.view_editor_actions(component, dirty));
         if let Some(state) = &self.validation
             && state.component == component
         {
@@ -693,6 +862,210 @@ impl App {
         }
 
         items.into()
+    }
+
+    fn view_editor_actions(&self, component: Component, dirty: bool) -> Element<'_, Message> {
+        row![
+            button(text(self.tr("validate-current", &[])))
+                .style(theme::sidebar_button)
+                .on_press(Message::ValidateCurrent),
+            button(text(self.tr("apply", &[])))
+                .style(theme::primary_button)
+                .on_press_maybe(dirty.then_some(Message::Apply(component))),
+            button(text(self.tr("reload", &[])))
+                .style(theme::sidebar_button)
+                .on_press(Message::Reload(component)),
+        ]
+        .spacing(8)
+        .into()
+    }
+
+    fn view_ashell(&self) -> Element<'_, Message> {
+        let Some(form) = &self.ashell_form else {
+            return self.view_placeholder(
+                Component::Ashell,
+                self.tr("section-ashell-desc", &[]).as_str(),
+                self.args.ashell_config.as_deref(),
+            );
+        };
+        let values = &form.values;
+        let dirty = self.is_dirty(Component::Ashell);
+        let mut items = column![
+            text(self.component_name(Component::Ashell)).size(32),
+            text(self.tr("ashell-general", &[])).size(20),
+        ]
+        .spacing(10);
+
+        if let Some(error) = &form.error {
+            items = items.push(text(self.tr("read-error", &[("error", error)])));
+        }
+        if let Some(path) = self.args.ashell_config.as_deref() {
+            items = items.push(text(
+                self.tr("section-override", &[("path", &path.display().to_string())]),
+            ));
+        }
+
+        items = items.push(self.text_field(
+            "ashell-language",
+            values.language.as_deref().unwrap_or_default(),
+            AshellField::Language,
+        ));
+        items = items.push(self.text_field(
+            "ashell-region",
+            values.region.as_deref().unwrap_or_default(),
+            AshellField::Region,
+        ));
+        items = items.push(self.text_field(
+            "ashell-position",
+            values.position.as_deref().unwrap_or_default(),
+            AshellField::Position,
+        ));
+        items = items.push(self.text_field(
+            "ashell-layer",
+            values.layer.as_deref().unwrap_or_default(),
+            AshellField::Layer,
+        ));
+        let outputs = values
+            .outputs
+            .as_ref()
+            .map(|value| match value {
+                toml::Value::String(value) => format!("\"{value}\""),
+                value => toml::to_string(value).unwrap_or_default().trim().to_owned(),
+            })
+            .unwrap_or_default();
+        items = items.push(
+            row![
+                text(self.tr("ashell-outputs", &[])),
+                text_input("", &outputs)
+                    .on_input(Message::AshellOutputs)
+                    .width(Fill),
+            ]
+            .spacing(8),
+        );
+        items = items.push(
+            checkbox(values.enable_esc_key.unwrap_or(false))
+                .label(self.tr("ashell-esc", &[]))
+                .on_toggle(|value| Message::AshellBool(AshellField::EscKey, value)),
+        );
+        items = items.push(
+            checkbox(
+                values
+                    .animations
+                    .as_ref()
+                    .and_then(|animations| animations.enabled)
+                    .unwrap_or(false),
+            )
+            .label(self.tr("ashell-animations", &[]))
+            .on_toggle(|value| Message::AshellBool(AshellField::AnimationsEnabled, value)),
+        );
+
+        items = items.push(text(self.tr("ashell-logging", &[])).size(20));
+        items = items.push(
+            self.text_field(
+                "ashell-level",
+                values
+                    .logging
+                    .as_ref()
+                    .and_then(|logging| logging.level.as_deref())
+                    .unwrap_or_default(),
+                AshellField::LoggingLevel,
+            ),
+        );
+        items = items.push(
+            self.text_field(
+                "ashell-target",
+                values
+                    .logging
+                    .as_ref()
+                    .and_then(|logging| logging.target.as_deref())
+                    .unwrap_or_default(),
+                AshellField::LoggingTarget,
+            ),
+        );
+        items = items.push(
+            self.text_field(
+                "ashell-directory",
+                values
+                    .logging
+                    .as_ref()
+                    .and_then(|logging| logging.directory.as_deref())
+                    .unwrap_or_default(),
+                AshellField::LoggingDirectory,
+            ),
+        );
+
+        items = items.push(text(self.tr("ashell-osd", &[])).size(20));
+        items = items.push(
+            checkbox(
+                values
+                    .osd
+                    .as_ref()
+                    .and_then(|osd| osd.enabled)
+                    .unwrap_or(false),
+            )
+            .label(self.tr("ashell-osd-enabled", &[]))
+            .on_toggle(|value| Message::AshellBool(AshellField::OsdEnabled, value)),
+        );
+        items = items.push(
+            self.text_field(
+                "ashell-osd-timeout",
+                values
+                    .osd
+                    .as_ref()
+                    .and_then(|osd| osd.timeout)
+                    .map(|timeout| timeout.to_string())
+                    .unwrap_or_default(),
+                AshellField::OsdTimeout,
+            ),
+        );
+        items = items.push(
+            checkbox(
+                values
+                    .osd
+                    .as_ref()
+                    .and_then(|osd| osd.show_volume_percentage)
+                    .unwrap_or(false),
+            )
+            .label(self.tr("ashell-osd-volume", &[]))
+            .on_toggle(|value| Message::AshellBool(AshellField::OsdVolumePercentage, value)),
+        );
+        items = items.push(
+            checkbox(
+                values
+                    .osd
+                    .as_ref()
+                    .and_then(|osd| osd.show_brightness_percentage)
+                    .unwrap_or(false),
+            )
+            .label(self.tr("ashell-osd-brightness", &[]))
+            .on_toggle(|value| Message::AshellBool(AshellField::OsdBrightnessPercentage, value)),
+        );
+
+        items = items.push(text(self.tr("ashell-more", &[])).size(12));
+        items = items.push(self.view_editor_actions(Component::Ashell, dirty));
+        if let Some(state) = &self.validation
+            && state.component == Component::Ashell
+        {
+            items = items.push(text(self.validation_text(state)));
+        }
+        items.into()
+    }
+
+    fn text_field(
+        &self,
+        label: &str,
+        value: impl Into<String>,
+        field: AshellField,
+    ) -> Element<'_, Message> {
+        let value: String = value.into();
+        row![
+            text(self.tr(label, &[])),
+            text_input("", &value)
+                .on_input(move |value| Message::AshellText(field, value))
+                .width(Fill),
+        ]
+        .spacing(8)
+        .into()
     }
 
     fn view_about(&self, id: window::Id) -> Element<'_, Message> {

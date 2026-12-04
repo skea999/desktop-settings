@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use desktop_settings_core::detect::{Component, Detection};
-use desktop_settings_gui::app::{ConfirmKind, WindowKind};
+use desktop_settings_gui::app::{AshellField, ConfirmKind, WindowKind};
 use desktop_settings_gui::{App, Args, Message, Section};
 
 fn args() -> Args {
@@ -248,4 +248,22 @@ fn reload_discards_the_draft() {
     let _ = app.update(Message::ValidateCurrent);
     let state = app.validation().expect("validation state");
     assert!(state.result.as_ref().is_ok_and(|report| report.is_valid()));
+}
+
+#[test]
+fn ashell_field_edit_reaches_the_file() {
+    let path = temp_config("ashell-field", b"position = \"Top\"\n");
+    let mut app = ashell_app(path.clone());
+    let _ = app.update(Message::SelectComponent(Component::Ashell));
+
+    let _ = app.update(Message::AshellText(
+        AshellField::Position,
+        "Bottom".to_owned(),
+    ));
+    assert!(app.is_dirty(Component::Ashell));
+    let _ = app.update(Message::Apply(Component::Ashell));
+
+    assert!(!app.is_dirty(Component::Ashell));
+    let rendered = std::fs::read_to_string(&path).expect("read applied config");
+    assert!(rendered.contains("position = \"Bottom\""));
 }

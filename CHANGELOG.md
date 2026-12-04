@@ -35,6 +35,8 @@ All notable changes to this project are documented in this file (Keep a Changelo
 - Application shell: About and Preferences child windows, themed sidebar
   primitives, per-component dirty state, Apply/Reload actions, external-change
   overwrite confirmation, and a dirty-close guard.
+- Ashell editor starts with typed General, Logging, Animations, and OSD fields,
+  rendered through the lossless TOML model.
 
 ### Changed
 - Architecture respec via ADR 0004: six-crate workspace split by

@@ -26,8 +26,10 @@ path = "../../tests/desktop-settings-gui/app.rs"
 clap.workspace = true
 desktop-settings-core.workspace = true
 desktop-settings-i18n.workspace = true
+desktop-settings-model.workspace = true
 env_logger.workspace = true
 iced.workspace = true
+toml.workspace = true
 
 [lints]
 workspace = true

@@ -576,8 +576,10 @@ dependencies = [
  "clap",
  "desktop-settings-core",
  "desktop-settings-i18n",
+ "desktop-settings-model",
  "env_logger",
  "iced",
+ "toml",
 ]
 
 [[package]]
