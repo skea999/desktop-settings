@@ -18,6 +18,8 @@ All notable changes to this project are documented in this file (Keep a Changelo
   a 64 KiB output cap, and shell-free argv execution.
 - Core apply pipeline with external-change guards, timestamped five-deep
   backups, symlink resolution, and atomic mode-preserving replacement.
+- Fluent i18n loader with `en-US`/`it-IT` catalogs, locale resolution, and
+  key-parity tests.
 
 ### Changed
 - Architecture respec via ADR 0004: six-crate workspace split by

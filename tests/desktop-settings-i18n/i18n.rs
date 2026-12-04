@@ -1,0 +1,72 @@
+//! Locale resolution, catalog loading, and key parity.
+
+use std::collections::BTreeSet;
+
+use desktop_settings_i18n::{EN_US, IT_IT, Locale, Translator};
+
+fn message_ids(catalog: &str) -> BTreeSet<&str> {
+    catalog
+        .lines()
+        .filter_map(|line| {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                return None;
+            }
+            line.split_once('=').map(|(id, _)| id.trim())
+        })
+        .collect()
+}
+
+#[test]
+fn explicit_locale_wins() {
+    assert_eq!(
+        Locale::resolve(Some("it-IT"), Some("en_US.UTF-8"), Some("en_US.UTF-8")),
+        Locale::ItIt
+    );
+    assert_eq!(
+        Locale::resolve(Some("en-US"), Some("it_IT.UTF-8"), Some("it_IT.UTF-8")),
+        Locale::EnUs
+    );
+}
+
+#[test]
+fn lc_messages_wins_over_lang() {
+    assert_eq!(
+        Locale::resolve(None, Some("it_IT.UTF-8"), Some("en_US.UTF-8")),
+        Locale::ItIt
+    );
+}
+
+#[test]
+fn unknown_and_missing_tags_fall_back_to_english() {
+    assert_eq!(Locale::resolve(Some("fr-FR"), None, None), Locale::EnUs);
+    assert_eq!(Locale::resolve(None, None, None), Locale::EnUs);
+}
+
+#[test]
+fn catalogs_translate_the_title() {
+    let english = Translator::new(Locale::EnUs).expect("load en-US");
+    let italian = Translator::new(Locale::ItIt).expect("load it-IT");
+
+    assert_eq!(english.text("app-title"), "Desktop Settings");
+    assert_eq!(italian.text("app-title"), "Impostazioni Desktop");
+    assert_eq!(italian.text("missing-key"), "missing-key");
+}
+
+#[test]
+fn catalogs_have_identical_keys() {
+    let english = message_ids(EN_US);
+    let italian = message_ids(IT_IT);
+
+    assert_eq!(english, italian);
+    for locale in [Locale::EnUs, Locale::ItIt] {
+        let translator = Translator::new(locale).expect("load catalog");
+        for key in &english {
+            assert!(
+                translator.try_text(key).is_some(),
+                "missing {key} in {}",
+                locale.tag()
+            );
+        }
+    }
+}

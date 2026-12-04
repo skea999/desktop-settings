@@ -13,7 +13,14 @@ repository.workspace = true
 [lib]
 path = "lib.rs"
 
+[[test]]
+name = "i18n"
+path = "../../tests/desktop-settings-i18n/i18n.rs"
+
 [dependencies]
+fluent-bundle.workspace = true
+thiserror.workspace = true
+unic-langid.workspace = true
 
 [lints]
 workspace = true
