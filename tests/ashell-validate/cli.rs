@@ -1,0 +1,128 @@
+//! Black-box tests for the standalone validator CLI.
+
+use std::ffi::OsStr;
+use std::fs::{self, File};
+use std::path::PathBuf;
+use std::process::{Command, Output};
+
+const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
+
+fn fixture(name: &str, contents: &[u8]) -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join("artifacts/tests/ashell-validate")
+        .join(format!("{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("create fixture dir");
+    let path = dir.join(name);
+    fs::write(&path, contents).expect("write fixture");
+    path
+}
+
+fn run(args: &[&OsStr]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_ashell-validate"))
+        .args(args)
+        .output()
+        .expect("run ashell-validate")
+}
+
+#[test]
+fn valid_config_exits_zero() {
+    let path = fixture("valid.toml", b"");
+
+    let output = run(&[path.as_os_str()]);
+
+    assert_eq!(output.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("valid"));
+}
+
+#[test]
+fn invalid_config_exits_one() {
+    let path = fixture("invalid.toml", b"position = [\n");
+
+    let output = run(&[path.as_os_str()]);
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("error:"));
+}
+
+#[test]
+fn missing_file_exits_two() {
+    let path = fixture("missing.toml", b"");
+    fs::remove_file(&path).expect("remove fixture");
+
+    let output = run(&[path.as_os_str()]);
+
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("cannot read"));
+}
+
+#[test]
+fn directory_exits_two() {
+    let path = fixture("directory.toml", b"");
+    fs::remove_file(&path).expect("remove fixture");
+    fs::create_dir(&path).expect("create directory");
+
+    let output = run(&[path.as_os_str()]);
+
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("not a regular file"));
+}
+
+#[test]
+fn oversized_file_exits_two() {
+    let path = fixture("oversized.toml", b"");
+    let file = File::options()
+        .write(true)
+        .open(&path)
+        .expect("open fixture");
+    file.set_len(MAX_CONFIG_BYTES + 1).expect("extend fixture");
+
+    let output = run(&[path.as_os_str()]);
+
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("1 MiB"));
+}
+
+#[test]
+fn json_report_is_machine_readable() {
+    let path = fixture("json.toml", b"unknown_limit = 3\n");
+
+    let output = run(&[path.as_os_str(), OsStr::new("--json")]);
+
+    assert_eq!(output.status.code(), Some(0));
+    assert!(output.stderr.is_empty());
+    let report: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("parse JSON report");
+    assert_eq!(report["valid"], true);
+    assert_eq!(report["warnings"][0]["path"], "unknown_limit");
+}
+
+#[test]
+fn json_report_marks_invalid_config() {
+    let path = fixture("json-invalid.toml", b"position = [\n");
+
+    let output = run(&[path.as_os_str(), OsStr::new("--json")]);
+
+    let report: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("parse JSON report");
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(report["valid"], false);
+    assert!(report["errors"][0]["message"].is_string());
+}
+
+#[test]
+fn no_arguments_exits_two() {
+    let output = run(&[]);
+
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("usage:"));
+}
+
+#[test]
+fn version_exits_zero() {
+    let output = run(&[OsStr::new("--version")]);
+
+    assert_eq!(output.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&output.stdout).contains(env!("CARGO_PKG_VERSION")));
+}

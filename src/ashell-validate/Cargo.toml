@@ -22,11 +22,16 @@ path = "main.rs"
 name = "parser"
 path = "../../tests/ashell-validate/parser.rs"
 
+[[test]]
+name = "cli"
+path = "../../tests/ashell-validate/cli.rs"
+
 [dependencies]
 hex_color.workspace = true
 regex.workspace = true
 serde.workspace = true
 serde_ignored.workspace = true
+serde_json.workspace = true
 toml.workspace = true
 
 [lints]
