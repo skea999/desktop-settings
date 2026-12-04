@@ -26,6 +26,9 @@ All notable changes to this project are documented in this file (Keep a Changelo
   overrides, `--lang`, and `0/1/2` exit codes.
 - GUI wired to Fluent strings, stored preferences, config paths, and core
   validation with localized results.
+- Upstream bookkeeping moved to the validator-owned parser; `UPSTREAM.toml`,
+  check/update scripts, task plan, handoff, and session state now reflect the
+  six-crate layout and Phase 2 completion.
 
 ### Changed
 - Architecture respec via ADR 0004: six-crate workspace split by

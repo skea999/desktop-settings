@@ -1,11 +1,11 @@
 {
   "goal": "desktop-settings: a daemon-free Rust/iced GUI that edits ashell and Niri configuration with lossless writes, blocking validation, and explicit Apply.",
-  "status": "phase-1-complete",
+  "status": "phase-2-complete",
   "repository": "https://github.com/skea999/desktop-settings",
   "active_goals": [
     "Phase 1 scaffold complete: Cargo, iced shell, Alpine 3.24 image, gate scripts, CI.",
-    "Phase 2: three-crate workspace, ashell-validate binary, hand-written typed models.",
-    "Validator/model sync via full-field fixtures and upstream drift report."
+    "Phase 2 complete: six-crate workspace, ashell-validate, typed models, core services, i18n, dsctl, GUI wiring.",
+    "Phase 3: application shell, typed Ashell/Niri sections, child windows, and Apply UI."
   ],
   "decisions": [
     "Repository: public github.com/skea999/desktop-settings, current folder is project root.",
@@ -21,7 +21,7 @@
     "Component detection: Niri section needs niri on PATH; Ashell section needs ashell AND ashell-validate on PATH; config-file existence never enables a section.",
     "Workspace: six crates, split by responsibility. desktop-settings-gui (bin desktop-settings), desktop-settings-cli (bin dsctl), ashell-validate (bin ashell-validate), desktop-settings-core (detection, paths, prefs, validation orchestration, backup/atomic/apply), desktop-settings-model (typed AshellValues/NiriValues + lossless readers/appliers), desktop-settings-i18n (Fluent).",
     "Dependency direction: gui -> core -> model; cli -> core -> model; gui,cli -> i18n; ashell-validate standalone. No cycles. Shared versions in [workspace.dependencies], metadata in [workspace.package].",
-    "Crate roles: GUI and CLI are thin adapters over core; core is framework-agnostic and depends only on model; i18n is shared by GUI and CLI; ashell-validate stands alone and is the upstream PR candidate. Three shipped binaries, three libraries. Each crate's src/ holds compiled code only.",
+    "Crate roles: GUI and CLI are thin adapters over core; core is framework-agnostic and depends only on model; i18n is shared by GUI and CLI; ashell-validate stands alone and is the upstream PR candidate. Three shipped binaries, three libraries. Each crate root holds its source files directly, with no nested src/.",
     "Ashell validation: standalone ashell-validate <path> [--json] subprocess; exit 1 blocks Apply; GUI never links the validator.",
     "Niri validation: official niri validate -c, always blocking; no niri-config crate, smithay, libinput, or udev.",
     "Niri target: 25.11-r2 from Alpine 3.24; record the version and warn on other versions.",
@@ -32,7 +32,7 @@
     "Gate: full Ursine blocking gate plus Nix flake/package, Alpine container only.",
     "Upstream follow-up: propose ashell config validate <path>; after merge ashell-validate may delegate to it.",
     "Upstream monitoring: scripts/upstream-check.sh plus a weekly advisory GitHub workflow that opens or updates one issue.",
-    "Test layout: src/ holds compiled code only. All tests and fixtures live in the workspace tests/ tree, wired per crate with explicit [[test]] entries (Ursine pattern). No #[cfg(test)] modules in src/."
+    "Test layout: crate roots keep compiled code only. All tests and fixtures live in the workspace tests/ tree, wired per crate with explicit [[test]] entries (Ursine pattern). No #[cfg(test)] modules in crate roots."
   ],
   "risks": [
     "AshellValues model can drift from the ashell-validate parser; every Apply runs the binary, drift surfaces as visible rejection.",
@@ -46,24 +46,19 @@
     "The upstream ashell validate command does not exist yet."
   ],
   "next_actions": [
-    "P2.0 workspace: crates/ashell-validate, crates/desktop-settings-model, crates/desktop-settings; move all tests from src/ into tests/ with [[test]] entries; keep gate green.",
-    "P2.1 ashell-validate parser derived from ashell 0.12.1 config.rs, close to upstream layout.",
-    "P2.2 ashell-validate CLI: path [--json], exit 0/1/2, report.",
-    "P2.3 validator fixtures: full config, syntax errors, bad enums, unknown fields, missing file.",
-    "P2.4 model: NiriValues typed subset + KDL reader/applier (Ursine pattern).",
-    "P2.5 niri fixtures: managed sections, comments, includes, invalid KDL.",
-    "P2.6 model: AshellValues full coverage + TOML lossless reader/applier.",
-    "P2.7 ashell full-field fixture and read->apply->ashell-validate sync tests.",
-    "P2.8 drift checks: validator parser vs upstream pin; model coverage vs validator.",
-    "P2.9 update upstream-check/update and UPSTREAM.toml for validator-owned reference.",
-    "P2.10 docs/ADR follow code changes.",
-    "Phase 3+: GUI sections, apply pipeline, gate, Nix/release as planned."
+    "P3.1 shell: main window, sidebar, Overview, and child-window infrastructure.",
+    "P3.2 Ashell sections: general, logging, modules, custom modules, updates, workspaces, window title.",
+    "P3.3 Ashell sections: system info, notifications, tray, tempo, media player, settings, appearance, animations, OSD.",
+    "P3.4 Niri sections: layout, animations, input, cursor, screenshot, hotkey overlay, outputs, environment, startup, binds, gestures.",
+    "P3.5 Apply UI: dirty state per component, validation gating, confirmation windows, reload/overwrite.",
+    "P3.6 Preferences language switch and full Fluent catalog coverage.",
+    "Phase 4+: packaging, Nix, release, and upstream follow-up."
   ],
   "upstream": {
     "ashell": {
       "version": "0.12.1",
       "source": "references/ashell",
-      "policy": "ashell-derived code lives only in crates/ashell-validate; keep parser close to upstream config.rs for minimal PR diff",
+      "policy": "ashell-derived code lives only in src/ashell-validate; keep parser close to upstream config.rs for minimal PR diff",
       "follow_up": "propose ashell config validate <path> upstream; after merge ashell-validate may delegate"
     },
     "niri": {

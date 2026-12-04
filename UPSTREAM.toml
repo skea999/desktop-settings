@@ -5,8 +5,7 @@ version = "0.12.1"
 commit = "650887e71225320d6602e089dc1d228602e1aee9"
 source = "src/config.rs"
 sha256 = "925b119227c1a0db44cf49a6547b53c44997ee44fbdd1e9a3b254c0b8973a2e7"
-vendor = "vendor/ashell/config.rs"
-patch = "patches/ashell/0001-parser-only.patch"
+parser = "src/ashell-validate/config.rs"
 
 [niri]
 repository = "https://github.com/niri-wm/niri"

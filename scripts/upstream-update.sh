@@ -3,8 +3,8 @@
 #
 # Usage: scripts/upstream-update.sh ashell|niri <tag>
 #
-# The ashell vendoring and parser patch land in Phase 2. Until then this script
-# refuses to change pins silently.
+# Pins are never changed silently. The ashell parser is derived in
+# src/ashell-validate/config.rs; there is no vendored copy or patch series.
 set -eu
 
 if [ "$#" -ne 2 ]; then
@@ -14,11 +14,11 @@ fi
 
 case "$1" in
 ashell)
-  echo "upstream-update: ashell vendoring is Phase 2; update vendor/ and patches/ together" >&2
+  echo "upstream-update: update UPSTREAM.toml (tag, version, commit, sha256), then review src/ashell-validate/config.rs against upstream src/config.rs" >&2
   exit 2
   ;;
 niri)
-  echo "upstream-update: update UPSTREAM.toml and the documented target together" >&2
+  echo "upstream-update: update UPSTREAM.toml and diff managed niri-config declarations before committing" >&2
   exit 2
   ;;
 *)

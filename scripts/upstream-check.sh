@@ -59,8 +59,17 @@ ashell_commit=$(value ashell commit)
 ashell_path=$(value ashell source)
 ashell_sha=$(value ashell sha256)
 ashell_tag=$(value ashell tag)
+ashell_parser=$(value ashell parser)
 check_file ashell "${ashell_repo#https://github.com/}" \
   "$ashell_commit" "$ashell_path" "$ashell_sha"
+
+step "ashell parser: $ashell_parser"
+if [ -f "$ashell_parser" ]; then
+  echo "ashell: derived parser present"
+else
+  echo "ashell: derived parser missing at $ashell_parser" >&2
+  STATUS=1
+fi
 
 niri_repo=$(value niri repository)
 niri_commit=$(value niri commit)

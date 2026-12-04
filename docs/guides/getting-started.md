@@ -28,8 +28,9 @@ make build
 make check
 ```
 
-Phase 1 is complete. Phase 2 starts the ashell parser patch and the Niri
-managed-subset model.
+Phase 2 is complete: six-crate workspace, standalone validator, typed models,
+core services, i18n, and `dsctl`. Phase 3 starts the application shell and the
+typed section editors.
 
 Read `docs/PROJECT.md` and `docs/TASKS.md` before changing code.
 

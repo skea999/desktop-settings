@@ -93,8 +93,6 @@ The gate runs with the project root read-only and only `artifacts/` writable.
 
 ## Deferred
 
-- Pin the exact Fluent dependency versions when i18n lands.
 - Revisit the `lru`, `ttf-parser`, and `paste` advisory ignores when iced or
   wgpu bump their pinned dependencies.
-- Confirm whether `cargo geiger --forbid-only` stays sufficient once the ashell
-  parser is vendored.
+- Delegate `ashell-validate` once upstream ships `ashell config validate`.

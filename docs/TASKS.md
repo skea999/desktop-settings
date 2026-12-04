@@ -55,7 +55,7 @@ mount with only `artifacts/` writable.
 Architecture: [ADR 0004](adr/0004-validator-and-model-workspace.md). Six
 crates, three binaries. Ashell-derived code lives only in `ashell-validate`.
 
-- [ ] **T2.0** Convert to a six-crate Cargo workspace:
+- [x] **T2.0** Convert to a six-crate Cargo workspace:
   `src/ashell-validate`, `src/desktop-settings-model`,
   `src/desktop-settings-core`, `src/desktop-settings-i18n`,
   `src/desktop-settings-gui`, `src/desktop-settings-cli`. Each crate root
@@ -64,43 +64,43 @@ crates, three binaries. Ashell-derived code lives only in `ashell-validate`.
   out of crate roots into the workspace `tests/` tree with explicit `[[test]]`
   entries; crate roots keep compiled code only. Keep every gate green
   after the move; no behavior change.
-- [ ] **T2.1** Create `ashell-validate`: derive the parser from ashell
+- [x] **T2.1** Create `ashell-validate`: derive the parser from ashell
   `0.12.1` `config.rs`, strip iced/watcher/UI coupling, keep the layout close to
   upstream for the future PR.
-- [ ] **T2.2** Add the `ashell-validate` CLI: `<path> [--json]`, exit
+- [x] **T2.2** Add the `ashell-validate` CLI: `<path> [--json]`, exit
   `0/1/2`, error and warning report, `--version`.
-- [ ] **T2.3** Add validator fixtures and tests under
+- [x] **T2.3** Add validator fixtures and tests under
   `tests/ashell-validate/`: `fixtures/ashell-full.toml`, syntax errors, bad
   enums, unknown fields, missing file, normalization warnings, CLI exit codes,
   JSON report.
-- [ ] **T2.4** Create `desktop-settings-core` detection, config paths, and
+- [x] **T2.4** Create `desktop-settings-core` detection, config paths, and
   preferences: pure `PATH` lookup, XDG resolution with explicit overrides,
   atomic preferences file with `0700` directories.
-- [ ] **T2.5** Create `desktop-settings-model` with the Niri typed model
+- [x] **T2.5** Create `desktop-settings-model` with the Niri typed model
   (`NiriValues` subset), KDL reader, and KDL span applier, following the Ursine
   model.
-- [ ] **T2.6** Add Niri tests and fixtures under
+- [x] **T2.6** Add Niri tests and fixtures under
   `tests/desktop-settings-model/`: managed sections, comments, includes,
   invalid KDL, round-trip cases.
-- [ ] **T2.7** Add the Ashell typed model (`AshellValues`) covering every field
+- [x] **T2.7** Add the Ashell typed model (`AshellValues`) covering every field
   in ashell 0.12.1, with the TOML lossless reader and applier.
-- [ ] **T2.8** Add core subprocess validation orchestration: private temp
+- [x] **T2.8** Add core subprocess validation orchestration: private temp
   files, 10s timeout, 64 KiB output cap, exit mapping, fake-binary tests.
-- [ ] **T2.9** Add core apply pipeline: timestamped backup rotation, atomic
+- [x] **T2.9** Add core apply pipeline: timestamped backup rotation, atomic
   replace, symlink resolution, external-change guard; failed validation or
   write leaves the original byte-identical.
-- [ ] **T2.10** Create `desktop-settings-i18n`: Fluent loader over
+- [x] **T2.10** Create `desktop-settings-i18n`: Fluent loader over
   `include_str!` catalogs, locale resolution with `en-US` fallback, key parity
   tests.
-- [ ] **T2.11** Add the ashell full-field fixture and sync tests under
+- [x] **T2.11** Add the ashell full-field fixture and sync tests under
   `tests/desktop-settings-model/`: read → values → apply → `ashell-validate`
   accepts; untouched bytes preserved.
-- [ ] **T2.12** Implement `dsctl`: `detect`, `show ashell|niri`, and
+- [x] **T2.12** Implement `dsctl`: `detect`, `show ashell|niri`, and
   `validate ashell|niri` with `--config` and `--lang`, exit `0/1/2`.
-- [ ] **T2.13** Wire the GUI to core detection and validation, i18n strings, and
+- [x] **T2.13** Wire the GUI to core detection and validation, i18n strings, and
   preferences; Ashell requires `ashell` and `ashell-validate`, Niri requires
   `niri`.
-- [ ] **T2.14** Update `upstream-check.sh`, `upstream-update.sh`,
+- [x] **T2.14** Update `upstream-check.sh`, `upstream-update.sh`,
   `UPSTREAM.toml`, handoff, session state, and ADR/spec/plan for the
   validator-owned reference (docs follow code).
 
