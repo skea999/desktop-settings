@@ -56,24 +56,30 @@ Architecture: [ADR 0004](adr/0004-validator-and-model-workspace.md). Three
 crates. Ashell-derived code lives only in `ashell-validate`.
 
 - [ ] **T2.0** Convert to a Cargo workspace: `crates/ashell-validate`,
-  `crates/desktop-settings-model`, `crates/desktop-settings`. Keep every gate
-  green after the move; no behavior change.
+  `crates/desktop-settings-model`, `crates/desktop-settings`. Move every
+  existing test out of `src/` into the workspace `tests/` tree with explicit
+  `[[test]]` entries; `src/` keeps compiled code only. Keep every gate green
+  after the move; no behavior change.
 - [ ] **T2.1** Create `ashell-validate`: derive the parser from ashell
   `0.12.1` `config.rs`, strip iced/watcher/UI coupling, keep the layout close to
   upstream for the future PR.
 - [ ] **T2.2** Add the `ashell-validate` CLI: `<path> [--json]`, exit
   `0/1/2`, error and warning report, `--version`.
-- [ ] **T2.3** Add validator fixtures: ashell full example, syntax errors, bad
-  enums, unknown fields, missing file, normalization warnings.
+- [ ] **T2.3** Add validator fixtures and tests under
+  `tests/ashell-validate/`: `fixtures/ashell-full.toml`, syntax errors, bad
+  enums, unknown fields, missing file, normalization warnings, CLI exit codes,
+  JSON report.
 - [ ] **T2.4** Create `desktop-settings-model` with the Niri typed model
   (`NiriValues` subset), KDL reader, and KDL span applier, following the Ursine
   model.
-- [ ] **T2.5** Add Niri fixtures: managed sections, comments, includes,
-  invalid KDL, `niri validate` cases.
+- [ ] **T2.5** Add Niri tests and fixtures under
+  `tests/desktop-settings-model/`: managed sections, comments, includes,
+  invalid KDL, round-trip cases.
 - [ ] **T2.6** Add the Ashell typed model (`AshellValues`) covering every field
   in ashell 0.12.1, with the TOML lossless reader and applier.
-- [ ] **T2.7** Add the ashell full-field fixture and sync tests:
-  read → values → apply → `ashell-validate` accepts; untouched bytes preserved.
+- [ ] **T2.7** Add the ashell full-field fixture and sync tests under
+  `tests/desktop-settings-model/`: read → values → apply → `ashell-validate`
+  accepts; untouched bytes preserved.
 - [ ] **T2.8** Add drift checks: validator parser vs upstream `config.rs` pin,
   model fixture coverage vs validator acceptance.
 - [ ] **T2.9** Update `upstream-check.sh`, `upstream-update.sh`, and

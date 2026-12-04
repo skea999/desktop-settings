@@ -7,6 +7,8 @@ All notable changes to this project are documented in this file (Keep a Changelo
 ### Changed
 - Architecture respec via ADR 0004: three-crate workspace (`ashell-validate`,
   `desktop-settings-model`, `desktop-settings`).
+- Test layout policy: `src/` keeps compiled code only; every test and fixture
+  moves to the workspace `tests/` tree with per-crate `[[test]]` entries.
 - Ashell validation moves to the standalone `ashell-validate` binary; the GUI
   no longer plans a vendored ashell parser.
 - Config models become hand-written typed structs (`AshellValues`,

@@ -29,7 +29,8 @@
     "i18n: English and Italian Fluent catalogs, ready for more languages.",
     "Gate: full Ursine blocking gate plus Nix flake/package, Alpine container only.",
     "Upstream follow-up: propose ashell config validate <path>; after merge ashell-validate may delegate to it.",
-    "Upstream monitoring: scripts/upstream-check.sh plus a weekly advisory GitHub workflow that opens or updates one issue."
+    "Upstream monitoring: scripts/upstream-check.sh plus a weekly advisory GitHub workflow that opens or updates one issue.",
+    "Test layout: src/ holds compiled code only. All tests and fixtures live in the workspace tests/ tree, wired per crate with explicit [[test]] entries (Ursine pattern). No #[cfg(test)] modules in src/."
   ],
   "risks": [
     "AshellValues model can drift from the ashell-validate parser; every Apply runs the binary, drift surfaces as visible rejection.",
@@ -43,7 +44,7 @@
     "The upstream ashell validate command does not exist yet."
   ],
   "next_actions": [
-    "P2.0 workspace: crates/ashell-validate, crates/desktop-settings-model, crates/desktop-settings; keep gate green.",
+    "P2.0 workspace: crates/ashell-validate, crates/desktop-settings-model, crates/desktop-settings; move all tests from src/ into tests/ with [[test]] entries; keep gate green.",
     "P2.1 ashell-validate parser derived from ashell 0.12.1 config.rs, close to upstream layout.",
     "P2.2 ashell-validate CLI: path [--json], exit 0/1/2, report.",
     "P2.3 validator fixtures: full config, syntax errors, bad enums, unknown fields, missing file.",

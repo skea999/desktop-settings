@@ -28,6 +28,9 @@ configuration of ashell and Niri. No daemon, no IPC, no background service.
 - The Ashell section is hidden unless `ashell` **and** `ashell-validate` are on
   `PATH`. The Niri section is hidden without `niri`.
 - `desktop-settings` never contains ashell upstream code.
+- `src/` directories contain compiled code only. All tests and fixtures live in
+  the workspace `tests/` tree, wired per crate with explicit `[[test]]`
+  entries. No `#[cfg(test)]` modules inside `src/`.
 
 ## Upstream policy
 

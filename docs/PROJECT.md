@@ -241,8 +241,36 @@ crates/
         └── prefs.rs
 ```
 
-Tests live inline in each crate. Cross-crate fixtures live in `tests/` at the
-workspace root or in the crate that owns them.
+Tests never live under `src/`. `src/` contains compiled code only. All tests
+and fixtures live in the workspace `tests/` tree and are wired to their crate
+with explicit `[[test]]` entries, following the Ursine layout:
+
+```text
+tests/
+├── ashell-validate/
+│   ├── parser.rs           # parser + report tests (crate: ashell-validate)
+│   ├── cli.rs              # exit codes, JSON report (crate: ashell-validate)
+│   └── fixtures/
+│       ├── ashell-full.toml
+│       ├── invalid-syntax.toml
+│       ├── invalid-enum.toml
+│       ├── invalid-type.toml
+│       └── unknown-field.toml
+├── desktop-settings-model/
+│   ├── niri.rs             # KDL read/apply tests (crate: desktop-settings-model)
+│   ├── ashell.rs           # TOML read/apply tests (crate: desktop-settings-model)
+│   ├── sync.rs             # model <-> ashell-validate sync tests
+│   └── fixtures/
+│       └── niri/*.kdl
+└── desktop-settings/
+    ├── cli.rs              # CLI surface tests (crate: desktop-settings)
+    ├── detect.rs           # detection matrix (crate: desktop-settings)
+    └── app.rs              # update/selection state tests
+```
+
+Each crate declares its tests with `[[test]] name = "..." path =
+"../../tests/<crate>/<file>.rs"`. `cargo test --workspace --all-targets
+--locked` compiles and runs them.
 
 ### 7.2 Runtime
 
