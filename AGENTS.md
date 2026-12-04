@@ -6,6 +6,8 @@ configuration of ashell and Niri. No daemon, no IPC, no background service.
 ## Stack
 
 - Rust 2024, MSRV 1.89.
+- Cargo workspace: `desktop-settings` (GUI), `desktop-settings-model`
+  (hand-written typed models), `ashell-validate` (standalone validator).
 - iced 0.14, multi-window, wgpu renderer with tiny-skia fallback.
 - Alpine 3.24 container build.
 - Nix flake and GitHub release tarball.
@@ -13,27 +15,31 @@ configuration of ashell and Niri. No daemon, no IPC, no background service.
 
 ## Architecture
 
-- Single crate. All application code lives under `src/`.
-- Elm architecture: `App`, `Message`, `update`, `view`, `subscription`.
+- Elm architecture in the GUI: `App`, `Message`, `update`, `view`,
+  `subscription`.
 - Main window plus child windows for confirmations and long lists.
-- Ashell: full `0.12.1` config UI. Parser is a pristine upstream file plus a
-  parser-only patch.
-- Niri: Ursine-parity managed subset. Validation uses the installed
-  `niri validate -c`. The app does not link `niri-config` or smithay.
+- Ashell: full `0.12.1` config UI driven by the hand-written `AshellValues`
+  model. Validation runs the standalone `ashell-validate` binary as a
+  subprocess.
+- Niri: Ursine-parity managed subset driven by the hand-written `NiriValues`
+  model. Validation runs the installed `niri validate -c`.
 - Lossless writes, explicit Apply per component, timestamped backup, atomic
   replace.
-- A component section is hidden unless its binary is on `PATH`.
+- The Ashell section is hidden unless `ashell` **and** `ashell-validate` are on
+  `PATH`. The Niri section is hidden without `niri`.
+- `desktop-settings` never contains ashell upstream code.
 
 ## Upstream policy
 
 - Record repository, tag, commit, source path, and sha256 in `UPSTREAM.toml`.
-- Keep `vendor/ashell/config.rs` byte-identical to upstream.
-- Keep ashell changes in `patches/ashell/`.
-- Never hand-edit generated `src/schema/ashell.rs` without updating the patch.
+- Ashell-derived code lives only in `crates/ashell-validate`. Keep its parser
+  module close to upstream `config.rs` so the PR stays a minimal diff.
+- `desktop-settings-model` is hand-written typed code, not upstream code. Keep
+  it in sync with the validator through fixture tests.
 - Do not add the `niri-config` crate. Diff its managed declarations instead.
-- Run `scripts/upstream-check.sh` before touching a parser pin.
+- Run `scripts/upstream-check.sh` before touching a pin or either model.
 - Follow-up: propose `ashell config validate <path>` upstream. If accepted,
-  remove the stripped parser and the patch.
+  `ashell-validate` may delegate to it.
 
 ## Commands
 

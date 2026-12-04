@@ -5,27 +5,30 @@
 
 ## Current position
 
-Phase 1 is complete. The app builds as a static-pie musl binary, the full
-blocking gate passes in a read-only mount, and CI is in place.
+Phase 1 is complete and green. Phase 2 is respecified by
+[ADR 0004](../docs/adr/0004-validator-and-model-workspace.md): a three-crate
+workspace with an independent `ashell-validate` binary and hand-written typed
+models, following the Ursine pattern.
 
 ## Key decisions
 
-- ashell parser: pristine vendor plus parser-only patch.
-- Niri validator: `niri validate -c`; no `niri-config` dependency.
-- Lossless writes, explicit Apply, backup, atomic replace.
-- Component sections are hidden without their binary on `PATH`.
-- Main window plus child windows for confirmations and long lists.
-- iced 0.14 multi-window daemon; wgpu with tiny-skia fallback.
+- `ashell-validate` is the only crate containing ashell-derived code. It is the
+  upstream PR candidate.
+- `desktop-settings-model` holds hand-written typed `AshellValues` and
+  `NiriValues` plus lossless readers/appliers. No upstream ashell code.
+- `desktop-settings` never links ashell upstream code or the validator crate.
+- Validation always runs as a subprocess: `ashell-validate` for ashell,
+  `niri validate -c` for Niri.
+- The Ashell section needs `ashell` **and** `ashell-validate` on `PATH`.
 
 ## Next phase
 
-Phase 2: vendor ashell `config.rs`, write the parser-only patch, add the field
-catalog and lossless `toml_edit` support, then implement the Niri managed subset
-and its validator.
+Phase 2.0 workspace split, then the validator crate, then the models, then
+fixture-driven sync tests.
 
 ## Read next
 
-1. `docs/TASKS.md`
-2. `docs/adr/0001-upstream-config-integration.md`
-3. `docs/adr/0002-lossless-config-writes.md`
+1. `docs/adr/0004-validator-and-model-workspace.md`
+2. `docs/PROJECT.md` §5 and §7
+3. `docs/TASKS.md` Phase 2
 4. `state/session-state.json`

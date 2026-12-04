@@ -24,20 +24,21 @@ The exact upstream repository, tag, commit, source path, and sha256 recorded in
 `UPSTREAM.toml`.
 _Avoid_: version, dependency.
 
-**Pristine vendor**
-The byte-identical upstream parser source stored under `vendor/`. It is never
-compiled directly.
-_Avoid_: copy, fork.
-
-**Parser-only patch**
-The patch in `patches/ashell/` that turns the pristine ashell file into the
-compiled parser module by removing watcher and UI coupling.
-_Avoid_: strip, hack.
-
 **Validator**
-The code or command that decides whether a proposed config is acceptable.
-Ashell uses the in-process typed parser. Niri uses `niri validate -c`.
+The binary that decides whether a proposed config is acceptable. Ashell uses
+the standalone `ashell-validate` binary. Niri uses `niri validate -c`.
 _Avoid_: checker, linter.
+
+**Model crate**
+`desktop-settings-model`: hand-written typed structs for the fields the app
+manages, plus lossless readers and appliers. It contains no upstream ashell
+code and no iced code.
+_Avoid_: schema, vendor.
+
+**Validator crate**
+`ashell-validate`: standalone binary. The only crate allowed to contain
+ashell-derived code. It is the upstream PR candidate.
+_Avoid_: library, helper.
 
 **Apply**
 The explicit action that validates, backs up, and atomically writes one

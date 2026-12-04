@@ -49,10 +49,12 @@ TOML and KDL.
 ### 5.1 Startup and detection
 
 - **DS-001** The app opens one main window titled `Desktop Settings`.
-- **DS-002** On startup, detect `ashell` and `niri` by looking for executable
-  files on `PATH`. The detection can be refreshed manually.
-- **DS-003** If `ashell` is not found, the Ashell section is absent from the
-  navigation and no Ashell editor is reachable.
+- **DS-002** On startup, detect `ashell`, `ashell-validate`, and `niri` by
+  looking for executable files on `PATH`. The detection can be refreshed
+  manually.
+- **DS-003** The Ashell section is absent unless **both** `ashell` and
+  `ashell-validate` are found. A missing validator hides the section exactly
+  like a missing component.
 - **DS-004** If `niri` is not found, the Niri section is absent from the
   navigation and no Niri editor is reachable.
 - **DS-005** If neither binary is found, the main window shows a single empty
@@ -64,20 +66,22 @@ TOML and KDL.
 
 ### 5.2 Ashell editor
 
-- **DS-010** Cover every field in ashell 0.12.1 `src/config.rs`, including
-  general options, logging, module layout, custom modules, updates, workspaces,
-  window title, keyboard layout and locks, system info, notifications, tray,
-  tempo, settings, appearance, media player, animations, OSD, and `enable_esc_key`.
+- **DS-010** Cover every field in ashell 0.12.1 `config.toml` through the
+  hand-written typed model `AshellValues`: general options, logging, module
+  layout, custom modules, updates, workspaces, window title, keyboard layout
+  and locks, system info, notifications, tray, tempo, settings, appearance,
+  media player, animations, OSD, and `enable_esc_key`.
 - **DS-011** Load `~/.config/ashell/config.toml` by default. A missing file
   loads defaults. The path can be overridden with `--ashell-config` for tests.
-- **DS-012** Parse the file with the vendored ashell parser. Unknown fields are
-  warnings and are preserved on write.
-- **DS-013** Validate the proposed file by TOML parsing, serde type checking,
-  and ashell's `Config::validate()`. Syntax and type errors block Apply.
-  Semantic normalizations and unknown fields are shown as warnings; a
+- **DS-012** Parse the file into `AshellValues` with the model crate's own
+  lossless TOML reader. Unknown fields are warnings and are preserved on write.
+- **DS-013** Validate the proposed file by running the standalone
+  `ashell-validate` binary on a private temporary copy. Exit `1` blocks Apply.
+  Unknown fields and semantic normalizations are shown as warnings; a
   normalization that changes a user value requires confirmation.
-- **DS-014** Write with `toml_edit`. Only fields changed by the user are
-  modified. Comments, ordering, blank lines, and unknown keys survive.
+- **DS-014** Write with `toml_edit` through the model's applier. Only fields
+  changed by the user are modified. Comments, ordering, blank lines, and
+  unknown keys survive.
 - **DS-015** Offer an explicit `Reset to defaults` action that rewrites the file
   canonically after confirmation.
 - **DS-016** After Apply, ashell hot reloads the file. The app shows a short
@@ -165,19 +169,25 @@ TOML and KDL.
 
 - **DS-060** Pin ashell `0.12.1` and Niri `25.11`. Record repository, tag,
   commit, source path, and sha256 in `UPSTREAM.toml`.
-- **DS-061** Keep `vendor/ashell/config.rs` byte-identical to upstream. Keep the
-  parser-only changes in `patches/ashell/0001-parser-only.patch`.
-- **DS-062** Generate `src/schema/ashell.rs` by applying the patch to the pristine
-  file. CI verifies the patch applies cleanly.
-- **DS-063** Do not depend on the `niri-config` crate. Compare the managed Niri
-  sections against upstream `niri-config` source with
+- **DS-061** Ashell-derived code lives only in the `ashell-validate` crate. Its
+  parser module stays close to upstream `config.rs`, so the future upstream PR
+  is a minimal diff. The GUI and the model crate never contain ashell-derived
+  code.
+- **DS-062** The hand-written `AshellValues` model is kept in sync with the
+  validator by fixture tests: a full-field fixture must read, apply, and pass
+  `ashell-validate`.
+- **DS-063** Do not depend on the `niri-config` crate. The Niri managed subset
+  is hand-written typed model code in the model crate, tested against `niri
+  validate` fixtures, and checked against upstream `niri-config` source with
   `scripts/upstream-check.sh`.
 - **DS-064** A scheduled workflow runs the upstream checks weekly and opens or
   updates one issue with added, removed, or changed fields. It never pushes code.
-- **DS-065** `scripts/upstream-update.sh ashell <tag>` replaces the pristine file,
-  reapplies the patch, updates pins, and runs the schema tests.
+- **DS-065** `scripts/upstream-update.sh ashell <tag>` replaces the ashell
+  reference used by the validator, updates pins, and runs the validator and
+  model fixture tests. Model updates follow validator updates.
 - **DS-066** Track the future upstream ashell command `ashell config validate`.
-  When it exists, remove the stripped parser and call the binary instead.
+  When it exists, `ashell-validate` may delegate to it; the GUI keeps using the
+  standalone binary.
 
 ## 6. Safety Requirements
 
@@ -198,37 +208,41 @@ TOML and KDL.
 
 ### 7.1 Shape
 
-Single Cargo package. Application code under `src/`.
+Cargo workspace with three crates. See
+[ADR 0004](adr/0004-validator-and-model-workspace.md).
 
 ```text
-src/
-├── main.rs                 # CLI, logging, iced entry point
-├── app.rs                  # App state, update, view, subscriptions
-├── app/
-│   └── message.rs          # Message enum
-├── cli.rs                  # --ashell-config, --niri-config, --lang
-├── detect.rs               # binary detection
-├── i18n/                   # Fluent catalogs and loader
-├── schema/
-│   ├── ashell.rs           # generated parser-only ashell schema
-│   └── niri/               # Ursine subset model and KDL path mapping
-├── edit/
-│   ├── toml.rs             # toml_edit patches
-│   └── kdl.rs              # span-based KDL text edits
-├── fs/
-│   ├── atomic.rs           # temp file, fsync, rename
-│   ├── backup.rs           # timestamped rotation
-│   └── guard.rs            # path, size, permission, conflict checks
-├── ui/
-│   ├── shell.rs            # main window, sidebar, status
-│   ├── dialogs.rs          # confirmation windows
-│   ├── lists/              # long-list child windows
-│   └── sections/           # ashell and niri forms
-├── theme.rs
-└── prefs.rs
+crates/
+├── ashell-validate/        # standalone validator binary (ashell-derived code lives here only)
+│   └── src/
+│       ├── main.rs         # CLI, exit codes, JSON report
+│       └── config.rs       # ashell 0.12.1 schema + validation, no GUI deps
+├── desktop-settings-model/ # hand-written typed models, no iced, no ashell upstream code
+│   └── src/
+│       ├── ashell/
+│       │   ├── values.rs   # AshellValues and typed enums
+│       │   ├── read.rs     # TOML -> AshellValues (lossless base)
+│       │   └── apply.rs    # AshellValues -> toml_edit patches
+│       └── niri/
+│           ├── values.rs   # NiriValues and typed enums (Ursine subset)
+│           ├── read.rs     # KDL -> NiriValues
+│           └── apply.rs    # NiriValues -> kdl span patches
+└── desktop-settings/       # iced GUI
+    └── src/
+        ├── main.rs         # CLI, logging, entry point
+        ├── app.rs          # App state, update, view, subscriptions
+        ├── cli.rs          # --ashell-config, --niri-config, --lang
+        ├── detect.rs       # binary detection
+        ├── validate.rs     # subprocess wrappers for ashell-validate and niri validate
+        ├── i18n/           # Fluent catalogs and loader
+        ├── fs/             # atomic writes, backups, guards
+        ├── ui/             # shell, dialogs, lists, typed sections
+        ├── theme.rs
+        └── prefs.rs
 ```
 
-Tests live inline in `src/`. Integration fixtures live in `tests/`.
+Tests live inline in each crate. Cross-crate fixtures live in `tests/` at the
+workspace root or in the crate that owns them.
 
 ### 7.2 Runtime
 
@@ -236,25 +250,25 @@ Tests live inline in `src/`. Integration fixtures live in `tests/`.
   `subscription`.
 - Multi-window through `iced::window::{open, close, Id}` and a per-window state
   map.
-- Renderer: wgpu with a tiny-skia fallback selected at startup.
+- Renderer: wgpu with the tiny-skia fallback.
 - No daemon, no background service, no network, no auto-start, no file watcher.
-- Normal dynamically linked musl binary. The only required runtime programs are
-  the ones being configured.
+- The GUI never links ashell upstream code.
 
 ### 7.3 Ashell integration
 
-- `vendor/ashell/config.rs` is the pristine ashell 0.12.1 parser.
-- `patches/ashell/0001-parser-only.patch` removes the inotify subscription,
-  logging bootstrap, and UI coupling; it exposes `parse_and_validate`.
-- The patch keeps every config type, default, enum, and validation rule.
-- `src/schema/ashell.rs` is generated and compiled. It is never edited by hand.
-- Validation is in-process. There is no `ashell` CLI validator.
+- `crates/ashell-validate` owns the ashell schema and validation derived from
+  ashell `0.12.1` `config.rs`.
+- The validator runs as a subprocess on any proposed file; exit `1` blocks
+  Apply.
+- `desktop-settings-model` holds hand-written `AshellValues` and a lossless
+  `toml_edit` reader/applier. It is kept in sync with the validator through
+  fixture tests.
+- There is no in-process ashell validation in the GUI.
 
 ### 7.4 Niri integration
 
-- The UI model is the Ursine subset, not the full Niri schema.
-- KDL parsing uses the `kdl` crate with spans. Edits replace only the touched
-  source ranges.
+- `desktop-settings-model` holds the hand-written Ursine subset
+  (`NiriValues`), with lossless `kdl`-span readers and appliers.
 - Validation shells out to the installed `niri validate -c <temp>`.
 - The app never links `niri-config`, smithay, libinput, or udev.
 - Upstream drift is detected by diffing the managed declarations in
@@ -262,9 +276,12 @@ Tests live inline in `src/`. Integration fixtures live in `tests/`.
 
 ### 7.5 Dependencies
 
-- `iced` 0.14, `toml`, `toml_edit`, `serde`, `serde_ignored`, `kdl`, `clap`,
-  `anyhow`, `thiserror`, `log`, `fluent-bundle`, `unic-langid`.
-- Exact versions are pinned in `Cargo.toml` and `Cargo.lock`.
+- GUI: `iced` 0.14, `clap`, `toml_edit` via the model, `fluent-bundle`,
+  `unic-langid`, `log`, `anyhow`, `thiserror`.
+- Model: `serde`, `toml`, `toml_edit`, `kdl`, `thiserror`.
+- Validator: `serde`, `toml`, `serde_ignored`, `regex`, `hex_color`,
+  `serde_with`, `clap`, `serde_json`, `thiserror`.
+- Exact versions are pinned in each crate and in `Cargo.lock`.
 - No dependency may add a daemon, network listener, or background service.
 
 ## 8. Quality Gates
@@ -324,8 +341,8 @@ Additional application tests:
 ## 10. Acceptance Criteria
 
 - [ ] App starts on Niri 25.11-r2 and shows both sections.
-- [ ] Ashell section is absent when `ashell` is not on `PATH`; Niri section is
-      absent when `niri` is not on `PATH`.
+- [ ] Ashell section is absent when `ashell` or `ashell-validate` is not on
+      `PATH`; Niri section is absent when `niri` is not on `PATH`.
 - [ ] Every ashell 0.12.1 field is reachable in the UI and round-trips.
 - [ ] Every Ursine Niri managed field is reachable and round-trips.
 - [ ] Comments, includes, ordering, and unknown nodes survive both editors.
@@ -342,10 +359,11 @@ Additional application tests:
 
 | Risk | Impact | Mitigation |
 |------|--------|------------|
-| Ashell parser patch drifts | Build breaks after upstream update | Pin, checksum, patch series, CI apply check, upstream report |
-| Full ashell UI is large | Long implementation | Split sections, generate forms from a field catalog, test coverage per section |
-| KDL lossless editing is hard | Comments or includes damaged | Span-based text replacement, golden fixtures, property tests |
+| `AshellValues` model drifts from `ashell-validate` parser | Invalid writes or false rejections | Full-field fixture, round-trip tests, every Apply validated by the binary, upstream drift report |
+| Full ashell hand-written model is large | Long implementation | Typed structs per section, fixture-driven tests, sections split in UI |
+| Lossless KDL editing is hard | Comments or includes damaged | Span-based text replacement, golden fixtures, property tests |
 | Niri output format changes | Validation mismatch | Target 25.11-r2, use official binary, record version in About |
-| wgpu fails in VM | App cannot render | tiny-skia fallback selected at startup |
-| Build time grows | Slow CI | No niri-config/smithay; single container; cache Cargo |
+| wgpu fails in VM | App cannot render | tiny-skia fallback enabled in iced |
+| Build time grows | Slow CI | No niri-config/smithay; single container; Cargo cache |
 | External edits race with Apply | User loses changes | Conflict detection, Reload/Overwrite confirmation |
+| `ashell-validate` missing on user systems | Ashell section unusable | Section hidden without the binary; packaging ships both binaries |

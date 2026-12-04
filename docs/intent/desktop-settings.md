@@ -1,6 +1,7 @@
 # Intent — desktop-settings
 
-**Status:** confirmed
+**Status:** confirmed — revised 2026-12-04 by
+[ADR 0004](../adr/0004-validator-and-model-workspace.md)
 **Date:** 2026-12-03
 **Owner:** skea999
 
@@ -11,13 +12,16 @@ without a daemon, without IPC, and without wrapping either project in a service.
 The app is written in Rust with iced and follows the Elm architecture used by
 ashell.
 
-- Ashell: every field of ashell 0.12.1 `config.toml` is editable.
-- Niri: the managed subset already exposed by Ursine is editable.
+- Ashell: every field of ashell 0.12.1 `config.toml` is editable through a
+  hand-written typed model.
+- Niri: the managed subset already exposed by Ursine is editable through a
+  hand-written typed model.
 - Each component section is hidden unless that component's binary exists on
-  `PATH`. Config-file existence does not enable a section.
+  `PATH`. The Ashell section additionally requires the `ashell-validate`
+  binary. Config-file existence does not enable a section.
 - Niri validation uses the official `niri validate -c` parser from the installed
-  binary. Ashell validation uses a stripped, vendored copy of ashell's typed
-  config parser.
+  binary. Ashell validation uses the standalone `ashell-validate` binary, the
+  future upstream PR candidate.
 - All writes are lossless, validated, backed up, and atomic. Apply is explicit
   per component. There is no auto-save.
 - The main window can open child windows for confirmations and long lists.
@@ -51,12 +55,14 @@ daemon-free GUI that edits both configurations while preserving the files.
 
 - Rust 2024, MSRV 1.89.
 - iced 0.14, wgpu renderer with tiny-skia fallback.
-- Single crate. All application code lives under `src/`.
+- Cargo workspace: `desktop-settings` (GUI), `desktop-settings-model`
+  (hand-written typed models), `ashell-validate` (standalone validator). All
+  application code lives under `crates/`.
 - Alpine 3.24 container build with pinned `@edge` packages where Alpine lacks a
   tool.
 - English and Italian Fluent catalogs, ready for more translations.
-- GPL-3.0-or-later. Vendored ashell parser and Niri references keep their
-  upstream attribution.
+- GPL-3.0-or-later. Ashell-derived code inside `ashell-validate` keeps upstream
+  attribution.
 - Full Ursine blocking gate plus a Nix flake and Nix package job.
 - Niri target version: 25.11-r2 from Alpine 3.24.
 
@@ -73,14 +79,15 @@ daemon-free GUI that edits both configurations while preserving the files.
 
 | Decision | Choice |
 |----------|--------|
-| Component detection | Hide section unless the component binary exists on `PATH` |
-| Ashell schema | Vendor upstream `config.rs` byte-identical, apply a parser-only patch |
-| Ashell validation | Typed TOML parse plus `Config::validate`, hard errors block Apply |
-| Niri schema | Hand-maintained Ursine subset |
+| Workspace | Three crates: GUI, hand-written typed model, standalone validator |
+| Component detection | Ashell section needs `ashell` **and** `ashell-validate` on `PATH`; Niri section needs `niri` |
+| Ashell schema | Hand-written typed `AshellValues` in the model crate; no ashell upstream code in the GUI |
+| Ashell validation | Standalone `ashell-validate` binary, exit `1` blocks Apply |
+| Niri schema | Hand-written typed `NiriValues`, Ursine parity |
 | Niri validation | Official `niri validate -c`, blocking |
 | Niri updates | No `niri-config` crate; compare managed sections against upstream |
-| Ashell updates | Patch series against pinned upstream file, automated drift report |
-| Future | Propose an upstream `ashell config validate` command and then drop the parser patch |
+| Ashell updates | Validator parser follows the pinned upstream `config.rs`; model follows the validator through fixture tests |
+| Future | Propose `ashell config validate` upstream; `ashell-validate` may delegate to it |
 | Writes | Lossless, explicit Apply, timestamped backup, atomic replace |
 | Windows | Main window plus child windows for confirmations and long lists |
 | Build | Normal dynamically linked musl binary, no daemon |

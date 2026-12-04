@@ -20,8 +20,8 @@ Niri reject the config.
   nodes survive.
 - **Explicit Apply per component.** Edits stay in memory. There is no auto-save.
   Ashell and Niri have independent dirty states and Apply buttons.
-- **Blocking validation.** Ashell parses the proposed TOML with the vendored
-  schema and runs `Config::validate`. Niri writes a temporary copy and runs
+- **Blocking validation.** Ashell writes the proposed TOML to a private temp
+  file and runs `ashell-validate`. Niri writes a temporary copy and runs
   `niri validate -c`. Any hard error blocks Apply.
 - **Warnings are visible.** Unknown ashell keys and semantic normalizations are
   reported. A normalization that changes a user value requires confirmation.

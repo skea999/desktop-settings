@@ -1,6 +1,6 @@
 # ADR 0001 — Upstream configuration integration
 
-**Status:** accepted
+**Status:** superseded by [ADR 0004](0004-validator-and-model-workspace.md)
 **Date:** 2026-12-03
 **Decision owners:** skea999
 

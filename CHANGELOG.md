@@ -2,6 +2,19 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [Unreleased] — 2026-12-04
+
+### Changed
+- Architecture respec via ADR 0004: three-crate workspace (`ashell-validate`,
+  `desktop-settings-model`, `desktop-settings`).
+- Ashell validation moves to the standalone `ashell-validate` binary; the GUI
+  no longer plans a vendored ashell parser.
+- Config models become hand-written typed structs (`AshellValues`,
+  `NiriValues`), following the Ursine pattern instead of a JSON field map.
+- Ashell section detection now requires both `ashell` and `ashell-validate`.
+- Spec, plan, intent, and upstream policy updated for the validator-first
+  architecture.
+
 ## [Unreleased] — 2026-12-03
 
 ### Added

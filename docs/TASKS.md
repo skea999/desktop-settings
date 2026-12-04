@@ -50,31 +50,40 @@ no secrets.
 **Verification:** container builds; `scripts/verify.sh` passes in a read-only
 mount with only `artifacts/` writable.
 
-## Phase 2 — Configuration core
+## Phase 2 — Validator, models, and configuration core
 
-- [ ] **T2.1** Vendor ashell 0.12.1 `src/config.rs` into
-  `vendor/ashell/config.rs`; record repo, tag, commit, path, and sha256 in
-  `UPSTREAM.toml`.
-- [ ] **T2.2** Write `patches/ashell/0001-parser-only.patch`:
-  remove the inotify subscription, logging bootstrap, and UI coupling; expose
-  `parse_and_validate`; keep every type, default, enum, and validation rule.
-- [ ] **T2.3** Add `src/schema/ashell.rs` generation and a CI check that the
-  patch applies cleanly to the pristine file.
-- [ ] **T2.4** Define the ashell field catalog: every field path, label,
-  widget, default, and validation rule.
-- [ ] **T2.5** Implement validation: syntax, serde type, unknown fields,
-  semantic normalization, and hard-error reporting.
-- [ ] **T2.6** Implement `toml_edit` field patches with comment and unknown-key
-  preservation.
-- [ ] **T2.7** Define the Niri Ursine subset model and its KDL path catalog.
-- [ ] **T2.8** Implement span-based KDL reads and edits preserving comments,
-  includes, unknown nodes, and ordering.
-- [ ] **T2.9** Implement `niri validate -c <temp>` invocation and error parsing.
-- [ ] **T2.10** Add fixtures: ashell full example, ashell invalid cases, Niri
-  managed sections, Niri invalid cases, comments and includes.
+Architecture: [ADR 0004](adr/0004-validator-and-model-workspace.md). Three
+crates. Ashell-derived code lives only in `ashell-validate`.
 
-**Verification:** parser tests pass; a proposed invalid file is rejected; a
-round trip is byte-identical apart from the touched value.
+- [ ] **T2.0** Convert to a Cargo workspace: `crates/ashell-validate`,
+  `crates/desktop-settings-model`, `crates/desktop-settings`. Keep every gate
+  green after the move; no behavior change.
+- [ ] **T2.1** Create `ashell-validate`: derive the parser from ashell
+  `0.12.1` `config.rs`, strip iced/watcher/UI coupling, keep the layout close to
+  upstream for the future PR.
+- [ ] **T2.2** Add the `ashell-validate` CLI: `<path> [--json]`, exit
+  `0/1/2`, error and warning report, `--version`.
+- [ ] **T2.3** Add validator fixtures: ashell full example, syntax errors, bad
+  enums, unknown fields, missing file, normalization warnings.
+- [ ] **T2.4** Create `desktop-settings-model` with the Niri typed model
+  (`NiriValues` subset), KDL reader, and KDL span applier, following the Ursine
+  model.
+- [ ] **T2.5** Add Niri fixtures: managed sections, comments, includes,
+  invalid KDL, `niri validate` cases.
+- [ ] **T2.6** Add the Ashell typed model (`AshellValues`) covering every field
+  in ashell 0.12.1, with the TOML lossless reader and applier.
+- [ ] **T2.7** Add the ashell full-field fixture and sync tests:
+  read → values → apply → `ashell-validate` accepts; untouched bytes preserved.
+- [ ] **T2.8** Add drift checks: validator parser vs upstream `config.rs` pin,
+  model fixture coverage vs validator acceptance.
+- [ ] **T2.9** Update `upstream-check.sh`, `upstream-update.sh`, and
+  `UPSTREAM.toml` for the validator-owned reference.
+- [ ] **T2.10** Update ADR, spec, plan, and AGENTS with the workspace
+  architecture (docs follow code, not before).
+
+**Verification:** `sh scripts/verify.sh` passes with three crates; validator
+accepts the full fixture and rejects every invalid fixture; lossless
+round-trips are byte-identical outside touched values.
 
 ## Phase 3 — Application shell
 
@@ -176,13 +185,15 @@ desktop entry, icon, README, LICENSE, and sha256.
 
 ## Phase 9 — Upstream follow-up
 
-- [ ] **T9.1** Propose `ashell config validate <path>` upstream.
-- [ ] **T9.2** If accepted, replace the stripped parser with the binary command
-  and delete the patch.
+- [ ] **T9.1** Propose `ashell config validate <path>` upstream, using the
+  `ashell-validate` parser as the reference implementation.
+- [ ] **T9.2** If accepted, make `ashell-validate` delegate to the upstream
+  command when the installed ashell supports it, and keep the standalone
+  validator for older ashell releases.
 - [ ] **T9.3** Keep the upstream drift report for both projects.
 
-**Verification:** the app no longer carries a vendored parser; validation still
-blocks invalid files.
+**Verification:** validation still blocks invalid files; delegation is covered
+by tests for supported and unsupported ashell versions.
 
 ## Dependency graph
 
@@ -192,4 +203,5 @@ T1 → T2 → T3 → T4 → T6 → T7 → T8
 T2 → T9
 ```
 
-T4 and T5 can run in parallel after T3. T0 is complete.
+Inside T2: T2.0 → T2.1 → T2.3 → T2.4 → T2.5 → T2.6 → T2.7 → T2.8 → T2.9 →
+T2.10. T4 and T5 can run in parallel after T3. T0 is complete.

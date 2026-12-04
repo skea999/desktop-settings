@@ -3,13 +3,13 @@
   "status": "phase-1-complete",
   "repository": "https://github.com/skea999/desktop-settings",
   "active_goals": [
-    "Documentation, intent, spec, plan, and ADRs committed and pushed.",
     "Phase 1 scaffold complete: Cargo, iced shell, Alpine 3.24 image, gate scripts, CI.",
-    "Implement the ashell parser-only patch and the Niri Ursine-subset model."
+    "Phase 2: three-crate workspace, ashell-validate binary, hand-written typed models.",
+    "Validator/model sync via full-field fixtures and upstream drift report."
   ],
   "decisions": [
     "Repository: public github.com/skea999/desktop-settings, current folder is project root.",
-    "License: GPL-3.0-or-later; vendored ashell and Niri sources keep upstream attribution.",
+    "License: GPL-3.0-or-later; ashell-derived code in ashell-validate keeps upstream attribution.",
     "Stack: Rust 2024, MSRV 1.89, iced 0.14, multi-window daemon, features wgpu + tiny-skia + wayland + tokio; iced fallback renderer is automatic.",
     "Build: Alpine 3.24 CI image, Rust 1.89.0, Niri 25.11-r2, pinned edge tools. Release binary currently static-pie musl.",
     "Gate: full Ursine sequence in the Alpine image; cargo geiger runs --forbid-only because full traversal rebuilds the iced/wgpu graph.",
@@ -18,9 +18,9 @@
     "Distribution: no daemon, IPC server, auto-save, or background watcher.",
     "Ashell UI: full 0.12.1 config coverage.",
     "Niri UI: Ursine-parity managed subset, not the full Niri schema.",
-    "Component detection: a section is hidden unless its binary exists on PATH; config-file existence does not enable it.",
-    "Ashell parser: vendor pristine config.rs plus patches/ashell/0001-parser-only.patch; generate src/schema/ashell.rs. No hand edits.",
-    "Ashell validation: in-process TOML parse, serde type checks, Config::validate; hard errors block Apply.",
+    "Component detection: Niri section needs niri on PATH; Ashell section needs ashell AND ashell-validate on PATH; config-file existence never enables a section.",
+    "Workspace: desktop-settings (GUI), desktop-settings-model (hand-written typed AshellValues/NiriValues + lossless readers/appliers), ashell-validate (only crate with ashell-derived code, PR candidate).",
+    "Ashell validation: standalone ashell-validate <path> [--json] subprocess; exit 1 blocks Apply; GUI never links the validator.",
     "Niri validation: official niri validate -c, always blocking; no niri-config crate, smithay, libinput, or udev.",
     "Niri target: 25.11-r2 from Alpine 3.24; record the version and warn on other versions.",
     "Writes: lossless toml_edit for ashell and span-based KDL edits for Niri; explicit Apply per component.",
@@ -28,12 +28,12 @@
     "Windows: main window plus child windows for confirmations and long lists.",
     "i18n: English and Italian Fluent catalogs, ready for more languages.",
     "Gate: full Ursine blocking gate plus Nix flake/package, Alpine container only.",
-    "Upstream follow-up: propose ashell config validate <path>; if accepted, delete the stripped parser and patch.",
+    "Upstream follow-up: propose ashell config validate <path>; after merge ashell-validate may delegate to it.",
     "Upstream monitoring: scripts/upstream-check.sh plus a weekly advisory GitHub workflow that opens or updates one issue."
   ],
   "risks": [
-    "The ashell config.rs patch can conflict on upstream updates; conflicts are the schema-drift signal.",
-    "Full ashell configuration UI is large; split by section and use a field catalog.",
+    "AshellValues model can drift from the ashell-validate parser; every Apply runs the binary, drift surfaces as visible rejection.",
+    "Full ashell hand-written model is large; typed structs per section plus full-field fixture tests.",
     "Lossless KDL editing is the highest technical risk; use spans, golden files, and byte-preservation tests.",
     "Niri validate output may change between versions; pin 25.11-r2 and show the detected version.",
     "wgpu may fail in the VM; iced's built-in tiny-skia fallback is enabled.",
@@ -43,29 +43,31 @@
     "The upstream ashell validate command does not exist yet."
   ],
   "next_actions": [
-    "Phase 2: vendor ashell config.rs, write the parser-only patch, add schema tests.",
-    "Phase 2: define the ashell field catalog and lossless toml_edit patches.",
-    "Phase 2: implement the Niri managed subset and niri validate invocation.",
-    "Phase 2: add ashell and Niri fixtures.",
-    "Phase 3: finish the child-window manager, i18n, file guard.",
-    "Phase 4: ashell editor sections.",
-    "Phase 5: Niri editor sections.",
-    "Phase 6: Apply/backup/atomic/conflict pipeline.",
-    "Phase 7: full gate.",
-    "Phase 8: Nix and release."
+    "P2.0 workspace: crates/ashell-validate, crates/desktop-settings-model, crates/desktop-settings; keep gate green.",
+    "P2.1 ashell-validate parser derived from ashell 0.12.1 config.rs, close to upstream layout.",
+    "P2.2 ashell-validate CLI: path [--json], exit 0/1/2, report.",
+    "P2.3 validator fixtures: full config, syntax errors, bad enums, unknown fields, missing file.",
+    "P2.4 model: NiriValues typed subset + KDL reader/applier (Ursine pattern).",
+    "P2.5 niri fixtures: managed sections, comments, includes, invalid KDL.",
+    "P2.6 model: AshellValues full coverage + TOML lossless reader/applier.",
+    "P2.7 ashell full-field fixture and read->apply->ashell-validate sync tests.",
+    "P2.8 drift checks: validator parser vs upstream pin; model coverage vs validator.",
+    "P2.9 update upstream-check/update and UPSTREAM.toml for validator-owned reference.",
+    "P2.10 docs/ADR follow code changes.",
+    "Phase 3+: GUI sections, apply pipeline, gate, Nix/release as planned."
   ],
   "upstream": {
     "ashell": {
       "version": "0.12.1",
       "source": "references/ashell",
-      "policy": "vendor config.rs pristine plus parser-only patch",
-      "follow_up": "propose ashell config validate <path> upstream"
+      "policy": "ashell-derived code lives only in crates/ashell-validate; keep parser close to upstream config.rs for minimal PR diff",
+      "follow_up": "propose ashell config validate <path> upstream; after merge ashell-validate may delegate"
     },
     "niri": {
       "target": "25.11-r2 (Alpine 3.24)",
       "tag": "v25.11",
       "source": "references/niri",
-      "policy": "no niri-config dependency; niri validate -c at runtime; diff managed sections for drift"
+      "policy": "no niri-config dependency; hand-written NiriValues subset; niri validate -c at runtime; diff managed sections for drift"
     }
   }
 }
