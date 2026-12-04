@@ -1,3 +1,60 @@
 //! Application preferences, stored under the XDG config directory.
 
-// Implemented in Phase 2, step 4.
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::fs::atomic::{self, AtomicError};
+
+/// User preferences that survive restarts.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Preferences {
+    /// Interface language tag, such as `en-US` or `it-IT`.
+    pub language: Option<String>,
+}
+
+impl Preferences {
+    /// Load preferences from `path`. A missing file loads defaults.
+    pub fn load(path: &Path) -> Result<Self, PrefsError> {
+        let contents = match fs::read_to_string(path) {
+            Ok(contents) => contents,
+            Err(source) if source.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(source) => {
+                return Err(PrefsError::Read {
+                    path: path.to_path_buf(),
+                    source,
+                });
+            }
+        };
+        toml::from_str(&contents).map_err(|source| PrefsError::Parse {
+            path: path.to_path_buf(),
+            source,
+        })
+    }
+
+    /// Write preferences atomically, creating private `0700` directories.
+    pub fn save(&self, path: &Path) -> Result<(), PrefsError> {
+        let contents = toml::to_string_pretty(self)?;
+        atomic::write(path, contents.as_bytes(), 0o600)?;
+        Ok(())
+    }
+}
+
+/// Failure while loading or saving preferences.
+#[derive(Debug, thiserror::Error)]
+pub enum PrefsError {
+    #[error("cannot read preferences at {path}: {source}")]
+    Read { path: PathBuf, source: io::Error },
+    #[error("cannot parse preferences at {path}: {source}")]
+    Parse {
+        path: PathBuf,
+        source: toml::de::Error,
+    },
+    #[error("cannot serialize preferences: {0}")]
+    Serialize(#[from] toml::ser::Error),
+    #[error(transparent)]
+    Atomic(#[from] AtomicError),
+}

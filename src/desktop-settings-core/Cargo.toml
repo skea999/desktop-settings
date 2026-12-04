@@ -14,10 +14,21 @@ repository.workspace = true
 name = "detect"
 path = "../../tests/desktop-settings-core/detect.rs"
 
+[[test]]
+name = "paths"
+path = "../../tests/desktop-settings-core/paths.rs"
+
+[[test]]
+name = "prefs"
+path = "../../tests/desktop-settings-core/prefs.rs"
+
 [lib]
 path = "lib.rs"
 
 [dependencies]
+serde.workspace = true
+thiserror.workspace = true
+toml.workspace = true
 
 [lints]
 workspace = true

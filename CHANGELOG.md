@@ -4,6 +4,13 @@ All notable changes to this project are documented in this file (Keep a Changelo
 
 ## [Unreleased] — 2026-12-04
 
+### Added
+
+- Standalone `ashell-validate` crate and CLI: parser derived from ashell
+  0.12.1, JSON report, exit codes `0/1/2`, 1 MiB cap, and full-field fixtures.
+- Core config path resolution from XDG directories or explicit overrides.
+- Atomic preferences file with `0700` directories and `0600` new files.
+
 ### Changed
 - Architecture respec via ADR 0004: six-crate workspace split by
   responsibility (`gui`, `cli`, `core`, `model`, `i18n`, `ashell-validate`),
@@ -12,8 +19,9 @@ All notable changes to this project are documented in this file (Keep a Changelo
 - Crate roles fixed: GUI and validator are lib + thin bin and ship binaries;
   model, core, and i18n crates are library-only. Dependency direction is
   `gui -> core -> model`; `cli -> core -> model`; `gui,cli -> i18n`.
-- Test layout policy: `src/` keeps compiled code only; every test and fixture
-  moves to the workspace `tests/` tree with per-crate `[[test]]` entries.
+- Test layout policy: crate roots keep compiled code only; every test and
+  fixture moves to the workspace `tests/` tree with per-crate `[[test]]`
+  entries.
 - Ashell validation moves to the standalone `ashell-validate` binary; the GUI
   no longer plans a vendored ashell parser.
 - Config models become hand-written typed structs (`AshellValues`,

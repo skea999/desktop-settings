@@ -1,3 +1,78 @@
 //! Config path resolution from explicit overrides or XDG defaults.
 
-// Implemented in Phase 2, step 4.
+use std::env;
+use std::path::{Path, PathBuf};
+
+/// Relative path of the ashell config under the XDG config directory.
+pub const ASHELL_CONFIG: &str = "ashell/config.toml";
+
+/// Relative path of the Niri config under the XDG config directory.
+pub const NIRI_CONFIG: &str = "niri/config.kdl";
+
+/// Relative path of the preferences file under the XDG config directory.
+pub const PREFERENCES_FILE: &str = "desktop-settings/preferences.toml";
+
+/// Explicit config path overrides from the command line.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PathOverrides {
+    pub ashell: Option<PathBuf>,
+    pub niri: Option<PathBuf>,
+}
+
+/// Resolved config and preferences paths.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConfigPaths {
+    pub ashell: PathBuf,
+    pub niri: PathBuf,
+    pub preferences: PathBuf,
+}
+
+impl ConfigPaths {
+    /// Resolve paths from the process environment and explicit overrides.
+    ///
+    /// Returns an error when neither `XDG_CONFIG_HOME` nor `HOME` is usable.
+    pub fn resolve(overrides: &PathOverrides) -> Result<Self, PathError> {
+        let xdg = env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
+        let home = env::var_os("HOME").map(PathBuf::from);
+        Self::from_dirs(xdg.as_deref(), home.as_deref(), overrides)
+    }
+
+    /// Resolve paths from supplied directory values. Testable without env.
+    pub fn from_dirs(
+        xdg_config_home: Option<&Path>,
+        home: Option<&Path>,
+        overrides: &PathOverrides,
+    ) -> Result<Self, PathError> {
+        let config_home = config_home(xdg_config_home, home).ok_or(PathError::NoConfigHome)?;
+        Ok(Self {
+            ashell: overrides
+                .ashell
+                .clone()
+                .unwrap_or_else(|| config_home.join(ASHELL_CONFIG)),
+            niri: overrides
+                .niri
+                .clone()
+                .unwrap_or_else(|| config_home.join(NIRI_CONFIG)),
+            preferences: config_home.join(PREFERENCES_FILE),
+        })
+    }
+}
+
+/// Resolve the XDG config directory.
+///
+/// A relative `XDG_CONFIG_HOME` is invalid per the XDG spec and is ignored in
+/// favor of `$HOME/.config`.
+#[must_use]
+pub fn config_home(xdg_config_home: Option<&Path>, home: Option<&Path>) -> Option<PathBuf> {
+    match xdg_config_home {
+        Some(path) if path.is_absolute() => Some(path.to_path_buf()),
+        _ => home.map(|home| home.join(".config")),
+    }
+}
+
+/// A path that cannot be resolved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum PathError {
+    #[error("cannot resolve the XDG config directory: neither XDG_CONFIG_HOME nor HOME is set")]
+    NoConfigHome,
+}
