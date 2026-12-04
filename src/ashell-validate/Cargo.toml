@@ -18,7 +18,16 @@ path = "lib.rs"
 name = "ashell-validate"
 path = "main.rs"
 
+[[test]]
+name = "parser"
+path = "../../tests/ashell-validate/parser.rs"
+
 [dependencies]
+hex_color.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_ignored.workspace = true
+toml.workspace = true
 
 [lints]
 workspace = true

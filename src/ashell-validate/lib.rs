@@ -1,7 +1,37 @@
 #![forbid(unsafe_code)]
 //! Standalone ashell configuration validator.
+//!
+//! The schema is derived from ashell `0.12.1` `src/config.rs`. This crate has
+//! no GUI dependency and performs no file I/O; the CLI reads the file.
 
-/// Crate version, used by the CLI smoke test.
+pub mod config;
+pub mod report;
+
+pub use report::{ValidationIssue, ValidationReport};
+
+/// Ashell schema version this validator implements.
+pub const SCHEMA_VERSION: &str = "0.12.1";
+
+/// Parse and validate one ashell TOML document.
+///
+/// Unknown fields and semantic normalizations become warnings. A syntax,
+/// type, or value error becomes a hard error.
+#[must_use]
+pub fn parse_and_validate(content: &str) -> ValidationReport {
+    match config::parse(content) {
+        Ok((_config, unknown, warnings)) => {
+            let mut issues: Vec<ValidationIssue> = unknown
+                .into_iter()
+                .map(|path| ValidationIssue::at(path, "unknown configuration field ignored"))
+                .collect();
+            issues.extend(warnings.into_iter().map(ValidationIssue::new));
+            ValidationReport::valid(issues)
+        }
+        Err(error) => ValidationReport::invalid(error.to_string()),
+    }
+}
+
+/// Crate version, used by the CLI.
 #[must_use]
 pub const fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")
