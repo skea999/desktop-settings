@@ -1,0 +1,12 @@
+#!/bin/sh
+found=0
+while IFS= read -r line; do
+    case "$line" in
+        *INVALID*) found=1 ;;
+    esac
+done < "$1"
+if [ "$found" = "1" ]; then
+    printf '{"valid":false,"errors":[{"message":"invalid"}],"warnings":[]}\n'
+    exit 1
+fi
+printf '{"valid":true,"errors":[],"warnings":[]}\n'

@@ -1,18 +1,245 @@
 #![forbid(unsafe_code)]
 //! Headless `dsctl` command implementation.
 
+use std::env;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use clap::Parser;
+use clap::{Parser, Subcommand, ValueEnum};
+use desktop_settings_core::detect::{Component, Detection};
+use desktop_settings_core::fs::guard;
+use desktop_settings_core::paths::{ConfigPaths, PathOverrides};
+use desktop_settings_core::validate::{self, ValidationReport};
+use desktop_settings_i18n::{Locale, Translator};
+use desktop_settings_model::ashell::AshellConfig;
+use desktop_settings_model::niri::NiriConfig;
 
 /// Headless operations for desktop-settings.
 #[derive(Debug, Parser)]
 #[command(name = "dsctl", version, about)]
-pub struct Cli {}
+pub struct Cli {
+    /// Override the interface language (for example `en-US` or `it-IT`).
+    #[arg(long, global = true, value_name = "LANG")]
+    pub lang: Option<String>,
+
+    #[command(subcommand)]
+    pub command: Command,
+}
+
+/// Commands exposed by `dsctl`.
+#[derive(Debug, Subcommand)]
+pub enum Command {
+    /// Report detected binaries.
+    Detect,
+    /// Print the managed values of one component.
+    Show {
+        component: ComponentArg,
+        /// Override the config path.
+        #[arg(long, value_name = "PATH")]
+        config: Option<PathBuf>,
+    },
+    /// Validate one component config with its installed validator.
+    Validate {
+        component: ComponentArg,
+        /// Override the config path.
+        #[arg(long, value_name = "PATH")]
+        config: Option<PathBuf>,
+    },
+}
+
+/// Component argument accepted by subcommands.
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum ComponentArg {
+    Ashell,
+    Niri,
+}
+
+impl From<ComponentArg> for Component {
+    fn from(value: ComponentArg) -> Self {
+        match value {
+            ComponentArg::Ashell => Self::Ashell,
+            ComponentArg::Niri => Self::Niri,
+        }
+    }
+}
 
 /// Run the CLI with the process arguments.
 pub fn run() -> ExitCode {
-    let _cli = Cli::parse();
-    println!("dsctl: detect, show, and validate land in Phase 2, step 11.");
-    ExitCode::SUCCESS
+    let cli = Cli::parse();
+    match execute(cli) {
+        Ok(code) => code,
+        Err(error) => {
+            eprintln!("dsctl: {}", error.message);
+            ExitCode::from(error.code)
+        }
+    }
+}
+
+fn execute(cli: Cli) -> Result<ExitCode, CliError> {
+    let lc_messages = env::var("LC_MESSAGES").ok();
+    let lang = env::var("LANG").ok();
+    let locale = Locale::resolve(cli.lang.as_deref(), lc_messages.as_deref(), lang.as_deref());
+    let translator = Translator::new(locale).map_err(failure)?;
+
+    match cli.command {
+        Command::Detect => {
+            print_detection(&Detection::detect(), &translator);
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Show { component, config } => {
+            print_values(component, config.as_deref())?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Validate { component, config } => validate_component(component, config.as_deref()),
+    }
+}
+
+fn print_detection(detection: &Detection, translator: &Translator) {
+    let available = translator.text("status-available");
+    let missing = translator.text("status-missing");
+    println!(
+        "ashell: {}",
+        detection
+            .ashell
+            .as_deref()
+            .map_or_else(|| missing.clone(), |path| path.display().to_string())
+    );
+    println!(
+        "ashell-validate: {}",
+        detection
+            .ashell_validate
+            .as_deref()
+            .map_or_else(|| missing.clone(), |path| path.display().to_string())
+    );
+    println!(
+        "ashell available: {}",
+        if detection.is_available(Component::Ashell) {
+            available.clone()
+        } else {
+            missing.clone()
+        }
+    );
+    println!(
+        "niri: {}",
+        detection
+            .niri
+            .as_deref()
+            .map_or_else(|| missing.clone(), |path| path.display().to_string())
+    );
+    println!(
+        "niri available: {}",
+        if detection.is_available(Component::Niri) {
+            available
+        } else {
+            missing
+        }
+    );
+}
+
+fn print_values(component: ComponentArg, config: Option<&Path>) -> Result<(), CliError> {
+    let paths = resolve_paths(component, config)?;
+    let path = match component {
+        ComponentArg::Ashell => &paths.ashell,
+        ComponentArg::Niri => &paths.niri,
+    };
+    let source = read_text(path)?;
+    match component {
+        ComponentArg::Ashell => {
+            let config = AshellConfig::parse(source).map_err(invalid)?;
+            let rendered = toml::to_string_pretty(config.values()).map_err(invalid)?;
+            print!("{rendered}");
+        }
+        ComponentArg::Niri => {
+            let config = NiriConfig::parse(source).map_err(invalid)?;
+            let rendered = serde_json::to_string_pretty(config.values()).map_err(invalid)?;
+            println!("{rendered}");
+        }
+    }
+    Ok(())
+}
+
+fn validate_component(
+    component: ComponentArg,
+    config: Option<&Path>,
+) -> Result<ExitCode, CliError> {
+    let paths = resolve_paths(component, config)?;
+    let detection = Detection::detect();
+    let report = match component {
+        ComponentArg::Ashell => {
+            let binary = detection
+                .ashell_validate
+                .ok_or_else(|| failure("ashell-validate not found on PATH"))?;
+            let source = read_text(&paths.ashell)?;
+            validate::validate_ashell(&binary, source.as_bytes()).map_err(failure)?
+        }
+        ComponentArg::Niri => {
+            let binary = detection
+                .niri
+                .ok_or_else(|| failure("niri not found on PATH"))?;
+            let source = read_text(&paths.niri)?;
+            validate::validate_niri(&binary, source.as_bytes()).map_err(failure)?
+        }
+    };
+    print_report(&report);
+    Ok(if report.is_valid() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    })
+}
+
+fn print_report(report: &ValidationReport) {
+    if !report.stdout.is_empty() {
+        print!("{}", report.stdout);
+        if !report.stdout.ends_with('\n') {
+            println!();
+        }
+    }
+    if !report.stderr.is_empty() {
+        eprint!("{}", report.stderr);
+        if !report.stderr.ends_with('\n') {
+            eprintln!();
+        }
+    }
+    if report.truncated {
+        eprintln!("dsctl: validator output was truncated");
+    }
+}
+
+fn resolve_paths(component: ComponentArg, config: Option<&Path>) -> Result<ConfigPaths, CliError> {
+    let overrides = match component {
+        ComponentArg::Ashell => PathOverrides {
+            ashell: config.map(Path::to_path_buf),
+            niri: None,
+        },
+        ComponentArg::Niri => PathOverrides {
+            ashell: None,
+            niri: config.map(Path::to_path_buf),
+        },
+    };
+    ConfigPaths::resolve(&overrides).map_err(failure)
+}
+
+fn read_text(path: &Path) -> Result<String, CliError> {
+    let bytes = guard::read(path).map_err(failure)?;
+    String::from_utf8(bytes).map_err(|error| failure(format!("{path:?} is not UTF-8: {error}")))
+}
+
+fn failure(message: impl std::fmt::Display) -> CliError {
+    CliError {
+        code: 2,
+        message: message.to_string(),
+    }
+}
+
+fn invalid(error: impl std::fmt::Display) -> CliError {
+    CliError {
+        code: 1,
+        message: error.to_string(),
+    }
+}
+
+struct CliError {
+    code: u8,
+    message: String,
 }

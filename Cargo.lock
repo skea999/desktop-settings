@@ -553,6 +553,11 @@ name = "desktop-settings-cli"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "desktop-settings-core",
+ "desktop-settings-i18n",
+ "desktop-settings-model",
+ "serde_json",
+ "toml",
 ]
 
 [[package]]

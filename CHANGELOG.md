@@ -22,6 +22,8 @@ All notable changes to this project are documented in this file (Keep a Changelo
   key-parity tests.
 - Model/validator sync test: the full ashell fixture round-trips through the
   typed model and is accepted by `ashell-validate`.
+- Headless `dsctl` with `detect`, `show`, and `validate` commands, `--config`
+  overrides, `--lang`, and `0/1/2` exit codes.
 
 ### Changed
 - Architecture respec via ADR 0004: six-crate workspace split by

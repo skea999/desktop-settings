@@ -18,8 +18,17 @@ path = "lib.rs"
 name = "dsctl"
 path = "main.rs"
 
+[[test]]
+name = "cli"
+path = "../../tests/desktop-settings-cli/cli.rs"
+
 [dependencies]
 clap.workspace = true
+desktop-settings-core.workspace = true
+desktop-settings-i18n.workspace = true
+desktop-settings-model.workspace = true
+serde_json.workspace = true
+toml.workspace = true
 
 [lints]
 workspace = true
