@@ -136,9 +136,9 @@ binaries; child windows open and close; language changes reload strings.
 - [ ] **T4.4** Custom modules child window: list, add, edit, delete, reorder.
 - [x] **T4.5** Updates, workspaces, window title, keyboard layout, keyboard
   locks sections.
-- [ ] **T4.6** System info section: indicators, interval, CPU, memory,
+- [x] **T4.6** System info section: indicators, interval, CPU, memory,
   temperature, disk, mounts, thresholds.
-- [ ] **T4.7** Notifications section: format, timestamps, grouping, toasts,
+- [x] **T4.7** Notifications section: format, timestamps, grouping, toasts,
   history, blocklist child window.
 - [ ] **T4.8** Tray, Tempo, Settings, Media Player sections.
 - [ ] **T4.9** Appearance section: font, weight, scale, opacity, blur, bar

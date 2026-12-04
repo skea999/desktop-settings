@@ -86,6 +86,34 @@ pub enum AshellField {
     KeyboardLocksCaps,
     KeyboardLocksNum,
     KeyboardLocksScroll,
+    SystemIndicators,
+    SystemInterval,
+    SystemCpuWarn,
+    SystemCpuAlert,
+    SystemCpuFormat,
+    SystemMemoryWarn,
+    SystemMemoryAlert,
+    SystemMemoryFormat,
+    SystemTemperatureWarn,
+    SystemTemperatureAlert,
+    SystemTemperatureSensor,
+    SystemTemperatureUnits,
+    SystemDiskWarn,
+    SystemDiskAlert,
+    SystemDiskFormat,
+    SystemDiskMounts,
+    NotificationsFormat,
+    NotificationsShowTimestamps,
+    NotificationsShowBodies,
+    NotificationsGrouped,
+    NotificationsToast,
+    NotificationsToastPosition,
+    NotificationsToastTimeout,
+    NotificationsToastLimit,
+    NotificationsToastMaxHeight,
+    NotificationsHistoryLimit,
+    NotificationsToastTimeoutBar,
+    NotificationsBlocklist,
 }
 
 #[derive(Debug, Clone)]
@@ -697,6 +725,210 @@ impl App {
                     .get_or_insert_with(Default::default)
                     .scroll_lock = option;
             }
+            AshellField::SystemIndicators => {
+                form.values
+                    .system_info
+                    .get_or_insert_with(Default::default)
+                    .indicators = parse_toml_value(value);
+            }
+            AshellField::SystemInterval => {
+                if let Ok(interval) = value.parse::<u64>() {
+                    form.values
+                        .system_info
+                        .get_or_insert_with(Default::default)
+                        .interval = Some(interval);
+                }
+            }
+            AshellField::SystemCpuWarn => {
+                if let Ok(threshold) = value.parse::<u32>() {
+                    form.values
+                        .system_info
+                        .get_or_insert_with(Default::default)
+                        .cpu
+                        .get_or_insert_with(Default::default)
+                        .warn_threshold = Some(threshold);
+                }
+            }
+            AshellField::SystemCpuAlert => {
+                if let Ok(threshold) = value.parse::<u32>() {
+                    form.values
+                        .system_info
+                        .get_or_insert_with(Default::default)
+                        .cpu
+                        .get_or_insert_with(Default::default)
+                        .alert_threshold = Some(threshold);
+                }
+            }
+            AshellField::SystemCpuFormat => {
+                form.values
+                    .system_info
+                    .get_or_insert_with(Default::default)
+                    .cpu
+                    .get_or_insert_with(Default::default)
+                    .format = option;
+            }
+            AshellField::SystemMemoryWarn => {
+                if let Ok(threshold) = value.parse::<u32>() {
+                    form.values
+                        .system_info
+                        .get_or_insert_with(Default::default)
+                        .memory
+                        .get_or_insert_with(Default::default)
+                        .warn_threshold = Some(threshold);
+                }
+            }
+            AshellField::SystemMemoryAlert => {
+                if let Ok(threshold) = value.parse::<u32>() {
+                    form.values
+                        .system_info
+                        .get_or_insert_with(Default::default)
+                        .memory
+                        .get_or_insert_with(Default::default)
+                        .alert_threshold = Some(threshold);
+                }
+            }
+            AshellField::SystemMemoryFormat => {
+                form.values
+                    .system_info
+                    .get_or_insert_with(Default::default)
+                    .memory
+                    .get_or_insert_with(Default::default)
+                    .format = option;
+            }
+            AshellField::SystemTemperatureWarn => {
+                if let Ok(threshold) = value.parse::<i32>() {
+                    form.values
+                        .system_info
+                        .get_or_insert_with(Default::default)
+                        .temperature
+                        .get_or_insert_with(Default::default)
+                        .warn_threshold = Some(threshold);
+                }
+            }
+            AshellField::SystemTemperatureAlert => {
+                if let Ok(threshold) = value.parse::<i32>() {
+                    form.values
+                        .system_info
+                        .get_or_insert_with(Default::default)
+                        .temperature
+                        .get_or_insert_with(Default::default)
+                        .alert_threshold = Some(threshold);
+                }
+            }
+            AshellField::SystemTemperatureSensor => {
+                form.values
+                    .system_info
+                    .get_or_insert_with(Default::default)
+                    .temperature
+                    .get_or_insert_with(Default::default)
+                    .sensor = option;
+            }
+            AshellField::SystemTemperatureUnits => {
+                form.values
+                    .system_info
+                    .get_or_insert_with(Default::default)
+                    .temperature
+                    .get_or_insert_with(Default::default)
+                    .units = option;
+            }
+            AshellField::SystemDiskWarn => {
+                if let Ok(threshold) = value.parse::<u32>() {
+                    form.values
+                        .system_info
+                        .get_or_insert_with(Default::default)
+                        .disk
+                        .get_or_insert_with(Default::default)
+                        .warn_threshold = Some(threshold);
+                }
+            }
+            AshellField::SystemDiskAlert => {
+                if let Ok(threshold) = value.parse::<u32>() {
+                    form.values
+                        .system_info
+                        .get_or_insert_with(Default::default)
+                        .disk
+                        .get_or_insert_with(Default::default)
+                        .alert_threshold = Some(threshold);
+                }
+            }
+            AshellField::SystemDiskFormat => {
+                form.values
+                    .system_info
+                    .get_or_insert_with(Default::default)
+                    .disk
+                    .get_or_insert_with(Default::default)
+                    .format = option;
+            }
+            AshellField::SystemDiskMounts => {
+                let mounts = value
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|mount| !mount.is_empty())
+                    .map(str::to_owned)
+                    .collect();
+                form.values
+                    .system_info
+                    .get_or_insert_with(Default::default)
+                    .disk
+                    .get_or_insert_with(Default::default)
+                    .mounts = Some(mounts);
+            }
+            AshellField::NotificationsFormat => {
+                form.values
+                    .notifications
+                    .get_or_insert_with(Default::default)
+                    .format = option;
+            }
+            AshellField::NotificationsToastPosition => {
+                form.values
+                    .notifications
+                    .get_or_insert_with(Default::default)
+                    .toast_position = option;
+            }
+            AshellField::NotificationsToastTimeout => {
+                if let Ok(timeout) = value.parse::<u64>() {
+                    form.values
+                        .notifications
+                        .get_or_insert_with(Default::default)
+                        .toast_timeout = Some(timeout);
+                }
+            }
+            AshellField::NotificationsToastLimit => {
+                if let Ok(limit) = value.parse::<u64>() {
+                    form.values
+                        .notifications
+                        .get_or_insert_with(Default::default)
+                        .toast_limit = Some(limit);
+                }
+            }
+            AshellField::NotificationsToastMaxHeight => {
+                if let Ok(height) = value.parse::<u32>() {
+                    form.values
+                        .notifications
+                        .get_or_insert_with(Default::default)
+                        .toast_max_height = Some(height);
+                }
+            }
+            AshellField::NotificationsHistoryLimit => {
+                if let Ok(limit) = value.parse::<u64>() {
+                    form.values
+                        .notifications
+                        .get_or_insert_with(Default::default)
+                        .history_limit = Some(limit);
+                }
+            }
+            AshellField::NotificationsBlocklist => {
+                let blocklist = value
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|entry| !entry.is_empty())
+                    .map(str::to_owned)
+                    .collect();
+                form.values
+                    .notifications
+                    .get_or_insert_with(Default::default)
+                    .blocklist = Some(blocklist);
+            }
             AshellField::Outputs
             | AshellField::EscKey
             | AshellField::AnimationsEnabled
@@ -706,7 +938,12 @@ impl App {
             | AshellField::WorkspacesGroupByMonitor
             | AshellField::WorkspacesFilling
             | AshellField::WorkspacesSpecial
-            | AshellField::WorkspacesVirtual => {}
+            | AshellField::WorkspacesVirtual
+            | AshellField::NotificationsShowTimestamps
+            | AshellField::NotificationsShowBodies
+            | AshellField::NotificationsGrouped
+            | AshellField::NotificationsToast
+            | AshellField::NotificationsToastTimeoutBar => {}
         }
         self.render_ashell_draft();
     }
@@ -762,6 +999,36 @@ impl App {
                     .get_or_insert_with(Default::default)
                     .enable_virtual_desktops = Some(value);
             }
+            AshellField::NotificationsShowTimestamps => {
+                form.values
+                    .notifications
+                    .get_or_insert_with(Default::default)
+                    .show_timestamps = Some(value);
+            }
+            AshellField::NotificationsShowBodies => {
+                form.values
+                    .notifications
+                    .get_or_insert_with(Default::default)
+                    .show_bodies = Some(value);
+            }
+            AshellField::NotificationsGrouped => {
+                form.values
+                    .notifications
+                    .get_or_insert_with(Default::default)
+                    .grouped = Some(value);
+            }
+            AshellField::NotificationsToast => {
+                form.values
+                    .notifications
+                    .get_or_insert_with(Default::default)
+                    .toast = Some(value);
+            }
+            AshellField::NotificationsToastTimeoutBar => {
+                form.values
+                    .notifications
+                    .get_or_insert_with(Default::default)
+                    .toast_timeout_bar = Some(value);
+            }
             _ => {}
         }
         self.render_ashell_draft();
@@ -771,11 +1038,8 @@ impl App {
         let Some(form) = &mut self.ashell_form else {
             return;
         };
-        let source = format!("__value = {value}");
-        if let Ok(parsed) = toml::from_str::<toml::Value>(&source)
-            && let Some(outputs) = parsed.get("__value")
-        {
-            form.values.outputs = Some(outputs.clone());
+        if let Some(outputs) = parse_toml_value(value) {
+            form.values.outputs = Some(outputs);
             self.render_ashell_draft();
         }
     }
@@ -1405,6 +1669,344 @@ impl App {
             ),
         );
 
+        items = items.push(text(self.tr("ashell-system-info", &[])).size(20));
+        items = items.push(
+            self.text_field(
+                "ashell-system-indicators",
+                toml_display(
+                    values
+                        .system_info
+                        .as_ref()
+                        .and_then(|info| info.indicators.as_ref()),
+                ),
+                AshellField::SystemIndicators,
+            ),
+        );
+        items = items.push(
+            self.text_field(
+                "ashell-system-interval",
+                values
+                    .system_info
+                    .as_ref()
+                    .and_then(|info| info.interval)
+                    .map(|interval| interval.to_string())
+                    .unwrap_or_default(),
+                AshellField::SystemInterval,
+            ),
+        );
+        items = items.push(text(self.tr("ashell-system-cpu", &[])).size(16));
+        items = items.push(
+            self.text_field(
+                "ashell-threshold-warn",
+                values
+                    .system_info
+                    .as_ref()
+                    .and_then(|info| info.cpu.as_ref())
+                    .and_then(|cpu| cpu.warn_threshold)
+                    .map(|threshold| threshold.to_string())
+                    .unwrap_or_default(),
+                AshellField::SystemCpuWarn,
+            ),
+        );
+        items = items.push(
+            self.text_field(
+                "ashell-threshold-alert",
+                values
+                    .system_info
+                    .as_ref()
+                    .and_then(|info| info.cpu.as_ref())
+                    .and_then(|cpu| cpu.alert_threshold)
+                    .map(|threshold| threshold.to_string())
+                    .unwrap_or_default(),
+                AshellField::SystemCpuAlert,
+            ),
+        );
+        items = items.push(
+            self.text_field(
+                "ashell-format",
+                values
+                    .system_info
+                    .as_ref()
+                    .and_then(|info| info.cpu.as_ref())
+                    .and_then(|cpu| cpu.format.as_deref())
+                    .unwrap_or_default(),
+                AshellField::SystemCpuFormat,
+            ),
+        );
+        items = items.push(text(self.tr("ashell-system-memory", &[])).size(16));
+        items = items.push(
+            self.text_field(
+                "ashell-threshold-warn",
+                values
+                    .system_info
+                    .as_ref()
+                    .and_then(|info| info.memory.as_ref())
+                    .and_then(|memory| memory.warn_threshold)
+                    .map(|threshold| threshold.to_string())
+                    .unwrap_or_default(),
+                AshellField::SystemMemoryWarn,
+            ),
+        );
+        items = items.push(
+            self.text_field(
+                "ashell-threshold-alert",
+                values
+                    .system_info
+                    .as_ref()
+                    .and_then(|info| info.memory.as_ref())
+                    .and_then(|memory| memory.alert_threshold)
+                    .map(|threshold| threshold.to_string())
+                    .unwrap_or_default(),
+                AshellField::SystemMemoryAlert,
+            ),
+        );
+        items = items.push(
+            self.text_field(
+                "ashell-format",
+                values
+                    .system_info
+                    .as_ref()
+                    .and_then(|info| info.memory.as_ref())
+                    .and_then(|memory| memory.format.as_deref())
+                    .unwrap_or_default(),
+                AshellField::SystemMemoryFormat,
+            ),
+        );
+        items = items.push(text(self.tr("ashell-system-temperature", &[])).size(16));
+        items = items.push(
+            self.text_field(
+                "ashell-threshold-warn",
+                values
+                    .system_info
+                    .as_ref()
+                    .and_then(|info| info.temperature.as_ref())
+                    .and_then(|temperature| temperature.warn_threshold)
+                    .map(|threshold| threshold.to_string())
+                    .unwrap_or_default(),
+                AshellField::SystemTemperatureWarn,
+            ),
+        );
+        items = items.push(
+            self.text_field(
+                "ashell-threshold-alert",
+                values
+                    .system_info
+                    .as_ref()
+                    .and_then(|info| info.temperature.as_ref())
+                    .and_then(|temperature| temperature.alert_threshold)
+                    .map(|threshold| threshold.to_string())
+                    .unwrap_or_default(),
+                AshellField::SystemTemperatureAlert,
+            ),
+        );
+        items = items.push(
+            self.text_field(
+                "ashell-sensor",
+                values
+                    .system_info
+                    .as_ref()
+                    .and_then(|info| info.temperature.as_ref())
+                    .and_then(|temperature| temperature.sensor.as_deref())
+                    .unwrap_or_default(),
+                AshellField::SystemTemperatureSensor,
+            ),
+        );
+        items = items.push(
+            self.text_field(
+                "ashell-units",
+                values
+                    .system_info
+                    .as_ref()
+                    .and_then(|info| info.temperature.as_ref())
+                    .and_then(|temperature| temperature.units.as_deref())
+                    .unwrap_or_default(),
+                AshellField::SystemTemperatureUnits,
+            ),
+        );
+        items = items.push(text(self.tr("ashell-system-disk", &[])).size(16));
+        items = items.push(
+            self.text_field(
+                "ashell-threshold-warn",
+                values
+                    .system_info
+                    .as_ref()
+                    .and_then(|info| info.disk.as_ref())
+                    .and_then(|disk| disk.warn_threshold)
+                    .map(|threshold| threshold.to_string())
+                    .unwrap_or_default(),
+                AshellField::SystemDiskWarn,
+            ),
+        );
+        items = items.push(
+            self.text_field(
+                "ashell-threshold-alert",
+                values
+                    .system_info
+                    .as_ref()
+                    .and_then(|info| info.disk.as_ref())
+                    .and_then(|disk| disk.alert_threshold)
+                    .map(|threshold| threshold.to_string())
+                    .unwrap_or_default(),
+                AshellField::SystemDiskAlert,
+            ),
+        );
+        items = items.push(
+            self.text_field(
+                "ashell-format",
+                values
+                    .system_info
+                    .as_ref()
+                    .and_then(|info| info.disk.as_ref())
+                    .and_then(|disk| disk.format.as_deref())
+                    .unwrap_or_default(),
+                AshellField::SystemDiskFormat,
+            ),
+        );
+        items = items.push(
+            self.text_field(
+                "ashell-mounts",
+                values
+                    .system_info
+                    .as_ref()
+                    .and_then(|info| info.disk.as_ref())
+                    .and_then(|disk| disk.mounts.as_ref())
+                    .map(|mounts| mounts.join(", "))
+                    .unwrap_or_default(),
+                AshellField::SystemDiskMounts,
+            ),
+        );
+
+        items = items.push(text(self.tr("ashell-notifications", &[])).size(20));
+        items = items.push(
+            self.text_field(
+                "ashell-notifications-format",
+                values
+                    .notifications
+                    .as_ref()
+                    .and_then(|notifications| notifications.format.as_deref())
+                    .unwrap_or_default(),
+                AshellField::NotificationsFormat,
+            ),
+        );
+        for (label, checked, field) in [
+            (
+                "ashell-notifications-timestamps",
+                values
+                    .notifications
+                    .as_ref()
+                    .and_then(|notifications| notifications.show_timestamps)
+                    .unwrap_or(false),
+                AshellField::NotificationsShowTimestamps,
+            ),
+            (
+                "ashell-notifications-bodies",
+                values
+                    .notifications
+                    .as_ref()
+                    .and_then(|notifications| notifications.show_bodies)
+                    .unwrap_or(false),
+                AshellField::NotificationsShowBodies,
+            ),
+            (
+                "ashell-notifications-grouped",
+                values
+                    .notifications
+                    .as_ref()
+                    .and_then(|notifications| notifications.grouped)
+                    .unwrap_or(false),
+                AshellField::NotificationsGrouped,
+            ),
+            (
+                "ashell-notifications-toast",
+                values
+                    .notifications
+                    .as_ref()
+                    .and_then(|notifications| notifications.toast)
+                    .unwrap_or(false),
+                AshellField::NotificationsToast,
+            ),
+            (
+                "ashell-notifications-timeout-bar",
+                values
+                    .notifications
+                    .as_ref()
+                    .and_then(|notifications| notifications.toast_timeout_bar)
+                    .unwrap_or(false),
+                AshellField::NotificationsToastTimeoutBar,
+            ),
+        ] {
+            items = items.push(
+                checkbox(checked)
+                    .label(self.tr(label, &[]))
+                    .on_toggle(move |value| Message::AshellBool(field, value)),
+            );
+        }
+        items = items.push(
+            self.text_field(
+                "ashell-notifications-position",
+                values
+                    .notifications
+                    .as_ref()
+                    .and_then(|notifications| notifications.toast_position.as_deref())
+                    .unwrap_or_default(),
+                AshellField::NotificationsToastPosition,
+            ),
+        );
+        for (label, value, field) in [
+            (
+                "ashell-notifications-timeout",
+                values
+                    .notifications
+                    .as_ref()
+                    .and_then(|notifications| notifications.toast_timeout)
+                    .map(|timeout| timeout.to_string())
+                    .unwrap_or_default(),
+                AshellField::NotificationsToastTimeout,
+            ),
+            (
+                "ashell-notifications-limit",
+                values
+                    .notifications
+                    .as_ref()
+                    .and_then(|notifications| notifications.toast_limit)
+                    .map(|limit| limit.to_string())
+                    .unwrap_or_default(),
+                AshellField::NotificationsToastLimit,
+            ),
+            (
+                "ashell-notifications-max-height",
+                values
+                    .notifications
+                    .as_ref()
+                    .and_then(|notifications| notifications.toast_max_height)
+                    .map(|height| height.to_string())
+                    .unwrap_or_default(),
+                AshellField::NotificationsToastMaxHeight,
+            ),
+            (
+                "ashell-notifications-history",
+                values
+                    .notifications
+                    .as_ref()
+                    .and_then(|notifications| notifications.history_limit)
+                    .map(|limit| limit.to_string())
+                    .unwrap_or_default(),
+                AshellField::NotificationsHistoryLimit,
+            ),
+            (
+                "ashell-notifications-blocklist",
+                values
+                    .notifications
+                    .as_ref()
+                    .and_then(|notifications| notifications.blocklist.as_ref())
+                    .map(|blocklist| blocklist.join(", "))
+                    .unwrap_or_default(),
+                AshellField::NotificationsBlocklist,
+            ),
+        ] {
+            items = items.push(self.text_field(label, value, field));
+        }
+
         items = items.push(text(self.tr("ashell-more", &[])).size(12));
         items = items.push(self.view_editor_actions(Component::Ashell, dirty));
         if let Some(state) = &self.validation
@@ -1607,6 +2209,22 @@ impl Section {
             Self::Niri => Some(Component::Niri),
         }
     }
+}
+
+fn toml_display(value: Option<&toml::Value>) -> String {
+    value
+        .map(|value| match value {
+            toml::Value::String(value) => format!("\"{value}\""),
+            value => toml::to_string(value).unwrap_or_default().trim().to_owned(),
+        })
+        .unwrap_or_default()
+}
+
+fn parse_toml_value(value: &str) -> Option<toml::Value> {
+    let source = format!("__value = {value}");
+    toml::from_str::<toml::Value>(&source)
+        .ok()
+        .and_then(|parsed| parsed.get("__value").cloned())
 }
 
 fn overrides(args: &Args) -> PathOverrides {

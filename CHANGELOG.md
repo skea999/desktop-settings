@@ -36,8 +36,8 @@ All notable changes to this project are documented in this file (Keep a Changelo
   primitives, per-component dirty state, Apply/Reload actions, external-change
   overwrite confirmation, and a dirty-close guard.
 - Ashell editor starts with typed General, Logging, Animations, OSD, Updates,
-  Workspaces, Window Title, and Keyboard fields, rendered through the lossless
-  TOML model.
+  Workspaces, Window Title, Keyboard, System Info, and Notifications fields,
+  rendered through the lossless TOML model.
 
 ### Changed
 - Architecture respec via ADR 0004: six-crate workspace split by
