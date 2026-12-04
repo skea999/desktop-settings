@@ -5,13 +5,13 @@
 
 ## Current position
 
-Phase 3 is complete and green. The GUI has a main window, sidebar, status bar,
-About/Preferences child windows, confirmation dialogs, dirty state, per-component
-Apply/Reload, external-change overwrite confirmation, and a close guard.
+Phase 3 and Phase 4 are complete and green. The GUI has the full Ashell editor
+surface, module layout and custom module child windows, About/Preferences,
+confirmation dialogs, dirty state, Apply/Reload, external-change overwrite, a
+close guard, and reset-to-defaults.
 
-Phase 4 has started. The Ashell editor currently exposes General, Logging,
-Animations, OSD, Updates, Workspaces, Window Title, Keyboard, System Info, and
-Notifications sections. Every edit is rendered through the lossless TOML model.
+CLI parity is now a project rule (DS-077): `dsctl` has `detect`, `show`,
+`validate`, `set`, `reset`, `preferences`, and `about`, mirroring the GUI.
 
 `sh scripts/verify.sh` passes inside the Alpine CI image.
 
@@ -29,9 +29,8 @@ Notifications sections. Every edit is rendered through the lossless TOML model.
 
 ## Next work
 
-Continue Phase 4: module layout and custom module child windows, then
-tray/tempo/settings/media player, appearance, and reset to defaults. Phase 5
-follows with the Niri editor.
+Phase 5 is next: the Niri editor sections and child windows. Add the matching
+`dsctl` commands in the same changes.
 
 ## Read next
 

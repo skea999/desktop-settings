@@ -1,12 +1,12 @@
 {
   "goal": "desktop-settings: a daemon-free Rust/iced GUI that edits ashell and Niri configuration with lossless writes, blocking validation, and explicit Apply.",
-  "status": "phase-4-in-progress",
+  "status": "phase-4-complete",
   "repository": "https://github.com/skea999/desktop-settings",
   "active_goals": [
-    "Phase 1 scaffold complete: Cargo, iced shell, Alpine 3.24 image, gate scripts, CI.",
-    "Phase 2 complete: six-crate workspace, ashell-validate, typed models, core services, i18n, dsctl, GUI wiring.",
-    "Phase 3 complete: shell, child windows, preferences, dirty state, Apply/Reload, close guard.",
-    "Phase 4 in progress: Ashell editor. General, Logging, OSD, Updates, Workspaces, Window Title, Keyboard, System Info, and Notifications sections are editable."
+    "Phase 1 scaffold complete.",
+    "Phase 2 complete: six-crate workspace, validator, models, core services, i18n, dsctl.",
+    "Phase 3 complete: shell, child windows, preferences, dirty state, apply/reload, close guard.",
+    "Phase 4 complete: full Ashell editor surface, module layout and custom module child windows, reset confirmation, and CLI parity."
   ],
   "decisions": [
     "Repository: public github.com/skea999/desktop-settings, current folder is project root.",
@@ -33,7 +33,8 @@
     "Gate: full Ursine blocking gate plus Nix flake/package, Alpine container only.",
     "Upstream follow-up: propose ashell config validate <path>; after merge ashell-validate may delegate to it.",
     "Upstream monitoring: scripts/upstream-check.sh plus a weekly advisory GitHub workflow that opens or updates one issue.",
-    "Test layout: crate roots keep compiled code only. All tests and fixtures live in the workspace tests/ tree, wired per crate with explicit [[test]] entries (Ursine pattern). No #[cfg(test)] modules in crate roots."
+    "Test layout: crate roots keep compiled code only. All tests and fixtures live in the workspace tests/ tree, wired per crate with explicit [[test]] entries (Ursine pattern). No #[cfg(test)] modules in crate roots.",
+    "CLI parity: every GUI capability has a headless dsctl equivalent; add both in the same change (DS-077)."
   ],
   "risks": [
     "AshellValues model can drift from the ashell-validate parser; every Apply runs the binary, drift surfaces as visible rejection.",
@@ -47,12 +48,9 @@
     "The upstream ashell validate command does not exist yet."
   ],
   "next_actions": [
-    "T4.3 module layout child window.",
-    "T4.4 custom modules child window.",
-    "T4.8 tray, tempo, settings, media player.",
-    "T4.9 appearance section.",
-    "T4.10 reset-to-defaults confirmation.",
-    "Phase 5: Niri editor."
+    "Phase 5: Niri editor sections and child windows.",
+    "Keep dsctl aligned with every new GUI capability (DS-077).",
+    "Phase 6+: packaging, Nix, release, upstream follow-up."
   ],
   "upstream": {
     "ashell": {
