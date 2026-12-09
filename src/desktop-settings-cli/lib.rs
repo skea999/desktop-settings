@@ -18,6 +18,7 @@ use desktop_settings_i18n::{Locale, Translator};
 use desktop_settings_model::ashell::{self, AshellConfig, AshellValues};
 use desktop_settings_model::greetd::{self, GreetdConfig, GreetdValues};
 use desktop_settings_model::niri::{self, NiriConfig, NiriValues};
+use desktop_settings_model::regreet::{self, RegreetConfig, RegreetValues};
 use toml_edit::{DocumentMut, Item, Table, Value};
 
 /// Headless operations for desktop-settings.
@@ -141,6 +142,7 @@ pub enum ComponentArg {
     Ashell,
     Niri,
     Greetd,
+    Regreet,
 }
 
 /// Editable list section for per-item operations.
@@ -152,10 +154,11 @@ pub enum ItemKind {
     Binds,
     CustomModules,
     CustomButtons,
+    Env,
 }
 
 /// Operation on one list item.
-#[derive(Debug, Clone, Copy, ValueEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum ItemAction {
     Add,
     Update,
@@ -169,6 +172,7 @@ impl ComponentArg {
             Self::Ashell => "ashell",
             Self::Niri => "niri",
             Self::Greetd => "greetd",
+            Self::Regreet => "regreet",
         }
     }
 }
@@ -179,6 +183,7 @@ impl From<ComponentArg> for Component {
             ComponentArg::Ashell => Self::Ashell,
             ComponentArg::Niri => Self::Niri,
             ComponentArg::Greetd => Self::Greetd,
+            ComponentArg::Regreet => Self::Regreet,
         }
     }
 }
@@ -326,6 +331,7 @@ fn print_values(
         ComponentArg::Ashell => &paths.ashell,
         ComponentArg::Niri => &paths.niri,
         ComponentArg::Greetd => &paths.greetd,
+        ComponentArg::Regreet => &paths.regreet,
     };
     let source = read_text(path)?;
     match component {
@@ -343,6 +349,16 @@ fn print_values(
             let config = NiriConfig::parse(source).map_err(invalid)?;
             let rendered = serde_json::to_string_pretty(config.values()).map_err(invalid)?;
             println!("{rendered}");
+        }
+        ComponentArg::Regreet => {
+            let config = RegreetConfig::parse(source).map_err(invalid)?;
+            if json {
+                let rendered = serde_json::to_string_pretty(config.values()).map_err(invalid)?;
+                println!("{rendered}");
+            } else {
+                let rendered = toml::to_string_pretty(config.values()).map_err(invalid)?;
+                print!("{rendered}");
+            }
         }
         ComponentArg::Greetd => {
             let config = GreetdConfig::parse(source).map_err(invalid)?;
@@ -371,6 +387,7 @@ fn validate_component(
             ComponentArg::Ashell => read_text(&paths.ashell)?,
             ComponentArg::Niri => read_text(&paths.niri)?,
             ComponentArg::Greetd => read_text(&paths.greetd)?,
+            ComponentArg::Regreet => read_text(&paths.regreet)?,
         };
         validate_bytes(component, source.as_bytes()).map_err(failure)?
     };
@@ -391,7 +408,7 @@ fn set_component(
 ) -> Result<ExitCode, CliError> {
     let (config_path, original, source) = load_source(component, config)?;
     let proposed = match component {
-        ComponentArg::Ashell | ComponentArg::Greetd => {
+        ComponentArg::Ashell | ComponentArg::Greetd | ComponentArg::Regreet => {
             let mut document = source
                 .parse::<DocumentMut>()
                 .map_err(|error| failure(format!("cannot parse {config_path:?}: {error}")))?;
@@ -587,6 +604,11 @@ fn item_command(
             serde_json::to_value(baseline.values())
                 .map_err(|error| failure(format!("cannot serialize greetd values: {error}")))?
         }
+        ComponentArg::Regreet => {
+            let baseline = RegreetConfig::parse(source.clone()).map_err(failure)?;
+            serde_json::to_value(baseline.values())
+                .map_err(|error| failure(format!("cannot serialize ReGreet values: {error}")))?
+        }
     };
     mutate_item(&mut root, component, kind, action, key, index, data, to)?;
     let proposed = match component {
@@ -614,6 +636,14 @@ fn item_command(
                 .map_err(failure)?
                 .into_bytes()
         }
+        ComponentArg::Regreet => {
+            let values: RegreetValues = serde_json::from_value(root)
+                .map_err(|error| failure(format!("invalid ReGreet item: {error}")))?;
+            let baseline = RegreetConfig::parse(source).map_err(failure)?;
+            regreet::apply::apply(&baseline, &values)
+                .map_err(failure)?
+                .into_bytes()
+        }
     };
     apply_proposed(component, &config_path, &original, &proposed, overwrite)
 }
@@ -635,6 +665,9 @@ fn mutate_item(
             kind.label(),
             component.label()
         )));
+    }
+    if kind == ItemKind::Env {
+        return mutate_env(root, action, key, data);
     }
     match action {
         ItemAction::Add => {
@@ -687,6 +720,53 @@ fn mutate_item(
     Ok(())
 }
 
+fn mutate_env(
+    root: &mut serde_json::Value,
+    action: ItemAction,
+    key: Option<&str>,
+    data: Option<&str>,
+) -> Result<(), CliError> {
+    let key = key.ok_or_else(|| failure("this operation needs --key"))?;
+    if action == ItemAction::Move {
+        return Err(failure("move is not available for environment variables"));
+    }
+    let object = root
+        .as_object_mut()
+        .ok_or_else(|| failure("ReGreet values are not an object"))?;
+    let entry = object
+        .entry("env")
+        .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
+    if entry.is_null() {
+        *entry = serde_json::Value::Object(serde_json::Map::new());
+    }
+    let env = entry
+        .as_object_mut()
+        .ok_or_else(|| failure("env is not a table"))?;
+    match action {
+        ItemAction::Add | ItemAction::Update => {
+            if action == ItemAction::Add && env.contains_key(key) {
+                return Err(failure(format!("{key} already exists")));
+            }
+            if action == ItemAction::Update && !env.contains_key(key) {
+                return Err(failure(format!("{key} not found")));
+            }
+            let item = parse_item(data)?;
+            let value = item
+                .get("value")
+                .and_then(serde_json::Value::as_str)
+                .ok_or_else(|| failure("item data needs a string \"value\""))?;
+            env.insert(key.to_owned(), serde_json::Value::String(value.to_owned()));
+        }
+        ItemAction::Delete => {
+            if env.remove(key).is_none() {
+                return Err(failure(format!("{key} not found")));
+            }
+        }
+        ItemAction::Move => unreachable!("move handled above"),
+    }
+    Ok(())
+}
+
 fn item_array(
     root: &mut serde_json::Value,
     kind: ItemKind,
@@ -734,7 +814,7 @@ fn item_position(
 fn item_identity(kind: ItemKind, item: &serde_json::Value) -> Option<String> {
     let field = match kind {
         ItemKind::Binds => "key",
-        ItemKind::Spawn => return None,
+        ItemKind::Spawn | ItemKind::Env => return None,
         ItemKind::Outputs
         | ItemKind::Environment
         | ItemKind::CustomModules
@@ -762,6 +842,7 @@ impl ItemKind {
             Self::Binds => "binds",
             Self::CustomModules => "custom modules",
             Self::CustomButtons => "custom buttons",
+            Self::Env => "environment variables",
         }
     }
 
@@ -773,6 +854,7 @@ impl ItemKind {
             Self::CustomModules | Self::CustomButtons => {
                 matches!(component, ComponentArg::Ashell)
             }
+            Self::Env => matches!(component, ComponentArg::Regreet),
         }
     }
 
@@ -784,6 +866,7 @@ impl ItemKind {
             Self::Binds => &["keybinds"],
             Self::CustomModules => &["CustomModule"],
             Self::CustomButtons => &["settings", "CustomButton"],
+            Self::Env => &["env"],
         }
     }
 }
@@ -814,6 +897,13 @@ fn apply_values(
             let baseline = GreetdConfig::parse(text).map_err(failure)?;
             let values: GreetdValues = merge_values(baseline.values(), data, "greetd")?;
             greetd::apply::apply(&baseline, &values)
+                .map_err(failure)?
+                .into_bytes()
+        }
+        ComponentArg::Regreet => {
+            let baseline = RegreetConfig::parse(text).map_err(failure)?;
+            let values: RegreetValues = merge_values(baseline.values(), data, "ReGreet")?;
+            regreet::apply::apply(&baseline, &values)
                 .map_err(failure)?
                 .into_bytes()
         }
@@ -899,6 +989,24 @@ fn validate_bytes(component: ComponentArg, content: &[u8]) -> Result<ValidationR
                 .ok_or_else(|| "niri not found on PATH".to_owned())?;
             validate::validate_niri(&niri, content).map_err(|error| error.to_string())
         }
+        ComponentArg::Regreet => {
+            let text = std::str::from_utf8(content)
+                .map_err(|error| format!("ReGreet config is not UTF-8: {error}"))?;
+            match RegreetConfig::parse(text) {
+                Ok(_) => Ok(ValidationReport {
+                    exit_code: Some(0),
+                    stdout: String::new(),
+                    stderr: String::new(),
+                    truncated: false,
+                }),
+                Err(error) => Ok(ValidationReport {
+                    exit_code: Some(1),
+                    stdout: String::new(),
+                    stderr: error.to_string(),
+                    truncated: false,
+                }),
+            }
+        }
         ComponentArg::Greetd => {
             let text = std::str::from_utf8(content)
                 .map_err(|error| format!("greetd config is not UTF-8: {error}"))?;
@@ -983,6 +1091,7 @@ fn config_path(component: ComponentArg, config: Option<&Path>) -> Result<PathBuf
         ComponentArg::Ashell => paths.ashell,
         ComponentArg::Niri => paths.niri,
         ComponentArg::Greetd => paths.greetd,
+        ComponentArg::Regreet => paths.regreet,
     })
 }
 
@@ -1010,16 +1119,25 @@ fn resolve_paths(component: ComponentArg, config: Option<&Path>) -> Result<Confi
             ashell: config.map(Path::to_path_buf),
             niri: None,
             greetd: None,
+            regreet: None,
         },
         ComponentArg::Niri => PathOverrides {
             ashell: None,
             niri: config.map(Path::to_path_buf),
             greetd: None,
+            regreet: None,
         },
         ComponentArg::Greetd => PathOverrides {
             ashell: None,
             niri: None,
             greetd: config.map(Path::to_path_buf),
+            regreet: None,
+        },
+        ComponentArg::Regreet => PathOverrides {
+            ashell: None,
+            niri: None,
+            greetd: None,
+            regreet: config.map(Path::to_path_buf),
         },
     };
     ConfigPaths::resolve(&overrides).map_err(failure)

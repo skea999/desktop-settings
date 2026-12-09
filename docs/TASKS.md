@@ -239,7 +239,7 @@ binary detection, typed values, validation, lossless apply, guided GUI fields,
 per-item `dsctl` commands, and tests.
 
 - [x] **T10.1** Support `greetd`: detection, typed terminal/general/session TOML, guided GUI, CLI show/set/apply/validate, tests.
-- [ ] **T10.2** Support `greetd-regreet`.
+- [x] **T10.2** Support `greetd-regreet`: detection, typed TOML, guided GUI, CLI show/set/apply/validate, per-item env commands, tests.
 - [ ] **T10.3** Support `awww`.
 - [ ] **T10.4** Support `veila`.
 - [ ] **T10.5** Support `stasis`.

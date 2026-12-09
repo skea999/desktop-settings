@@ -22,6 +22,7 @@ use desktop_settings_model::niri::{
     self, NiriBindAction, NiriConfig, NiriEnvVar, NiriKeybind, NiriOutput, NiriPosition, NiriSpawn,
     NiriValues, NiriVrr,
 };
+use desktop_settings_model::regreet::{self, RegreetConfig, RegreetValues};
 use iced::widget::{
     button, checkbox, column, container, pick_list, row, scrollable, text, text_input,
 };
@@ -53,6 +54,7 @@ pub struct App {
     ashell_form: Option<AshellForm>,
     niri_form: Option<NiriForm>,
     greetd_form: Option<GreetdForm>,
+    regreet_form: Option<RegreetForm>,
     niri_version: Option<String>,
     validation: Option<ValidationState>,
 }
@@ -76,6 +78,62 @@ struct GreetdForm {
     baseline: GreetdConfig,
     values: GreetdValues,
     error: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+struct RegreetForm {
+    baseline: RegreetConfig,
+    values: RegreetValues,
+    env_rows: Vec<(String, String)>,
+    error: Option<String>,
+}
+
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RegreetField {
+    SkipSelection,
+    BackgroundPath,
+    BackgroundFit,
+    GtkDarkTheme,
+    GtkCursorTheme,
+    GtkCursorBlink,
+    GtkFont,
+    GtkIconTheme,
+    GtkTheme,
+    Greeting,
+    ClockFormat,
+    ClockResolution,
+    ClockTimezone,
+    ClockLabelWidth,
+    ClockLocale,
+    ClockJustification,
+    ClockValign,
+    ClockHalign,
+    Reboot,
+    Poweroff,
+    X11Prefix,
+}
+
+impl RegreetField {
+    fn placeholder(self) -> &'static str {
+        match self {
+            Self::BackgroundPath => "e.g. /usr/share/backgrounds/greeter.jpg",
+            Self::GtkCursorTheme => "e.g. Adwaita",
+            Self::GtkFont => "e.g. Cantarell 16",
+            Self::GtkIconTheme => "e.g. Adwaita",
+            Self::GtkTheme => "e.g. Adwaita",
+            Self::Greeting => "e.g. Welcome back!",
+            Self::ClockFormat => "e.g. %a %H:%M",
+            Self::ClockResolution => "e.g. 500ms",
+            Self::ClockTimezone => "e.g. Europe/Rome (empty uses the system zone)",
+            Self::ClockLabelWidth => "e.g. 150",
+            Self::ClockLocale => "e.g. en_US (empty uses the system locale)",
+            Self::Reboot => "space-separated, e.g. systemctl reboot",
+            Self::Poweroff => "space-separated, e.g. systemctl poweroff",
+            Self::X11Prefix => "space-separated, e.g. startx /usr/bin/env",
+            _ => "",
+        }
+    }
 }
 
 #[doc(hidden)]
@@ -661,6 +719,7 @@ pub enum Section {
     Ashell,
     Niri,
     Greetd,
+    Regreet,
 }
 
 #[derive(Debug, Clone)]
@@ -683,6 +742,13 @@ pub enum Message {
     NiriBool(NiriField, bool),
     GreetdText(GreetdField, String),
     GreetdBool(GreetdField, bool),
+    RegreetText(RegreetField, String),
+    RegreetBool(RegreetField, bool),
+    RegreetChoice(RegreetField, String),
+    RegreetEnvAdd,
+    RegreetEnvDelete(usize),
+    RegreetEnvKey(usize, String),
+    RegreetEnvValue(usize, String),
     SetLanguage(String),
     OpenAbout,
     OpenPreferences,
@@ -747,6 +813,7 @@ impl App {
                 ashell_form: None,
                 niri_form: None,
                 greetd_form: None,
+                regreet_form: None,
                 niri_version,
                 validation: None,
             },
@@ -782,6 +849,7 @@ impl App {
             ashell_form: None,
             niri_form: None,
             greetd_form: None,
+            regreet_form: None,
             niri_version,
             validation: None,
         }
@@ -828,6 +896,7 @@ impl App {
                         Component::Ashell => Section::Ashell,
                         Component::Niri => Section::Niri,
                         Component::Greetd => Section::Greetd,
+                        Component::Regreet => Section::Regreet,
                     };
                 }
                 Task::none()
@@ -870,6 +939,34 @@ impl App {
             }
             Message::GreetdBool(field, value) => {
                 self.update_greetd_bool(field, value);
+                Task::none()
+            }
+            Message::RegreetText(field, value) => {
+                self.update_regreet_text(field, &value);
+                Task::none()
+            }
+            Message::RegreetBool(field, value) => {
+                self.update_regreet_bool(field, value);
+                Task::none()
+            }
+            Message::RegreetChoice(field, value) => {
+                self.update_regreet_text(field, &value);
+                Task::none()
+            }
+            Message::RegreetEnvAdd => {
+                self.regreet_env_add();
+                Task::none()
+            }
+            Message::RegreetEnvDelete(index) => {
+                self.regreet_env_delete(index);
+                Task::none()
+            }
+            Message::RegreetEnvKey(index, value) => {
+                self.update_regreet_env_row(index, true, &value);
+                Task::none()
+            }
+            Message::RegreetEnvValue(index, value) => {
+                self.update_regreet_env_row(index, false, &value);
                 Task::none()
             }
             Message::SetLanguage(tag) => {
@@ -1047,6 +1144,9 @@ impl App {
         if component == Component::Greetd {
             self.rebuild_greetd_form();
         }
+        if component == Component::Regreet {
+            self.rebuild_regreet_form();
+        }
     }
 
     fn open_child(kind: WindowKind, size: (f32, f32)) -> Task<Message> {
@@ -1100,6 +1200,9 @@ impl App {
         if component == Component::Greetd {
             self.rebuild_greetd_form();
         }
+        if component == Component::Regreet {
+            self.rebuild_regreet_form();
+        }
     }
 
     fn reload_component(&mut self, component: Component) {
@@ -1114,6 +1217,9 @@ impl App {
         }
         if component == Component::Greetd {
             self.rebuild_greetd_form();
+        }
+        if component == Component::Regreet {
+            self.rebuild_regreet_form();
         }
     }
 
@@ -1137,6 +1243,7 @@ impl App {
             Component::Ashell => paths.ashell.clone(),
             Component::Niri => paths.niri.clone(),
             Component::Greetd => paths.greetd.clone(),
+            Component::Regreet => paths.regreet.clone(),
         })
     }
 
@@ -1183,6 +1290,23 @@ impl App {
                     .as_deref()
                     .ok_or_else(|| self.tr("validate-not-found", &[("binary", "niri")]))?;
                 validate::validate_niri(niri, content).map_err(|error| error.to_string())
+            }
+            Component::Regreet => {
+                let text = String::from_utf8_lossy(content);
+                match RegreetConfig::parse(text.as_ref()) {
+                    Ok(_) => Ok(ValidationReport {
+                        exit_code: Some(0),
+                        stdout: String::new(),
+                        stderr: String::new(),
+                        truncated: false,
+                    }),
+                    Err(error) => Ok(ValidationReport {
+                        exit_code: Some(1),
+                        stdout: String::new(),
+                        stderr: error.to_string(),
+                        truncated: false,
+                    }),
+                }
             }
             Component::Greetd => {
                 let text = String::from_utf8_lossy(content);
@@ -1275,6 +1399,9 @@ impl App {
                 }
                 if component == Component::Greetd {
                     self.rebuild_greetd_form();
+                }
+                if component == Component::Regreet {
+                    self.rebuild_regreet_form();
                 }
                 Task::none()
             }
@@ -1571,6 +1698,254 @@ impl App {
             return;
         };
         if let Some(editor) = self.editors.get_mut(&Component::Greetd) {
+            editor.draft = draft.into_bytes();
+            editor.dirty = editor.draft != editor.original;
+            editor.notice = None;
+        }
+    }
+
+    fn rebuild_regreet_form(&mut self) {
+        let Some(editor) = self.editors.get(&Component::Regreet) else {
+            self.regreet_form = None;
+            return;
+        };
+        let source = String::from_utf8(editor.draft.clone());
+        let (baseline, error) = match source {
+            Ok(source) => match RegreetConfig::parse(source) {
+                Ok(baseline) => (baseline, None),
+                Err(error) => (
+                    RegreetConfig::parse("").expect("empty ReGreet config parses"),
+                    Some(error.to_string()),
+                ),
+            },
+            Err(_) => (
+                RegreetConfig::parse("").expect("empty ReGreet config parses"),
+                Some("ReGreet config is not UTF-8".to_owned()),
+            ),
+        };
+        let env_rows = baseline
+            .values()
+            .env
+            .iter()
+            .flat_map(|env| env.iter().map(|(key, value)| (key.clone(), value.clone())))
+            .collect();
+        self.regreet_form = Some(RegreetForm {
+            values: baseline.values().clone(),
+            baseline,
+            env_rows,
+            error,
+        });
+    }
+
+    fn update_regreet_text(&mut self, field: RegreetField, value: &str) {
+        let Some(form) = &mut self.regreet_form else {
+            return;
+        };
+        let option = (!value.is_empty()).then(|| value.to_owned());
+        let words = |value: &str| -> Option<Vec<String>> {
+            let words: Vec<String> = value.split_whitespace().map(str::to_owned).collect();
+            (!words.is_empty()).then_some(words)
+        };
+        match field {
+            RegreetField::BackgroundPath => {
+                form.values
+                    .background
+                    .get_or_insert_with(Default::default)
+                    .path = option;
+            }
+            RegreetField::BackgroundFit => {
+                form.values
+                    .background
+                    .get_or_insert_with(Default::default)
+                    .fit = option;
+            }
+            RegreetField::GtkCursorTheme => {
+                form.values
+                    .gtk
+                    .get_or_insert_with(Default::default)
+                    .cursor_theme_name = option;
+            }
+            RegreetField::GtkFont => {
+                form.values
+                    .gtk
+                    .get_or_insert_with(Default::default)
+                    .font_name = option;
+            }
+            RegreetField::GtkIconTheme => {
+                form.values
+                    .gtk
+                    .get_or_insert_with(Default::default)
+                    .icon_theme_name = option;
+            }
+            RegreetField::GtkTheme => {
+                form.values
+                    .gtk
+                    .get_or_insert_with(Default::default)
+                    .theme_name = option;
+            }
+            RegreetField::Greeting => {
+                form.values
+                    .appearance
+                    .get_or_insert_with(Default::default)
+                    .greeting_msg = option;
+            }
+            RegreetField::ClockFormat => {
+                form.values
+                    .widget
+                    .get_or_insert_with(Default::default)
+                    .clock
+                    .get_or_insert_with(Default::default)
+                    .format = option;
+            }
+            RegreetField::ClockResolution => {
+                form.values
+                    .widget
+                    .get_or_insert_with(Default::default)
+                    .clock
+                    .get_or_insert_with(Default::default)
+                    .resolution = option;
+            }
+            RegreetField::ClockTimezone => {
+                form.values
+                    .widget
+                    .get_or_insert_with(Default::default)
+                    .clock
+                    .get_or_insert_with(Default::default)
+                    .timezone = option;
+            }
+            RegreetField::ClockLabelWidth => {
+                form.values
+                    .widget
+                    .get_or_insert_with(Default::default)
+                    .clock
+                    .get_or_insert_with(Default::default)
+                    .label_width = value.parse::<i64>().ok();
+            }
+            RegreetField::ClockLocale => {
+                form.values
+                    .widget
+                    .get_or_insert_with(Default::default)
+                    .clock
+                    .get_or_insert_with(Default::default)
+                    .locale = option;
+            }
+            RegreetField::ClockJustification => {
+                form.values
+                    .widget
+                    .get_or_insert_with(Default::default)
+                    .clock
+                    .get_or_insert_with(Default::default)
+                    .justification = option;
+            }
+            RegreetField::ClockValign => {
+                form.values
+                    .widget
+                    .get_or_insert_with(Default::default)
+                    .clock
+                    .get_or_insert_with(Default::default)
+                    .valign = option;
+            }
+            RegreetField::ClockHalign => {
+                form.values
+                    .widget
+                    .get_or_insert_with(Default::default)
+                    .clock
+                    .get_or_insert_with(Default::default)
+                    .halign = option;
+            }
+            RegreetField::Reboot => {
+                form.values
+                    .commands
+                    .get_or_insert_with(Default::default)
+                    .reboot = words(value);
+            }
+            RegreetField::Poweroff => {
+                form.values
+                    .commands
+                    .get_or_insert_with(Default::default)
+                    .poweroff = words(value);
+            }
+            RegreetField::X11Prefix => {
+                form.values
+                    .commands
+                    .get_or_insert_with(Default::default)
+                    .x11_prefix = words(value);
+            }
+            RegreetField::SkipSelection
+            | RegreetField::GtkDarkTheme
+            | RegreetField::GtkCursorBlink => {}
+        }
+        self.render_regreet_draft();
+    }
+
+    fn update_regreet_bool(&mut self, field: RegreetField, value: bool) {
+        let Some(form) = &mut self.regreet_form else {
+            return;
+        };
+        match field {
+            RegreetField::SkipSelection => form.values.skip_selection = Some(value),
+            RegreetField::GtkDarkTheme => {
+                form.values
+                    .gtk
+                    .get_or_insert_with(Default::default)
+                    .application_prefer_dark_theme = Some(value);
+            }
+            RegreetField::GtkCursorBlink => {
+                form.values
+                    .gtk
+                    .get_or_insert_with(Default::default)
+                    .cursor_blink = Some(value);
+            }
+            _ => {}
+        }
+        self.render_regreet_draft();
+    }
+
+    fn regreet_env_add(&mut self) {
+        if let Some(form) = &mut self.regreet_form {
+            form.env_rows.push((String::new(), String::new()));
+        }
+    }
+
+    fn regreet_env_delete(&mut self, index: usize) {
+        if let Some(form) = &mut self.regreet_form
+            && index < form.env_rows.len()
+        {
+            form.env_rows.remove(index);
+        }
+        self.render_regreet_draft();
+    }
+
+    fn update_regreet_env_row(&mut self, index: usize, key: bool, value: &str) {
+        if let Some(form) = &mut self.regreet_form
+            && let Some(row) = form.env_rows.get_mut(index)
+        {
+            if key {
+                row.0 = value.to_owned();
+            } else {
+                row.1 = value.to_owned();
+            }
+        }
+        self.render_regreet_draft();
+    }
+
+    fn render_regreet_draft(&mut self) {
+        if let Some(form) = &mut self.regreet_form {
+            let env: std::collections::BTreeMap<String, String> = form
+                .env_rows
+                .iter()
+                .filter(|(key, _)| !key.is_empty())
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect();
+            form.values.env = (!env.is_empty()).then_some(env);
+        }
+        let Some(form) = &self.regreet_form else {
+            return;
+        };
+        let Ok(draft) = regreet::apply::apply(&form.baseline, &form.values) else {
+            return;
+        };
+        if let Some(editor) = self.editors.get_mut(&Component::Regreet) {
             editor.draft = draft.into_bytes();
             editor.dirty = editor.draft != editor.original;
             editor.notice = None;
@@ -2712,6 +3087,7 @@ impl App {
             Section::Ashell => self.view_ashell(),
             Section::Niri => self.view_niri(),
             Section::Greetd => self.view_greetd(),
+            Section::Regreet => self.view_regreet(),
         };
 
         scrollable(container(body).padding(24).width(Fill))
@@ -3294,6 +3670,268 @@ impl App {
         scrollable(container(items).padding(24).width(Fill))
             .height(Fill)
             .into()
+    }
+
+    fn view_regreet(&self) -> Element<'_, Message> {
+        let Some(form) = &self.regreet_form else {
+            return self.view_placeholder(
+                Component::Regreet,
+                self.tr("section-regreet-desc", &[]).as_str(),
+                self.args.regreet_config.as_deref(),
+            );
+        };
+        let values = &form.values;
+        let background = values.background.as_ref();
+        let gtk = values.gtk.as_ref();
+        let appearance = values.appearance.as_ref();
+        let commands = values.commands.as_ref();
+        let clock = values
+            .widget
+            .as_ref()
+            .and_then(|widget| widget.clock.as_ref());
+        let dirty = self.is_dirty(Component::Regreet);
+        let mut items = column![
+            text(self.component_name(Component::Regreet)).size(32),
+            text(self.tr("regreet-session", &[])).size(20),
+        ]
+        .spacing(10);
+        if let Some(error) = &form.error {
+            items = items.push(text(self.tr("read-error", &[("error", error)])));
+        }
+        items = items.push(
+            checkbox(values.skip_selection.unwrap_or(false))
+                .label(self.tr("regreet-skip-selection", &[]))
+                .on_toggle(|value| Message::RegreetBool(RegreetField::SkipSelection, value)),
+        );
+        items = items.push(text(self.tr("regreet-background", &[])).size(20));
+        items = items.push(
+            self.regreet_text_field(
+                "regreet-background-path",
+                background
+                    .and_then(|background| background.path.clone())
+                    .unwrap_or_default(),
+                RegreetField::BackgroundPath,
+            ),
+        );
+        items = items.push(self.regreet_choice_field(
+            "regreet-background-fit",
+            &["Fill", "Contain", "Cover", "ScaleDown"],
+            background.and_then(|background| background.fit.clone()),
+            RegreetField::BackgroundFit,
+        ));
+        items = items.push(text(self.tr("regreet-gtk", &[])).size(20));
+        items = items.push(
+            checkbox(
+                gtk.and_then(|gtk| gtk.application_prefer_dark_theme)
+                    .unwrap_or(false),
+            )
+            .label(self.tr("regreet-gtk-dark", &[]))
+            .on_toggle(|value| Message::RegreetBool(RegreetField::GtkDarkTheme, value)),
+        );
+        items = items.push(
+            checkbox(gtk.and_then(|gtk| gtk.cursor_blink).unwrap_or(true))
+                .label(self.tr("regreet-gtk-cursor-blink", &[]))
+                .on_toggle(|value| Message::RegreetBool(RegreetField::GtkCursorBlink, value)),
+        );
+        for (label, value, field) in [
+            (
+                "regreet-gtk-theme",
+                gtk.and_then(|gtk| gtk.theme_name.clone())
+                    .unwrap_or_default(),
+                RegreetField::GtkTheme,
+            ),
+            (
+                "regreet-gtk-icon-theme",
+                gtk.and_then(|gtk| gtk.icon_theme_name.clone())
+                    .unwrap_or_default(),
+                RegreetField::GtkIconTheme,
+            ),
+            (
+                "regreet-gtk-cursor-theme",
+                gtk.and_then(|gtk| gtk.cursor_theme_name.clone())
+                    .unwrap_or_default(),
+                RegreetField::GtkCursorTheme,
+            ),
+            (
+                "regreet-gtk-font",
+                gtk.and_then(|gtk| gtk.font_name.clone())
+                    .unwrap_or_default(),
+                RegreetField::GtkFont,
+            ),
+        ] {
+            items = items.push(self.regreet_text_field(label, value, field));
+        }
+        items = items.push(text(self.tr("regreet-appearance", &[])).size(20));
+        items = items.push(
+            self.regreet_text_field(
+                "regreet-greeting",
+                appearance
+                    .and_then(|appearance| appearance.greeting_msg.clone())
+                    .unwrap_or_default(),
+                RegreetField::Greeting,
+            ),
+        );
+        items = items.push(text(self.tr("regreet-clock", &[])).size(20));
+        for (label, value, field) in [
+            (
+                "regreet-clock-format",
+                clock
+                    .and_then(|clock| clock.format.clone())
+                    .unwrap_or_default(),
+                RegreetField::ClockFormat,
+            ),
+            (
+                "regreet-clock-resolution",
+                clock
+                    .and_then(|clock| clock.resolution.clone())
+                    .unwrap_or_default(),
+                RegreetField::ClockResolution,
+            ),
+            (
+                "regreet-clock-timezone",
+                clock
+                    .and_then(|clock| clock.timezone.clone())
+                    .unwrap_or_default(),
+                RegreetField::ClockTimezone,
+            ),
+            (
+                "regreet-clock-label-width",
+                clock
+                    .and_then(|clock| clock.label_width)
+                    .map(|width| width.to_string())
+                    .unwrap_or_default(),
+                RegreetField::ClockLabelWidth,
+            ),
+            (
+                "regreet-clock-locale",
+                clock
+                    .and_then(|clock| clock.locale.clone())
+                    .unwrap_or_default(),
+                RegreetField::ClockLocale,
+            ),
+        ] {
+            items = items.push(self.regreet_text_field(label, value, field));
+        }
+        items = items.push(self.regreet_choice_field(
+            "regreet-clock-justification",
+            &["left", "center", "right", "fill"],
+            clock.and_then(|clock| clock.justification.clone()),
+            RegreetField::ClockJustification,
+        ));
+        items = items.push(self.regreet_choice_field(
+            "regreet-clock-valign",
+            &["top", "bottom", "start", "end", "center", "fill"],
+            clock.and_then(|clock| clock.valign.clone()),
+            RegreetField::ClockValign,
+        ));
+        items = items.push(self.regreet_choice_field(
+            "regreet-clock-halign",
+            &["left", "right", "start", "end", "center", "fill"],
+            clock.and_then(|clock| clock.halign.clone()),
+            RegreetField::ClockHalign,
+        ));
+        items = items.push(text(self.tr("regreet-commands", &[])).size(20));
+        for (label, value, field) in [
+            (
+                "regreet-command-reboot",
+                commands
+                    .and_then(|commands| commands.reboot.as_ref())
+                    .map(|words| words.join(" "))
+                    .unwrap_or_default(),
+                RegreetField::Reboot,
+            ),
+            (
+                "regreet-command-poweroff",
+                commands
+                    .and_then(|commands| commands.poweroff.as_ref())
+                    .map(|words| words.join(" "))
+                    .unwrap_or_default(),
+                RegreetField::Poweroff,
+            ),
+            (
+                "regreet-command-x11-prefix",
+                commands
+                    .and_then(|commands| commands.x11_prefix.as_ref())
+                    .map(|words| words.join(" "))
+                    .unwrap_or_default(),
+                RegreetField::X11Prefix,
+            ),
+        ] {
+            items = items.push(self.regreet_text_field(label, value, field));
+        }
+        items = items.push(text(self.tr("regreet-env", &[])).size(20));
+        for (index, (key, value)) in form.env_rows.iter().enumerate() {
+            items = items.push(self.regreet_env_row(index, key, value));
+        }
+        items = items.push(
+            button(text(self.tr("regreet-env-add", &[])))
+                .style(theme::primary_button)
+                .on_press(Message::RegreetEnvAdd),
+        );
+        items = items.push(self.view_editor_actions(Component::Regreet, dirty));
+        if let Some(state) = &self.validation
+            && state.component == Component::Regreet
+            && !matches!(&state.result, Ok(report) if report.is_valid())
+        {
+            items = items.push(
+                button(text(self.tr("validation-open", &[])))
+                    .style(theme::danger_button)
+                    .on_press(Message::OpenValidation),
+            );
+        }
+        items.into()
+    }
+
+    fn regreet_text_field(
+        &self,
+        label: &str,
+        value: impl Into<String>,
+        field: RegreetField,
+    ) -> Element<'_, Message> {
+        let value: String = value.into();
+        row![
+            text(self.tr(label, &[])),
+            text_input(field.placeholder(), &value)
+                .on_input(move |value| Message::RegreetText(field, value))
+                .width(Fill),
+        ]
+        .spacing(8)
+        .into()
+    }
+
+    fn regreet_choice_field(
+        &self,
+        label: &str,
+        options: &[&str],
+        value: Option<String>,
+        field: RegreetField,
+    ) -> Element<'_, Message> {
+        let options: Vec<String> = options.iter().map(|option| (*option).to_owned()).collect();
+        row![
+            text(self.tr(label, &[])),
+            pick_list(options, value, move |value| Message::RegreetChoice(
+                field, value
+            ))
+            .width(Fill),
+        ]
+        .spacing(8)
+        .into()
+    }
+
+    fn regreet_env_row(&self, index: usize, key: &str, value: &str) -> Element<'_, Message> {
+        row![
+            text_input("NAME", key)
+                .on_input(move |value| Message::RegreetEnvKey(index, value))
+                .width(Length::Fixed(240.0)),
+            text_input("value", value)
+                .on_input(move |value| Message::RegreetEnvValue(index, value))
+                .width(Fill),
+            button(text(self.tr("delete", &[])))
+                .style(theme::danger_button)
+                .on_press(Message::RegreetEnvDelete(index)),
+        ]
+        .spacing(8)
+        .into()
     }
 
     fn view_greetd(&self) -> Element<'_, Message> {
@@ -5807,13 +6445,15 @@ impl App {
         let (message, action) = match kind {
             ConfirmKind::Overwrite(Component::Ashell)
             | ConfirmKind::Overwrite(Component::Niri)
-            | ConfirmKind::Overwrite(Component::Greetd) => (
+            | ConfirmKind::Overwrite(Component::Greetd)
+            | ConfirmKind::Overwrite(Component::Regreet) => (
                 self.tr("confirm-overwrite", &[]),
                 self.tr("confirm-overwrite-action", &[]),
             ),
             ConfirmKind::ResetDefaults(Component::Ashell)
             | ConfirmKind::ResetDefaults(Component::Niri)
-            | ConfirmKind::ResetDefaults(Component::Greetd) => (
+            | ConfirmKind::ResetDefaults(Component::Greetd)
+            | ConfirmKind::ResetDefaults(Component::Regreet) => (
                 self.tr("confirm-reset", &[]),
                 self.tr("confirm-reset-action", &[]),
             ),
@@ -5859,6 +6499,7 @@ impl App {
                 Component::Ashell => "section-ashell-title",
                 Component::Niri => "section-niri-title",
                 Component::Greetd => "section-greetd-title",
+                Component::Regreet => "section-regreet-title",
             },
             &[],
         )
@@ -5870,6 +6511,7 @@ impl App {
             Section::Ashell => self.detection.is_available(Component::Ashell),
             Section::Niri => self.detection.is_available(Component::Niri),
             Section::Greetd => self.detection.is_available(Component::Greetd),
+            Section::Regreet => self.detection.is_available(Component::Regreet),
         }
     }
 
@@ -5924,6 +6566,7 @@ impl Section {
             Self::Ashell => Some(Component::Ashell),
             Self::Niri => Some(Component::Niri),
             Self::Greetd => Some(Component::Greetd),
+            Self::Regreet => Some(Component::Regreet),
         }
     }
 }
@@ -6061,6 +6704,7 @@ fn overrides(args: &Args) -> PathOverrides {
         ashell: args.ashell_config.clone(),
         niri: args.niri_config.clone(),
         greetd: args.greetd_config.clone(),
+        regreet: args.regreet_config.clone(),
     }
 }
 

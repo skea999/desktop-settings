@@ -12,10 +12,11 @@ pub enum Component {
     Ashell,
     Niri,
     Greetd,
+    Regreet,
 }
 
 impl Component {
-    pub const ALL: [Self; 3] = [Self::Ashell, Self::Niri, Self::Greetd];
+    pub const ALL: [Self; 4] = [Self::Ashell, Self::Niri, Self::Greetd, Self::Regreet];
 
     #[must_use]
     pub const fn binary(self) -> &'static str {
@@ -23,6 +24,7 @@ impl Component {
             Self::Ashell => "ashell",
             Self::Niri => "niri",
             Self::Greetd => "greetd",
+            Self::Regreet => "regreet",
         }
     }
 
@@ -32,6 +34,7 @@ impl Component {
             Self::Ashell => "Ashell",
             Self::Niri => "Niri",
             Self::Greetd => "greetd",
+            Self::Regreet => "ReGreet",
         }
     }
 }
@@ -43,6 +46,7 @@ pub struct Detection {
     pub ashell_validate: Option<PathBuf>,
     pub niri: Option<PathBuf>,
     pub greetd: Option<PathBuf>,
+    pub regreet: Option<PathBuf>,
 }
 
 impl Detection {
@@ -59,6 +63,7 @@ impl Detection {
             ashell_validate: find_executable("ashell-validate", path),
             niri: find_in_path(Component::Niri, path),
             greetd: find_in_path(Component::Greetd, path),
+            regreet: find_in_path(Component::Regreet, path),
         }
     }
 
@@ -69,6 +74,7 @@ impl Detection {
             Component::Ashell => self.ashell.is_some() && self.ashell_validate.is_some(),
             Component::Niri => self.niri.is_some(),
             Component::Greetd => self.greetd.is_some(),
+            Component::Regreet => self.regreet.is_some(),
         }
     }
 
@@ -78,6 +84,7 @@ impl Detection {
             Component::Ashell => self.ashell.as_deref(),
             Component::Niri => self.niri.as_deref(),
             Component::Greetd => self.greetd.as_deref(),
+            Component::Regreet => self.regreet.as_deref(),
         }
     }
 
@@ -87,6 +94,7 @@ impl Detection {
             Component::Ashell => self.ashell_validate.as_deref(),
             Component::Niri => self.niri.as_deref(),
             Component::Greetd => self.greetd.as_deref(),
+            Component::Regreet => self.regreet.as_deref(),
         }
     }
 }

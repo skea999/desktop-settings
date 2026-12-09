@@ -1,19 +1,21 @@
 # desktop-settings
 
-A native settings application for **ashell** and **Niri**, written in Rust with
-iced. It edits configuration files directly. No daemon, no IPC, no background
-service.
+A native settings application for **ashell**, **Niri**, **greetd**, and
+**ReGreet**, written in Rust with iced. It edits configuration files directly.
+No daemon, no IPC, no background service.
 
-**Status:** alpha; v0.3.0 released. The Ashell and Niri editors, validation/apply pipeline, CLI,
-i18n, packaging, and release automation are implemented.
+**Status:** alpha; v0.6.0 released. The Ashell, Niri, greetd, and ReGreet
+editors, validation/apply pipeline, CLI, i18n, packaging, and release
+automation are implemented.
 
 ## Features
 
 - Full editor for ashell `0.12.1` `~/.config/ashell/config.toml`.
 - Ursine-parity editor for the managed subset of Niri
   `~/.config/niri/config.kdl`.
+- Editor for the greetd greeter `config.toml` and the ReGreet `regreet.toml`.
 - Sections are hidden when their required binaries are absent: `ashell` plus
-  `ashell-validate`, or `niri`.
+  `ashell-validate`, `niri`, `greetd`, or `regreet`.
 - Lossless edits: comments, ordering, includes, and unknown keys are preserved.
 - Blocking validation before every write.
 - Explicit Apply per component, timestamped backup, atomic replace.

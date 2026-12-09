@@ -41,6 +41,7 @@ fn defaults_follow_the_config_home() {
     assert_eq!(paths.niri, Path::new("/xdg").join(NIRI_CONFIG));
     assert_eq!(paths.preferences, Path::new("/xdg").join(PREFERENCES_FILE));
     assert_eq!(paths.greetd, Path::new("/etc/greetd/config.toml"));
+    assert_eq!(paths.regreet, Path::new("/etc/greetd/regreet.toml"));
 }
 
 #[test]
@@ -49,6 +50,7 @@ fn overrides_replace_only_their_component() {
         ashell: Some(PathBuf::from("/custom/ashell.toml")),
         niri: None,
         greetd: None,
+        regreet: None,
     };
     let paths = ConfigPaths::from_dirs(
         Some(Path::new("/xdg")),

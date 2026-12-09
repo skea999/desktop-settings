@@ -18,6 +18,7 @@ pub struct PathOverrides {
     pub ashell: Option<PathBuf>,
     pub niri: Option<PathBuf>,
     pub greetd: Option<PathBuf>,
+    pub regreet: Option<PathBuf>,
 }
 
 /// Resolved config and preferences paths.
@@ -26,6 +27,7 @@ pub struct ConfigPaths {
     pub ashell: PathBuf,
     pub niri: PathBuf,
     pub greetd: PathBuf,
+    pub regreet: PathBuf,
     pub preferences: PathBuf,
 }
 
@@ -59,6 +61,10 @@ impl ConfigPaths {
                 .greetd
                 .clone()
                 .unwrap_or_else(|| PathBuf::from("/etc/greetd/config.toml")),
+            regreet: overrides
+                .regreet
+                .clone()
+                .unwrap_or_else(|| PathBuf::from("/etc/greetd/regreet.toml")),
             preferences: config_home.join(PREFERENCES_FILE),
         })
     }

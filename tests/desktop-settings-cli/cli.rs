@@ -752,3 +752,92 @@ fn greetd_show_set_validate_and_apply() {
     assert!(rendered.contains("nobody"));
     assert!(rendered.contains("foot"));
 }
+
+#[test]
+fn regreet_show_set_validate_apply_and_env_items() {
+    let path = temp_config(
+        "regreet",
+        b"[background]\npath = \"/old.jpg\"\n\n[env]\nFOO = \"bar\"\n",
+    );
+    let show = run(&[
+        "show",
+        "regreet",
+        "--json",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+    assert!(show.status.success(), "{}", stderr(&show));
+    assert!(stdout(&show).contains("background"));
+
+    let set = run(&[
+        "set",
+        "regreet",
+        "--path",
+        "background.fit",
+        "--value",
+        "\"Cover\"",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+    assert!(set.status.success(), "{}", stderr(&set));
+
+    let validate = run(&["validate", "regreet", "--config", path.to_str().unwrap()]);
+    assert!(validate.status.success(), "{}", stderr(&validate));
+
+    let add = run(&[
+        "item",
+        "regreet",
+        "env",
+        "add",
+        "--key",
+        "SHELL",
+        "--data",
+        "{\"value\":\"/bin/sh\"}",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+    assert!(add.status.success(), "{}", stderr(&add));
+
+    let update = run(&[
+        "item",
+        "regreet",
+        "env",
+        "update",
+        "--key",
+        "SHELL",
+        "--data",
+        "{\"value\":\"/bin/zsh\"}",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+    assert!(update.status.success(), "{}", stderr(&update));
+
+    let apply = run(&[
+        "apply",
+        "regreet",
+        "--data",
+        "{\"skip_selection\":true}",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+    assert!(apply.status.success(), "{}", stderr(&apply));
+
+    let rendered = fs::read_to_string(&path).expect("read ReGreet");
+    assert!(rendered.contains("skip_selection = true"));
+    assert!(rendered.contains("fit = \"Cover\""));
+    assert!(rendered.contains("SHELL = \"/bin/zsh\""));
+
+    let delete = run(&[
+        "item",
+        "regreet",
+        "env",
+        "delete",
+        "--key",
+        "FOO",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+    assert!(delete.status.success(), "{}", stderr(&delete));
+    let rendered = fs::read_to_string(&path).expect("read ReGreet");
+    assert!(!rendered.contains("FOO"));
+}

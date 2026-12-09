@@ -5,18 +5,20 @@ use std::path::PathBuf;
 use desktop_settings_core::detect::{Component, Detection};
 use desktop_settings_gui::app::{
     AshellField, ButtonField, ConfirmKind, CustomModuleField, GreetdField, NiriEnvField, NiriField,
-    NiriOutputField, WindowKind,
+    NiriOutputField, RegreetField, WindowKind,
 };
 use desktop_settings_gui::{App, Args, Message, Section};
 use desktop_settings_model::ashell::AshellConfig;
 use desktop_settings_model::greetd::GreetdConfig;
 use desktop_settings_model::niri::NiriConfig;
+use desktop_settings_model::regreet::RegreetConfig;
 
 fn args() -> Args {
     Args {
         ashell_config: None,
         niri_config: None,
         greetd_config: None,
+        regreet_config: None,
         lang: None,
     }
 }
@@ -31,6 +33,7 @@ fn ashell_detected() -> Detection {
         ashell_validate: Some(PathBuf::from("/bin/ashell-validate")),
         niri: None,
         greetd: None,
+        regreet: None,
     }
 }
 
@@ -59,6 +62,7 @@ fn ashell_without_validator_is_hidden() {
         ashell_validate: None,
         niri: None,
         greetd: None,
+        regreet: None,
     });
 
     let _ = app.update(Message::SelectComponent(Component::Ashell));
@@ -120,6 +124,7 @@ fn explicit_language_selects_the_catalog() {
         ashell_config: None,
         niri_config: None,
         greetd_config: None,
+        regreet_config: None,
         lang: Some("it-IT".to_owned()),
     };
 
@@ -138,6 +143,7 @@ fn validation_uses_the_detected_validator() {
             ashell_config: Some(fixture),
             niri_config: None,
             greetd_config: None,
+            regreet_config: None,
             lang: None,
         },
         Detection {
@@ -145,6 +151,7 @@ fn validation_uses_the_detected_validator() {
             ashell_validate: Some(validator),
             niri: None,
             greetd: None,
+            regreet: None,
         },
     );
     let _ = app.update(Message::SelectComponent(Component::Ashell));
@@ -183,6 +190,7 @@ fn ashell_app(path: PathBuf) -> App {
             ashell_config: Some(path),
             niri_config: None,
             greetd_config: None,
+            regreet_config: None,
             lang: None,
         },
         Detection {
@@ -190,6 +198,7 @@ fn ashell_app(path: PathBuf) -> App {
             ashell_validate: Some(validator()),
             niri: None,
             greetd: None,
+            regreet: None,
         },
     )
 }
@@ -234,6 +243,7 @@ fn niri_app(path: PathBuf) -> App {
             ashell_config: None,
             niri_config: Some(path),
             greetd_config: None,
+            regreet_config: None,
             lang: None,
         },
         Detection {
@@ -245,6 +255,7 @@ fn niri_app(path: PathBuf) -> App {
                     .join("tests/desktop-settings-cli/fixtures/fake-bin/niri"),
             ),
             greetd: None,
+            regreet: None,
         },
     )
 }
@@ -673,6 +684,7 @@ fn greetd_fields_reach_the_file() {
             ashell_config: None,
             niri_config: None,
             greetd_config: Some(path.clone()),
+            regreet_config: None,
             lang: None,
         },
         Detection {
@@ -680,6 +692,7 @@ fn greetd_fields_reach_the_file() {
             ashell_validate: None,
             niri: None,
             greetd: Some(PathBuf::from("/bin/greetd")),
+            regreet: None,
         },
     );
     let _ = app.update(Message::SelectComponent(Component::Greetd));
@@ -700,4 +713,49 @@ fn greetd_fields_reach_the_file() {
             .as_deref(),
         Some("agreety --cmd /bin/zsh")
     );
+}
+
+#[test]
+fn regreet_fields_and_env_reach_the_file() {
+    let path = temp_config(
+        "regreet",
+        b"[background]\npath = \"/old.jpg\"\n\n[env]\nFOO = \"bar\"\n",
+    );
+    let mut app = App::for_test(
+        Args {
+            ashell_config: None,
+            niri_config: None,
+            greetd_config: None,
+            regreet_config: Some(path.clone()),
+            lang: None,
+        },
+        Detection {
+            ashell: None,
+            ashell_validate: None,
+            niri: None,
+            greetd: None,
+            regreet: Some(PathBuf::from("/bin/regreet")),
+        },
+    );
+    let _ = app.update(Message::SelectComponent(Component::Regreet));
+    let _ = app.update(Message::RegreetText(
+        RegreetField::BackgroundPath,
+        "/new.jpg".to_owned(),
+    ));
+    let _ = app.update(Message::RegreetBool(RegreetField::SkipSelection, true));
+    let _ = app.update(Message::RegreetEnvAdd);
+    let _ = app.update(Message::RegreetEnvKey(1, "SHELL".to_owned()));
+    let _ = app.update(Message::RegreetEnvValue(1, "/bin/sh".to_owned()));
+    let _ = app.update(Message::Apply(Component::Regreet));
+
+    let config = RegreetConfig::parse(std::fs::read_to_string(&path).unwrap()).unwrap();
+    let values = config.values();
+    assert_eq!(
+        values.background.as_ref().unwrap().path.as_deref(),
+        Some("/new.jpg")
+    );
+    assert_eq!(values.skip_selection, Some(true));
+    let env = values.env.as_ref().unwrap();
+    assert_eq!(env.get("FOO").map(String::as_str), Some("bar"));
+    assert_eq!(env.get("SHELL").map(String::as_str), Some("/bin/sh"));
 }

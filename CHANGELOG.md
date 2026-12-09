@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.6.0] — 2026-12-09
+
+### Added
+
+- `greetd-regreet` support: binary detection, typed background/GTK/clock/
+  commands/environment TOML, guided GUI rows for session variables, CLI
+  `show`/`set`/`apply`/`validate`, per-item `env` commands, and tests.
+
 ## [0.5.0] — 2026-12-09
 
 ### Added
