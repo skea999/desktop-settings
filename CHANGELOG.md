@@ -2,6 +2,26 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.2.1] — 2026-12-09
+
+### Fixed
+
+- `dsctl` parity: `validate --data`, `show --json`, partial JSON merge for
+  `apply`, stored-preference and `DESKTOP_SETTINGS_LANG` locale handling,
+  backup path reporting, and Niri version output.
+- Backup rotation orders same-second counters numerically; missing nested
+  config parents are created.
+- Niri output clearing, flag `false` normalization, quoted spawn/bind arguments,
+  and Ashell nested array-of-tables merging.
+- Restored agent least-privilege rules while removing permission prompts; Nix
+  runs only on `v*` tags.
+
+### Added
+
+- Tests for guard and backup boundaries, partial JSON, quoted Niri arguments,
+  GUI list edits/deletes, boolean fields, catalog key coverage, and CLI
+  environment/preferences paths.
+
 ## [0.2.0] — 2026-12-09
 
 ### Added
