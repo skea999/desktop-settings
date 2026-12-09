@@ -5,18 +5,11 @@ use std::path::PathBuf;
 
 use desktop_settings_core::prefs::{Preferences, PrefsError};
 
-fn fixture_path(name: &str) -> PathBuf {
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("prefs")
-        .join(format!("{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&root);
-    root.join("config/desktop-settings/preferences.toml")
-}
+#[path = "../support/temp.rs"]
+mod temp;
 
-#[cfg(unix)]
-fn mode(path: &std::path::Path) -> u32 {
-    use std::os::unix::fs::PermissionsExt;
-    fs::metadata(path).expect("metadata").permissions().mode() & 0o777
+fn fixture_path(name: &str) -> PathBuf {
+    temp::case_dir("prefs", name).join("config/desktop-settings/preferences.toml")
 }
 
 #[test]
@@ -53,8 +46,8 @@ fn save_creates_private_directories_and_file() {
 
     #[cfg(unix)]
     {
-        assert_eq!(mode(path.parent().expect("parent")), 0o700);
-        assert_eq!(mode(&path), 0o600);
+        assert_eq!(temp::file_mode(path.parent().expect("parent")), 0o700);
+        assert_eq!(temp::file_mode(&path), 0o600);
     }
 }
 
@@ -73,7 +66,7 @@ fn save_preserves_an_existing_file_mode() {
         .save(&path)
         .expect("save preferences");
 
-    assert_eq!(mode(&path), 0o640);
+    assert_eq!(temp::file_mode(&path), 0o640);
 }
 
 #[test]

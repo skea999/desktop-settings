@@ -284,3 +284,5 @@ niri-version-warning = Detected Niri { $version }; this build targets 25.11.x.
 validation-title = Validation errors
 validation-open = Show validation errors
 warning = Warning
+apply-success-backup = Applied. Backup: { $path }
+apply-success-note = The running app hot reloads the config file.

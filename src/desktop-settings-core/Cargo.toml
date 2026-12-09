@@ -30,6 +30,10 @@ path = "../../tests/desktop-settings-core/validate.rs"
 name = "apply"
 path = "../../tests/desktop-settings-core/apply.rs"
 
+[[test]]
+name = "atomic"
+path = "../../tests/desktop-settings-core/atomic.rs"
+
 [lib]
 path = "lib.rs"
 

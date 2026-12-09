@@ -195,6 +195,9 @@ fn dirty_draft_applies_and_clears_dirty_state() {
         std::fs::read(&path).expect("read applied config"),
         b"position = \"Bottom\"\n"
     );
+    let notice = app.notice(Component::Ashell).expect("apply notice");
+    assert!(notice.contains("Backup"));
+    assert!(notice.contains(".desktop-settings-backup-"));
     let backups = std::fs::read_dir(path.parent().unwrap())
         .unwrap()
         .filter_map(|entry| entry.ok())

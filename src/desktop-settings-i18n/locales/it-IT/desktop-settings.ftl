@@ -284,3 +284,5 @@ niri-version-warning = Rilevato Niri { $version }; questa build supporta 25.11.x
 validation-title = Errori di validazione
 validation-open = Mostra errori di validazione
 warning = Avviso
+apply-success-backup = Applicato. Backup: { $path }
+apply-success-note = L'app in esecuzione ricarica automaticamente il file.

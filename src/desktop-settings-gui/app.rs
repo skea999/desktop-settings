@@ -656,6 +656,14 @@ impl App {
             .is_some_and(|editor| editor.dirty)
     }
 
+    /// Last apply notice for one component.
+    #[must_use]
+    pub fn notice(&self, component: Component) -> Option<&str> {
+        self.editors
+            .get(&component)
+            .and_then(|editor| editor.notice.as_deref())
+    }
+
     /// Install a draft for tests and future section editors.
     #[doc(hidden)]
     pub fn set_draft(&mut self, component: Component, draft: Vec<u8>) {
@@ -845,14 +853,23 @@ impl App {
             Ok(report_for_apply)
         });
         match result {
-            Ok(_) => {
-                let success = self.tr("apply-success", &[]);
+            Ok(outcome) => {
+                let success = outcome.backup.as_ref().map_or_else(
+                    || self.tr("apply-success", &[]),
+                    |backup| {
+                        self.tr(
+                            "apply-success-backup",
+                            &[("path", &backup.display().to_string())],
+                        )
+                    },
+                );
+                let note = self.tr("apply-success-note", &[]);
                 if let Some(editor) = self.editors.get_mut(&component) {
                     editor.original = draft;
                     editor.draft = editor.original.clone();
                     editor.dirty = false;
                     editor.read_error = None;
-                    editor.notice = Some(success);
+                    editor.notice = Some(format!("{success} {note}"));
                 }
                 self.validation = Some(ValidationState {
                     component,

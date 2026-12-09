@@ -170,14 +170,14 @@ accepts saved output; comments and includes survive.
 
 ## Phase 6 — Apply and recovery
 
-- [ ] **T6.1** Timestamped backup creation and five-copy rotation.
-- [ ] **T6.2** Atomic write with temp file, fsync, mode preservation, and
+- [x] **T6.1** Timestamped backup creation and five-copy rotation.
+- [x] **T6.2** Atomic write with temp file, fsync, mode preservation, and
   symlink resolution.
-- [ ] **T6.3** External-change conflict detection with Reload and Overwrite.
-- [ ] **T6.4** Failure handling: validation error, write error, backup error,
+- [x] **T6.3** External-change conflict detection with Reload and Overwrite.
+- [x] **T6.4** Failure handling: validation error, write error, backup error,
   and partial-write recovery.
-- [ ] **T6.5** Apply success message with the backup path and hot-reload note.
-- [ ] **T6.6** Property tests for backup rotation, atomic replace, and file
+- [x] **T6.5** Apply success message with the backup path and hot-reload note.
+- [x] **T6.6** Property tests for backup rotation, atomic replace, and file
   mode.
 
 **Verification:** simulated failures leave the original file byte-identical;

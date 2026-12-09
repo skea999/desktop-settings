@@ -49,6 +49,9 @@ All notable changes to this project are documented in this file (Keep a Changelo
   a validation-error child window are included.
 - Security: bumped `serde_json` to 1.0.157 and `serde` to 1.0.230 for the
   RawValue advisories and yanked-crate warnings.
+- Apply success now shows the backup path and hot-reload note; atomic/rotation
+  property-style tests cover repeated replacement, mode preservation, and
+  failed-rename cleanup.
 
 ### Changed
 - Architecture respec via ADR 0004: six-crate workspace split by
