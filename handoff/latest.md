@@ -28,7 +28,7 @@ CLI parity is now a project rule (DS-077): `dsctl` has `detect`, `show`,
 
 ## Next work
 
-`v0.2.0` is released. Nix runs only on tags; CI and release workflows are
+`v0.2.1` is released. Nix runs only on tags; CI and release workflows are
 green. The release tarball and sha256 are published. Upstream proposal is in
 the backlog pending the ashell maintainer reply.
 

@@ -4,7 +4,7 @@ A native settings application for **ashell** and **Niri**, written in Rust with
 iced. It edits configuration files directly. No daemon, no IPC, no background
 service.
 
-**Status:** alpha; v0.2.0 released. The Ashell and Niri editors, validation/apply pipeline, CLI,
+**Status:** alpha; v0.2.1 released. The Ashell and Niri editors, validation/apply pipeline, CLI,
 i18n, packaging, and release automation are implemented.
 
 ## Features

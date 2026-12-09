@@ -1,11 +1,10 @@
 {
   "goal": "desktop-settings: a daemon-free Rust/iced GUI that edits ashell and Niri configuration with lossless writes, blocking validation, and explicit Apply.",
-  "status": "release-0.2.0",
+  "status": "release-0.2.1",
   "repository": "https://github.com/skea999/desktop-settings",
   "active_goals": [
     "Phases 1-8 complete.",
-    "v0.2.0 released: Ashell custom modules/buttons, full test policy, Nix tag-only workflow.",
-    "Upstream proposal backlogged pending maintainer reply."
+    "v0.2.1 released with CLI parity fixes, expanded tests, tag-only Nix, and release assets."
   ],
   "decisions": [
     "Repository: public github.com/skea999/desktop-settings, current folder is project root.",
