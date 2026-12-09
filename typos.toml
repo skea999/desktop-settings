@@ -21,6 +21,7 @@ automatico = "automatico"
 configurato = "configurato"
 Latitudine = "Latitudine"
 Longitudine = "Longitudine"
+Ignora = "Ignora"
 "Unità" = "Unità"
 
 [type.md]

@@ -754,6 +754,49 @@ fn greetd_show_set_validate_and_apply() {
 }
 
 #[test]
+fn stasis_show_set_validate_and_apply() {
+    let path = temp_config("stasis", b"default:\n  monitor_games true\n");
+
+    let show = run(&[
+        "show",
+        "stasis",
+        "--json",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+    assert!(show.status.success(), "{}", stderr(&show));
+    assert!(stdout(&show).contains("monitor_games"));
+
+    let set = run(&[
+        "set",
+        "stasis",
+        "--path",
+        "default.debounce_seconds",
+        "--value",
+        "10",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+    assert!(set.status.success(), "{}", stderr(&set));
+
+    let validate = run(&["validate", "stasis", "--config", path.to_str().unwrap()]);
+    assert!(validate.status.success(), "{}", stderr(&validate));
+
+    let apply = run(&[
+        "apply",
+        "stasis",
+        "--data",
+        "{\"default\":{\"monitor_games\":false}}",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+    assert!(apply.status.success(), "{}", stderr(&apply));
+    let rendered = fs::read_to_string(&path).expect("read Stasis");
+    assert!(rendered.contains("debounce_seconds 10"));
+    assert!(rendered.contains("monitor_games false"));
+}
+
+#[test]
 fn veila_show_set_validate_and_apply() {
     let path = temp_config(
         "veila",

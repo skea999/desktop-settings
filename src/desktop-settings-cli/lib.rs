@@ -19,6 +19,7 @@ use desktop_settings_model::ashell::{self, AshellConfig, AshellValues};
 use desktop_settings_model::greetd::{self, GreetdConfig, GreetdValues};
 use desktop_settings_model::niri::{self, NiriConfig, NiriValues};
 use desktop_settings_model::regreet::{self, RegreetConfig, RegreetValues};
+use desktop_settings_model::stasis::{self, StasisConfig, StasisValues};
 use desktop_settings_model::veila::{self, VeilaConfig, VeilaValues};
 use toml_edit::{DocumentMut, Item, Table, Value};
 
@@ -145,6 +146,7 @@ pub enum ComponentArg {
     Greetd,
     Regreet,
     Veila,
+    Stasis,
 }
 
 /// Editable list section for per-item operations.
@@ -176,6 +178,7 @@ impl ComponentArg {
             Self::Greetd => "greetd",
             Self::Regreet => "regreet",
             Self::Veila => "veila",
+            Self::Stasis => "stasis",
         }
     }
 }
@@ -188,6 +191,7 @@ impl From<ComponentArg> for Component {
             ComponentArg::Greetd => Self::Greetd,
             ComponentArg::Regreet => Self::Regreet,
             ComponentArg::Veila => Self::Veila,
+            ComponentArg::Stasis => Self::Stasis,
         }
     }
 }
@@ -337,6 +341,7 @@ fn print_values(
         ComponentArg::Greetd => &paths.greetd,
         ComponentArg::Regreet => &paths.regreet,
         ComponentArg::Veila => &paths.veila,
+        ComponentArg::Stasis => &paths.stasis,
     };
     let source = read_text(path)?;
     match component {
@@ -375,6 +380,11 @@ fn print_values(
                 print!("{rendered}");
             }
         }
+        ComponentArg::Stasis => {
+            let config = StasisConfig::parse(source).map_err(invalid)?;
+            let rendered = serde_json::to_string_pretty(config.values()).map_err(invalid)?;
+            println!("{rendered}");
+        }
         ComponentArg::Greetd => {
             let config = GreetdConfig::parse(source).map_err(invalid)?;
             if json {
@@ -404,6 +414,7 @@ fn validate_component(
             ComponentArg::Greetd => read_text(&paths.greetd)?,
             ComponentArg::Regreet => read_text(&paths.regreet)?,
             ComponentArg::Veila => read_text(&paths.veila)?,
+            ComponentArg::Stasis => read_text(&paths.stasis)?,
         };
         validate_bytes(component, source.as_bytes()).map_err(failure)?
     };
@@ -452,8 +463,58 @@ fn set_component(
                 .map_err(failure)?
                 .into_bytes()
         }
+        ComponentArg::Stasis => {
+            let config = StasisConfig::parse(source).map_err(failure)?;
+            let mut values = config.values().clone();
+            set_stasis_value(&mut values, path, value)?;
+            stasis::apply::apply(&config, &values)
+                .map_err(failure)?
+                .into_bytes()
+        }
     };
     apply_proposed(component, &config_path, &original, &proposed, overwrite)
+}
+
+fn set_stasis_value(values: &mut StasisValues, path: &str, value: &str) -> Result<(), CliError> {
+    let boolean = || {
+        value
+            .parse::<bool>()
+            .map_err(|_| failure(format!("{path} needs true or false")))
+    };
+    let integer = || {
+        value
+            .parse::<u64>()
+            .map_err(|_| failure(format!("{path} needs a positive integer")))
+    };
+    let text = || {
+        let text = value.trim().trim_matches('"');
+        (!text.is_empty() && !text.eq_ignore_ascii_case("none")).then(|| text.to_owned())
+    };
+    let key = path.strip_prefix("default.").unwrap_or(path);
+    let defaults = &mut values.default;
+    match key {
+        "enable_loginctl_integration" => {
+            defaults.enable_loginctl_integration = Some(boolean()?);
+        }
+        "enable_dbus_inhibit" => defaults.enable_dbus_inhibit = Some(boolean()?),
+        "pre_suspend_command" => defaults.pre_suspend_command = text(),
+        "monitor_gamepad" => defaults.monitor_gamepad = Some(boolean()?),
+        "monitor_games" => defaults.monitor_games = Some(boolean()?),
+        "pause_on_lid_close" => defaults.pause_on_lid_close = Some(boolean()?),
+        "monitor_media" => defaults.monitor_media = Some(boolean()?),
+        "ignore_remote_media" => defaults.ignore_remote_media = Some(boolean()?),
+        "debounce_seconds" => defaults.debounce_seconds = Some(integer()?),
+        "lid_close_action" => defaults.lid_close_action = text(),
+        "lid_open_action" => defaults.lid_open_action = text(),
+        "notify_on_unpause" => defaults.notify_on_unpause = Some(boolean()?),
+        "notify_before_action" => defaults.notify_before_action = Some(boolean()?),
+        "low_power_when_idle" => defaults.low_power_when_idle = Some(boolean()?),
+        "low_power_when_idle_timeout" => {
+            defaults.low_power_when_idle_timeout = Some(integer()?);
+        }
+        _ => return Err(failure(format!("unsupported stasis path: {path}"))),
+    }
+    Ok(())
 }
 
 fn set_niri_value(values: &mut NiriValues, path: &str, value: &str) -> Result<(), CliError> {
@@ -633,6 +694,11 @@ fn item_command(
             serde_json::to_value(baseline.values())
                 .map_err(|error| failure(format!("cannot serialize Veila values: {error}")))?
         }
+        ComponentArg::Stasis => {
+            let baseline = StasisConfig::parse(source.clone()).map_err(failure)?;
+            serde_json::to_value(baseline.values())
+                .map_err(|error| failure(format!("cannot serialize Stasis values: {error}")))?
+        }
     };
     mutate_item(&mut root, component, kind, action, key, index, data, to)?;
     let proposed = match component {
@@ -673,6 +739,14 @@ fn item_command(
                 .map_err(|error| failure(format!("invalid Veila item: {error}")))?;
             let baseline = VeilaConfig::parse(source).map_err(failure)?;
             veila::apply::apply(&baseline, &values)
+                .map_err(failure)?
+                .into_bytes()
+        }
+        ComponentArg::Stasis => {
+            let values: StasisValues = serde_json::from_value(root)
+                .map_err(|error| failure(format!("invalid Stasis item: {error}")))?;
+            let baseline = StasisConfig::parse(source).map_err(failure)?;
+            stasis::apply::apply(&baseline, &values)
                 .map_err(failure)?
                 .into_bytes()
         }
@@ -946,6 +1020,13 @@ fn apply_values(
                 .map_err(failure)?
                 .into_bytes()
         }
+        ComponentArg::Stasis => {
+            let baseline = StasisConfig::parse(text).map_err(failure)?;
+            let values: StasisValues = merge_values(baseline.values(), data, "Stasis")?;
+            stasis::apply::apply(&baseline, &values)
+                .map_err(failure)?
+                .into_bytes()
+        }
     };
     apply_proposed(component, &target_path, &before, &next, overwrite)
 }
@@ -1027,6 +1108,24 @@ fn validate_bytes(component: ComponentArg, content: &[u8]) -> Result<ValidationR
                 .niri
                 .ok_or_else(|| "niri not found on PATH".to_owned())?;
             validate::validate_niri(&niri, content).map_err(|error| error.to_string())
+        }
+        ComponentArg::Stasis => {
+            let text = std::str::from_utf8(content)
+                .map_err(|error| format!("Stasis config is not UTF-8: {error}"))?;
+            match StasisConfig::parse(text) {
+                Ok(_) => Ok(ValidationReport {
+                    exit_code: Some(0),
+                    stdout: String::new(),
+                    stderr: String::new(),
+                    truncated: false,
+                }),
+                Err(error) => Ok(ValidationReport {
+                    exit_code: Some(1),
+                    stdout: String::new(),
+                    stderr: error.to_string(),
+                    truncated: false,
+                }),
+            }
         }
         ComponentArg::Veila => {
             let text = std::str::from_utf8(content)
@@ -1150,6 +1249,7 @@ fn config_path(component: ComponentArg, config: Option<&Path>) -> Result<PathBuf
         ComponentArg::Greetd => paths.greetd,
         ComponentArg::Regreet => paths.regreet,
         ComponentArg::Veila => paths.veila,
+        ComponentArg::Stasis => paths.stasis,
     })
 }
 
@@ -1179,6 +1279,7 @@ fn resolve_paths(component: ComponentArg, config: Option<&Path>) -> Result<Confi
             greetd: None,
             regreet: None,
             veila: None,
+            stasis: None,
         },
         ComponentArg::Niri => PathOverrides {
             ashell: None,
@@ -1186,6 +1287,7 @@ fn resolve_paths(component: ComponentArg, config: Option<&Path>) -> Result<Confi
             greetd: None,
             regreet: None,
             veila: None,
+            stasis: None,
         },
         ComponentArg::Greetd => PathOverrides {
             ashell: None,
@@ -1193,6 +1295,7 @@ fn resolve_paths(component: ComponentArg, config: Option<&Path>) -> Result<Confi
             greetd: config.map(Path::to_path_buf),
             regreet: None,
             veila: None,
+            stasis: None,
         },
         ComponentArg::Regreet => PathOverrides {
             ashell: None,
@@ -1200,6 +1303,7 @@ fn resolve_paths(component: ComponentArg, config: Option<&Path>) -> Result<Confi
             greetd: None,
             regreet: config.map(Path::to_path_buf),
             veila: None,
+            stasis: None,
         },
         ComponentArg::Veila => PathOverrides {
             ashell: None,
@@ -1207,6 +1311,15 @@ fn resolve_paths(component: ComponentArg, config: Option<&Path>) -> Result<Confi
             greetd: None,
             regreet: None,
             veila: config.map(Path::to_path_buf),
+            stasis: None,
+        },
+        ComponentArg::Stasis => PathOverrides {
+            ashell: None,
+            niri: None,
+            greetd: None,
+            regreet: None,
+            veila: None,
+            stasis: config.map(Path::to_path_buf),
         },
     };
     ConfigPaths::resolve(&overrides).map_err(failure)

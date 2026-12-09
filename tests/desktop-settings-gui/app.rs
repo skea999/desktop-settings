@@ -5,13 +5,14 @@ use std::path::PathBuf;
 use desktop_settings_core::detect::{Component, Detection};
 use desktop_settings_gui::app::{
     AshellField, ButtonField, ConfirmKind, CustomModuleField, GreetdField, NiriEnvField, NiriField,
-    NiriOutputField, RegreetField, VeilaField, WindowKind,
+    NiriOutputField, RegreetField, StasisField, VeilaField, WindowKind,
 };
 use desktop_settings_gui::{App, Args, Message, Section};
 use desktop_settings_model::ashell::AshellConfig;
 use desktop_settings_model::greetd::GreetdConfig;
 use desktop_settings_model::niri::NiriConfig;
 use desktop_settings_model::regreet::RegreetConfig;
+use desktop_settings_model::stasis::StasisConfig;
 use desktop_settings_model::veila::VeilaConfig;
 
 fn args() -> Args {
@@ -21,6 +22,7 @@ fn args() -> Args {
         greetd_config: None,
         regreet_config: None,
         veila_config: None,
+        stasis_config: None,
         lang: None,
     }
 }
@@ -37,6 +39,7 @@ fn ashell_detected() -> Detection {
         greetd: None,
         regreet: None,
         veila: None,
+        stasis: None,
     }
 }
 
@@ -67,6 +70,7 @@ fn ashell_without_validator_is_hidden() {
         greetd: None,
         regreet: None,
         veila: None,
+        stasis: None,
     });
 
     let _ = app.update(Message::SelectComponent(Component::Ashell));
@@ -130,6 +134,7 @@ fn explicit_language_selects_the_catalog() {
         greetd_config: None,
         regreet_config: None,
         veila_config: None,
+        stasis_config: None,
         lang: Some("it-IT".to_owned()),
     };
 
@@ -150,6 +155,7 @@ fn validation_uses_the_detected_validator() {
             greetd_config: None,
             regreet_config: None,
             veila_config: None,
+            stasis_config: None,
             lang: None,
         },
         Detection {
@@ -159,6 +165,7 @@ fn validation_uses_the_detected_validator() {
             greetd: None,
             regreet: None,
             veila: None,
+            stasis: None,
         },
     );
     let _ = app.update(Message::SelectComponent(Component::Ashell));
@@ -199,6 +206,7 @@ fn ashell_app(path: PathBuf) -> App {
             greetd_config: None,
             regreet_config: None,
             veila_config: None,
+            stasis_config: None,
             lang: None,
         },
         Detection {
@@ -208,6 +216,7 @@ fn ashell_app(path: PathBuf) -> App {
             greetd: None,
             regreet: None,
             veila: None,
+            stasis: None,
         },
     )
 }
@@ -254,6 +263,7 @@ fn niri_app(path: PathBuf) -> App {
             greetd_config: None,
             regreet_config: None,
             veila_config: None,
+            stasis_config: None,
             lang: None,
         },
         Detection {
@@ -267,6 +277,7 @@ fn niri_app(path: PathBuf) -> App {
             greetd: None,
             regreet: None,
             veila: None,
+            stasis: None,
         },
     )
 }
@@ -697,6 +708,7 @@ fn greetd_fields_reach_the_file() {
             greetd_config: Some(path.clone()),
             regreet_config: None,
             veila_config: None,
+            stasis_config: None,
             lang: None,
         },
         Detection {
@@ -706,6 +718,7 @@ fn greetd_fields_reach_the_file() {
             greetd: Some(PathBuf::from("/bin/greetd")),
             regreet: None,
             veila: None,
+            stasis: None,
         },
     );
     let _ = app.update(Message::SelectComponent(Component::Greetd));
@@ -741,6 +754,7 @@ fn regreet_fields_and_env_reach_the_file() {
             greetd_config: None,
             regreet_config: Some(path.clone()),
             veila_config: None,
+            stasis_config: None,
             lang: None,
         },
         Detection {
@@ -750,6 +764,7 @@ fn regreet_fields_and_env_reach_the_file() {
             greetd: None,
             regreet: Some(PathBuf::from("/bin/regreet")),
             veila: None,
+            stasis: None,
         },
     );
     let _ = app.update(Message::SelectComponent(Component::Regreet));
@@ -788,6 +803,7 @@ fn veila_fields_reach_the_file() {
             greetd_config: None,
             regreet_config: None,
             veila_config: Some(path.clone()),
+            stasis_config: None,
             lang: None,
         },
         Detection {
@@ -797,6 +813,7 @@ fn veila_fields_reach_the_file() {
             greetd: None,
             regreet: None,
             veila: Some(PathBuf::from("/bin/veila")),
+            stasis: None,
         },
     );
     let _ = app.update(Message::SelectComponent(Component::Veila));
@@ -817,4 +834,44 @@ fn veila_fields_reach_the_file() {
     let idle = values.idle.as_ref().unwrap();
     assert_eq!(idle.enabled, Some(true));
     assert_eq!(idle.lock_after_seconds, Some(600));
+}
+
+#[test]
+fn stasis_fields_reach_the_file() {
+    let path = temp_config(
+        "stasis",
+        b"default:\n  monitor_games true\n  debounce_seconds 5\n",
+    );
+    let mut app = App::for_test(
+        Args {
+            ashell_config: None,
+            niri_config: None,
+            greetd_config: None,
+            regreet_config: None,
+            veila_config: None,
+            stasis_config: Some(path.clone()),
+            lang: None,
+        },
+        Detection {
+            ashell: None,
+            ashell_validate: None,
+            niri: None,
+            greetd: None,
+            regreet: None,
+            veila: None,
+            stasis: Some(PathBuf::from("/bin/stasis")),
+        },
+    );
+    let _ = app.update(Message::SelectComponent(Component::Stasis));
+    let _ = app.update(Message::StasisBool(StasisField::MonitorGames, false));
+    let _ = app.update(Message::StasisText(
+        StasisField::DebounceSeconds,
+        "15".to_owned(),
+    ));
+    let _ = app.update(Message::Apply(Component::Stasis));
+
+    let config = StasisConfig::parse(std::fs::read_to_string(&path).unwrap()).unwrap();
+    let defaults = &config.values().default;
+    assert_eq!(defaults.monitor_games, Some(false));
+    assert_eq!(defaults.debounce_seconds, Some(15));
 }

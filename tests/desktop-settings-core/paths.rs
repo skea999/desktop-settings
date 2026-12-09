@@ -43,6 +43,7 @@ fn defaults_follow_the_config_home() {
     assert_eq!(paths.greetd, Path::new("/etc/greetd/config.toml"));
     assert_eq!(paths.regreet, Path::new("/etc/greetd/regreet.toml"));
     assert_eq!(paths.veila, Path::new("/xdg/veila/config.toml"));
+    assert_eq!(paths.stasis, Path::new("/xdg/stasis/stasis.rune"));
 }
 
 #[test]
@@ -53,6 +54,7 @@ fn overrides_replace_only_their_component() {
         greetd: None,
         regreet: None,
         veila: None,
+        stasis: None,
     };
     let paths = ConfigPaths::from_dirs(
         Some(Path::new("/xdg")),

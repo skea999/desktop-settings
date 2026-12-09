@@ -14,15 +14,17 @@ pub enum Component {
     Greetd,
     Regreet,
     Veila,
+    Stasis,
 }
 
 impl Component {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Ashell,
         Self::Niri,
         Self::Greetd,
         Self::Regreet,
         Self::Veila,
+        Self::Stasis,
     ];
 
     #[must_use]
@@ -33,6 +35,7 @@ impl Component {
             Self::Greetd => "greetd",
             Self::Regreet => "regreet",
             Self::Veila => "veila",
+            Self::Stasis => "stasis",
         }
     }
 
@@ -44,6 +47,7 @@ impl Component {
             Self::Greetd => "greetd",
             Self::Regreet => "ReGreet",
             Self::Veila => "Veila",
+            Self::Stasis => "Stasis",
         }
     }
 }
@@ -57,6 +61,7 @@ pub struct Detection {
     pub greetd: Option<PathBuf>,
     pub regreet: Option<PathBuf>,
     pub veila: Option<PathBuf>,
+    pub stasis: Option<PathBuf>,
 }
 
 impl Detection {
@@ -75,6 +80,7 @@ impl Detection {
             greetd: find_in_path(Component::Greetd, path),
             regreet: find_in_path(Component::Regreet, path),
             veila: find_in_path(Component::Veila, path),
+            stasis: find_in_path(Component::Stasis, path),
         }
     }
 
@@ -87,6 +93,7 @@ impl Detection {
             Component::Greetd => self.greetd.is_some(),
             Component::Regreet => self.regreet.is_some(),
             Component::Veila => self.veila.is_some(),
+            Component::Stasis => self.stasis.is_some(),
         }
     }
 
@@ -98,6 +105,7 @@ impl Detection {
             Component::Greetd => self.greetd.as_deref(),
             Component::Regreet => self.regreet.as_deref(),
             Component::Veila => self.veila.as_deref(),
+            Component::Stasis => self.stasis.as_deref(),
         }
     }
 

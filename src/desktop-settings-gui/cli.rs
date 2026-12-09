@@ -29,6 +29,10 @@ pub struct Args {
     #[arg(long, value_name = "PATH", env = "DESKTOP_SETTINGS_VEILA_CONFIG")]
     pub veila_config: Option<PathBuf>,
 
+    /// Override the Stasis config path for tests or alternate profiles.
+    #[arg(long, value_name = "PATH", env = "DESKTOP_SETTINGS_STASIS_CONFIG")]
+    pub stasis_config: Option<PathBuf>,
+
     /// Override the interface language (for example `en-US` or `it-IT`).
     #[arg(long, value_name = "LANG", env = "DESKTOP_SETTINGS_LANG")]
     pub lang: Option<String>,

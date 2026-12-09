@@ -38,6 +38,7 @@ fn missing_binaries_are_not_detected() {
     assert!(!detection.is_available(Component::Greetd));
     assert!(!detection.is_available(Component::Regreet));
     assert!(!detection.is_available(Component::Veila));
+    assert!(!detection.is_available(Component::Stasis));
 
     fs::remove_dir_all(dir).expect("clean fixture");
 }
@@ -51,6 +52,7 @@ fn executable_binaries_are_detected() {
     write_executable(&dir.join("greetd"));
     write_executable(&dir.join("regreet"));
     write_executable(&dir.join("veila"));
+    write_executable(&dir.join("stasis"));
 
     let detection = Detection::from_path_var(dir.as_os_str());
 
@@ -83,6 +85,11 @@ fn executable_binaries_are_detected() {
         Some(dir.join("veila").as_path())
     );
     assert!(detection.is_available(Component::Veila));
+    assert_eq!(
+        detection.binary(Component::Stasis),
+        Some(dir.join("stasis").as_path())
+    );
+    assert!(detection.is_available(Component::Stasis));
 
     fs::remove_dir_all(dir).expect("clean fixture");
 }

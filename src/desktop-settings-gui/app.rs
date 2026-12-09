@@ -23,6 +23,7 @@ use desktop_settings_model::niri::{
     NiriValues, NiriVrr,
 };
 use desktop_settings_model::regreet::{self, RegreetConfig, RegreetValues};
+use desktop_settings_model::stasis::{self, StasisConfig, StasisValues};
 use desktop_settings_model::veila::{self, VeilaConfig, VeilaValues};
 use iced::widget::{
     button, checkbox, column, container, pick_list, row, scrollable, text, text_input,
@@ -57,6 +58,7 @@ pub struct App {
     greetd_form: Option<GreetdForm>,
     regreet_form: Option<RegreetForm>,
     veila_form: Option<VeilaForm>,
+    stasis_form: Option<StasisForm>,
     niri_version: Option<String>,
     validation: Option<ValidationState>,
 }
@@ -95,6 +97,46 @@ struct VeilaForm {
     baseline: VeilaConfig,
     values: VeilaValues,
     error: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+struct StasisForm {
+    baseline: StasisConfig,
+    values: StasisValues,
+    error: Option<String>,
+}
+
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StasisField {
+    EnableLoginctlIntegration,
+    EnableDbusInhibit,
+    PreSuspendCommand,
+    MonitorGamepad,
+    MonitorGames,
+    PauseOnLidClose,
+    MonitorMedia,
+    IgnoreRemoteMedia,
+    DebounceSeconds,
+    LidCloseAction,
+    LidOpenAction,
+    NotifyOnUnpause,
+    NotifyBeforeAction,
+    LowPowerWhenIdle,
+    LowPowerTimeout,
+}
+
+impl StasisField {
+    fn placeholder(self) -> &'static str {
+        match self {
+            Self::PreSuspendCommand => "shell command; empty disables",
+            Self::DebounceSeconds => "e.g. 5 (seconds)",
+            Self::LidCloseAction => "shell command; empty disables",
+            Self::LidOpenAction => "shell command; empty disables",
+            Self::LowPowerTimeout => "e.g. 10 (seconds)",
+            _ => "",
+        }
+    }
 }
 
 #[doc(hidden)]
@@ -788,6 +830,7 @@ pub enum Section {
     Greetd,
     Regreet,
     Veila,
+    Stasis,
 }
 
 #[derive(Debug, Clone)]
@@ -820,6 +863,8 @@ pub enum Message {
     VeilaText(VeilaField, String),
     VeilaBool(VeilaField, bool),
     VeilaChoice(VeilaField, String),
+    StasisText(StasisField, String),
+    StasisBool(StasisField, bool),
     SetLanguage(String),
     OpenAbout,
     OpenPreferences,
@@ -886,6 +931,7 @@ impl App {
                 greetd_form: None,
                 regreet_form: None,
                 veila_form: None,
+                stasis_form: None,
                 niri_version,
                 validation: None,
             },
@@ -923,6 +969,7 @@ impl App {
             greetd_form: None,
             regreet_form: None,
             veila_form: None,
+            stasis_form: None,
             niri_version,
             validation: None,
         }
@@ -971,6 +1018,7 @@ impl App {
                         Component::Greetd => Section::Greetd,
                         Component::Regreet => Section::Regreet,
                         Component::Veila => Section::Veila,
+                        Component::Stasis => Section::Stasis,
                     };
                 }
                 Task::none()
@@ -1053,6 +1101,14 @@ impl App {
             }
             Message::VeilaChoice(field, value) => {
                 self.update_veila_text(field, &value);
+                Task::none()
+            }
+            Message::StasisText(field, value) => {
+                self.update_stasis_text(field, &value);
+                Task::none()
+            }
+            Message::StasisBool(field, value) => {
+                self.update_stasis_bool(field, value);
                 Task::none()
             }
             Message::SetLanguage(tag) => {
@@ -1236,6 +1292,9 @@ impl App {
         if component == Component::Veila {
             self.rebuild_veila_form();
         }
+        if component == Component::Stasis {
+            self.rebuild_stasis_form();
+        }
     }
 
     fn open_child(kind: WindowKind, size: (f32, f32)) -> Task<Message> {
@@ -1295,6 +1354,9 @@ impl App {
         if component == Component::Veila {
             self.rebuild_veila_form();
         }
+        if component == Component::Stasis {
+            self.rebuild_stasis_form();
+        }
     }
 
     fn reload_component(&mut self, component: Component) {
@@ -1315,6 +1377,9 @@ impl App {
         }
         if component == Component::Veila {
             self.rebuild_veila_form();
+        }
+        if component == Component::Stasis {
+            self.rebuild_stasis_form();
         }
     }
 
@@ -1340,6 +1405,7 @@ impl App {
             Component::Greetd => paths.greetd.clone(),
             Component::Regreet => paths.regreet.clone(),
             Component::Veila => paths.veila.clone(),
+            Component::Stasis => paths.stasis.clone(),
         })
     }
 
@@ -1386,6 +1452,23 @@ impl App {
                     .as_deref()
                     .ok_or_else(|| self.tr("validate-not-found", &[("binary", "niri")]))?;
                 validate::validate_niri(niri, content).map_err(|error| error.to_string())
+            }
+            Component::Stasis => {
+                let text = String::from_utf8_lossy(content);
+                match StasisConfig::parse(text.as_ref()) {
+                    Ok(_) => Ok(ValidationReport {
+                        exit_code: Some(0),
+                        stdout: String::new(),
+                        stderr: String::new(),
+                        truncated: false,
+                    }),
+                    Err(error) => Ok(ValidationReport {
+                        exit_code: Some(1),
+                        stdout: String::new(),
+                        stderr: error.to_string(),
+                        truncated: false,
+                    }),
+                }
             }
             Component::Veila => {
                 let text = String::from_utf8_lossy(content);
@@ -1518,6 +1601,9 @@ impl App {
                 }
                 if component == Component::Veila {
                     self.rebuild_veila_form();
+                }
+                if component == Component::Stasis {
+                    self.rebuild_stasis_form();
                 }
                 Task::none()
             }
@@ -2305,6 +2391,87 @@ impl App {
             return;
         };
         if let Some(editor) = self.editors.get_mut(&Component::Veila) {
+            editor.draft = draft.into_bytes();
+            editor.dirty = editor.draft != editor.original;
+            editor.notice = None;
+        }
+    }
+
+    fn rebuild_stasis_form(&mut self) {
+        let Some(editor) = self.editors.get(&Component::Stasis) else {
+            self.stasis_form = None;
+            return;
+        };
+        let source = String::from_utf8(editor.draft.clone());
+        let (baseline, error) = match source {
+            Ok(source) => match StasisConfig::parse(source) {
+                Ok(baseline) => (baseline, None),
+                Err(error) => (
+                    StasisConfig::parse("default:\n").expect("empty Stasis config parses"),
+                    Some(error.to_string()),
+                ),
+            },
+            Err(_) => (
+                StasisConfig::parse("default:\n").expect("empty Stasis config parses"),
+                Some("Stasis config is not UTF-8".to_owned()),
+            ),
+        };
+        self.stasis_form = Some(StasisForm {
+            values: baseline.values().clone(),
+            baseline,
+            error,
+        });
+    }
+
+    fn update_stasis_text(&mut self, field: StasisField, value: &str) {
+        let Some(form) = &mut self.stasis_form else {
+            return;
+        };
+        let option = (!value.is_empty()).then(|| value.to_owned());
+        let number = |value: &str| value.parse::<u64>().ok();
+        let defaults = &mut form.values.default;
+        match field {
+            StasisField::PreSuspendCommand => defaults.pre_suspend_command = option,
+            StasisField::DebounceSeconds => defaults.debounce_seconds = number(value),
+            StasisField::LidCloseAction => defaults.lid_close_action = option,
+            StasisField::LidOpenAction => defaults.lid_open_action = option,
+            StasisField::LowPowerTimeout => defaults.low_power_when_idle_timeout = number(value),
+            _ => {}
+        }
+        self.render_stasis_draft();
+    }
+
+    fn update_stasis_bool(&mut self, field: StasisField, value: bool) {
+        let Some(form) = &mut self.stasis_form else {
+            return;
+        };
+        let defaults = &mut form.values.default;
+        match field {
+            StasisField::EnableLoginctlIntegration => {
+                defaults.enable_loginctl_integration = Some(value);
+            }
+            StasisField::EnableDbusInhibit => defaults.enable_dbus_inhibit = Some(value),
+            StasisField::MonitorGamepad => defaults.monitor_gamepad = Some(value),
+            StasisField::MonitorGames => defaults.monitor_games = Some(value),
+            StasisField::PauseOnLidClose => defaults.pause_on_lid_close = Some(value),
+            StasisField::MonitorMedia => defaults.monitor_media = Some(value),
+            StasisField::IgnoreRemoteMedia => defaults.ignore_remote_media = Some(value),
+            StasisField::NotifyOnUnpause => defaults.notify_on_unpause = Some(value),
+            StasisField::NotifyBeforeAction => defaults.notify_before_action = Some(value),
+            StasisField::LowPowerWhenIdle => defaults.low_power_when_idle = Some(value),
+            _ => {}
+        }
+        self.render_stasis_draft();
+    }
+
+    fn render_stasis_draft(&mut self) {
+        let Some(form) = &self.stasis_form else {
+            return;
+        };
+        let Ok(draft) = stasis::apply::apply(&form.baseline, &form.values) else {
+            return;
+        };
+        if let Some(editor) = self.editors.get_mut(&Component::Stasis) {
             editor.draft = draft.into_bytes();
             editor.dirty = editor.draft != editor.original;
             editor.notice = None;
@@ -3448,6 +3615,7 @@ impl App {
             Section::Greetd => self.view_greetd(),
             Section::Regreet => self.view_regreet(),
             Section::Veila => self.view_veila(),
+            Section::Stasis => self.view_stasis(),
         };
 
         scrollable(container(body).padding(24).width(Fill))
@@ -4030,6 +4198,144 @@ impl App {
         scrollable(container(items).padding(24).width(Fill))
             .height(Fill)
             .into()
+    }
+
+    fn view_stasis(&self) -> Element<'_, Message> {
+        let Some(form) = &self.stasis_form else {
+            return self.view_placeholder(
+                Component::Stasis,
+                self.tr("section-stasis-desc", &[]).as_str(),
+                self.args.stasis_config.as_deref(),
+            );
+        };
+        let defaults = &form.values.default;
+        let dirty = self.is_dirty(Component::Stasis);
+        let mut items = column![
+            text(self.component_name(Component::Stasis)).size(32),
+            text(self.tr("stasis-idle", &[])).size(20),
+        ]
+        .spacing(10);
+        if let Some(error) = &form.error {
+            items = items.push(text(self.tr("read-error", &[("error", error)])));
+        }
+        for (label, checked, field) in [
+            (
+                "stasis-loginctl",
+                defaults.enable_loginctl_integration.unwrap_or(true),
+                StasisField::EnableLoginctlIntegration,
+            ),
+            (
+                "stasis-dbus-inhibit",
+                defaults.enable_dbus_inhibit.unwrap_or(true),
+                StasisField::EnableDbusInhibit,
+            ),
+            (
+                "stasis-monitor-gamepad",
+                defaults.monitor_gamepad.unwrap_or(true),
+                StasisField::MonitorGamepad,
+            ),
+            (
+                "stasis-monitor-games",
+                defaults.monitor_games.unwrap_or(true),
+                StasisField::MonitorGames,
+            ),
+            (
+                "stasis-monitor-media",
+                defaults.monitor_media.unwrap_or(true),
+                StasisField::MonitorMedia,
+            ),
+            (
+                "stasis-ignore-remote-media",
+                defaults.ignore_remote_media.unwrap_or(true),
+                StasisField::IgnoreRemoteMedia,
+            ),
+            (
+                "stasis-pause-on-lid",
+                defaults.pause_on_lid_close.unwrap_or(true),
+                StasisField::PauseOnLidClose,
+            ),
+            (
+                "stasis-notify-on-unpause",
+                defaults.notify_on_unpause.unwrap_or(true),
+                StasisField::NotifyOnUnpause,
+            ),
+            (
+                "stasis-notify-before-action",
+                defaults.notify_before_action.unwrap_or(true),
+                StasisField::NotifyBeforeAction,
+            ),
+        ] {
+            items = items.push(
+                checkbox(checked)
+                    .label(self.tr(label, &[]))
+                    .on_toggle(move |value| Message::StasisBool(field, value)),
+            );
+        }
+        items = items.push(self.stasis_text_field(
+            "stasis-debounce",
+            number_text(defaults.debounce_seconds),
+            StasisField::DebounceSeconds,
+        ));
+        items = items.push(text(self.tr("stasis-lid", &[])).size(20));
+        for (label, value, field) in [
+            (
+                "stasis-lid-close",
+                defaults.lid_close_action.clone().unwrap_or_default(),
+                StasisField::LidCloseAction,
+            ),
+            (
+                "stasis-lid-open",
+                defaults.lid_open_action.clone().unwrap_or_default(),
+                StasisField::LidOpenAction,
+            ),
+        ] {
+            items = items.push(self.stasis_text_field(label, value, field));
+        }
+        items = items.push(text(self.tr("stasis-power", &[])).size(20));
+        items = items.push(
+            checkbox(defaults.low_power_when_idle.unwrap_or(false))
+                .label(self.tr("stasis-low-power", &[]))
+                .on_toggle(|value| Message::StasisBool(StasisField::LowPowerWhenIdle, value)),
+        );
+        items = items.push(self.stasis_text_field(
+            "stasis-low-power-timeout",
+            number_text(defaults.low_power_when_idle_timeout),
+            StasisField::LowPowerTimeout,
+        ));
+        items = items.push(self.stasis_text_field(
+            "stasis-pre-suspend",
+            defaults.pre_suspend_command.clone().unwrap_or_default(),
+            StasisField::PreSuspendCommand,
+        ));
+        items = items.push(self.view_editor_actions(Component::Stasis, dirty));
+        if let Some(state) = &self.validation
+            && state.component == Component::Stasis
+            && !matches!(&state.result, Ok(report) if report.is_valid())
+        {
+            items = items.push(
+                button(text(self.tr("validation-open", &[])))
+                    .style(theme::danger_button)
+                    .on_press(Message::OpenValidation),
+            );
+        }
+        items.into()
+    }
+
+    fn stasis_text_field(
+        &self,
+        label: &str,
+        value: impl Into<String>,
+        field: StasisField,
+    ) -> Element<'_, Message> {
+        let value: String = value.into();
+        row![
+            text(self.tr(label, &[])),
+            text_input(field.placeholder(), &value)
+                .on_input(move |value| Message::StasisText(field, value))
+                .width(Fill),
+        ]
+        .spacing(8)
+        .into()
     }
 
     fn view_veila(&self) -> Element<'_, Message> {
@@ -7068,7 +7374,8 @@ impl App {
             | ConfirmKind::Overwrite(Component::Niri)
             | ConfirmKind::Overwrite(Component::Greetd)
             | ConfirmKind::Overwrite(Component::Regreet)
-            | ConfirmKind::Overwrite(Component::Veila) => (
+            | ConfirmKind::Overwrite(Component::Veila)
+            | ConfirmKind::Overwrite(Component::Stasis) => (
                 self.tr("confirm-overwrite", &[]),
                 self.tr("confirm-overwrite-action", &[]),
             ),
@@ -7076,7 +7383,8 @@ impl App {
             | ConfirmKind::ResetDefaults(Component::Niri)
             | ConfirmKind::ResetDefaults(Component::Greetd)
             | ConfirmKind::ResetDefaults(Component::Regreet)
-            | ConfirmKind::ResetDefaults(Component::Veila) => (
+            | ConfirmKind::ResetDefaults(Component::Veila)
+            | ConfirmKind::ResetDefaults(Component::Stasis) => (
                 self.tr("confirm-reset", &[]),
                 self.tr("confirm-reset-action", &[]),
             ),
@@ -7124,6 +7432,7 @@ impl App {
                 Component::Greetd => "section-greetd-title",
                 Component::Regreet => "section-regreet-title",
                 Component::Veila => "section-veila-title",
+                Component::Stasis => "section-stasis-title",
             },
             &[],
         )
@@ -7137,6 +7446,7 @@ impl App {
             Section::Greetd => self.detection.is_available(Component::Greetd),
             Section::Regreet => self.detection.is_available(Component::Regreet),
             Section::Veila => self.detection.is_available(Component::Veila),
+            Section::Stasis => self.detection.is_available(Component::Stasis),
         }
     }
 
@@ -7193,6 +7503,7 @@ impl Section {
             Self::Greetd => Some(Component::Greetd),
             Self::Regreet => Some(Component::Regreet),
             Self::Veila => Some(Component::Veila),
+            Self::Stasis => Some(Component::Stasis),
         }
     }
 }
@@ -7332,6 +7643,7 @@ fn overrides(args: &Args) -> PathOverrides {
         greetd: args.greetd_config.clone(),
         regreet: args.regreet_config.clone(),
         veila: args.veila_config.clone(),
+        stasis: args.stasis_config.clone(),
     }
 }
 

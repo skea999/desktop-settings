@@ -12,6 +12,9 @@ pub const NIRI_CONFIG: &str = "niri/config.kdl";
 /// Relative path of the Veila config under the XDG config directory.
 pub const VEILA_CONFIG: &str = "veila/config.toml";
 
+/// Relative path of the Stasis config under the XDG config directory.
+pub const STASIS_CONFIG: &str = "stasis/stasis.rune";
+
 /// Relative path of the preferences file under the XDG config directory.
 pub const PREFERENCES_FILE: &str = "desktop-settings/preferences.toml";
 
@@ -23,6 +26,7 @@ pub struct PathOverrides {
     pub greetd: Option<PathBuf>,
     pub regreet: Option<PathBuf>,
     pub veila: Option<PathBuf>,
+    pub stasis: Option<PathBuf>,
 }
 
 /// Resolved config and preferences paths.
@@ -33,6 +37,7 @@ pub struct ConfigPaths {
     pub greetd: PathBuf,
     pub regreet: PathBuf,
     pub veila: PathBuf,
+    pub stasis: PathBuf,
     pub preferences: PathBuf,
 }
 
@@ -74,6 +79,10 @@ impl ConfigPaths {
                 .veila
                 .clone()
                 .unwrap_or_else(|| config_home.join(VEILA_CONFIG)),
+            stasis: overrides
+                .stasis
+                .clone()
+                .unwrap_or_else(|| config_home.join(STASIS_CONFIG)),
             preferences: config_home.join(PREFERENCES_FILE),
         })
     }
