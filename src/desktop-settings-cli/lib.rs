@@ -15,7 +15,7 @@ use desktop_settings_core::validate::{
     self, ASHELL_SCHEMA_VERSION, NIRI_TARGET_VERSION, ValidationReport,
 };
 use desktop_settings_i18n::{Locale, Translator};
-use desktop_settings_model::ashell::{self, AshellConfig};
+use desktop_settings_model::ashell::{self, AshellConfig, AshellValues};
 use desktop_settings_model::niri::{self, NiriConfig, NiriValues};
 use toml_edit::{DocumentMut, Item, Table, Value};
 
@@ -77,6 +77,30 @@ pub enum Command {
         #[arg(long)]
         overwrite: bool,
     },
+    /// Add, update, delete, or move one list item, validate, back up, and write.
+    Item {
+        component: ComponentArg,
+        kind: ItemKind,
+        action: ItemAction,
+        /// Item identity: output name, environment name, bind key, or custom name.
+        #[arg(long, value_name = "NAME")]
+        key: Option<String>,
+        /// Item position for spawn entries or explicit index operations.
+        #[arg(long, value_name = "INDEX")]
+        index: Option<usize>,
+        /// JSON object for add/update.
+        #[arg(long, value_name = "JSON")]
+        data: Option<String>,
+        /// Destination index for move.
+        #[arg(long, value_name = "INDEX")]
+        to: Option<usize>,
+        /// Override the config path.
+        #[arg(long, value_name = "PATH")]
+        config: Option<PathBuf>,
+        /// Replace a file that changed since it was read.
+        #[arg(long)]
+        overwrite: bool,
+    },
     /// Apply a full JSON values document, validate, back up, and write.
     Apply {
         component: ComponentArg,
@@ -115,6 +139,35 @@ pub enum Command {
 pub enum ComponentArg {
     Ashell,
     Niri,
+}
+
+/// Editable list section for per-item operations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum ItemKind {
+    Outputs,
+    Environment,
+    Spawn,
+    Binds,
+    CustomModules,
+    CustomButtons,
+}
+
+/// Operation on one list item.
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum ItemAction {
+    Add,
+    Update,
+    Delete,
+    Move,
+}
+
+impl ComponentArg {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Ashell => "ashell",
+            Self::Niri => "niri",
+        }
+    }
 }
 
 impl From<ComponentArg> for Component {
@@ -177,6 +230,27 @@ fn execute(cli: Cli) -> Result<ExitCode, CliError> {
             config,
             overwrite,
         } => set_component(component, &path, &value, config.as_deref(), overwrite),
+        Command::Item {
+            component,
+            kind,
+            action,
+            key,
+            index,
+            data,
+            to,
+            config,
+            overwrite,
+        } => item_command(
+            component,
+            kind,
+            action,
+            key.as_deref(),
+            index,
+            data.as_deref(),
+            to,
+            config.as_deref(),
+            overwrite,
+        ),
         Command::Apply {
             component,
             data,
@@ -466,6 +540,223 @@ fn merge_json(base: &mut serde_json::Value, patch: &serde_json::Value) {
         return;
     }
     *base = patch.clone();
+}
+
+#[allow(clippy::too_many_arguments)]
+fn item_command(
+    component: ComponentArg,
+    kind: ItemKind,
+    action: ItemAction,
+    key: Option<&str>,
+    index: Option<usize>,
+    data: Option<&str>,
+    to: Option<usize>,
+    config: Option<&Path>,
+    overwrite: bool,
+) -> Result<ExitCode, CliError> {
+    let (config_path, original, source) = load_source(component, config)?;
+    let mut root = match component {
+        ComponentArg::Ashell => {
+            let baseline = AshellConfig::parse(source.clone()).map_err(failure)?;
+            serde_json::to_value(baseline.values())
+                .map_err(|error| failure(format!("cannot serialize ashell values: {error}")))?
+        }
+        ComponentArg::Niri => {
+            let baseline = NiriConfig::parse(source.clone()).map_err(failure)?;
+            serde_json::to_value(baseline.values())
+                .map_err(|error| failure(format!("cannot serialize niri values: {error}")))?
+        }
+    };
+    mutate_item(&mut root, component, kind, action, key, index, data, to)?;
+    let proposed = match component {
+        ComponentArg::Ashell => {
+            let values: AshellValues = serde_json::from_value(root)
+                .map_err(|error| failure(format!("invalid ashell item: {error}")))?;
+            let baseline = AshellConfig::parse(source).map_err(failure)?;
+            ashell::apply::apply(&baseline, &values)
+                .map_err(failure)?
+                .into_bytes()
+        }
+        ComponentArg::Niri => {
+            let values: NiriValues = serde_json::from_value(root)
+                .map_err(|error| failure(format!("invalid niri item: {error}")))?;
+            let baseline = NiriConfig::parse(source).map_err(failure)?;
+            niri::apply::apply(&baseline, &values)
+                .map_err(failure)?
+                .into_bytes()
+        }
+    };
+    apply_proposed(component, &config_path, &original, &proposed, overwrite)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn mutate_item(
+    root: &mut serde_json::Value,
+    component: ComponentArg,
+    kind: ItemKind,
+    action: ItemAction,
+    key: Option<&str>,
+    index: Option<usize>,
+    data: Option<&str>,
+    to: Option<usize>,
+) -> Result<(), CliError> {
+    if !kind.matches(component) {
+        return Err(failure(format!(
+            "{} is not available for {}",
+            kind.label(),
+            component.label()
+        )));
+    }
+    match action {
+        ItemAction::Add => {
+            let item = parse_item(data)?;
+            let items = item_array(root, kind)?;
+            if let Some(identity) = item_identity(kind, &item)
+                && items.iter().any(|existing| {
+                    item_identity(kind, existing).as_deref() == Some(identity.as_str())
+                })
+            {
+                return Err(failure(format!("{} already exists", identity)));
+            }
+            if kind != ItemKind::Spawn && item_identity(kind, &item).is_none() {
+                return Err(failure(format!("{} needs a name/key", kind.label())));
+            }
+            items.push(item);
+        }
+        ItemAction::Update => {
+            let patch = parse_item(data)?;
+            let items = item_array(root, kind)?;
+            let position = item_position(kind, items, key, index)?;
+            merge_json(&mut items[position], &patch);
+            if let Some(identity) = item_identity(kind, &items[position])
+                && items.iter().enumerate().any(|(other, item)| {
+                    other != position
+                        && item_identity(kind, item).as_deref() == Some(identity.as_str())
+                })
+            {
+                return Err(failure(format!("{identity} already exists")));
+            }
+        }
+        ItemAction::Delete => {
+            let items = item_array(root, kind)?;
+            let position = item_position(kind, items, key, index)?;
+            items.remove(position);
+        }
+        ItemAction::Move => {
+            let destination = to.ok_or_else(|| failure("move needs --to"))?;
+            let items = item_array(root, kind)?;
+            let position = item_position(kind, items, key, index)?;
+            if destination >= items.len() {
+                return Err(failure(format!(
+                    "destination index {destination} is out of range"
+                )));
+            }
+            let item = items.remove(position);
+            items.insert(destination, item);
+        }
+    }
+    Ok(())
+}
+
+fn item_array(
+    root: &mut serde_json::Value,
+    kind: ItemKind,
+) -> Result<&mut Vec<serde_json::Value>, CliError> {
+    let mut current = root;
+    for segment in kind.path() {
+        if current.is_null() {
+            *current = serde_json::json!({});
+        }
+        let object = current
+            .as_object_mut()
+            .ok_or_else(|| failure(format!("{} is not an object", kind.label())))?;
+        current = object
+            .entry((*segment).to_owned())
+            .or_insert_with(|| serde_json::Value::Array(Vec::new()));
+    }
+    if current.is_null() {
+        *current = serde_json::Value::Array(Vec::new());
+    }
+    current
+        .as_array_mut()
+        .ok_or_else(|| failure(format!("{} is not a list", kind.label())))
+}
+
+fn item_position(
+    kind: ItemKind,
+    items: &[serde_json::Value],
+    key: Option<&str>,
+    index: Option<usize>,
+) -> Result<usize, CliError> {
+    if kind == ItemKind::Spawn || index.is_some() {
+        let index = index.ok_or_else(|| failure("this item needs --index"))?;
+        if index >= items.len() {
+            return Err(failure(format!("index {index} is out of range")));
+        }
+        return Ok(index);
+    }
+    let key = key.ok_or_else(|| failure("this item needs --key"))?;
+    items
+        .iter()
+        .position(|item| item_identity(kind, item).as_deref() == Some(key))
+        .ok_or_else(|| failure(format!("{key} not found")))
+}
+
+fn item_identity(kind: ItemKind, item: &serde_json::Value) -> Option<String> {
+    let field = match kind {
+        ItemKind::Binds => "key",
+        ItemKind::Spawn => return None,
+        ItemKind::Outputs
+        | ItemKind::Environment
+        | ItemKind::CustomModules
+        | ItemKind::CustomButtons => "name",
+    };
+    item.get(field)?.as_str().map(str::to_owned)
+}
+
+fn parse_item(data: Option<&str>) -> Result<serde_json::Value, CliError> {
+    let data = data.ok_or_else(|| failure("this operation needs --data"))?;
+    let value: serde_json::Value = serde_json::from_str(data)
+        .map_err(|error| failure(format!("invalid item JSON: {error}")))?;
+    if !value.is_object() {
+        return Err(failure("item data must be a JSON object"));
+    }
+    Ok(value)
+}
+
+impl ItemKind {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Outputs => "outputs",
+            Self::Environment => "environment",
+            Self::Spawn => "spawn-at-startup",
+            Self::Binds => "binds",
+            Self::CustomModules => "custom modules",
+            Self::CustomButtons => "custom buttons",
+        }
+    }
+
+    fn matches(self, component: ComponentArg) -> bool {
+        match self {
+            Self::Outputs | Self::Environment | Self::Spawn | Self::Binds => {
+                matches!(component, ComponentArg::Niri)
+            }
+            Self::CustomModules | Self::CustomButtons => {
+                matches!(component, ComponentArg::Ashell)
+            }
+        }
+    }
+
+    fn path(self) -> &'static [&'static str] {
+        match self {
+            Self::Outputs => &["outputs"],
+            Self::Environment => &["environment"],
+            Self::Spawn => &["spawn_at_startup"],
+            Self::Binds => &["keybinds"],
+            Self::CustomModules => &["CustomModule"],
+            Self::CustomButtons => &["settings", "CustomButton"],
+        }
+    }
 }
 
 fn apply_values(

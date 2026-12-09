@@ -69,6 +69,8 @@ The gate runs with the project root read-only and only `artifacts/` writable.
 
 - CLI parity: `dsctl` must expose every GUI capability. Add the CLI command in
   the same change as each new GUI feature; never leave a GUI-only action.
+- CLI list parity is per item: add/update/delete/move commands, not only a
+  whole-document JSON replacement.
 - Testing: every feature, option, and bugfix has at least one automated test.
   A change is not complete until its behavior is covered; never skip tests.
 - Container-only execution: builds, tests, lint, duplication, secrets/PII scans,

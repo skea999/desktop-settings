@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
-## [0.2.1] — 2026-12-09
+## [0.3.0] — 2026-12-09
 
 ### Fixed
 
@@ -18,6 +18,9 @@ All notable changes to this project are documented in this file (Keep a Changelo
 
 ### Added
 
+- Per-item `dsctl item` commands for Niri outputs, environment, spawn entries,
+  and bindings, plus Ashell custom modules and buttons: add, update, delete,
+  move. Whole-document JSON is no longer required for list edits.
 - Tests for guard and backup boundaries, partial JSON, quoted Niri arguments,
   GUI list edits/deletes, boolean fields, catalog key coverage, and CLI
   environment/preferences paths.

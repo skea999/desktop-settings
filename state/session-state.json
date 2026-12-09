@@ -1,10 +1,10 @@
 {
   "goal": "desktop-settings: a daemon-free Rust/iced GUI that edits ashell and Niri configuration with lossless writes, blocking validation, and explicit Apply.",
-  "status": "release-0.2.1",
+  "status": "release-0.3.0",
   "repository": "https://github.com/skea999/desktop-settings",
   "active_goals": [
     "Phases 1-8 complete.",
-    "v0.2.1 released with CLI parity fixes, expanded tests, tag-only Nix, and release assets."
+    "v0.3.0 released with per-item CLI list parity, expanded tests, tag-only Nix, and release assets."
   ],
   "decisions": [
     "Repository: public github.com/skea999/desktop-settings, current folder is project root.",
@@ -32,7 +32,8 @@
     "Upstream follow-up: propose ashell config validate <path>; after merge ashell-validate may delegate to it.",
     "Upstream monitoring: scripts/upstream-check.sh plus a weekly advisory GitHub workflow that opens or updates one issue.",
     "Test layout: crate roots keep compiled code only. All tests and fixtures live in the workspace tests/ tree, wired per crate with explicit [[test]] entries (Ursine pattern). No #[cfg(test)] modules in crate roots.",
-    "CLI parity: every GUI capability has a headless dsctl equivalent; add both in the same change (DS-077)."
+    "CLI parity: every GUI capability has a headless dsctl equivalent; add both in the same change (DS-077).",
+    "CLI parity is per item: every GUI list editor exposes dsctl add/update/delete/move commands. Whole-document apply --data is bulk/recovery only, never sufficient for list parity (ADR 0005)."
   ],
   "risks": [
     "AshellValues model can drift from the ashell-validate parser; every Apply runs the binary, drift surfaces as visible rejection.",

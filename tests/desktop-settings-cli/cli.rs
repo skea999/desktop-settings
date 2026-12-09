@@ -50,6 +50,20 @@ fn prefs_home(name: &str) -> PathBuf {
     home
 }
 
+fn run_item(
+    component: &str,
+    kind: &str,
+    action: &str,
+    extra: &[&str],
+    config: &std::path::Path,
+) -> Output {
+    let mut args = vec!["item", component, kind, action];
+    args.extend_from_slice(extra);
+    args.push("--config");
+    args.push(config.to_str().unwrap());
+    run(&args)
+}
+
 fn apply_niri_gaps(path: &std::path::Path) -> Output {
     run(&[
         "apply",
@@ -500,4 +514,197 @@ fn set_creates_a_missing_nested_config() {
     assert!(output.status.success(), "{}", stderr(&output));
     let rendered = fs::read_to_string(&path).expect("read new config");
     assert!(rendered.contains("max_volume = 150"));
+}
+#[test]
+fn item_output_add_update_delete() {
+    let path = temp_config("item-output", b"layout {\n    gaps 8\n}\n");
+    let add = run(&[
+        "item",
+        "niri",
+        "outputs",
+        "add",
+        "--data",
+        "{\"name\":\"DP-1\",\"scale\":2}",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+    assert!(add.status.success(), "{}", stderr(&add));
+    let update = run(&[
+        "item",
+        "niri",
+        "outputs",
+        "update",
+        "--key",
+        "DP-1",
+        "--data",
+        "{\"scale\":3}",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+    assert!(update.status.success(), "{}", stderr(&update));
+    let rendered = fs::read_to_string(&path).expect("read output item");
+    assert!(rendered.contains("output \"DP-1\""));
+    assert!(rendered.contains("scale 3"));
+    let delete = run(&[
+        "item",
+        "niri",
+        "outputs",
+        "delete",
+        "--key",
+        "DP-1",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+    assert!(delete.status.success(), "{}", stderr(&delete));
+    assert!(!fs::read_to_string(&path).unwrap().contains("DP-1"));
+}
+
+#[test]
+fn item_environment_spawn_and_bind_add_delete() {
+    let path = temp_config("item-lists", b"layout {\n    gaps 8\n}\n");
+    for args in [
+        vec![
+            "item",
+            "niri",
+            "environment",
+            "add",
+            "--data",
+            "{\"name\":\"FOO\",\"value\":\"1\"}",
+        ],
+        vec![
+            "item",
+            "niri",
+            "spawn",
+            "add",
+            "--data",
+            "{\"command\":[\"waybar\"]}",
+        ],
+        vec![
+            "item",
+            "niri",
+            "binds",
+            "add",
+            "--data",
+            "{\"key\":\"Mod+E\",\"actions\":[{\"name\":\"spawn\",\"args\":[\"foot\"]}]}",
+        ],
+    ] {
+        let mut args = args;
+        args.extend(["--config", path.to_str().unwrap()]);
+        let output = run(&args);
+        assert!(output.status.success(), "{}", stderr(&output));
+    }
+    let rendered = fs::read_to_string(&path).expect("read lists");
+    assert!(rendered.contains("FOO"));
+    assert!(rendered.contains("waybar"));
+    assert!(rendered.contains("Mod+E"));
+    for (kind, extra) in [
+        ("environment", vec!["--key", "FOO"]),
+        ("spawn", vec!["--index", "0"]),
+        ("binds", vec!["--key", "Mod+E"]),
+    ] {
+        let output = run_item("niri", kind, "delete", &extra, &path);
+        assert!(output.status.success(), "{}", stderr(&output));
+    }
+    let rendered = fs::read_to_string(&path).expect("read empty lists");
+    assert!(!rendered.contains("FOO"));
+    assert!(!rendered.contains("waybar"));
+    assert!(!rendered.contains("Mod+E"));
+}
+
+#[test]
+fn item_custom_module_and_button_crud() {
+    let path = temp_config("item-ashell", b"[settings]\n");
+    for data in [
+        "{\"name\":\"alpha\",\"command\":\"a\"}",
+        "{\"name\":\"beta\",\"command\":\"b\"}",
+    ] {
+        let output = run(&[
+            "item",
+            "ashell",
+            "custom-modules",
+            "add",
+            "--data",
+            data,
+            "--config",
+            path.to_str().unwrap(),
+        ]);
+        assert!(output.status.success(), "{}", stderr(&output));
+    }
+    let move_output = run(&[
+        "item",
+        "ashell",
+        "custom-modules",
+        "move",
+        "--key",
+        "alpha",
+        "--to",
+        "1",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+    assert!(move_output.status.success(), "{}", stderr(&move_output));
+    let delete = run(&[
+        "item",
+        "ashell",
+        "custom-modules",
+        "delete",
+        "--key",
+        "beta",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+    assert!(delete.status.success(), "{}", stderr(&delete));
+    let add_button = run(&[
+        "item",
+        "ashell",
+        "custom-buttons",
+        "add",
+        "--data",
+        "{\"name\":\"Test\",\"command\":\"true\"}",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+    assert!(add_button.status.success(), "{}", stderr(&add_button));
+    let rendered = fs::read_to_string(&path).expect("read ashell items");
+    assert!(rendered.contains("alpha"));
+    assert!(!rendered.contains("beta"));
+    assert!(rendered.contains("[[settings.CustomButton]]"));
+}
+
+#[test]
+fn item_rejects_duplicate_or_wrong_component() {
+    let path = temp_config("item-errors", b"layout {\n    gaps 8\n}\n");
+    let duplicate = run(&[
+        "item",
+        "niri",
+        "outputs",
+        "add",
+        "--data",
+        "{\"name\":\"DP-1\"}",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+    assert!(duplicate.status.success());
+    let duplicate = run(&[
+        "item",
+        "niri",
+        "outputs",
+        "add",
+        "--data",
+        "{\"name\":\"DP-1\"}",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+    assert_eq!(duplicate.status.code(), Some(2));
+    let wrong = run(&[
+        "item",
+        "niri",
+        "custom-modules",
+        "add",
+        "--data",
+        "{\"name\":\"x\"}",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+    assert_eq!(wrong.status.code(), Some(2));
 }

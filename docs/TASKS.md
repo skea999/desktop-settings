@@ -146,6 +146,8 @@ binaries; child windows open and close; language changes reload strings.
 - [x] **T4.10** Reset-to-defaults action and canonical rewrite confirmation.
 - [x] **T4.12** Cover custom-module icon regexes and settings custom buttons in
   both GUI and CLI tests.
+- [x] **T4.13** Add per-item `dsctl item` commands for custom modules and
+  buttons: add, update, delete, move.
 - [x] **T4.11** Keep `dsctl` aligned with the Ashell editor: `set`, `apply`,
   `reset`, `preferences`, and `about` commands, plus tests. Do not ship GUI-only
   actions.
@@ -166,6 +168,8 @@ explicit reason to be read-only; full config round-trips.
   tuning.
 - [x] **T5.8** Screenshot path and hotkey overlay.
 - [x] **T5.9** Niri version warning and validation error window.
+- [x] **T5.10** Add per-item `dsctl item` commands for Niri outputs,
+  environment, spawn entries, and bindings.
 
 **Verification:** every Ursine managed field is editable; `niri validate`
 accepts saved output; comments and includes survive.

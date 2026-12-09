@@ -1,6 +1,6 @@
 # desktop-settings — Product Specification
 
-**Status:** implemented; v0.2.1 released
+**Status:** implemented; v0.3.0 released
 **Version:** 0.2
 **Date:** 2026-12-09
 **Intent:** [`docs/intent/desktop-settings.md`](intent/desktop-settings.md)
@@ -203,8 +203,10 @@ TOML and KDL.
   name and removed on failure.
 - **DS-076** The app never writes outside the two config paths and the
   preferences file.
-- **DS-077** Every GUI capability has a headless `dsctl` equivalent. A feature
-  is not complete until both surfaces expose it.
+- **DS-077** Every GUI capability has a headless `dsctl` equivalent. List
+  editors expose per-item add, update, delete, and move commands; a
+  whole-document JSON replacement is not sufficient. A feature is not complete
+  until both surfaces expose it.
 - **DS-078** Every feature, option, and bugfix has at least one automated test.
   A change is not complete until its behavior is covered; tests are never
   skipped.
@@ -220,7 +222,7 @@ See [ADR 0004](adr/0004-validator-and-model-workspace.md).
 | Crate | Kind | Ships | Contains |
 |-------|------|-------|----------|
 | `desktop-settings-gui` | lib + thin bin `desktop-settings` | GUI binary | iced UI, app state, theme |
-| `desktop-settings-cli` | lib + thin bin `dsctl` | headless CLI | detect, show, validate, set, apply, reset, preferences, about |
+| `desktop-settings-cli` | lib + thin bin `dsctl` | headless CLI | detect, show, validate, set, apply, reset, preferences, about, per-item item commands |
 | `desktop-settings-core` | library only | nothing | detection, paths, prefs, validation orchestration, backup/atomic/apply pipeline |
 | `desktop-settings-model` | library only | nothing | hand-written typed models + lossless readers/appliers |
 | `desktop-settings-i18n` | library only | nothing | Fluent catalogs + loader |
