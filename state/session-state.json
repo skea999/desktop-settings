@@ -4,7 +4,8 @@
   "repository": "https://github.com/skea999/desktop-settings",
   "active_goals": [
     "Phases 1-8 complete.",
-    "v0.3.0 released with per-item CLI list parity, expanded tests, tag-only Nix, and release assets."
+    "v0.3.0 released with per-item CLI list parity, expanded tests, tag-only Nix, and release assets.",
+    "GUI guided forms: dropdowns for enumerated values and inline examples for numeric/free-form inputs."
   ],
   "decisions": [
     "Repository: public github.com/skea999/desktop-settings, current folder is project root.",
