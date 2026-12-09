@@ -50,7 +50,13 @@
   "next_actions": [
     "Wait for ashell maintainer reply; then open the upstream PR.",
     "Keep every feature and bugfix covered by automated tests (DS-078).",
-    "Keep dsctl aligned with every GUI capability (DS-077)."
+    "Keep dsctl aligned with every GUI capability (DS-077).",
+    "Backlog T10.1 greetd: detection, typed model, validation, lossless apply, guided GUI, per-item CLI, tests.",
+    "Backlog T10.2 greetd-regreet: detection, typed model, validation, lossless apply, guided GUI, per-item CLI, tests.",
+    "Backlog T10.3 awww: detection, typed model, validation, lossless apply, guided GUI, per-item CLI, tests.",
+    "Backlog T10.4 veila: detection, typed model, validation, lossless apply, guided GUI, per-item CLI, tests.",
+    "Backlog T10.5 stasis: detection, typed model, validation, lossless apply, guided GUI, per-item CLI, tests.",
+    "Backlog T10.6 raffi: detection, typed model, validation, lossless apply, guided GUI, per-item CLI, tests."
   ],
   "upstream": {
     "ashell": {

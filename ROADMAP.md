@@ -31,6 +31,12 @@
 | Full gate | P0 | Done | Ursine parity |
 | Nix and release | P1 | Done | Package and tarball |
 | Upstream `ashell config validate` | P2 | Backlog | Issue opened; PR after maintainer reply. Proposal: `docs/upstream-proposal.md` |
+| `greetd` support | P2 | Backlog | Detection, typed config, GUI, per-item CLI, tests |
+| `greetd-regreet` support | P2 | Backlog | Detection, typed config, GUI, per-item CLI, tests |
+| `awww` support | P2 | Backlog | Detection, typed config, GUI, per-item CLI, tests |
+| `veila` support | P2 | Backlog | Detection, typed config, GUI, per-item CLI, tests |
+| `stasis` support | P2 | Backlog | Detection, typed config, GUI, per-item CLI, tests |
+| `raffi` support | P2 | Backlog | Detection, typed config, GUI, per-item CLI, tests |
 
 ## Timeline
 

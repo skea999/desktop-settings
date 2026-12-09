@@ -232,6 +232,23 @@ desktop entry, icon, README, LICENSE, and sha256.
 **Verification:** validation still blocks invalid files; delegation is covered
 by tests for supported and unsupported ashell versions.
 
+## Phase 10 — Additional integrations (backlog)
+
+Each item is implemented one at a time: confirm the upstream config/API, add
+binary detection, typed values, validation, lossless apply, guided GUI fields,
+per-item `dsctl` commands, and tests.
+
+- [ ] **T10.1** Support `greetd`.
+- [ ] **T10.2** Support `greetd-regreet`.
+- [ ] **T10.3** Support `awww`.
+- [ ] **T10.4** Support `veila`.
+- [ ] **T10.5** Support `stasis`.
+- [ ] **T10.6** Support `raffi`.
+
+**Verification:** each integration is hidden unless its binary is present;
+configuration round-trips; invalid files are rejected; GUI and per-item CLI
+cover the same operations; tests pass in the container gate.
+
 ## Dependency graph
 
 ```text
