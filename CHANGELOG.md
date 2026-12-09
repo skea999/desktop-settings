@@ -2,6 +2,15 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.11.0] — 2026-12-10
+
+### Changed
+
+- The wallpaper picker is visible only when both `awww` and `niri` are
+  detected.
+- Added removal of the `awww-daemon` and `awww img` startup entries, also
+  available as `dsctl awww --remove`.
+
 ## [0.10.0] — 2026-12-09
 
 ### Added

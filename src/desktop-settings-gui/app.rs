@@ -925,6 +925,7 @@ pub enum Message {
     AwwwEnter(PathBuf),
     AwwwPick(PathBuf),
     AwwwApply,
+    AwwwRemove,
     SetLanguage(String),
     OpenAbout,
     OpenPreferences,
@@ -1090,7 +1091,7 @@ impl App {
                 Task::none()
             }
             Message::SelectComponent(component) => {
-                if self.detection.is_available(component) {
+                if self.component_available(component) {
                     if component != Component::Awww {
                         self.ensure_editor(component);
                     } else {
@@ -1221,6 +1222,10 @@ impl App {
             Message::AwwwPick(path) => self.awww_pick(path),
             Message::AwwwApply => {
                 self.apply_awww();
+                Task::none()
+            }
+            Message::AwwwRemove => {
+                self.remove_awww();
                 Task::none()
             }
             Message::SetLanguage(tag) => {
@@ -2831,6 +2836,57 @@ impl App {
         }
     }
 
+    fn remove_awww(&mut self) {
+        self.awww_notice = None;
+        self.awww_error = None;
+        if !self.component_available(Component::Awww) {
+            self.awww_error = Some(self.tr("awww-not-found", &[]));
+            return;
+        }
+        self.ensure_editor(Component::Niri);
+        let source = self
+            .editors
+            .get(&Component::Niri)
+            .map(|editor| String::from_utf8(editor.draft.clone()));
+        let Some(Ok(source)) = source else {
+            self.awww_error = Some(self.tr("awww-persist-failed", &[]));
+            return;
+        };
+        let baseline = match NiriConfig::parse(source) {
+            Ok(baseline) => baseline,
+            Err(error) => {
+                self.awww_error = Some(error.to_string());
+                return;
+            }
+        };
+        let mut values = baseline.values().clone();
+        if !niri::wallpaper::remove_entries(&mut values) {
+            self.awww_notice = Some(self.tr("awww-nothing-remove", &[]));
+            return;
+        }
+        let proposed = match niri::apply::apply(&baseline, &values) {
+            Ok(proposed) => proposed,
+            Err(error) => {
+                self.awww_error = Some(error.to_string());
+                return;
+            }
+        };
+        if let Some(editor) = self.editors.get_mut(&Component::Niri) {
+            editor.draft = proposed.into_bytes();
+            editor.dirty = editor.draft != editor.original;
+        }
+        let _ = self.apply_component(Component::Niri, false);
+        let persisted = self
+            .editors
+            .get(&Component::Niri)
+            .is_some_and(|editor| !editor.dirty);
+        if persisted {
+            self.awww_notice = Some(self.tr("awww-removed", &[]));
+        } else if self.awww_error.is_none() {
+            self.awww_error = Some(self.tr("awww-persist-failed", &[]));
+        }
+    }
+
     fn update_ashell_text(&mut self, field: AshellField, value: &str) {
         let Some(form) = &mut self.ashell_form else {
             return;
@@ -3920,7 +3976,7 @@ impl App {
         );
 
         for component in Component::ALL {
-            if self.detection.is_available(component) {
+            if self.component_available(component) {
                 items = items.push(
                     button(text(self.component_name(component)))
                         .style(theme::sidebar_button)
@@ -4735,13 +4791,16 @@ impl App {
             .spacing(8),
         );
         items = items.push(
-            button(text(self.tr("awww-apply", &[])))
-                .style(theme::primary_button)
-                .on_press(Message::AwwwApply),
+            row![
+                button(text(self.tr("awww-apply", &[])))
+                    .style(theme::primary_button)
+                    .on_press(Message::AwwwApply),
+                button(text(self.tr("awww-remove", &[])))
+                    .style(theme::danger_button)
+                    .on_press(Message::AwwwRemove),
+            ]
+            .spacing(8),
         );
-        if !self.detection.is_available(Component::Niri) {
-            items = items.push(text(self.tr("awww-no-niri", &[])));
-        }
         if let Some(error) = &self.awww_error {
             items = items.push(text(self.tr("awww-error", &[("error", error.as_str())])));
         }
@@ -8025,6 +8084,14 @@ impl App {
         }
     }
 
+    fn component_available(&self, component: Component) -> bool {
+        if component == Component::Awww {
+            return self.detection.is_available(Component::Awww)
+                && self.detection.is_available(Component::Niri);
+        }
+        self.detection.is_available(component)
+    }
+
     fn component_name(&self, component: Component) -> String {
         self.tr(
             match component {
@@ -8051,7 +8118,7 @@ impl App {
             Section::Veila => self.detection.is_available(Component::Veila),
             Section::Stasis => self.detection.is_available(Component::Stasis),
             Section::Raffi => self.detection.is_available(Component::Raffi),
-            Section::Awww => self.detection.is_available(Component::Awww),
+            Section::Awww => self.component_available(Component::Awww),
         }
     }
 

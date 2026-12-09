@@ -2,7 +2,7 @@
 
 use desktop_settings_model::niri::NiriValues;
 use desktop_settings_model::niri::values::NiriSpawn;
-use desktop_settings_model::niri::wallpaper::{image, set_image};
+use desktop_settings_model::niri::wallpaper::{has_entries, image, remove_entries, set_image};
 
 fn spawn(tokens: &[&str]) -> NiriSpawn {
     NiriSpawn {
@@ -56,4 +56,26 @@ fn keeps_an_existing_daemon_entry() {
 
     assert_eq!(values.spawn_at_startup.len(), 2);
     assert_eq!(values.spawn_at_startup[0].command, vec!["awww-daemon"]);
+}
+
+#[test]
+fn removes_wallpaper_and_daemon_entries_only() {
+    let mut values = NiriValues {
+        spawn_at_startup: vec![
+            spawn(&["awww-daemon"]),
+            spawn(&["awww", "img", "/wall.jpg"]),
+            spawn(&["swww", "img", "/legacy.jpg"]),
+            spawn(&["swww-daemon"]),
+            spawn(&["foot", "--server"]),
+        ],
+        ..NiriValues::default()
+    };
+    assert!(has_entries(&values));
+
+    assert!(remove_entries(&mut values));
+
+    assert_eq!(values.spawn_at_startup.len(), 1);
+    assert_eq!(values.spawn_at_startup[0].command, vec!["foot", "--server"]);
+    assert!(!has_entries(&values));
+    assert!(!remove_entries(&mut values));
 }

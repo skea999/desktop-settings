@@ -974,3 +974,58 @@ fn awww_selection_updates_the_niri_startup_entry() {
     );
     assert!(rendered.contains("awww-daemon"));
 }
+
+#[test]
+fn awww_requires_niri_and_removes_startup_entries() {
+    let niri = temp_config(
+        "awww-remove",
+        b"spawn-at-startup \"awww-daemon\"\nspawn-at-startup \"awww\" \"img\" \"/old.jpg\"\nspawn-at-startup \"foot\"\n",
+    );
+    let fake = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join("tests/desktop-settings-cli/fixtures/fake-bin");
+    let mut app = App::for_test(
+        Args {
+            ashell_config: None,
+            niri_config: Some(niri.clone()),
+            greetd_config: None,
+            regreet_config: None,
+            veila_config: None,
+            stasis_config: None,
+            raffi_config: None,
+            lang: None,
+        },
+        Detection {
+            ashell: None,
+            ashell_validate: None,
+            niri: Some(fake.join("niri")),
+            greetd: None,
+            regreet: None,
+            veila: None,
+            stasis: None,
+            raffi: None,
+            awww: Some(fake.join("awww")),
+        },
+    );
+    let _ = app.update(Message::SelectComponent(Component::Awww));
+    assert_eq!(app.section(), Section::Awww);
+    let _ = app.update(Message::AwwwRemove);
+
+    let rendered = std::fs::read_to_string(&niri).unwrap();
+    assert!(!rendered.contains("awww"), "{rendered}");
+    assert!(rendered.contains("foot"));
+}
+
+#[test]
+fn awww_without_niri_is_hidden() {
+    let mut app = App::for_test(
+        args(),
+        Detection {
+            awww: Some(PathBuf::from("/bin/awww")),
+            ..Detection::default()
+        },
+    );
+    let _ = app.update(Message::SelectComponent(Component::Awww));
+
+    assert_eq!(app.section(), Section::Overview);
+}

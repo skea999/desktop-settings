@@ -790,6 +790,11 @@ fn awww_set_changes_the_wallpaper_and_startup_entry() {
     assert!(rendered.contains(image.to_str().unwrap()), "{rendered}");
     let logged = fs::read_to_string(&log).expect("read awww log");
     assert_eq!(logged.trim(), image.to_str().unwrap());
+
+    let removed = run(&["awww", "--remove", "--config", niri.to_str().unwrap()]);
+    assert!(removed.status.success(), "{}", stderr(&removed));
+    let rendered = fs::read_to_string(&niri).expect("read niri");
+    assert!(!rendered.contains("awww"), "{rendered}");
 }
 
 #[test]

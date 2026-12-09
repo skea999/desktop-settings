@@ -70,8 +70,11 @@ pub enum Command {
     /// Change the wallpaper with `awww img` and persist the Niri startup entry.
     Awww {
         /// Wallpaper image path.
-        #[arg(long, value_name = "PATH")]
-        image: PathBuf,
+        #[arg(long, value_name = "PATH", conflicts_with = "remove")]
+        image: Option<PathBuf>,
+        /// Remove the wallpaper and daemon startup entries.
+        #[arg(long)]
+        remove: bool,
         /// Override the Niri config path.
         #[arg(long, value_name = "PATH")]
         config: Option<PathBuf>,
@@ -298,9 +301,18 @@ fn execute(cli: Cli) -> Result<ExitCode, CliError> {
         } => reset_component(component, config.as_deref(), overwrite),
         Command::Awww {
             image,
+            remove,
             config,
             overwrite,
-        } => awww_set(&image, config.as_deref(), overwrite),
+        } => {
+            if remove {
+                awww_remove(config.as_deref(), overwrite)
+            } else if let Some(image) = image {
+                awww_set(&image, config.as_deref(), overwrite)
+            } else {
+                Err(failure("awww needs --image or --remove"))
+            }
+        }
         Command::Preferences { lang } => preferences(lang.as_deref()),
         Command::About => {
             print_about();
@@ -1072,7 +1084,7 @@ fn awww_set(image: &Path, config: Option<&Path>, overwrite: bool) -> Result<Exit
     if !image.is_file() {
         return Err(failure(format!("{} is not a file", image.display())));
     }
-    let detection = Detection::detect();
+    let detection = require_awww_with_niri()?;
     let awww = detection
         .awww
         .ok_or_else(|| failure("awww not found on PATH"))?;
@@ -1092,6 +1104,37 @@ fn awww_set(image: &Path, config: Option<&Path>, overwrite: bool) -> Result<Exit
         return Ok(ExitCode::from(1));
     }
     wallpaper::set(&awww, image).map_err(failure)?;
+    apply_proposed(
+        ComponentArg::Niri,
+        &config_path,
+        &original,
+        &proposed,
+        overwrite,
+    )
+}
+
+fn require_awww_with_niri() -> Result<Detection, CliError> {
+    let detection = Detection::detect();
+    if detection.awww.is_none() {
+        return Err(failure("awww not found on PATH"));
+    }
+    if !detection.is_available(Component::Niri) {
+        return Err(failure("niri not found on PATH"));
+    }
+    Ok(detection)
+}
+
+fn awww_remove(config: Option<&Path>, overwrite: bool) -> Result<ExitCode, CliError> {
+    require_awww_with_niri()?;
+    let (config_path, original, source) = load_source(ComponentArg::Niri, config)?;
+    let baseline = NiriConfig::parse(source).map_err(failure)?;
+    let mut values = baseline.values().clone();
+    if !niri::wallpaper::remove_entries(&mut values) {
+        return Ok(ExitCode::SUCCESS);
+    }
+    let proposed = niri::apply::apply(&baseline, &values)
+        .map_err(failure)?
+        .into_bytes();
     apply_proposed(
         ComponentArg::Niri,
         &config_path,

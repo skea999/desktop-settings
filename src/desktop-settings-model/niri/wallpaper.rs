@@ -49,6 +49,26 @@ pub fn image(values: &NiriValues) -> Option<String> {
     Some(spawn.command[position].clone())
 }
 
+/// Whether a wallpaper or daemon startup entry exists.
+#[must_use]
+pub fn has_entries(values: &NiriValues) -> bool {
+    values
+        .spawn_at_startup
+        .iter()
+        .any(|spawn| is_wallpaper(&spawn.command) || is_daemon(&spawn.command))
+}
+
+/// Remove every wallpaper and daemon startup entry.
+///
+/// Legacy `swww` entries are removed too, because the picker rewrites them.
+pub fn remove_entries(values: &mut NiriValues) -> bool {
+    let before = values.spawn_at_startup.len();
+    values
+        .spawn_at_startup
+        .retain(|spawn| !is_wallpaper(&spawn.command) && !is_daemon(&spawn.command));
+    values.spawn_at_startup.len() != before
+}
+
 /// Replace the wallpaper argument, or add the startup entries when missing.
 pub fn set_image(values: &mut NiriValues, image: &str) -> bool {
     if let Some(spawn) = values
