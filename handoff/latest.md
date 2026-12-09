@@ -5,10 +5,9 @@
 
 ## Current position
 
-Phase 3 and Phase 4 are complete and green. The GUI has the full Ashell editor
-surface, module layout and custom module child windows, About/Preferences,
-confirmation dialogs, dirty state, Apply/Reload, external-change overwrite, a
-close guard, and reset-to-defaults.
+Phases 3 and 4 are complete. Phase 5 has started: the Niri editor exposes
+layout, animations, input, gestures, screenshot, and hotkey-overlay fields,
+with matching `dsctl set niri` scalar paths.
 
 CLI parity is now a project rule (DS-077): `dsctl` has `detect`, `show`,
 `validate`, `set`, `reset`, `preferences`, and `about`, mirroring the GUI.
@@ -29,8 +28,9 @@ CLI parity is now a project rule (DS-077): `dsctl` has `detect`, `show`,
 
 ## Next work
 
-Phase 5 is next: the Niri editor sections and child windows. Add the matching
-`dsctl` commands in the same changes.
+Continue Phase 5: outputs, environment, spawn-at-startup, and key-bindings
+child windows, then the version warning and validation-error window. Add the
+matching `dsctl` commands in the same changes.
 
 ## Read next
 
