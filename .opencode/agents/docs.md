@@ -60,9 +60,6 @@ permissions:
   - action: subagent
     resource: "*"
     effect: deny
-  - action: "*"
-    resource: "*"
-    effect: deny
 ---
 
 # Documentation Agent

@@ -15,7 +15,7 @@ use desktop_settings_core::validate::{
     self, ASHELL_SCHEMA_VERSION, NIRI_TARGET_VERSION, ValidationReport,
 };
 use desktop_settings_i18n::{Locale, Translator};
-use desktop_settings_model::ashell::{self, AshellConfig, AshellValues};
+use desktop_settings_model::ashell::{self, AshellConfig};
 use desktop_settings_model::niri::{self, NiriConfig, NiriValues};
 use toml_edit::{DocumentMut, Item, Table, Value};
 
@@ -24,7 +24,12 @@ use toml_edit::{DocumentMut, Item, Table, Value};
 #[command(name = "dsctl", version, about)]
 pub struct Cli {
     /// Override the interface language (for example `en-US` or `it-IT`).
-    #[arg(long, global = true, value_name = "LANG")]
+    #[arg(
+        long,
+        global = true,
+        value_name = "LANG",
+        env = "DESKTOP_SETTINGS_LANG"
+    )]
     pub lang: Option<String>,
 
     #[command(subcommand)]
@@ -42,6 +47,9 @@ pub enum Command {
         /// Override the config path.
         #[arg(long, value_name = "PATH")]
         config: Option<PathBuf>,
+        /// Emit JSON suitable for `dsctl apply --data`.
+        #[arg(long)]
+        json: bool,
     },
     /// Validate one component config with its installed validator.
     Validate {
@@ -49,6 +57,9 @@ pub enum Command {
         /// Override the config path.
         #[arg(long, value_name = "PATH")]
         config: Option<PathBuf>,
+        /// Validate this draft content instead of the file on disk.
+        #[arg(long, value_name = "TEXT", conflicts_with = "config")]
+        data: Option<String>,
     },
     /// Set one TOML field, validate, back up, and apply.
     Set {
@@ -69,7 +80,7 @@ pub enum Command {
     /// Apply a full JSON values document, validate, back up, and write.
     Apply {
         component: ComponentArg,
-        /// JSON object with the component values (as printed by `show`).
+        /// JSON object with the component values (as printed by `show --json`).
         #[arg(long, value_name = "JSON")]
         data: String,
         /// Override the config path.
@@ -128,9 +139,17 @@ pub fn run() -> ExitCode {
 }
 
 fn execute(cli: Cli) -> Result<ExitCode, CliError> {
+    let stored = ConfigPaths::resolve(&PathOverrides::default())
+        .ok()
+        .and_then(|paths| Preferences::load(&paths.preferences).ok())
+        .and_then(|preferences| preferences.language);
     let lc_messages = env::var("LC_MESSAGES").ok();
     let lang = env::var("LANG").ok();
-    let locale = Locale::resolve(cli.lang.as_deref(), lc_messages.as_deref(), lang.as_deref());
+    let locale = Locale::resolve(
+        cli.lang.as_deref().or(stored.as_deref()),
+        lc_messages.as_deref(),
+        lang.as_deref(),
+    );
     let translator = Translator::new(locale).map_err(failure)?;
 
     match cli.command {
@@ -138,11 +157,19 @@ fn execute(cli: Cli) -> Result<ExitCode, CliError> {
             print_detection(&Detection::detect(), &translator);
             Ok(ExitCode::SUCCESS)
         }
-        Command::Show { component, config } => {
-            print_values(component, config.as_deref())?;
+        Command::Show {
+            component,
+            config,
+            json,
+        } => {
+            print_values(component, config.as_deref(), json)?;
             Ok(ExitCode::SUCCESS)
         }
-        Command::Validate { component, config } => validate_component(component, config.as_deref()),
+        Command::Validate {
+            component,
+            config,
+            data,
+        } => validate_component(component, config.as_deref(), data.as_deref()),
         Command::Set {
             component,
             path,
@@ -211,7 +238,11 @@ fn print_detection(detection: &Detection, translator: &Translator) {
     );
 }
 
-fn print_values(component: ComponentArg, config: Option<&Path>) -> Result<(), CliError> {
+fn print_values(
+    component: ComponentArg,
+    config: Option<&Path>,
+    json: bool,
+) -> Result<(), CliError> {
     let paths = resolve_paths(component, config)?;
     let path = match component {
         ComponentArg::Ashell => &paths.ashell,
@@ -221,8 +252,13 @@ fn print_values(component: ComponentArg, config: Option<&Path>) -> Result<(), Cl
     match component {
         ComponentArg::Ashell => {
             let config = AshellConfig::parse(source).map_err(invalid)?;
-            let rendered = toml::to_string_pretty(config.values()).map_err(invalid)?;
-            print!("{rendered}");
+            if json {
+                let rendered = serde_json::to_string_pretty(config.values()).map_err(invalid)?;
+                println!("{rendered}");
+            } else {
+                let rendered = toml::to_string_pretty(config.values()).map_err(invalid)?;
+                print!("{rendered}");
+            }
         }
         ComponentArg::Niri => {
             let config = NiriConfig::parse(source).map_err(invalid)?;
@@ -236,24 +272,17 @@ fn print_values(component: ComponentArg, config: Option<&Path>) -> Result<(), Cl
 fn validate_component(
     component: ComponentArg,
     config: Option<&Path>,
+    data: Option<&str>,
 ) -> Result<ExitCode, CliError> {
-    let paths = resolve_paths(component, config)?;
-    let detection = Detection::detect();
-    let report = match component {
-        ComponentArg::Ashell => {
-            let binary = detection
-                .ashell_validate
-                .ok_or_else(|| failure("ashell-validate not found on PATH"))?;
-            let source = read_text(&paths.ashell)?;
-            validate::validate_ashell(&binary, source.as_bytes()).map_err(failure)?
-        }
-        ComponentArg::Niri => {
-            let binary = detection
-                .niri
-                .ok_or_else(|| failure("niri not found on PATH"))?;
-            let source = read_text(&paths.niri)?;
-            validate::validate_niri(&binary, source.as_bytes()).map_err(failure)?
-        }
+    let report = if let Some(data) = data {
+        validate_bytes(component, data.as_bytes()).map_err(failure)?
+    } else {
+        let paths = resolve_paths(component, config)?;
+        let source = match component {
+            ComponentArg::Ashell => read_text(&paths.ashell)?,
+            ComponentArg::Niri => read_text(&paths.niri)?,
+        };
+        validate_bytes(component, source.as_bytes()).map_err(failure)?
     };
     print_report(&report);
     Ok(if report.is_valid() {
@@ -408,6 +437,37 @@ fn set_path(table: &mut Table, parts: &[&str], value: Value) -> Result<(), CliEr
     set_path(child, &parts[1..], value)
 }
 
+fn merge_values<T>(current: &T, patch: &str, label: &str) -> Result<T, CliError>
+where
+    T: serde::Serialize + serde::de::DeserializeOwned,
+{
+    let patch: serde_json::Value = serde_json::from_str(patch)
+        .map_err(|error| failure(format!("invalid {label} values: {error}")))?;
+    if !patch.is_object() {
+        return Err(failure(format!("{label} values must be a JSON object")));
+    }
+    let mut merged = serde_json::to_value(current)
+        .map_err(|error| failure(format!("cannot serialize current {label} values: {error}")))?;
+    merge_json(&mut merged, &patch);
+    serde_json::from_value(merged)
+        .map_err(|error| failure(format!("invalid {label} values: {error}")))
+}
+
+fn merge_json(base: &mut serde_json::Value, patch: &serde_json::Value) {
+    if let (serde_json::Value::Object(base), serde_json::Value::Object(patch)) = (&mut *base, patch)
+    {
+        for (key, value) in patch {
+            if let Some(existing) = base.get_mut(key) {
+                merge_json(existing, value);
+            } else {
+                base.insert(key.clone(), value.clone());
+            }
+        }
+        return;
+    }
+    *base = patch.clone();
+}
+
 fn apply_values(
     component: ComponentArg,
     data: &str,
@@ -417,17 +477,15 @@ fn apply_values(
     let (target_path, before, text) = load_source(component, config)?;
     let next = match component {
         ComponentArg::Ashell => {
-            let values = serde_json::from_str::<AshellValues>(data)
-                .map_err(|error| failure(format!("invalid ashell values: {error}")))?;
             let baseline = AshellConfig::parse(text).map_err(failure)?;
+            let values = merge_values(baseline.values(), data, "ashell")?;
             ashell::apply::apply(&baseline, &values)
                 .map_err(failure)?
                 .into_bytes()
         }
         ComponentArg::Niri => {
-            let values = serde_json::from_str::<NiriValues>(data)
-                .map_err(|error| failure(format!("invalid niri values: {error}")))?;
             let baseline = NiriConfig::parse(text).map_err(failure)?;
+            let values = merge_values(baseline.values(), data, "niri")?;
             niri::apply::apply(&baseline, &values)
                 .map_err(failure)?
                 .into_bytes()
@@ -480,8 +538,12 @@ fn apply_proposed(
     match apply::apply(path, original, proposed, overwrite, move |_| {
         Ok(report_for_apply)
     }) {
-        Ok(_) => {
-            println!("applied {}", path.display());
+        Ok(outcome) => {
+            if let Some(backup) = outcome.backup {
+                println!("applied {} (backup: {})", path.display(), backup.display());
+            } else {
+                println!("applied {}", path.display());
+            }
             Ok(ExitCode::SUCCESS)
         }
         Err(ApplyError::ValidationRejected(report)) => {
@@ -540,6 +602,15 @@ fn print_about() {
     println!("ashell schema: {ASHELL_SCHEMA_VERSION}");
     println!("niri target: {NIRI_TARGET_VERSION}");
     let detection = Detection::detect();
+    if let Some(version) = niri_version(&detection) {
+        println!("niri version: {version}");
+        if !version.starts_with("25.11") {
+            eprintln!("dsctl: warning: niri {version} is outside the supported 25.11.x range");
+        }
+    }
+    if let Some(path) = &detection.ashell_validate {
+        println!("ashell-validate: {}", path.display());
+    }
     for component in Component::ALL {
         println!(
             "{}: {}",
@@ -549,6 +620,16 @@ fn print_about() {
                 .map_or_else(|| "not found".to_owned(), |path| path.display().to_string())
         );
     }
+}
+
+fn niri_version(detection: &Detection) -> Option<String> {
+    let niri = detection.niri.as_deref()?;
+    let output = std::process::Command::new(niri)
+        .arg("--version")
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    text.split_whitespace().nth(1).map(str::to_owned)
 }
 
 fn config_path(component: ComponentArg, config: Option<&Path>) -> Result<PathBuf, CliError> {

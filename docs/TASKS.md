@@ -1,7 +1,7 @@
 # desktop-settings — Implementation Plan
 
-**Status:** ready for scaffold
-**Updated:** 2026-12-03
+**Status:** Phases 0–8 complete; Phase 9 backlogged
+**Updated:** 2026-12-09
 **Spec:** [`docs/PROJECT.md`](PROJECT.md)
 
 ## How to use this plan
@@ -208,7 +208,7 @@ backups rotate correctly.
 - [x] **T8.3** Add release workflow: musl tarball, desktop file, icon,
   checksums, GitHub release.
 - [x] **T8.4** Smoke-test the tarball in a clean Alpine container.
-- [x] **T8.5** Tag `v0.1.0` and verify the release assets.
+- [x] **T8.5** Tag `v0.1.0` and `v0.2.0`, and verify the release assets.
 - [x] **T8.6** Add `scripts/upstream-check.sh` schedule and issue automation.
 
 **Verification:** `nix build` succeeds; tagged release contains the binary,

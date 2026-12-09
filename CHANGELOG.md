@@ -2,10 +2,20 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
-## [Unreleased] — 2026-12-04
+## [0.2.0] — 2026-12-09
 
 ### Added
 
+- `dsctl validate --data` for unsaved drafts; `show --json` for a JSON export
+  that round-trips through `apply --data`.
+- Partial `dsctl apply` JSON now merges over the current values instead of
+  clearing omitted sections; CLI locale honors the stored preference and
+  `DESKTOP_SETTINGS_LANG`; `about` reports the detected Niri version.
+- Backup rotation sorts same-second counters numerically; missing nested
+  config parents are created atomically.
+- Tests for guard boundaries, backup rotation, partial JSON, quoted Niri args,
+  module layout, custom-module move, Niri list deletes, boolean fields, and
+  catalog key coverage.
 - Standalone `ashell-validate` crate and CLI: parser derived from ashell
   0.12.1, JSON report, exit codes `0/1/2`, 1 MiB cap, and full-field fixtures.
 - Core config path resolution from XDG directories or explicit overrides.
@@ -80,7 +90,7 @@ All notable changes to this project are documented in this file (Keep a Changelo
 - Spec, plan, intent, and upstream policy updated for the validator-first
   architecture.
 
-## [Unreleased] — 2026-12-03
+## [0.1.0] — 2026-12-09
 
 ### Added
 - Public repository at <https://github.com/skea999/desktop-settings>.

@@ -4,7 +4,7 @@ A native settings application for **ashell** and **Niri**, written in Rust with
 iced. It edits configuration files directly. No daemon, no IPC, no background
 service.
 
-**Status:** alpha. The Ashell and Niri editors, validation/apply pipeline, CLI,
+**Status:** alpha; v0.2.0 released. The Ashell and Niri editors, validation/apply pipeline, CLI,
 i18n, packaging, and release automation are implemented.
 
 ## Features
@@ -12,12 +12,15 @@ i18n, packaging, and release automation are implemented.
 - Full editor for ashell `0.12.1` `~/.config/ashell/config.toml`.
 - Ursine-parity editor for the managed subset of Niri
   `~/.config/niri/config.kdl`.
-- Sections are hidden when the corresponding binary is not on `PATH`.
+- Sections are hidden when their required binaries are absent: `ashell` plus
+  `ashell-validate`, or `niri`.
 - Lossless edits: comments, ordering, includes, and unknown keys are preserved.
 - Blocking validation before every write.
 - Explicit Apply per component, timestamped backup, atomic replace.
 - Main window plus child windows for confirmations and long lists.
 - English and Italian interface, ready for more translations.
+- Headless `dsctl` with `detect`, `show`, `validate`, `set`, `apply`, `reset`,
+  `preferences`, and `about`; every GUI capability has a CLI equivalent.
 
 ## Stack
 

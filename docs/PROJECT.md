@@ -1,8 +1,8 @@
 # desktop-settings — Product Specification
 
-**Status:** approved for implementation
-**Version:** 0.1 draft
-**Date:** 2026-12-03
+**Status:** implemented; v0.2.0 released
+**Version:** 0.2
+**Date:** 2026-12-09
 **Intent:** [`docs/intent/desktop-settings.md`](intent/desktop-settings.md)
 **Plan:** [`docs/TASKS.md`](TASKS.md)
 
@@ -220,7 +220,7 @@ See [ADR 0004](adr/0004-validator-and-model-workspace.md).
 | Crate | Kind | Ships | Contains |
 |-------|------|-------|----------|
 | `desktop-settings-gui` | lib + thin bin `desktop-settings` | GUI binary | iced UI, app state, theme |
-| `desktop-settings-cli` | lib + thin bin `dsctl` | headless CLI | detect/show/validate commands |
+| `desktop-settings-cli` | lib + thin bin `dsctl` | headless CLI | detect, show, validate, set, apply, reset, preferences, about |
 | `desktop-settings-core` | library only | nothing | detection, paths, prefs, validation orchestration, backup/atomic/apply pipeline |
 | `desktop-settings-model` | library only | nothing | hand-written typed models + lossless readers/appliers |
 | `desktop-settings-i18n` | library only | nothing | Fluent catalogs + loader |
@@ -380,7 +380,7 @@ container:
 16. `cargo cyclonedx` SBOM
 17. `markdownlint-cli2`
 18. release build
-19. Nix flake checks and package build
+19. Nix flake checks and package build (tag-only `nix.yml`, outside this gate)
 
 A missing tool is a failure. Nothing is skipped silently.
 
@@ -404,11 +404,13 @@ Additional application tests:
   only for tools missing from the base release.
 - `ci/Containerfile` is the single build, test, static-analysis, and packaging
   image.
-- Nix flake exposes `packages.x86_64-linux.default` and `checks`.
-- Tagged releases publish a tarball containing the binary, desktop entry, icon,
-  README, LICENSE, and a sha256 file.
-- GitHub Actions run the full gate on push and pull requests, and publish on
-  tags.
+- Nix flake exposes `packages.<system>.default` and `checks` for
+  `x86_64-linux` and `aarch64-linux`.
+- Tagged releases publish a tarball containing `desktop-settings`, `dsctl`,
+  `ashell-validate`, the desktop entry, the icon, README, LICENSE, and a sha256
+  file.
+- `ci.yml` runs the blocking gate on pushes to `main` and pull requests.
+  `nix.yml` runs only on `v*` tags; `release.yml` publishes on `v*` tags.
 
 ## 10. Acceptance Criteria
 

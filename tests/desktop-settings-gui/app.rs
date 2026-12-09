@@ -8,6 +8,8 @@ use desktop_settings_gui::app::{
     NiriOutputField, WindowKind,
 };
 use desktop_settings_gui::{App, Args, Message, Section};
+use desktop_settings_model::ashell::AshellConfig;
+use desktop_settings_model::niri::NiriConfig;
 
 fn args() -> Args {
     Args {
@@ -183,6 +185,13 @@ fn ashell_app(path: PathBuf) -> App {
     )
 }
 
+fn ashell_app_selected(name: &str, source: &[u8]) -> (App, PathBuf) {
+    let path = temp_config(name, source);
+    let mut app = ashell_app(path.clone());
+    let _ = app.update(Message::SelectComponent(Component::Ashell));
+    (app, path)
+}
+
 fn ashell_app_with_draft(name: &str, source: &[u8], draft: &[u8]) -> (App, PathBuf) {
     let path = temp_config(name, source);
     let mut app = ashell_app(path.clone());
@@ -202,6 +211,12 @@ fn ashell_app_with_button(name: &str, button_name: &str) -> (App, PathBuf) {
         button_name.to_owned(),
     ));
     (app, path)
+}
+
+fn confirm_window(app: &mut App, kind: ConfirmKind) -> iced::window::Id {
+    let id = iced::window::Id::unique();
+    let _ = app.update(Message::ChildOpened(id, WindowKind::Confirm(kind)));
+    id
 }
 
 fn niri_app(path: PathBuf) -> App {
@@ -254,11 +269,12 @@ fn dirty_draft_applies_and_clears_dirty_state() {
 
 #[test]
 fn external_change_opens_overwrite_confirmation() {
-    let path = temp_config("external", b"position = \"Top\"\n");
-    let mut app = ashell_app(path.clone());
-    let _ = app.update(Message::SelectComponent(Component::Ashell));
+    let (mut app, path) = ashell_app_with_draft(
+        "external",
+        b"position = \"Top\"\n",
+        b"position = \"Bottom\"\n",
+    );
     std::fs::write(&path, b"position = \"Left\"\n").expect("external change");
-    app.set_draft(Component::Ashell, b"position = \"Bottom\"\n".to_vec());
 
     let _ = app.update(Message::Apply(Component::Ashell));
 
@@ -300,9 +316,7 @@ fn reload_discards_the_draft() {
 
 #[test]
 fn ashell_field_edit_reaches_the_file() {
-    let path = temp_config("ashell-field", b"position = \"Top\"\n");
-    let mut app = ashell_app(path.clone());
-    let _ = app.update(Message::SelectComponent(Component::Ashell));
+    let (mut app, path) = ashell_app_selected("ashell-field", b"position = \"Top\"\n");
 
     let _ = app.update(Message::AshellText(
         AshellField::Position,
@@ -407,11 +421,7 @@ fn reset_requires_confirmation_before_writing() {
         std::fs::read(&path).expect("read before reset"),
         b"position = \"Top\"\n"
     );
-    let confirm = iced::window::Id::unique();
-    let _ = app.update(Message::ChildOpened(
-        confirm,
-        WindowKind::Confirm(ConfirmKind::ResetDefaults(Component::Ashell)),
-    ));
+    let confirm = confirm_window(&mut app, ConfirmKind::ResetDefaults(Component::Ashell));
     let _ = app.update(Message::Confirm(confirm));
 
     assert_eq!(std::fs::read(&path).expect("read reset"), b"");
@@ -500,4 +510,144 @@ fn settings_button_delete_round_trip() {
             .expect("read deleted button")
             .contains("DeleteMe")
     );
+}
+#[test]
+fn invalid_draft_is_not_written_and_stays_dirty() {
+    let (mut invalid_app, invalid_path) =
+        ashell_app_with_draft("invalid-draft", b"position = \"Top\"\n", b"INVALID\n");
+
+    let _ = invalid_app.update(Message::Apply(Component::Ashell));
+
+    assert!(invalid_app.is_dirty(Component::Ashell));
+    assert_eq!(
+        std::fs::read(&invalid_path).expect("read original"),
+        b"position = \"Top\"\n"
+    );
+    let state = invalid_app.validation().expect("validation state");
+    assert!(matches!(&state.result, Ok(report) if !report.is_valid()));
+}
+
+#[test]
+fn apply_without_a_validator_does_not_write() {
+    let path = temp_config("missing-validator", b"position = \"Top\"\n");
+    let mut app = ashell_app(path.clone());
+    let _ = app.update(Message::SelectComponent(Component::Ashell));
+    app.set_detection(Detection::default());
+    app.set_draft(Component::Ashell, b"position = \"Bottom\"\n".to_vec());
+
+    let _ = app.update(Message::Apply(Component::Ashell));
+
+    assert_eq!(
+        std::fs::read(&path).expect("read original"),
+        b"position = \"Top\"\n"
+    );
+    assert!(app.validation().is_some_and(|state| state.result.is_err()));
+}
+
+#[test]
+fn cancel_on_reset_keeps_the_file_and_draft() {
+    let (mut app, path) = ashell_app_with_draft(
+        "cancel-reset",
+        b"position = \"Top\"\n",
+        b"position = \"Bottom\"\n",
+    );
+    let _ = app.update(Message::ResetDefaults(Component::Ashell));
+    let confirm = confirm_window(&mut app, ConfirmKind::ResetDefaults(Component::Ashell));
+    let _ = app.update(Message::Cancel(confirm));
+
+    assert!(app.is_dirty(Component::Ashell));
+    assert_eq!(
+        std::fs::read(&path).expect("read original"),
+        b"position = \"Top\"\n"
+    );
+}
+#[test]
+fn module_layout_lists_reach_the_file() {
+    let (mut app, path) = ashell_app_selected("module-layout", b"position = \"Top\"\n");
+
+    let _ = app.update(Message::AshellText(
+        AshellField::ModulesLeft,
+        "[\"a\", \"b\"]".to_owned(),
+    ));
+    let _ = app.update(Message::Apply(Component::Ashell));
+
+    let config = AshellConfig::parse(std::fs::read_to_string(&path).unwrap()).unwrap();
+    let left = config
+        .values()
+        .modules
+        .as_ref()
+        .unwrap()
+        .left
+        .as_ref()
+        .unwrap();
+    assert_eq!(left.as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn custom_module_move_reorders_entries() {
+    let path = temp_config(
+        "module-move",
+        b"[[CustomModule]]\nname = \"a\"\n[[CustomModule]]\nname = \"b\"\n",
+    );
+    let mut app = ashell_app(path.clone());
+    let _ = app.update(Message::SelectComponent(Component::Ashell));
+
+    let _ = app.update(Message::CustomModuleMove(1, -1));
+    let _ = app.update(Message::Apply(Component::Ashell));
+
+    let config = AshellConfig::parse(std::fs::read_to_string(&path).unwrap()).unwrap();
+    let modules = config.values().custom_modules.as_ref().unwrap();
+    assert_eq!(modules[0].name.as_deref(), Some("b"));
+    assert_eq!(modules[1].name.as_deref(), Some("a"));
+}
+
+#[test]
+fn niri_list_deletes_and_quotes_round_trip() {
+    let path = temp_niri(
+        "niri-delete",
+        b"output \"A\" {\n    scale 1\n}\noutput \"B\" {\n    scale 1\n}\nenvironment {\n    A \"1\"\n    B \"2\"\n}\nspawn-at-startup \"a\"\nspawn-at-startup \"b\"\nbinds {\n    Mod+A {\n        spawn \"a\"\n    }\n    Mod+B {\n        spawn \"b\"\n    }\n}\n",
+    );
+    let mut app = niri_app(path.clone());
+    let _ = app.update(Message::SelectComponent(Component::Niri));
+
+    let _ = app.update(Message::NiriOutputDelete(0));
+    let _ = app.update(Message::NiriEnvDelete(0));
+    let _ = app.update(Message::NiriSpawnDelete(0));
+    let _ = app.update(Message::NiriBindDelete(0));
+    let _ = app.update(Message::NiriSpawnText(0, "\"foot --server\"".to_owned()));
+    let _ = app.update(Message::NiriBindActions(
+        0,
+        "spawn \"foot --server\"".to_owned(),
+    ));
+    let _ = app.update(Message::Apply(Component::Niri));
+
+    let config = NiriConfig::parse(std::fs::read_to_string(&path).unwrap()).unwrap();
+    let values = config.values();
+    assert_eq!(values.outputs[0].name, "B");
+    assert_eq!(values.environment[0].name, "B");
+    assert_eq!(values.spawn_at_startup[0].command, ["foot --server"]);
+    assert_eq!(values.keybinds[0].key, "Mod+B");
+    assert_eq!(values.keybinds[0].actions[0].args, ["foot --server"]);
+}
+
+#[test]
+fn boolean_fields_reach_the_file() {
+    let path = temp_config("ashell-bool", b"position = \"Top\"\n");
+    let mut app = ashell_app(path.clone());
+    let _ = app.update(Message::SelectComponent(Component::Ashell));
+    let _ = app.update(Message::AshellBool(AshellField::EscKey, true));
+    let _ = app.update(Message::Apply(Component::Ashell));
+    let config = AshellConfig::parse(std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(config.values().enable_esc_key, Some(true));
+}
+
+#[test]
+fn niri_boolean_fields_reach_the_file() {
+    let path = temp_niri("niri-bool", b"layout {\n    gaps 8\n}\n");
+    let mut app = niri_app(path.clone());
+    let _ = app.update(Message::SelectComponent(Component::Niri));
+    let _ = app.update(Message::NiriBool(NiriField::AnimationsOff, true));
+    let _ = app.update(Message::Apply(Component::Niri));
+    let config = NiriConfig::parse(std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(config.values().animations_off, Some(true));
 }

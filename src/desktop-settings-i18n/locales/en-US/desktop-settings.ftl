@@ -294,3 +294,5 @@ settings-button-icon = Icon
 settings-button-command = Command
 settings-button-status = Status command
 settings-button-tooltip = Tooltip
+nav-about = About
+nav-preferences = Preferences

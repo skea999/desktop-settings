@@ -26,15 +26,52 @@ fn empty_bin() -> PathBuf {
 fn run(args: &[&str]) -> Output {
     let home = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-home");
     fs::create_dir_all(&home).expect("create home");
+    run_with_home(args, &home)
+}
+
+fn run_with_home(args: &[&str], home: &std::path::Path) -> Output {
     Command::new(env!("CARGO_BIN_EXE_dsctl"))
         .args(args)
         .env("PATH", fake_bin())
-        .env("HOME", &home)
-        .env("XDG_CONFIG_HOME", &home)
+        .env("HOME", home)
+        .env("XDG_CONFIG_HOME", home)
         .env("LC_MESSAGES", "en-US")
         .env("LANG", "en-US")
         .output()
         .expect("run dsctl")
+}
+
+fn prefs_home(name: &str) -> PathBuf {
+    let home = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(name)
+        .join(std::process::id().to_string());
+    let _ = fs::remove_dir_all(&home);
+    fs::create_dir_all(&home).expect("create prefs home");
+    home
+}
+
+fn apply_niri_gaps(path: &std::path::Path) -> Output {
+    run(&[
+        "apply",
+        "niri",
+        "--data",
+        "{\"layout_gaps\":20}",
+        "--config",
+        path.to_str().unwrap(),
+    ])
+}
+
+fn set_position(path: &std::path::Path) -> Output {
+    run(&[
+        "set",
+        "ashell",
+        "--path",
+        "position",
+        "--value",
+        "\"Bottom\"",
+        "--config",
+        path.to_str().unwrap(),
+    ])
 }
 
 fn stdout(output: &Output) -> String {
@@ -149,16 +186,7 @@ fn validate_niri_uses_the_detected_binary() {
 #[test]
 fn set_updates_one_field_and_keeps_comments() {
     let path = temp_config("set", b"# keep\nposition = \"Top\"\n");
-    let output = run(&[
-        "set",
-        "ashell",
-        "--path",
-        "position",
-        "--value",
-        "\"Bottom\"",
-        "--config",
-        path.to_str().unwrap(),
-    ]);
+    let output = set_position(&path);
 
     assert!(output.status.success(), "{}", stderr(&output));
     let rendered = fs::read_to_string(&path).expect("read set config");
@@ -206,14 +234,7 @@ fn set_niri_updates_a_scalar() {
 #[test]
 fn apply_replaces_values_from_json() {
     let path = temp_config("apply-json", b"layout {\n    gaps 8\n}\n");
-    let output = run(&[
-        "apply",
-        "niri",
-        "--data",
-        "{\"layout_gaps\":20}",
-        "--config",
-        path.to_str().unwrap(),
-    ]);
+    let output = apply_niri_gaps(&path);
 
     assert!(output.status.success(), "{}", stderr(&output));
     let rendered = fs::read_to_string(&path).expect("read applied niri config");
@@ -239,26 +260,10 @@ fn invalid_set_value_exits_two() {
 
 #[test]
 fn preferences_round_trip_language() {
-    let home = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("cli-prefs")
-        .join(std::process::id().to_string());
-    let _ = fs::remove_dir_all(&home);
-    fs::create_dir_all(&home).expect("create prefs home");
-    let set = Command::new(env!("CARGO_BIN_EXE_dsctl"))
-        .args(["preferences", "--lang", "it-IT"])
-        .env("PATH", fake_bin())
-        .env("HOME", &home)
-        .env("XDG_CONFIG_HOME", &home)
-        .output()
-        .expect("set preferences");
+    let home = prefs_home("cli-prefs");
+    let set = run_with_home(&["preferences", "--lang", "it-IT"], &home);
     assert!(set.status.success(), "{}", stderr(&set));
-    let get = Command::new(env!("CARGO_BIN_EXE_dsctl"))
-        .args(["preferences"])
-        .env("PATH", fake_bin())
-        .env("HOME", &home)
-        .env("XDG_CONFIG_HOME", &home)
-        .output()
-        .expect("get preferences");
+    let get = run_with_home(&["preferences"], &home);
     assert_eq!(stdout(&get).trim(), "it-IT");
 }
 
@@ -296,4 +301,203 @@ fn reset_niri_empties_the_file() {
 
     assert!(output.status.success(), "{}", stderr(&output));
     assert_eq!(fs::read(&path).expect("read reset niri"), b"");
+}
+
+#[test]
+fn validate_accepts_draft_data_without_a_file() {
+    let output = run(&["validate", "ashell", "--data", "position = \"Top\"\n"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+
+    let invalid = run(&["validate", "ashell", "--data", "INVALID\n"]);
+    assert_eq!(invalid.status.code(), Some(1));
+}
+
+#[test]
+fn stored_preference_changes_detect_language() {
+    let home = prefs_home("cli-stored-prefs");
+    let set = run_with_home(&["preferences", "--lang", "it-IT"], &home);
+    assert!(set.status.success());
+
+    let detect = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+        .args(["detect"])
+        .env("PATH", fake_bin())
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", &home)
+        .env("LC_MESSAGES", "en-US")
+        .env("LANG", "en-US")
+        .output()
+        .expect("detect");
+    assert!(stdout(&detect).contains("disponibile"));
+}
+
+#[test]
+fn set_reports_the_backup_path() {
+    let path = temp_config("backup-output", b"position = \"Top\"\n");
+    let output = set_position(&path);
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(stdout(&output).contains("backup:"));
+}
+
+#[test]
+fn unsupported_niri_set_path_exits_two() {
+    let path = temp_config("unsupported-niri", b"layout {\n    gaps 8\n}\n");
+    let output = run(&[
+        "set",
+        "niri",
+        "--path",
+        "outputs.0.scale",
+        "--value",
+        "2",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+
+    assert_eq!(output.status.code(), Some(2));
+}
+
+#[test]
+fn apply_rejects_invalid_json() {
+    let path = temp_config("invalid-json", b"[settings]\n");
+    let output = run(&[
+        "apply",
+        "ashell",
+        "--data",
+        "{",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+
+    assert_eq!(output.status.code(), Some(2));
+}
+
+#[test]
+fn overwrite_flag_applies_to_an_existing_file() {
+    let path = temp_config("overwrite-flag", b"position = \"Top\"\n");
+    let output = run(&[
+        "set",
+        "ashell",
+        "--path",
+        "position",
+        "--value",
+        "\"Bottom\"",
+        "--overwrite",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(fs::read(&path).expect("read"), b"position = \"Bottom\"\n");
+}
+
+#[test]
+fn about_reports_the_detected_niri_version() {
+    let output = run(&["about"]);
+
+    assert!(output.status.success());
+    assert!(stdout(&output).contains("niri version: 25.11.0"));
+}
+#[test]
+fn desktop_settings_lang_env_is_honored() {
+    let home = prefs_home("cli-env-lang");
+    let output = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+        .args(["detect"])
+        .env("PATH", fake_bin())
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", &home)
+        .env("DESKTOP_SETTINGS_LANG", "it-IT")
+        .env("LC_MESSAGES", "en-US")
+        .env("LANG", "en-US")
+        .output()
+        .expect("detect");
+
+    assert!(stdout(&output).contains("disponibile"));
+}
+
+#[test]
+fn partial_ashell_apply_preserves_unmentioned_values() {
+    let source =
+        fs::read(fixture("ashell-validate/fixtures/ashell-full.toml")).expect("read fixture");
+    let path = temp_config("partial-ashell", &source);
+
+    let output = run(&[
+        "apply",
+        "ashell",
+        "--data",
+        "{\"language\":\"it-IT\"}",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    let rendered = fs::read_to_string(&path).expect("read partial ashell");
+    assert!(rendered.contains("max_volume = 150"));
+    assert!(rendered.contains("language = \"it-IT\""));
+    assert!(rendered.contains("[[CustomModule]]"));
+}
+
+#[test]
+fn partial_niri_apply_preserves_lists() {
+    let source =
+        fs::read(fixture("desktop-settings-model/fixtures/niri-full.kdl")).expect("read fixture");
+    let path = temp_config("partial-niri", &source);
+
+    let output = apply_niri_gaps(&path);
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    let rendered = fs::read_to_string(&path).expect("read partial niri");
+    assert!(rendered.contains("output \"eDP-1\""));
+    assert!(rendered.contains("environment"));
+    assert!(rendered.contains("spawn-at-startup"));
+    assert!(rendered.contains("Mod+T"));
+    assert!(rendered.contains("gaps 20"));
+}
+#[test]
+fn show_ashell_json_can_be_applied_back() {
+    let source =
+        fs::read(fixture("ashell-validate/fixtures/ashell-full.toml")).expect("read fixture");
+    let path = temp_config("show-json", &source);
+    let shown = run(&[
+        "show",
+        "ashell",
+        "--json",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+    assert!(shown.status.success(), "{}", stderr(&shown));
+
+    let output = run(&[
+        "apply",
+        "ashell",
+        "--data",
+        std::str::from_utf8(&shown.stdout).unwrap(),
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+
+    assert!(output.status.success(), "{}", stderr(&output));
+}
+
+#[test]
+fn set_creates_a_missing_nested_config() {
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("cli-new-config")
+        .join(std::process::id().to_string());
+    let _ = fs::remove_dir_all(&root);
+    let path = root.join("nested/config.toml");
+
+    let output = run(&[
+        "set",
+        "ashell",
+        "--path",
+        "settings.max_volume",
+        "--value",
+        "150",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    let rendered = fs::read_to_string(&path).expect("read new config");
+    assert!(rendered.contains("max_volume = 150"));
 }

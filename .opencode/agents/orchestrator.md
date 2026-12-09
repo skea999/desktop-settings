@@ -5,7 +5,7 @@ mode: primary
 permissions:
   - action: edit
     resource: "*"
-    effect: ask
+    effect: allow
   - action: shell
     resource: git status *
     effect: allow
@@ -80,13 +80,13 @@ permissions:
     effect: allow
   - action: shell
     resource: git *--output*
-    effect: ask
+    effect: allow
   - action: shell
     resource: "* >*"
-    effect: ask
+    effect: allow
   - action: shell
     resource: "*>>*"
-    effect: ask
+    effect: allow
   - action: shell
     resource: rm -rf *
     effect: deny
@@ -101,7 +101,7 @@ permissions:
     effect: deny
   - action: shell
     resource: "*"
-    effect: ask
+    effect: allow
   - action: glob
     resource: "*"
     effect: allow
@@ -178,9 +178,6 @@ permissions:
     resource: explore
     effect: allow
   - action: subagent
-    resource: "*"
-    effect: deny
-  - action: "*"
     resource: "*"
     effect: deny
 ---

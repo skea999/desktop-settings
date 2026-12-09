@@ -70,3 +70,30 @@ fn catalogs_have_identical_keys() {
         }
     }
 }
+
+#[test]
+fn every_gui_catalog_key_exists_in_both_locales() {
+    let source = include_str!("../../src/desktop-settings-gui/app.rs");
+    let mut keys = BTreeSet::new();
+    for marker in ["self.tr(\"", "translator.text(\""] {
+        for rest in source.split(marker).skip(1) {
+            if let Some(end) = rest.find('"') {
+                let key = &rest[..end];
+                if !key.is_empty() && !key.contains('{') {
+                    keys.insert(key);
+                }
+            }
+        }
+    }
+    assert!(!keys.is_empty());
+    for locale in [Locale::EnUs, Locale::ItIt] {
+        let translator = Translator::new(locale).expect("load catalog");
+        for key in &keys {
+            assert!(
+                translator.try_text(key).is_some(),
+                "missing {key} in {}",
+                locale.tag()
+            );
+        }
+    }
+}

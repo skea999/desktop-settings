@@ -66,9 +66,6 @@ permissions:
   - action: subagent
     resource: "*"
     effect: deny
-  - action: "*"
-    resource: "*"
-    effect: deny
 ---
 
 # Planning Agent

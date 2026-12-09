@@ -181,6 +181,44 @@ fn all_scalar_fields_round_trip() {
 }
 
 #[test]
+fn output_optional_fields_can_be_cleared() {
+    let config = parsed();
+    let mut values = config.values().clone();
+    values.outputs[0].scale = None;
+    values.outputs[0].mode = None;
+    values.outputs[0].transform = None;
+    values.outputs[0].position = None;
+    values.outputs[0].variable_refresh_rate = None;
+
+    let rendered = apply(&config, &values).expect("clear output fields");
+    let reparsed = NiriConfig::parse(&rendered).expect("reparse cleared output");
+
+    assert_eq!(reparsed.values().outputs[0].scale, None);
+    assert_eq!(reparsed.values().outputs[0].mode, None);
+    assert_eq!(reparsed.values().outputs[0].transform, None);
+    assert_eq!(reparsed.values().outputs[0].position, None);
+    assert_eq!(reparsed.values().outputs[0].variable_refresh_rate, None);
+}
+
+#[test]
+fn enabling_a_flag_clears_a_false_argument() {
+    let config = NiriConfig::parse("input {\n    touchpad {\n        tap false\n    }\n}\n")
+        .expect("parse flag");
+    let mut values = config.values().clone();
+    values.touchpad_tap = Some(true);
+
+    let rendered = apply(&config, &values).expect("enable flag");
+
+    assert_eq!(
+        NiriConfig::parse(&rendered)
+            .expect("reparse flag")
+            .values()
+            .touchpad_tap,
+        Some(true)
+    );
+}
+
+#[test]
 fn missing_managed_nodes_are_inserted() {
     let config = NiriConfig::parse("// empty\n").expect("parse empty");
     let values = NiriValues {

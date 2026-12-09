@@ -56,12 +56,21 @@ pub fn prune(path: &Path, keep: usize) -> Result<(), BackupError> {
                 .is_some_and(|name| name.to_string_lossy().starts_with(&prefix))
         })
         .collect::<Vec<_>>();
-    backups.sort();
+    backups.sort_by_key(|backup| backup_key(backup, &prefix));
     let remove = backups.len().saturating_sub(keep);
     for old in backups.into_iter().take(remove) {
         fs::remove_file(&old).map_err(|source| BackupError::Remove { path: old, source })?;
     }
     Ok(())
+}
+
+fn backup_key(path: &Path, prefix: &str) -> (String, u64) {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let suffix = name.strip_prefix(prefix).unwrap_or("");
+    match suffix.split_once('-') {
+        Some((stamp, counter)) => (stamp.to_owned(), counter.parse().unwrap_or(u64::MAX)),
+        None => (suffix.to_owned(), 0),
+    }
 }
 
 fn backup_path(path: &Path, stamp: &str) -> PathBuf {

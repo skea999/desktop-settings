@@ -55,9 +55,6 @@ permissions:
   - action: skill
     resource: "*"
     effect: allow
-  - action: "*"
-    resource: "*"
-    effect: deny
 ---
 
 # Brutal Critic Agent

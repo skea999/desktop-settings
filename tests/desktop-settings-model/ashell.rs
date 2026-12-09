@@ -219,6 +219,19 @@ fn validator_accepts_the_rendered_full_config() {
     assert_eq!(reparsed.values().language.as_deref(), Some("it-IT"));
 }
 #[test]
+fn every_typed_field_survives_serialize_and_apply() {
+    let values = parsed().values().clone();
+    let serialized = toml::to_string(&values).expect("serialize values");
+    let reparsed = AshellConfig::parse(serialized).expect("reparse values");
+    assert_eq!(reparsed.values(), &values);
+
+    let empty = AshellConfig::parse("").expect("parse empty");
+    let rendered = apply(&empty, &values).expect("apply values into empty");
+    let reparsed = AshellConfig::parse(rendered).expect("reparse applied values");
+    assert_eq!(reparsed.values(), &values);
+}
+
+#[test]
 fn custom_buttons_round_trip() {
     let config = AshellConfig::parse("[settings]\n").expect("parse settings");
     let mut values = config.values().clone();

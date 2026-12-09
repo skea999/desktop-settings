@@ -2246,6 +2246,20 @@ impl App {
         .spacing(10);
 
         let mut found = false;
+        items =
+            items.push(text(self.tr(
+                "overview-component",
+                &[
+                    ("name", "ashell-validate"),
+                    (
+                        "path",
+                        &self.detection.ashell_validate.as_ref().map_or_else(
+                            || "not found".to_owned(),
+                            |path| path.display().to_string(),
+                        ),
+                    ),
+                ],
+            )));
         for component in Component::ALL {
             let name = self.component_name(component);
             match self.detection.binary(component) {
@@ -2471,7 +2485,7 @@ impl App {
         let Some(spawn) = form.values.spawn_at_startup.get_mut(index) else {
             return;
         };
-        spawn.command = value.split_whitespace().map(str::to_owned).collect();
+        spawn.command = split_quoted(value);
         self.render_niri_draft();
     }
 
@@ -2528,14 +2542,14 @@ impl App {
         if let Some(form) = &mut self.niri_form
             && let Some(bind) = form.values.keybinds.get_mut(index)
         {
-            bind.actions = value
-                .split(';')
+            bind.actions = split_actions(value)
+                .into_iter()
                 .filter_map(|action| {
-                    let mut parts = action.split_whitespace();
+                    let mut parts = split_quoted(action).into_iter();
                     let name = parts.next()?;
                     Some(NiriBindAction {
-                        name: name.to_owned(),
-                        args: parts.map(str::to_owned).collect(),
+                        name,
+                        args: parts.collect(),
                     })
                 })
                 .collect();
@@ -4592,6 +4606,16 @@ impl App {
         }
 
         items = items.push(text(self.tr("ashell-more", &[])).size(12));
+        if let Some(state) = &self.validation
+            && state.component == Component::Ashell
+            && !matches!(&state.result, Ok(report) if report.is_valid())
+        {
+            items = items.push(
+                button(text(self.tr("validation-open", &[])))
+                    .style(theme::danger_button)
+                    .on_press(Message::OpenValidation),
+            );
+        }
         items = items.push(self.view_editor_actions(Component::Ashell, dirty));
         items = items.push(
             button(text(self.tr("module-layout", &[])))
@@ -4644,6 +4668,20 @@ impl App {
         ]
         .spacing(8);
 
+        items =
+            items.push(text(self.tr(
+                "overview-component",
+                &[
+                    ("name", "ashell-validate"),
+                    (
+                        "path",
+                        &self.detection.ashell_validate.as_ref().map_or_else(
+                            || "not found".to_owned(),
+                            |path| path.display().to_string(),
+                        ),
+                    ),
+                ],
+            )));
         for component in Component::ALL {
             let name = self.component_name(component);
             match self.detection.binary(component) {
@@ -5203,6 +5241,78 @@ fn query_niri_version(niri: &Option<PathBuf>) -> Option<String> {
     let output = Command::new(niri).arg("--version").output().ok()?;
     let text = String::from_utf8_lossy(&output.stdout);
     text.split_whitespace().nth(1).map(str::to_owned)
+}
+
+fn split_quoted(value: &str) -> Vec<String> {
+    let mut parts = Vec::new();
+    let mut current = String::new();
+    let mut quote = None;
+    let mut escaped = false;
+    for character in value.chars() {
+        if escaped {
+            current.push(character);
+            escaped = false;
+            continue;
+        }
+        if character == '\\' && quote != Some('\'') {
+            escaped = true;
+            continue;
+        }
+        if let Some(delimiter) = quote {
+            if character == delimiter {
+                quote = None;
+            } else {
+                current.push(character);
+            }
+            continue;
+        }
+        match character {
+            '"' | '\'' => quote = Some(character),
+            c if c.is_whitespace() => {
+                if !current.is_empty() {
+                    parts.push(std::mem::take(&mut current));
+                }
+            }
+            _ => current.push(character),
+        }
+    }
+    if !current.is_empty() {
+        parts.push(current);
+    }
+    parts
+}
+
+fn split_actions(value: &str) -> Vec<&str> {
+    let mut actions = Vec::new();
+    let mut start = 0;
+    let mut quote = None;
+    let mut escaped = false;
+    for (index, character) in value.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if character == '\\' && quote != Some('\'') {
+            escaped = true;
+            continue;
+        }
+        if let Some(delimiter) = quote {
+            if character == delimiter {
+                quote = None;
+            }
+            continue;
+        }
+        match character {
+            '"' | '\'' => quote = Some(character),
+            ';' => {
+                actions.push(value[start..index].trim());
+                start = index + 1;
+            }
+            _ => {}
+        }
+    }
+    actions.push(value[start..].trim());
+    actions
 }
 
 fn number_text<T: std::fmt::Display>(value: Option<T>) -> String {

@@ -31,17 +31,7 @@ pub fn resolve_target(path: &Path) -> Result<PathBuf, GuardError> {
         Ok(_) => Err(GuardError::NotRegular {
             path: path.to_path_buf(),
         }),
-        Err(source) if source.kind() == io::ErrorKind::NotFound => {
-            let parent = path.parent().unwrap_or_else(|| Path::new("."));
-            let parent = fs::canonicalize(parent).map_err(|source| GuardError::Io {
-                path: parent.to_path_buf(),
-                source,
-            })?;
-            let name = path.file_name().ok_or_else(|| GuardError::NotRegular {
-                path: path.to_path_buf(),
-            })?;
-            Ok(parent.join(name))
-        }
+        Err(source) if source.kind() == io::ErrorKind::NotFound => resolve_missing(path),
         Err(source) => Err(GuardError::Io {
             path: path.to_path_buf(),
             source,
@@ -80,6 +70,35 @@ pub fn read(path: &Path) -> Result<Vec<u8>, GuardError> {
 /// True when the file no longer matches the bytes that were loaded.
 pub fn changed(path: &Path, expected: &[u8]) -> Result<bool, GuardError> {
     Ok(read(path)? != expected)
+}
+
+fn resolve_missing(path: &Path) -> Result<PathBuf, GuardError> {
+    let name = path.file_name().ok_or_else(|| GuardError::NotRegular {
+        path: path.to_path_buf(),
+    })?;
+    let mut suffix = vec![name.to_os_string()];
+    let mut ancestor = path.parent().unwrap_or_else(|| Path::new("."));
+    if ancestor.as_os_str().is_empty() {
+        ancestor = Path::new(".");
+    }
+    while !ancestor.exists() {
+        let Some(name) = ancestor.file_name() else {
+            return Err(GuardError::Io {
+                path: path.to_path_buf(),
+                source: io::Error::new(io::ErrorKind::NotFound, "no existing ancestor"),
+            });
+        };
+        suffix.push(name.to_os_string());
+        ancestor = ancestor.parent().unwrap_or_else(|| Path::new("."));
+    }
+    let mut resolved = fs::canonicalize(ancestor).map_err(|source| GuardError::Io {
+        path: ancestor.to_path_buf(),
+        source,
+    })?;
+    for component in suffix.iter().rev() {
+        resolved.push(component);
+    }
+    Ok(resolved)
 }
 
 fn require_regular_file(path: &Path) -> Result<(), GuardError> {

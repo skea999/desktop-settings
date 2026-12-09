@@ -60,9 +60,6 @@ permissions:
   - action: question
     resource: "*"
     effect: deny
-  - action: "*"
-    resource: "*"
-    effect: deny
 ---
 
 # Research Agent

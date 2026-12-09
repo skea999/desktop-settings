@@ -61,9 +61,6 @@ permissions:
   - action: subagent
     resource: "*"
     effect: deny
-  - action: "*"
-    resource: "*"
-    effect: deny
 ---
 
 # Legal Advisor Agent

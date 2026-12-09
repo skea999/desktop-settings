@@ -288,32 +288,41 @@ fn apply_outputs(document: &mut KdlDocument, current: &[NiriOutput], desired: &[
     for output in desired {
         let previous = current.iter().find(|item| item.name == output.name);
         let node = ensure_output(document, &output.name);
-        if (previous.is_none() || previous.is_some_and(|item| item.mode != output.mode))
-            && let Some(mode) = &output.mode
-        {
-            set_child_string(node, "mode", mode);
+        if previous.map_or(output.mode.is_some(), |item| item.mode != output.mode) {
+            match &output.mode {
+                Some(mode) => set_child_string(node, "mode", mode),
+                None => remove_child(node, "mode"),
+            }
         }
-        if (previous.is_none() || previous.is_some_and(|item| item.scale != output.scale))
-            && let Some(scale) = output.scale
-        {
-            set_child_number(node, "scale", scale);
+        if previous.map_or(output.scale.is_some(), |item| item.scale != output.scale) {
+            match output.scale {
+                Some(scale) => set_child_number(node, "scale", scale),
+                None => remove_child(node, "scale"),
+            }
         }
-        if (previous.is_none() || previous.is_some_and(|item| item.transform != output.transform))
-            && let Some(transform) = &output.transform
-        {
-            set_child_string(node, "transform", transform);
+        if previous.map_or(output.transform.is_some(), |item| {
+            item.transform != output.transform
+        }) {
+            match &output.transform {
+                Some(transform) => set_child_string(node, "transform", transform),
+                None => remove_child(node, "transform"),
+            }
         }
-        if (previous.is_none() || previous.is_some_and(|item| item.position != output.position))
-            && let Some(position) = output.position
-        {
-            set_position(node, position);
+        if previous.map_or(output.position.is_some(), |item| {
+            item.position != output.position
+        }) {
+            match output.position {
+                Some(position) => set_position(node, position),
+                None => remove_child(node, "position"),
+            }
         }
-        if (previous.is_none()
-            || previous
-                .is_some_and(|item| item.variable_refresh_rate != output.variable_refresh_rate))
-            && let Some(vrr) = output.variable_refresh_rate
-        {
-            set_vrr(node, vrr);
+        if previous.map_or(output.variable_refresh_rate.is_some(), |item| {
+            item.variable_refresh_rate != output.variable_refresh_rate
+        }) {
+            match output.variable_refresh_rate {
+                Some(vrr) => set_vrr(node, vrr),
+                None => remove_child(node, "variable-refresh-rate"),
+            }
         }
     }
 }
@@ -337,6 +346,14 @@ fn ensure_output<'a>(document: &'a mut KdlDocument, name: &str) -> &'a mut KdlNo
         }
     };
     &mut document.nodes_mut()[index]
+}
+
+fn remove_child(node: &mut KdlNode, name: &str) {
+    if let Some(children) = node.children_mut() {
+        children
+            .nodes_mut()
+            .retain(|child| child.name().value() != name);
+    }
 }
 
 fn set_position(node: &mut KdlNode, position: NiriPosition) {
@@ -567,7 +584,8 @@ fn remove_path(document: &mut KdlDocument, path: &[&str]) {
 
 fn set_flag(document: &mut KdlDocument, path: &[&str], on: bool) {
     if on {
-        ensure_path(document, path);
+        let node = ensure_path(document, path);
+        node.entries_mut().clear();
     } else {
         remove_path(document, path);
     }

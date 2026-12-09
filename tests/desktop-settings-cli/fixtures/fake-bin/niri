@@ -1,4 +1,8 @@
 #!/bin/sh
+if [ "${1:-}" = "--version" ]; then
+    printf 'niri 25.11.0\n'
+    exit 0
+fi
 [ "$1" = "validate" ] || exit 2
 [ "$2" = "-c" ] || exit 2
 [ -f "$3" ] || exit 2

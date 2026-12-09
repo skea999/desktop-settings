@@ -15,6 +15,7 @@ pub fn case_dir(namespace: &str, name: &str) -> PathBuf {
 
 /// Unix permission bits for a path.
 #[cfg(unix)]
+#[allow(dead_code)]
 pub fn file_mode(path: &Path) -> u32 {
     use std::os::unix::fs::PermissionsExt;
     fs::metadata(path)

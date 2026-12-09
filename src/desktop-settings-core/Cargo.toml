@@ -34,6 +34,15 @@ path = "../../tests/desktop-settings-core/apply.rs"
 name = "atomic"
 path = "../../tests/desktop-settings-core/atomic.rs"
 
+[[test]]
+name = "backup"
+path = "../../tests/desktop-settings-core/backup.rs"
+
+[[test]]
+name = "guard"
+path = "../../tests/desktop-settings-core/guard.rs"
+
+
 [lib]
 path = "lib.rs"
 
