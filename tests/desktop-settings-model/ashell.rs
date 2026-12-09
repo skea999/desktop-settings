@@ -14,17 +14,18 @@ fn parsed() -> AshellConfig {
 }
 
 fn validator() -> PathBuf {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let target = std::env::var_os("CARGO_TARGET_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("artifacts/target"));
-    for profile in ["debug", "release"] {
-        let path = target.join(profile).join("ashell-validate");
-        if path.is_file() {
-            return path;
-        }
-    }
-    panic!("ashell-validate binary missing under {}", target.display());
+    let executable = std::env::current_exe().expect("test executable path");
+    let profile = executable
+        .parent()
+        .and_then(|path| path.parent())
+        .expect("cargo profile directory");
+    let candidate = profile.join("ashell-validate");
+    assert!(
+        candidate.is_file(),
+        "ashell-validate binary missing at {}",
+        candidate.display()
+    );
+    candidate
 }
 
 #[test]
