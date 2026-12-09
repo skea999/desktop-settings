@@ -1,19 +1,19 @@
 # Roadmap
 
-**Status:** pre-alpha — Phase 2 six-crate workspace in progress
-**Updated:** 2026-12-04
+**Status:** alpha — v0.1.0 released
+**Updated:** 2026-12-09
 
 ## Milestones
 
 | Ver | Target | Status | What |
 |-----|--------|--------|------|
 | v0.1 | Scaffold | Done | Cargo package, Alpine CI image, gate scripts, minimal window |
-| v0.2 | Config core | Next | `ashell-validate` binary, typed models, lossless edits |
-| v0.3 | Ashell editor | Planned | Full ashell 0.12.1 configuration UI |
-| v0.4 | Niri editor | Planned | Ursine-parity Niri UI |
-| v0.5 | Safety | Planned | Apply, backups, atomic writes, conflict detection, child windows |
-| v0.6 | Hardening | Planned | Full test gate, fuzzing, SBOM, packaging, upstream automation |
-| v1.0 | Release | Planned | Nix package, musl tarball, tagged release, public documentation |
+| v0.2 | Config core | Done | `ashell-validate` binary, typed models, lossless edits |
+| v0.3 | Ashell editor | Done | Full ashell 0.12.1 configuration UI |
+| v0.4 | Niri editor | Done | Ursine-parity Niri UI |
+| v0.5 | Safety | Done | Apply, backups, atomic writes, conflict detection, child windows |
+| v0.6 | Hardening | Done | Full test gate, SBOM, packaging, upstream automation |
+| v1.0 | Release | Done | Nix package, musl tarball, tagged release, public documentation |
 
 ## Pipeline
 
@@ -21,19 +21,19 @@
 |---------|------|--------|-------|
 | Documentation and intent | P0 | Done | First push |
 | Build skeleton | P0 | Done | Cargo, container, scripts |
-| Six-crate workspace | P0 | Next | core, model, i18n, CLI, validator |
-| `ashell-validate` binary | P0 | Next | Parser plus JSON report |
-| Niri subset | P0 | Planned | `niri validate` as oracle |
-| Multi-window shell | P0 | Planned | iced 0.14 child windows |
-| Full ashell UI | P0 | Planned | Large surface |
-| Niri UI | P0 | Planned | Ursine parity |
-| Apply pipeline | P0 | Planned | Lossless, backup, atomic |
-| Full gate | P0 | Planned | Ursine parity |
-| Nix and release | P1 | Planned | Package and tarball |
-| Upstream `ashell config validate` | P2 | Backlog | Drop the validator crate if accepted |
+| Six-crate workspace | P0 | Done | core, model, i18n, CLI, validator |
+| `ashell-validate` binary | P0 | Done | Parser plus JSON report |
+| Niri subset | P0 | Done | `niri validate` as oracle |
+| Multi-window shell | P0 | Done | iced 0.14 child windows |
+| Full ashell UI | P0 | Done | Large surface |
+| Niri UI | P0 | Done | Ursine parity |
+| Apply pipeline | P0 | Done | Lossless, backup, atomic |
+| Full gate | P0 | Done | Ursine parity |
+| Nix and release | P1 | Done | Package and tarball |
+| Upstream `ashell config validate` | P2 | Backlog | Issue opened; PR after maintainer reply. Proposal: `docs/upstream-proposal.md` |
 
 ## Timeline
 
 No dates. Order and verification gates only.
 
-**Next review:** after Phase 1 scaffold.
+**Next review:** after maintainer reply on the upstream issue.
