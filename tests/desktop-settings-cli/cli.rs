@@ -185,6 +185,25 @@ fn reset_empties_the_config_and_keeps_a_backup() {
 }
 
 #[test]
+fn set_niri_updates_a_scalar() {
+    let path = temp_config("niri-set", b"layout {\n    gaps 8\n}\n");
+    let output = run(&[
+        "set",
+        "niri",
+        "--path",
+        "layout.gaps",
+        "--value",
+        "20",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    let rendered = fs::read_to_string(&path).expect("read set niri config");
+    assert!(rendered.contains("gaps 20"));
+}
+
+#[test]
 fn invalid_set_value_exits_two() {
     let path = temp_config("invalid-set", b"position = \"Top\"\n");
     let output = run(&[

@@ -42,6 +42,10 @@ All notable changes to this project are documented in this file (Keep a Changelo
   reset-to-defaults requires confirmation.
 - CLI parity rule and commands: `dsctl set`, `reset`, `preferences`, and
   `about` now mirror the GUI editor/application surface.
+- Niri editor starts with layout, animations, input, gestures, screenshot, and
+  hotkey-overlay fields; `dsctl set niri` covers the same scalar paths.
+- Security: bumped `serde_json` to 1.0.157 and `serde` to 1.0.230 for the
+  RawValue advisories and yanked-crate warnings.
 
 ### Changed
 - Architecture respec via ADR 0004: six-crate workspace split by

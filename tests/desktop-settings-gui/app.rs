@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use desktop_settings_core::detect::{Component, Detection};
-use desktop_settings_gui::app::{AshellField, ConfirmKind, WindowKind};
+use desktop_settings_gui::app::{AshellField, ConfirmKind, NiriField, WindowKind};
 use desktop_settings_gui::{App, Args, Message, Section};
 
 fn args() -> Args {
@@ -144,15 +144,19 @@ fn validation_uses_the_detected_validator() {
     assert!(state.result.as_ref().is_ok_and(|report| report.is_valid()));
 }
 
-fn temp_config(name: &str, contents: &[u8]) -> PathBuf {
+fn temp_file(name: &str, file_name: &str, contents: &[u8]) -> PathBuf {
     let directory = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join("gui")
         .join(format!("{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&directory);
     std::fs::create_dir_all(&directory).expect("create temp config dir");
-    let path = directory.join("config.toml");
+    let path = directory.join(file_name);
     std::fs::write(&path, contents).expect("write temp config");
     path
+}
+
+fn temp_config(name: &str, contents: &[u8]) -> PathBuf {
+    temp_file(name, "config.toml", contents)
 }
 
 fn validator() -> PathBuf {
@@ -266,4 +270,38 @@ fn ashell_field_edit_reaches_the_file() {
     assert!(!app.is_dirty(Component::Ashell));
     let rendered = std::fs::read_to_string(&path).expect("read applied config");
     assert!(rendered.contains("position = \"Bottom\""));
+}
+
+fn temp_niri(name: &str, contents: &[u8]) -> PathBuf {
+    temp_file(name, "config.kdl", contents)
+}
+
+#[test]
+fn niri_field_edit_reaches_the_file() {
+    let path = temp_niri("niri-field", b"layout {\n    gaps 8\n}\n");
+    let mut app = App::for_test(
+        Args {
+            ashell_config: None,
+            niri_config: Some(path.clone()),
+            lang: None,
+        },
+        Detection {
+            ashell: None,
+            ashell_validate: None,
+            niri: Some(
+                PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("../..")
+                    .join("tests/desktop-settings-cli/fixtures/fake-bin/niri"),
+            ),
+        },
+    );
+    let _ = app.update(Message::SelectComponent(Component::Niri));
+
+    let _ = app.update(Message::NiriText(NiriField::LayoutGaps, "20".to_owned()));
+    assert!(app.is_dirty(Component::Niri));
+    let _ = app.update(Message::Apply(Component::Niri));
+
+    assert!(!app.is_dirty(Component::Niri));
+    let rendered = std::fs::read_to_string(&path).expect("read applied niri config");
+    assert!(rendered.contains("gaps 20"));
 }

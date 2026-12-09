@@ -14,6 +14,7 @@ use desktop_settings_core::validate::{
 };
 use desktop_settings_i18n::{Locale, Translator};
 use desktop_settings_model::ashell::{self, AshellConfig, AshellValues, CustomModule};
+use desktop_settings_model::niri::{self, NiriConfig, NiriValues};
 use iced::widget::{button, checkbox, column, container, row, scrollable, text, text_input};
 use iced::{Element, Fill, Length, Size, Subscription, Task, Theme, window};
 
@@ -41,6 +42,7 @@ pub struct App {
     translator: Translator,
     editors: BTreeMap<Component, EditorState>,
     ashell_form: Option<AshellForm>,
+    niri_form: Option<NiriForm>,
     validation: Option<ValidationState>,
 }
 
@@ -49,6 +51,56 @@ struct AshellForm {
     baseline: AshellConfig,
     values: AshellValues,
     error: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+struct NiriForm {
+    baseline: NiriConfig,
+    values: NiriValues,
+    error: Option<String>,
+}
+
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NiriField {
+    LayoutGaps,
+    BorderWidth,
+    FocusRingWidth,
+    StrutLeft,
+    StrutRight,
+    StrutTop,
+    StrutBottom,
+    AnimationsOff,
+    AnimationsSlowdown,
+    WindowOpenMs,
+    WindowOpenCurve,
+    WindowCloseMs,
+    WindowCloseCurve,
+    KeyboardLayout,
+    KeyboardRepeatDelay,
+    KeyboardRepeatRate,
+    KeyboardTrackLayout,
+    KeyboardNumlock,
+    TouchpadTap,
+    TouchpadNaturalScroll,
+    TouchpadDwt,
+    TouchpadAccelSpeed,
+    TouchpadAccelProfile,
+    MouseAccelSpeed,
+    MouseAccelProfile,
+    MouseNaturalScroll,
+    CursorSize,
+    CursorTheme,
+    ScreenshotPath,
+    HotkeySkip,
+    HotCorners,
+    HotCornersOff,
+    EdgeViewWidth,
+    EdgeViewDelay,
+    EdgeViewSpeed,
+    EdgeWorkspaceHeight,
+    EdgeWorkspaceDelay,
+    EdgeWorkspaceSpeed,
 }
 
 #[doc(hidden)]
@@ -275,6 +327,8 @@ pub enum Message {
     AshellText(AshellField, String),
     AshellBool(AshellField, bool),
     AshellOutputs(String),
+    NiriText(NiriField, String),
+    NiriBool(NiriField, bool),
     SetLanguage(String),
     OpenAbout,
     OpenPreferences,
@@ -314,6 +368,7 @@ impl App {
                 translator: translator(locale),
                 editors: BTreeMap::new(),
                 ashell_form: None,
+                niri_form: None,
                 validation: None,
             },
             open.map(Message::WindowOpened),
@@ -342,6 +397,7 @@ impl App {
             translator: translator(locale),
             editors: BTreeMap::new(),
             ashell_form: None,
+            niri_form: None,
             validation: None,
         }
     }
@@ -412,6 +468,14 @@ impl App {
             }
             Message::AshellOutputs(value) => {
                 self.update_ashell_outputs(&value);
+                Task::none()
+            }
+            Message::NiriText(field, value) => {
+                self.update_niri_text(field, &value);
+                Task::none()
+            }
+            Message::NiriBool(field, value) => {
+                self.update_niri_bool(field, value);
                 Task::none()
             }
             Message::SetLanguage(tag) => {
@@ -497,6 +561,9 @@ impl App {
         if component == Component::Ashell {
             self.rebuild_ashell_form();
         }
+        if component == Component::Niri {
+            self.rebuild_niri_form();
+        }
     }
 
     fn open_child(kind: WindowKind, size: (f32, f32)) -> Task<Message> {
@@ -544,6 +611,9 @@ impl App {
         if component == Component::Ashell {
             self.rebuild_ashell_form();
         }
+        if component == Component::Niri {
+            self.rebuild_niri_form();
+        }
     }
 
     fn reload_component(&mut self, component: Component) {
@@ -552,6 +622,9 @@ impl App {
         self.validation = None;
         if component == Component::Ashell {
             self.rebuild_ashell_form();
+        }
+        if component == Component::Niri {
+            self.rebuild_niri_form();
         }
     }
 
@@ -681,6 +754,9 @@ impl App {
                 if component == Component::Ashell {
                     self.rebuild_ashell_form();
                 }
+                if component == Component::Niri {
+                    self.rebuild_niri_form();
+                }
                 Task::none()
             }
             Err(ApplyError::ExternalChange) => self.open_confirm(ConfirmKind::Overwrite(component)),
@@ -721,6 +797,135 @@ impl App {
             },
         };
         self.ashell_form = Some(form);
+    }
+
+    fn rebuild_niri_form(&mut self) {
+        let Some(editor) = self.editors.get(&Component::Niri) else {
+            self.niri_form = None;
+            return;
+        };
+        let source = String::from_utf8(editor.draft.clone());
+        let form = match source {
+            Ok(source) => match NiriConfig::parse(source) {
+                Ok(baseline) => NiriForm {
+                    values: baseline.values().clone(),
+                    baseline,
+                    error: None,
+                },
+                Err(error) => NiriForm {
+                    baseline: NiriConfig::parse("").expect("empty config parses"),
+                    values: NiriValues::default(),
+                    error: Some(error.to_string()),
+                },
+            },
+            Err(error) => NiriForm {
+                baseline: NiriConfig::parse("").expect("empty config parses"),
+                values: NiriValues::default(),
+                error: Some(error.to_string()),
+            },
+        };
+        self.niri_form = Some(form);
+    }
+
+    fn update_niri_text(&mut self, field: NiriField, value: &str) {
+        let Some(form) = &mut self.niri_form else {
+            return;
+        };
+        let values = &mut form.values;
+        let string = || (!value.is_empty()).then(|| value.to_owned());
+        match field {
+            NiriField::LayoutGaps => values.layout_gaps = value.parse().ok(),
+            NiriField::BorderWidth => values.layout_border_width = value.parse().ok(),
+            NiriField::FocusRingWidth => values.layout_focus_ring_width = value.parse().ok(),
+            NiriField::StrutLeft => values.layout_struts.left = value.parse().ok(),
+            NiriField::StrutRight => values.layout_struts.right = value.parse().ok(),
+            NiriField::StrutTop => values.layout_struts.top = value.parse().ok(),
+            NiriField::StrutBottom => values.layout_struts.bottom = value.parse().ok(),
+            NiriField::AnimationsSlowdown => values.animations_slowdown = value.parse().ok(),
+            NiriField::WindowOpenMs => values.animations_window_open_ms = value.parse().ok(),
+            NiriField::WindowOpenCurve => values.animations_window_open_curve = string(),
+            NiriField::WindowCloseMs => values.animations_window_close_ms = value.parse().ok(),
+            NiriField::WindowCloseCurve => values.animations_window_close_curve = string(),
+            NiriField::KeyboardLayout => values.keyboard_layout = string(),
+            NiriField::KeyboardRepeatDelay => values.keyboard_repeat_delay = value.parse().ok(),
+            NiriField::KeyboardRepeatRate => values.keyboard_repeat_rate = value.parse().ok(),
+            NiriField::KeyboardTrackLayout => values.keyboard_track_layout = string(),
+            NiriField::TouchpadAccelSpeed => values.touchpad_accel_speed = value.parse().ok(),
+            NiriField::TouchpadAccelProfile => values.touchpad_accel_profile = string(),
+            NiriField::MouseAccelSpeed => values.mouse_accel_speed = value.parse().ok(),
+            NiriField::MouseAccelProfile => values.mouse_accel_profile = string(),
+            NiriField::CursorSize => values.cursor_size = value.parse().ok(),
+            NiriField::CursorTheme => values.cursor_theme = string(),
+            NiriField::ScreenshotPath => values.screenshot_path = string(),
+            NiriField::HotCorners => {
+                values.gestures.hot_corners = value
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|corner| !corner.is_empty())
+                    .map(str::to_owned)
+                    .collect();
+            }
+            NiriField::EdgeViewWidth => {
+                values.gestures.dnd_edge_view_scroll.trigger_width = value.parse().ok();
+            }
+            NiriField::EdgeViewDelay => {
+                values.gestures.dnd_edge_view_scroll.delay_ms = value.parse().ok();
+            }
+            NiriField::EdgeViewSpeed => {
+                values.gestures.dnd_edge_view_scroll.max_speed = value.parse().ok();
+            }
+            NiriField::EdgeWorkspaceHeight => {
+                values.gestures.dnd_edge_workspace_switch.trigger_height = value.parse().ok();
+            }
+            NiriField::EdgeWorkspaceDelay => {
+                values.gestures.dnd_edge_workspace_switch.delay_ms = value.parse().ok();
+            }
+            NiriField::EdgeWorkspaceSpeed => {
+                values.gestures.dnd_edge_workspace_switch.max_speed = value.parse().ok();
+            }
+            NiriField::AnimationsOff
+            | NiriField::KeyboardNumlock
+            | NiriField::TouchpadTap
+            | NiriField::TouchpadNaturalScroll
+            | NiriField::TouchpadDwt
+            | NiriField::MouseNaturalScroll
+            | NiriField::HotkeySkip
+            | NiriField::HotCornersOff => {}
+        }
+        self.render_niri_draft();
+    }
+
+    fn update_niri_bool(&mut self, field: NiriField, value: bool) {
+        let Some(form) = &mut self.niri_form else {
+            return;
+        };
+        let values = &mut form.values;
+        match field {
+            NiriField::AnimationsOff => values.animations_off = Some(value),
+            NiriField::KeyboardNumlock => values.keyboard_numlock = Some(value),
+            NiriField::TouchpadTap => values.touchpad_tap = Some(value),
+            NiriField::TouchpadNaturalScroll => values.touchpad_natural_scroll = Some(value),
+            NiriField::TouchpadDwt => values.touchpad_dwt = Some(value),
+            NiriField::MouseNaturalScroll => values.mouse_natural_scroll = Some(value),
+            NiriField::HotkeySkip => values.hotkey_overlay_skip_at_startup = Some(value),
+            NiriField::HotCornersOff => values.gestures.hot_corners_off = value,
+            _ => {}
+        }
+        self.render_niri_draft();
+    }
+
+    fn render_niri_draft(&mut self) {
+        let Some(form) = &self.niri_form else {
+            return;
+        };
+        let Ok(draft) = niri::apply::apply(&form.baseline, &form.values) else {
+            return;
+        };
+        if let Some(editor) = self.editors.get_mut(&Component::Niri) {
+            editor.draft = draft.into_bytes();
+            editor.dirty = editor.draft != editor.original;
+            editor.notice = None;
+        }
     }
 
     fn update_ashell_text(&mut self, field: AshellField, value: &str) {
@@ -1846,11 +2051,7 @@ impl App {
         let body: Element<'_, Message> = match self.section {
             Section::Overview => self.view_overview(),
             Section::Ashell => self.view_ashell(),
-            Section::Niri => self.view_placeholder(
-                Component::Niri,
-                self.tr("section-niri-desc", &[]).as_str(),
-                self.args.niri_config.as_deref(),
-            ),
+            Section::Niri => self.view_niri(),
         };
 
         scrollable(container(body).padding(24).width(Fill))
@@ -1955,6 +2156,291 @@ impl App {
             button(text(self.tr("reset-defaults", &[])))
                 .style(theme::danger_button)
                 .on_press(Message::ResetDefaults(component)),
+        ]
+        .spacing(8)
+        .into()
+    }
+
+    fn view_niri(&self) -> Element<'_, Message> {
+        let Some(form) = &self.niri_form else {
+            return self.view_placeholder(
+                Component::Niri,
+                self.tr("section-niri-desc", &[]).as_str(),
+                self.args.niri_config.as_deref(),
+            );
+        };
+        let values = &form.values;
+        let dirty = self.is_dirty(Component::Niri);
+        let mut items = column![
+            text(self.component_name(Component::Niri)).size(32),
+            text(self.tr("niri-layout", &[])).size(20),
+        ]
+        .spacing(10);
+        if let Some(error) = &form.error {
+            items = items.push(text(self.tr("read-error", &[("error", error)])));
+        }
+        if let Some(path) = self.args.niri_config.as_deref() {
+            items = items.push(text(
+                self.tr("section-override", &[("path", &path.display().to_string())]),
+            ));
+        }
+        for (label, value, field) in [
+            (
+                "niri-gaps",
+                number_text(values.layout_gaps),
+                NiriField::LayoutGaps,
+            ),
+            (
+                "niri-border-width",
+                number_text(values.layout_border_width),
+                NiriField::BorderWidth,
+            ),
+            (
+                "niri-focus-ring-width",
+                number_text(values.layout_focus_ring_width),
+                NiriField::FocusRingWidth,
+            ),
+            (
+                "niri-strut-left",
+                number_text(values.layout_struts.left),
+                NiriField::StrutLeft,
+            ),
+            (
+                "niri-strut-right",
+                number_text(values.layout_struts.right),
+                NiriField::StrutRight,
+            ),
+            (
+                "niri-strut-top",
+                number_text(values.layout_struts.top),
+                NiriField::StrutTop,
+            ),
+            (
+                "niri-strut-bottom",
+                number_text(values.layout_struts.bottom),
+                NiriField::StrutBottom,
+            ),
+        ] {
+            items = items.push(self.niri_text_field(label, value, field));
+        }
+
+        items = items.push(text(self.tr("niri-animations", &[])).size(20));
+        items = items.push(
+            checkbox(values.animations_off.unwrap_or(false))
+                .label(self.tr("niri-animations-off", &[]))
+                .on_toggle(|value| Message::NiriBool(NiriField::AnimationsOff, value)),
+        );
+        for (label, value, field) in [
+            (
+                "niri-animations-slowdown",
+                number_text(values.animations_slowdown),
+                NiriField::AnimationsSlowdown,
+            ),
+            (
+                "niri-window-open-ms",
+                number_text(values.animations_window_open_ms),
+                NiriField::WindowOpenMs,
+            ),
+            (
+                "niri-window-open-curve",
+                values
+                    .animations_window_open_curve
+                    .clone()
+                    .unwrap_or_default(),
+                NiriField::WindowOpenCurve,
+            ),
+            (
+                "niri-window-close-ms",
+                number_text(values.animations_window_close_ms),
+                NiriField::WindowCloseMs,
+            ),
+            (
+                "niri-window-close-curve",
+                values
+                    .animations_window_close_curve
+                    .clone()
+                    .unwrap_or_default(),
+                NiriField::WindowCloseCurve,
+            ),
+        ] {
+            items = items.push(self.niri_text_field(label, value, field));
+        }
+
+        items = items.push(text(self.tr("niri-input", &[])).size(20));
+        for (label, value, field) in [
+            (
+                "niri-keyboard-layout",
+                values.keyboard_layout.clone().unwrap_or_default(),
+                NiriField::KeyboardLayout,
+            ),
+            (
+                "niri-keyboard-repeat-delay",
+                number_text(values.keyboard_repeat_delay),
+                NiriField::KeyboardRepeatDelay,
+            ),
+            (
+                "niri-keyboard-repeat-rate",
+                number_text(values.keyboard_repeat_rate),
+                NiriField::KeyboardRepeatRate,
+            ),
+            (
+                "niri-keyboard-track-layout",
+                values.keyboard_track_layout.clone().unwrap_or_default(),
+                NiriField::KeyboardTrackLayout,
+            ),
+            (
+                "niri-touchpad-accel-speed",
+                number_text(values.touchpad_accel_speed),
+                NiriField::TouchpadAccelSpeed,
+            ),
+            (
+                "niri-touchpad-accel-profile",
+                values.touchpad_accel_profile.clone().unwrap_or_default(),
+                NiriField::TouchpadAccelProfile,
+            ),
+            (
+                "niri-mouse-accel-speed",
+                number_text(values.mouse_accel_speed),
+                NiriField::MouseAccelSpeed,
+            ),
+            (
+                "niri-mouse-accel-profile",
+                values.mouse_accel_profile.clone().unwrap_or_default(),
+                NiriField::MouseAccelProfile,
+            ),
+            (
+                "niri-cursor-size",
+                number_text(values.cursor_size),
+                NiriField::CursorSize,
+            ),
+            (
+                "niri-cursor-theme",
+                values.cursor_theme.clone().unwrap_or_default(),
+                NiriField::CursorTheme,
+            ),
+        ] {
+            items = items.push(self.niri_text_field(label, value, field));
+        }
+        for (label, checked, field) in [
+            (
+                "niri-keyboard-numlock",
+                values.keyboard_numlock.unwrap_or(false),
+                NiriField::KeyboardNumlock,
+            ),
+            (
+                "niri-touchpad-tap",
+                values.touchpad_tap.unwrap_or(false),
+                NiriField::TouchpadTap,
+            ),
+            (
+                "niri-touchpad-natural-scroll",
+                values.touchpad_natural_scroll.unwrap_or(false),
+                NiriField::TouchpadNaturalScroll,
+            ),
+            (
+                "niri-touchpad-dwt",
+                values.touchpad_dwt.unwrap_or(false),
+                NiriField::TouchpadDwt,
+            ),
+            (
+                "niri-mouse-natural-scroll",
+                values.mouse_natural_scroll.unwrap_or(false),
+                NiriField::MouseNaturalScroll,
+            ),
+        ] {
+            items = items.push(
+                checkbox(checked)
+                    .label(self.tr(label, &[]))
+                    .on_toggle(move |value| Message::NiriBool(field, value)),
+            );
+        }
+
+        items = items.push(text(self.tr("niri-gestures", &[])).size(20));
+        for (label, value, field) in [
+            (
+                "niri-hot-corners",
+                values.gestures.hot_corners.join(", "),
+                NiriField::HotCorners,
+            ),
+            (
+                "niri-edge-view-width",
+                number_text(values.gestures.dnd_edge_view_scroll.trigger_width),
+                NiriField::EdgeViewWidth,
+            ),
+            (
+                "niri-edge-view-delay",
+                number_text(values.gestures.dnd_edge_view_scroll.delay_ms),
+                NiriField::EdgeViewDelay,
+            ),
+            (
+                "niri-edge-view-speed",
+                number_text(values.gestures.dnd_edge_view_scroll.max_speed),
+                NiriField::EdgeViewSpeed,
+            ),
+            (
+                "niri-edge-workspace-height",
+                number_text(values.gestures.dnd_edge_workspace_switch.trigger_height),
+                NiriField::EdgeWorkspaceHeight,
+            ),
+            (
+                "niri-edge-workspace-delay",
+                number_text(values.gestures.dnd_edge_workspace_switch.delay_ms),
+                NiriField::EdgeWorkspaceDelay,
+            ),
+            (
+                "niri-edge-workspace-speed",
+                number_text(values.gestures.dnd_edge_workspace_switch.max_speed),
+                NiriField::EdgeWorkspaceSpeed,
+            ),
+        ] {
+            items = items.push(self.niri_text_field(label, value, field));
+        }
+        for (label, checked, field) in [
+            (
+                "niri-hot-corners-off",
+                values.gestures.hot_corners_off,
+                NiriField::HotCornersOff,
+            ),
+            (
+                "niri-hotkey-skip",
+                values.hotkey_overlay_skip_at_startup.unwrap_or(false),
+                NiriField::HotkeySkip,
+            ),
+        ] {
+            items = items.push(
+                checkbox(checked)
+                    .label(self.tr(label, &[]))
+                    .on_toggle(move |value| Message::NiriBool(field, value)),
+            );
+        }
+        items = items.push(text(self.tr("niri-misc", &[])).size(20));
+        items = items.push(self.niri_text_field(
+            "niri-screenshot-path",
+            values.screenshot_path.clone().unwrap_or_default(),
+            NiriField::ScreenshotPath,
+        ));
+
+        items = items.push(self.view_editor_actions(Component::Niri, dirty));
+        if let Some(state) = &self.validation
+            && state.component == Component::Niri
+        {
+            items = items.push(text(self.validation_text(state)));
+        }
+        items.into()
+    }
+
+    fn niri_text_field(
+        &self,
+        label: &str,
+        value: impl Into<String>,
+        field: NiriField,
+    ) -> Element<'_, Message> {
+        let value: String = value.into();
+        row![
+            text(self.tr(label, &[])),
+            text_input("", &value)
+                .on_input(move |value| Message::NiriText(field, value))
+                .width(Fill),
         ]
         .spacing(8)
         .into()
@@ -3891,6 +4377,10 @@ impl Section {
             Self::Niri => Some(Component::Niri),
         }
     }
+}
+
+fn number_text<T: std::fmt::Display>(value: Option<T>) -> String {
+    value.map(|value| value.to_string()).unwrap_or_default()
 }
 
 fn toml_list_display(value: Option<&Vec<toml::Value>>) -> String {

@@ -16,7 +16,7 @@ use desktop_settings_core::validate::{
 };
 use desktop_settings_i18n::{Locale, Translator};
 use desktop_settings_model::ashell::AshellConfig;
-use desktop_settings_model::niri::NiriConfig;
+use desktop_settings_model::niri::{self, NiriConfig, NiriValues};
 use toml_edit::{DocumentMut, Item, Table, Value};
 
 /// Headless operations for desktop-settings.
@@ -251,29 +251,123 @@ fn set_component(
     config: Option<&Path>,
     overwrite: bool,
 ) -> Result<ExitCode, CliError> {
-    if matches!(component, ComponentArg::Niri) {
-        return Err(failure("set is not implemented for niri yet"));
-    }
-    let config_path = config_path(component, config)?;
-    let original = guard::read(&config_path).map_err(failure)?;
+    let (config_path, original) = load_current(component, config)?;
     let source = String::from_utf8(original.clone())
         .map_err(|error| failure(format!("{config_path:?} is not UTF-8: {error}")))?;
-    let mut document = source
-        .parse::<DocumentMut>()
-        .map_err(|error| failure(format!("cannot parse {config_path:?}: {error}")))?;
-    let value = value
-        .parse::<Value>()
-        .map_err(|error| failure(format!("invalid TOML value: {error}")))?;
-    let parts = path
-        .split('.')
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>();
-    if parts.is_empty() {
-        return Err(failure("empty TOML path"));
-    }
-    set_path(document.as_table_mut(), &parts, value)?;
-    let proposed = document.to_string().into_bytes();
+    let proposed = match component {
+        ComponentArg::Ashell => {
+            let mut document = source
+                .parse::<DocumentMut>()
+                .map_err(|error| failure(format!("cannot parse {config_path:?}: {error}")))?;
+            let value = value
+                .parse::<Value>()
+                .map_err(|error| failure(format!("invalid TOML value: {error}")))?;
+            let parts = path
+                .split('.')
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>();
+            if parts.is_empty() {
+                return Err(failure("empty TOML path"));
+            }
+            set_path(document.as_table_mut(), &parts, value)?;
+            document.to_string().into_bytes()
+        }
+        ComponentArg::Niri => {
+            let config = NiriConfig::parse(source).map_err(failure)?;
+            let mut values = config.values().clone();
+            set_niri_value(&mut values, path, value)?;
+            niri::apply::apply(&config, &values)
+                .map_err(failure)?
+                .into_bytes()
+        }
+    };
     apply_proposed(component, &config_path, &original, &proposed, overwrite)
+}
+
+fn set_niri_value(values: &mut NiriValues, path: &str, value: &str) -> Result<(), CliError> {
+    let string = || value.trim_matches('"').to_owned();
+    let number = || {
+        value
+            .parse::<f64>()
+            .map_err(|_| failure(format!("{path} needs a number")))
+    };
+    let integer = || {
+        value
+            .parse::<u32>()
+            .map_err(|_| failure(format!("{path} needs a positive integer")))
+    };
+    let boolean = || {
+        value
+            .parse::<bool>()
+            .map_err(|_| failure(format!("{path} needs true or false")))
+    };
+    match path {
+        "layout.gaps" => values.layout_gaps = Some(number()?),
+        "layout.border.width" => values.layout_border_width = Some(number()?),
+        "layout.focus-ring.width" => values.layout_focus_ring_width = Some(number()?),
+        "layout.struts.left" => values.layout_struts.left = Some(number()?),
+        "layout.struts.right" => values.layout_struts.right = Some(number()?),
+        "layout.struts.top" => values.layout_struts.top = Some(number()?),
+        "layout.struts.bottom" => values.layout_struts.bottom = Some(number()?),
+        "animations.off" => values.animations_off = Some(boolean()?),
+        "animations.slowdown" => values.animations_slowdown = Some(number()?),
+        "animations.window-open.duration-ms" => {
+            values.animations_window_open_ms = Some(integer()?);
+        }
+        "animations.window-open.curve" => values.animations_window_open_curve = Some(string()),
+        "animations.window-close.duration-ms" => {
+            values.animations_window_close_ms = Some(integer()?);
+        }
+        "animations.window-close.curve" => values.animations_window_close_curve = Some(string()),
+        "input.keyboard.xkb.layout" => values.keyboard_layout = Some(string()),
+        "input.keyboard.repeat-delay" => values.keyboard_repeat_delay = Some(integer()?),
+        "input.keyboard.repeat-rate" => values.keyboard_repeat_rate = Some(integer()?),
+        "input.keyboard.track-layout" => values.keyboard_track_layout = Some(string()),
+        "input.keyboard.numlock" => values.keyboard_numlock = Some(boolean()?),
+        "input.touchpad.tap" => values.touchpad_tap = Some(boolean()?),
+        "input.touchpad.natural-scroll" => values.touchpad_natural_scroll = Some(boolean()?),
+        "input.touchpad.dwt" => values.touchpad_dwt = Some(boolean()?),
+        "input.touchpad.accel-speed" => values.touchpad_accel_speed = Some(number()?),
+        "input.touchpad.accel-profile" => values.touchpad_accel_profile = Some(string()),
+        "input.mouse.accel-speed" => values.mouse_accel_speed = Some(number()?),
+        "input.mouse.accel-profile" => values.mouse_accel_profile = Some(string()),
+        "input.mouse.natural-scroll" => values.mouse_natural_scroll = Some(boolean()?),
+        "cursor.xcursor-size" => values.cursor_size = Some(integer()?),
+        "cursor.xcursor-theme" => values.cursor_theme = Some(string()),
+        "screenshot-path" => values.screenshot_path = Some(string()),
+        "hotkey-overlay.skip-at-startup" => {
+            values.hotkey_overlay_skip_at_startup = Some(boolean()?);
+        }
+        "gestures.hot-corners" => {
+            values.gestures.hot_corners = value
+                .split(',')
+                .map(str::trim)
+                .filter(|corner| !corner.is_empty())
+                .map(str::to_owned)
+                .collect();
+        }
+        "gestures.hot-corners.off" => values.gestures.hot_corners_off = boolean()?,
+        "gestures.dnd-edge-view-scroll.trigger-width" => {
+            values.gestures.dnd_edge_view_scroll.trigger_width = Some(number()?);
+        }
+        "gestures.dnd-edge-view-scroll.delay-ms" => {
+            values.gestures.dnd_edge_view_scroll.delay_ms = Some(integer()?);
+        }
+        "gestures.dnd-edge-view-scroll.max-speed" => {
+            values.gestures.dnd_edge_view_scroll.max_speed = Some(number()?);
+        }
+        "gestures.dnd-edge-workspace-switch.trigger-height" => {
+            values.gestures.dnd_edge_workspace_switch.trigger_height = Some(number()?);
+        }
+        "gestures.dnd-edge-workspace-switch.delay-ms" => {
+            values.gestures.dnd_edge_workspace_switch.delay_ms = Some(integer()?);
+        }
+        "gestures.dnd-edge-workspace-switch.max-speed" => {
+            values.gestures.dnd_edge_workspace_switch.max_speed = Some(number()?);
+        }
+        _ => return Err(failure(format!("unsupported niri path: {path}"))),
+    }
+    Ok(())
 }
 
 fn set_path(table: &mut Table, parts: &[&str], value: Value) -> Result<(), CliError> {
@@ -302,12 +396,17 @@ fn reset_component(
     config: Option<&Path>,
     overwrite: bool,
 ) -> Result<ExitCode, CliError> {
-    if matches!(component, ComponentArg::Niri) {
-        return Err(failure("reset is not implemented for niri yet"));
-    }
-    let config_path = config_path(component, config)?;
-    let original = guard::read(&config_path).map_err(failure)?;
+    let (config_path, original) = load_current(component, config)?;
     apply_proposed(component, &config_path, &original, b"", overwrite)
+}
+
+fn load_current(
+    component: ComponentArg,
+    config: Option<&Path>,
+) -> Result<(PathBuf, Vec<u8>), CliError> {
+    let path = config_path(component, config)?;
+    let original = guard::read(&path).map_err(failure)?;
+    Ok((path, original))
 }
 
 fn apply_proposed(

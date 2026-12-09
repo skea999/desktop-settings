@@ -153,16 +153,16 @@ explicit reason to be read-only; full config round-trips.
 
 ## Phase 5 — Niri editor
 
-- [ ] **T5.1** Layout section: gaps, border width, focus ring width, struts.
-- [ ] **T5.2** Animations section.
-- [ ] **T5.3** Input section: keyboard, touchpad, mouse, cursor.
+- [x] **T5.1** Layout section: gaps, border width, focus ring width, struts.
+- [x] **T5.2** Animations section.
+- [x] **T5.3** Input section: keyboard, touchpad, mouse, cursor.
 - [ ] **T5.4** Outputs child window: add, edit, delete, reorder.
 - [ ] **T5.5** Environment and spawn-at-startup child windows.
 - [ ] **T5.6** Key bindings child window: list, add, edit, delete, action
   picker, custom action, arguments.
-- [ ] **T5.7** Gestures section: hot corners, edge-scroll and workspace-switch
+- [x] **T5.7** Gestures section: hot corners, edge-scroll and workspace-switch
   tuning.
-- [ ] **T5.8** Screenshot path and hotkey overlay.
+- [x] **T5.8** Screenshot path and hotkey overlay.
 - [ ] **T5.9** Niri version warning and validation error window.
 
 **Verification:** every Ursine managed field is editable; `niri validate`

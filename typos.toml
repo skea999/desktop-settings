@@ -16,6 +16,7 @@ Impossibile = "Impossibile"
 Comando = "Comando"
 indicatore = "indicatore"
 Limite = "Limite"
+Tema = "Tema"
 
 [type.md]
 extend-ignore-re = ["<!--.*-->"]
