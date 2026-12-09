@@ -185,13 +185,13 @@ backups rotate correctly.
 
 ## Phase 7 — Test and gate completion
 
-- [ ] **T7.1** Ashell schema coverage test and round-trip fixtures.
-- [ ] **T7.2** Niri managed-section matrix and golden files.
-- [ ] **T7.3** Detection matrix tests.
-- [ ] **T7.4** Child-window and dirty-state tests.
-- [ ] **T7.5** i18n key parity tests.
-- [ ] **T7.6** Full Ursine gate green in the Alpine container.
-- [ ] **T7.7** `cargo geiger`, SBOM, jscpd, gitleaks, cargo-deny and
+- [x] **T7.1** Ashell schema coverage test and round-trip fixtures.
+- [x] **T7.2** Niri managed-section matrix and golden files.
+- [x] **T7.3** Detection matrix tests.
+- [x] **T7.4** Child-window and dirty-state tests.
+- [x] **T7.5** i18n key parity tests.
+- [x] **T7.6** Full Ursine gate green in the Alpine container.
+- [x] **T7.7** `cargo geiger`, SBOM, jscpd, gitleaks, cargo-deny and
   cargo-audit green.
 
 **Verification:** `scripts/verify.sh` exits 0 from a clean checkout.

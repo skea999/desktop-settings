@@ -280,6 +280,29 @@ fn temp_niri(name: &str, contents: &[u8]) -> PathBuf {
 }
 
 #[test]
+fn dirty_close_request_keeps_the_window_open() {
+    let path = temp_config("dirty-close", b"position = \"Top\"\n");
+    let mut app = ashell_app(path);
+    let _ = app.update(Message::SelectComponent(Component::Ashell));
+    app.set_draft(Component::Ashell, b"position = \"Bottom\"\n".to_vec());
+    let main = app.main_window().expect("test main window");
+
+    let _ = app.update(Message::WindowCloseRequested(main));
+
+    assert!(app.is_dirty(Component::Ashell));
+    assert_eq!(app.main_window(), Some(main));
+
+    let confirm = iced::window::Id::unique();
+    let _ = app.update(Message::ChildOpened(
+        confirm,
+        WindowKind::Confirm(ConfirmKind::DiscardAndQuit),
+    ));
+    let _ = app.update(Message::Confirm(confirm));
+
+    assert!(!app.is_dirty(Component::Ashell));
+}
+
+#[test]
 fn niri_field_edit_reaches_the_file() {
     let path = temp_niri("niri-field", b"layout {\n    gaps 8\n}\n");
     let mut app = App::for_test(

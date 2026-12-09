@@ -113,6 +113,74 @@ fn changing_scalars_preserves_comments_and_unknown_nodes() {
 }
 
 #[test]
+fn all_scalar_fields_round_trip() {
+    let config = parsed();
+    let mut values = config.values().clone();
+    values.layout_gaps = Some(21.0);
+    values.layout_border_width = Some(3.0);
+    values.layout_focus_ring_width = Some(5.0);
+    values.layout_struts.left = Some(11.0);
+    values.layout_struts.right = Some(12.0);
+    values.layout_struts.top = Some(13.0);
+    values.layout_struts.bottom = Some(14.0);
+    values.animations_off = Some(true);
+    values.animations_slowdown = Some(2.0);
+    values.animations_window_open_ms = Some(210);
+    values.animations_window_open_curve = Some("linear".to_owned());
+    values.animations_window_close_ms = Some(220);
+    values.animations_window_close_curve = Some("linear".to_owned());
+    values.keyboard_layout = Some("us".to_owned());
+    values.keyboard_repeat_delay = Some(400);
+    values.keyboard_repeat_rate = Some(50);
+    values.keyboard_track_layout = Some("window".to_owned());
+    values.keyboard_numlock = Some(true);
+    values.touchpad_tap = Some(true);
+    values.touchpad_natural_scroll = Some(true);
+    values.touchpad_dwt = Some(true);
+    values.touchpad_accel_speed = Some(0.5);
+    values.touchpad_accel_profile = Some("flat".to_owned());
+    values.mouse_accel_speed = Some(0.4);
+    values.mouse_accel_profile = Some("adaptive".to_owned());
+    values.mouse_natural_scroll = Some(true);
+    values.cursor_size = Some(32);
+    values.cursor_theme = Some("Breeze".to_owned());
+    values.screenshot_path = Some("~/Pictures/new.png".to_owned());
+    values.hotkey_overlay_skip_at_startup = Some(true);
+    values.gestures.hot_corners = vec!["bottom-right".to_owned()];
+    values.gestures.dnd_edge_view_scroll.trigger_width = Some(40.0);
+    values.gestures.dnd_edge_view_scroll.delay_ms = Some(120);
+    values.gestures.dnd_edge_view_scroll.max_speed = Some(1600.0);
+    values.gestures.dnd_edge_workspace_switch.trigger_height = Some(60.0);
+    values.gestures.dnd_edge_workspace_switch.delay_ms = Some(120);
+    values.gestures.dnd_edge_workspace_switch.max_speed = Some(1600.0);
+
+    let rendered = apply(&config, &values).expect("apply all scalars");
+    let reparsed = match NiriConfig::parse(&rendered) {
+        Ok(config) => config,
+        Err(error) => {
+            let diagnostics = kdl::KdlDocument::parse(&rendered).err().map(|error| {
+                error
+                    .diagnostics
+                    .iter()
+                    .map(|diagnostic| {
+                        format!(
+                            "{:?} at {:?}: {}",
+                            diagnostic.severity,
+                            diagnostic.span,
+                            diagnostic.message.as_deref().unwrap_or("?")
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            });
+            panic!("{error}\n{diagnostics:?}\n---\n{rendered}")
+        }
+    };
+
+    assert_eq!(reparsed.values(), &values);
+}
+
+#[test]
 fn missing_managed_nodes_are_inserted() {
     let config = NiriConfig::parse("// empty\n").expect("parse empty");
     let values = NiriValues {

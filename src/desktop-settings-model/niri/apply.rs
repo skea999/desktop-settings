@@ -1,6 +1,6 @@
 //! Lossless Niri KDL applier.
 
-use kdl::{KdlDocument, KdlEntry, KdlNode, KdlValue};
+use kdl::{KdlDocument, KdlEntry, KdlEntryFormat, KdlNode, KdlNodeFormat, KdlValue};
 
 use super::read::NiriConfig;
 use super::values::{
@@ -330,7 +330,7 @@ fn ensure_output<'a>(document: &'a mut KdlDocument, name: &str) -> &'a mut KdlNo
     let index = match existing {
         Some(index) => index,
         None => {
-            let mut node = KdlNode::new("output");
+            let mut node = new_node("output");
             node.push(KdlValue::String(name.to_owned()));
             document.nodes_mut().push(node);
             document.nodes().len() - 1
@@ -382,7 +382,7 @@ fn apply_spawn(document: &mut KdlDocument, desired: &[NiriSpawn]) {
     let nodes: Vec<KdlNode> = desired
         .iter()
         .map(|spawn| {
-            let mut node = KdlNode::new("spawn-at-startup");
+            let mut node = new_node("spawn-at-startup");
             for argument in &spawn.command {
                 node.push(KdlValue::String(argument.clone()));
             }
@@ -414,14 +414,14 @@ fn apply_keybinds(document: &mut KdlDocument, desired: &[NiriKeybind]) {
         let node = match index {
             Some(index) => &mut children.nodes_mut()[index],
             None => {
-                children.nodes_mut().push(KdlNode::new(bind.key.as_str()));
+                children.nodes_mut().push(new_node(bind.key.as_str()));
                 let last = children.nodes().len() - 1;
                 &mut children.nodes_mut()[last]
             }
         };
         let mut actions = KdlDocument::new();
         for action in &bind.actions {
-            let mut action_node = KdlNode::new(action.name.as_str());
+            let mut action_node = new_node(action.name.as_str());
             for argument in &action.args {
                 action_node.push(KdlValue::String(argument.clone()));
             }
@@ -441,10 +441,10 @@ fn apply_gestures(document: &mut KdlDocument, current: &NiriGestures, desired: &
         let hot_children = hot.ensure_children();
         hot_children.nodes_mut().clear();
         if desired.hot_corners_off {
-            hot_children.nodes_mut().push(KdlNode::new("off"));
+            hot_children.nodes_mut().push(new_node("off"));
         } else {
             for corner in &desired.hot_corners {
-                hot_children.nodes_mut().push(KdlNode::new(corner.as_str()));
+                hot_children.nodes_mut().push(new_node(corner.as_str()));
             }
         }
     }
@@ -514,16 +514,26 @@ fn set_child_number(node: &mut KdlNode, name: &str, value: f64) {
     set_arg(child, number_value(value));
 }
 
+fn new_node(name: &str) -> KdlNode {
+    let mut node = KdlNode::new(name);
+    node.set_format(KdlNodeFormat {
+        leading: "\n    ".to_owned(),
+        trailing: "\n".to_owned(),
+        ..KdlNodeFormat::default()
+    });
+    node
+}
+
 fn ensure_node<'a>(document: &'a mut KdlDocument, name: &str) -> &'a mut KdlNode {
     if document.get(name).is_none() {
-        document.nodes_mut().push(KdlNode::new(name));
+        document.nodes_mut().push(new_node(name));
     }
     document.get_mut(name).expect("node was just inserted")
 }
 
 fn ensure_child<'a>(document: &'a mut KdlDocument, name: &str) -> &'a mut KdlNode {
     if document.get(name).is_none() {
-        document.nodes_mut().push(KdlNode::new(name));
+        document.nodes_mut().push(new_node(name));
     }
     document.get_mut(name).expect("child was just inserted")
 }
@@ -581,7 +591,10 @@ fn set_arg(node: &mut KdlNode, value: KdlValue) {
     if let Some(entry) = node.entries_mut().first_mut() {
         update_entry(entry, value);
     } else {
-        node.push(value);
+        node.push(value.clone());
+        if let Some(entry) = node.entries_mut().last_mut() {
+            update_entry(entry, value);
+        }
     }
 }
 
@@ -598,10 +611,39 @@ fn set_property(node: &mut KdlNode, name: &str, value: KdlValue) {
 }
 
 fn update_entry(entry: &mut KdlEntry, value: KdlValue) {
-    let repr = value.to_string();
+    let repr = value_repr(&value);
     *entry.value_mut() = value;
     if let Some(format) = entry.format_mut() {
         format.value_repr = repr;
+    } else {
+        entry.set_format(KdlEntryFormat {
+            value_repr: repr,
+            leading: " ".to_owned(),
+            ..KdlEntryFormat::default()
+        });
+    }
+}
+
+fn value_repr(value: &KdlValue) -> String {
+    match value {
+        KdlValue::String(value) => {
+            let mut repr = String::from("\"");
+            for character in value.chars() {
+                match character {
+                    '\\' => repr.push_str("\\\\"),
+                    '"' => repr.push_str("\\\""),
+                    '\n' => repr.push_str("\\n"),
+                    '\r' => repr.push_str("\\r"),
+                    '\t' => repr.push_str("\\t"),
+                    _ => repr.push(character),
+                }
+            }
+            repr.push('"');
+            repr
+        }
+        KdlValue::Integer(_) | KdlValue::Float(_) | KdlValue::Bool(_) | KdlValue::Null => {
+            value.to_string()
+        }
     }
 }
 

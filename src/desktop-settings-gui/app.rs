@@ -435,12 +435,15 @@ impl App {
             .and_then(Locale::from_tag)
             .unwrap_or(Locale::EnUs);
         let niri_version = query_niri_version(&detection.niri);
+        let main_window = window::Id::unique();
+        let mut windows = BTreeMap::new();
+        windows.insert(main_window, WindowKind::Main);
         Self {
             args,
             detection,
             section: Section::Overview,
-            windows: BTreeMap::new(),
-            main_window: None,
+            windows,
+            main_window: Some(main_window),
             paths,
             locale,
             translator: translator(locale),
@@ -640,6 +643,12 @@ impl App {
     #[must_use]
     pub fn locale(&self) -> Locale {
         self.locale
+    }
+
+    /// Main window id, exposed for tests.
+    #[must_use]
+    pub fn main_window(&self) -> Option<window::Id> {
+        self.main_window
     }
 
     /// Last validation result, exposed for tests.

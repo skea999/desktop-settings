@@ -52,6 +52,8 @@ All notable changes to this project are documented in this file (Keep a Changelo
 - Apply success now shows the backup path and hot-reload note; atomic/rotation
   property-style tests cover repeated replacement, mode preservation, and
   failed-rename cleanup.
+- Test completion: full ashell section fixture, all Niri scalar round-trips,
+  dirty-close guard, and KDL string quoting fixes for generated values.
 
 ### Changed
 - Architecture respec via ADR 0004: six-crate workspace split by

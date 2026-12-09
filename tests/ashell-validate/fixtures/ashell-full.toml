@@ -55,6 +55,11 @@ truncate_title_after_length = 120
 [keyboard_layout]
 labels = { "English (US)" = "EN", "Italian" = "IT" }
 
+[keyboard_locks]
+caps_lock = "ActiveOnly"
+num_lock = "Hidden"
+scroll_lock = "AlwaysVisible"
+
 [system_info]
 indicators = [
   "Cpu",

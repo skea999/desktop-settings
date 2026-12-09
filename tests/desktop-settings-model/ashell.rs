@@ -32,6 +32,34 @@ fn reads_the_full_config() {
     let config = parsed();
     let values = config.values();
 
+    let sections = [
+        values.logging.is_some(),
+        values.modules.is_some(),
+        values.updates.is_some(),
+        values.workspaces.is_some(),
+        values.window_title.is_some(),
+        values.keyboard_layout.is_some(),
+        values.keyboard_locks.is_some(),
+        values.system_info.is_some(),
+        values.notifications.is_some(),
+        values.tray.is_some(),
+        values.tempo.is_some(),
+        values.settings.is_some(),
+        values.appearance.is_some(),
+        values.media_player.is_some(),
+        values.animations.is_some(),
+        values.osd.is_some(),
+    ];
+    assert!(
+        sections.iter().all(|present| *present),
+        "full fixture must populate every section"
+    );
+    assert!(
+        values
+            .custom_modules
+            .as_ref()
+            .is_some_and(|modules| !modules.is_empty())
+    );
     assert_eq!(values.language.as_deref(), Some("en-US"));
     assert_eq!(values.region.as_deref(), Some("it-IT"));
     assert_eq!(values.position.as_deref(), Some("Bottom"));
