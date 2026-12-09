@@ -55,7 +55,8 @@ All notable changes to this project are documented in this file (Keep a Changelo
 - Test completion: full ashell section fixture, all Niri scalar round-trips,
   dirty-close guard, and KDL string quoting fixes for generated values.
 - Packaging: Nix flake/checks, release workflow, desktop entry, icon, release
-  tarball script, weekly upstream issue automation.
+  tarball script, weekly upstream issue automation. `v0.1.0` is tagged with
+  `desktop-settings-0.1.0-x86_64-linux.tar.gz` and sha256 asset.
 
 ### Changed
 - Architecture respec via ADR 0004: six-crate workspace split by

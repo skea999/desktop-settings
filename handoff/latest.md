@@ -28,8 +28,9 @@ CLI parity is now a project rule (DS-077): `dsctl` has `detect`, `show`,
 
 ## Next work
 
-Phase 7 is complete: schema/Niri matrices, dirty-close, i18n, atomic and gate
-coverage pass. Phase 8 Nix/release is next, then Phase 9 upstream follow-up.
+Phase 8 is complete: Nix flake/checks and CI are green, `v0.1.0` is tagged,
+and the release tarball plus sha256 are published. Phase 9 upstream follow-up
+is next.
 
 ## Read next
 
