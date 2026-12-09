@@ -754,6 +754,52 @@ fn greetd_show_set_validate_and_apply() {
 }
 
 #[test]
+fn veila_show_set_validate_and_apply() {
+    let path = temp_config(
+        "veila",
+        b"theme = \"normandy\"\n\n[idle]\nenabled = false\n",
+    );
+    let show = run(&[
+        "show",
+        "veila",
+        "--json",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+    assert!(show.status.success(), "{}", stderr(&show));
+    assert!(stdout(&show).contains("idle"));
+
+    let set = run(&[
+        "set",
+        "veila",
+        "--path",
+        "idle.enabled",
+        "--value",
+        "true",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+    assert!(set.status.success(), "{}", stderr(&set));
+
+    let validate = run(&["validate", "veila", "--config", path.to_str().unwrap()]);
+    assert!(validate.status.success(), "{}", stderr(&validate));
+
+    let apply = run(&[
+        "apply",
+        "veila",
+        "--data",
+        "{\"theme\":\"catppuccin\",\"idle\":{\"lock_after_seconds\":600}}",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+    assert!(apply.status.success(), "{}", stderr(&apply));
+    let rendered = fs::read_to_string(&path).expect("read Veila");
+    assert!(rendered.contains("theme = \"catppuccin\""));
+    assert!(rendered.contains("enabled = true"));
+    assert!(rendered.contains("lock_after_seconds = 600"));
+}
+
+#[test]
 fn regreet_show_set_validate_apply_and_env_items() {
     let path = temp_config(
         "regreet",

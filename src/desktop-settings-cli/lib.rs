@@ -19,6 +19,7 @@ use desktop_settings_model::ashell::{self, AshellConfig, AshellValues};
 use desktop_settings_model::greetd::{self, GreetdConfig, GreetdValues};
 use desktop_settings_model::niri::{self, NiriConfig, NiriValues};
 use desktop_settings_model::regreet::{self, RegreetConfig, RegreetValues};
+use desktop_settings_model::veila::{self, VeilaConfig, VeilaValues};
 use toml_edit::{DocumentMut, Item, Table, Value};
 
 /// Headless operations for desktop-settings.
@@ -143,6 +144,7 @@ pub enum ComponentArg {
     Niri,
     Greetd,
     Regreet,
+    Veila,
 }
 
 /// Editable list section for per-item operations.
@@ -173,6 +175,7 @@ impl ComponentArg {
             Self::Niri => "niri",
             Self::Greetd => "greetd",
             Self::Regreet => "regreet",
+            Self::Veila => "veila",
         }
     }
 }
@@ -184,6 +187,7 @@ impl From<ComponentArg> for Component {
             ComponentArg::Niri => Self::Niri,
             ComponentArg::Greetd => Self::Greetd,
             ComponentArg::Regreet => Self::Regreet,
+            ComponentArg::Veila => Self::Veila,
         }
     }
 }
@@ -332,6 +336,7 @@ fn print_values(
         ComponentArg::Niri => &paths.niri,
         ComponentArg::Greetd => &paths.greetd,
         ComponentArg::Regreet => &paths.regreet,
+        ComponentArg::Veila => &paths.veila,
     };
     let source = read_text(path)?;
     match component {
@@ -352,6 +357,16 @@ fn print_values(
         }
         ComponentArg::Regreet => {
             let config = RegreetConfig::parse(source).map_err(invalid)?;
+            if json {
+                let rendered = serde_json::to_string_pretty(config.values()).map_err(invalid)?;
+                println!("{rendered}");
+            } else {
+                let rendered = toml::to_string_pretty(config.values()).map_err(invalid)?;
+                print!("{rendered}");
+            }
+        }
+        ComponentArg::Veila => {
+            let config = VeilaConfig::parse(source).map_err(invalid)?;
             if json {
                 let rendered = serde_json::to_string_pretty(config.values()).map_err(invalid)?;
                 println!("{rendered}");
@@ -388,6 +403,7 @@ fn validate_component(
             ComponentArg::Niri => read_text(&paths.niri)?,
             ComponentArg::Greetd => read_text(&paths.greetd)?,
             ComponentArg::Regreet => read_text(&paths.regreet)?,
+            ComponentArg::Veila => read_text(&paths.veila)?,
         };
         validate_bytes(component, source.as_bytes()).map_err(failure)?
     };
@@ -408,7 +424,10 @@ fn set_component(
 ) -> Result<ExitCode, CliError> {
     let (config_path, original, source) = load_source(component, config)?;
     let proposed = match component {
-        ComponentArg::Ashell | ComponentArg::Greetd | ComponentArg::Regreet => {
+        ComponentArg::Ashell
+        | ComponentArg::Greetd
+        | ComponentArg::Regreet
+        | ComponentArg::Veila => {
             let mut document = source
                 .parse::<DocumentMut>()
                 .map_err(|error| failure(format!("cannot parse {config_path:?}: {error}")))?;
@@ -609,6 +628,11 @@ fn item_command(
             serde_json::to_value(baseline.values())
                 .map_err(|error| failure(format!("cannot serialize ReGreet values: {error}")))?
         }
+        ComponentArg::Veila => {
+            let baseline = VeilaConfig::parse(source.clone()).map_err(failure)?;
+            serde_json::to_value(baseline.values())
+                .map_err(|error| failure(format!("cannot serialize Veila values: {error}")))?
+        }
     };
     mutate_item(&mut root, component, kind, action, key, index, data, to)?;
     let proposed = match component {
@@ -641,6 +665,14 @@ fn item_command(
                 .map_err(|error| failure(format!("invalid ReGreet item: {error}")))?;
             let baseline = RegreetConfig::parse(source).map_err(failure)?;
             regreet::apply::apply(&baseline, &values)
+                .map_err(failure)?
+                .into_bytes()
+        }
+        ComponentArg::Veila => {
+            let values: VeilaValues = serde_json::from_value(root)
+                .map_err(|error| failure(format!("invalid Veila item: {error}")))?;
+            let baseline = VeilaConfig::parse(source).map_err(failure)?;
+            veila::apply::apply(&baseline, &values)
                 .map_err(failure)?
                 .into_bytes()
         }
@@ -907,6 +939,13 @@ fn apply_values(
                 .map_err(failure)?
                 .into_bytes()
         }
+        ComponentArg::Veila => {
+            let baseline = VeilaConfig::parse(text).map_err(failure)?;
+            let values: VeilaValues = merge_values(baseline.values(), data, "Veila")?;
+            veila::apply::apply(&baseline, &values)
+                .map_err(failure)?
+                .into_bytes()
+        }
     };
     apply_proposed(component, &target_path, &before, &next, overwrite)
 }
@@ -988,6 +1027,24 @@ fn validate_bytes(component: ComponentArg, content: &[u8]) -> Result<ValidationR
                 .niri
                 .ok_or_else(|| "niri not found on PATH".to_owned())?;
             validate::validate_niri(&niri, content).map_err(|error| error.to_string())
+        }
+        ComponentArg::Veila => {
+            let text = std::str::from_utf8(content)
+                .map_err(|error| format!("Veila config is not UTF-8: {error}"))?;
+            match VeilaConfig::parse(text) {
+                Ok(_) => Ok(ValidationReport {
+                    exit_code: Some(0),
+                    stdout: String::new(),
+                    stderr: String::new(),
+                    truncated: false,
+                }),
+                Err(error) => Ok(ValidationReport {
+                    exit_code: Some(1),
+                    stdout: String::new(),
+                    stderr: error.to_string(),
+                    truncated: false,
+                }),
+            }
         }
         ComponentArg::Regreet => {
             let text = std::str::from_utf8(content)
@@ -1092,6 +1149,7 @@ fn config_path(component: ComponentArg, config: Option<&Path>) -> Result<PathBuf
         ComponentArg::Niri => paths.niri,
         ComponentArg::Greetd => paths.greetd,
         ComponentArg::Regreet => paths.regreet,
+        ComponentArg::Veila => paths.veila,
     })
 }
 
@@ -1120,24 +1178,35 @@ fn resolve_paths(component: ComponentArg, config: Option<&Path>) -> Result<Confi
             niri: None,
             greetd: None,
             regreet: None,
+            veila: None,
         },
         ComponentArg::Niri => PathOverrides {
             ashell: None,
             niri: config.map(Path::to_path_buf),
             greetd: None,
             regreet: None,
+            veila: None,
         },
         ComponentArg::Greetd => PathOverrides {
             ashell: None,
             niri: None,
             greetd: config.map(Path::to_path_buf),
             regreet: None,
+            veila: None,
         },
         ComponentArg::Regreet => PathOverrides {
             ashell: None,
             niri: None,
             greetd: None,
             regreet: config.map(Path::to_path_buf),
+            veila: None,
+        },
+        ComponentArg::Veila => PathOverrides {
+            ashell: None,
+            niri: None,
+            greetd: None,
+            regreet: None,
+            veila: config.map(Path::to_path_buf),
         },
     };
     ConfigPaths::resolve(&overrides).map_err(failure)

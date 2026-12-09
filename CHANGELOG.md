@@ -2,6 +2,19 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.7.0] — 2026-12-09
+
+### Added
+
+- `veila` support: binary detection, typed theme/lock/idle/battery/
+  fingerprint/weather TOML managed subset, guided GUI fields, CLI
+  `show`/`set`/`apply`/`validate`, and tests.
+
+### Notes
+
+- `awww` has no upstream configuration file, so its backlog item stays
+  blocked until upstream adds one.
+
 ## [0.6.0] — 2026-12-09
 
 ### Added

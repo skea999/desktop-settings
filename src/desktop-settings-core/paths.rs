@@ -9,6 +9,9 @@ pub const ASHELL_CONFIG: &str = "ashell/config.toml";
 /// Relative path of the Niri config under the XDG config directory.
 pub const NIRI_CONFIG: &str = "niri/config.kdl";
 
+/// Relative path of the Veila config under the XDG config directory.
+pub const VEILA_CONFIG: &str = "veila/config.toml";
+
 /// Relative path of the preferences file under the XDG config directory.
 pub const PREFERENCES_FILE: &str = "desktop-settings/preferences.toml";
 
@@ -19,6 +22,7 @@ pub struct PathOverrides {
     pub niri: Option<PathBuf>,
     pub greetd: Option<PathBuf>,
     pub regreet: Option<PathBuf>,
+    pub veila: Option<PathBuf>,
 }
 
 /// Resolved config and preferences paths.
@@ -28,6 +32,7 @@ pub struct ConfigPaths {
     pub niri: PathBuf,
     pub greetd: PathBuf,
     pub regreet: PathBuf,
+    pub veila: PathBuf,
     pub preferences: PathBuf,
 }
 
@@ -65,6 +70,10 @@ impl ConfigPaths {
                 .regreet
                 .clone()
                 .unwrap_or_else(|| PathBuf::from("/etc/greetd/regreet.toml")),
+            veila: overrides
+                .veila
+                .clone()
+                .unwrap_or_else(|| config_home.join(VEILA_CONFIG)),
             preferences: config_home.join(PREFERENCES_FILE),
         })
     }

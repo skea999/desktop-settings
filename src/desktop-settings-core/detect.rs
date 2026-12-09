@@ -13,10 +13,17 @@ pub enum Component {
     Niri,
     Greetd,
     Regreet,
+    Veila,
 }
 
 impl Component {
-    pub const ALL: [Self; 4] = [Self::Ashell, Self::Niri, Self::Greetd, Self::Regreet];
+    pub const ALL: [Self; 5] = [
+        Self::Ashell,
+        Self::Niri,
+        Self::Greetd,
+        Self::Regreet,
+        Self::Veila,
+    ];
 
     #[must_use]
     pub const fn binary(self) -> &'static str {
@@ -25,6 +32,7 @@ impl Component {
             Self::Niri => "niri",
             Self::Greetd => "greetd",
             Self::Regreet => "regreet",
+            Self::Veila => "veila",
         }
     }
 
@@ -35,6 +43,7 @@ impl Component {
             Self::Niri => "Niri",
             Self::Greetd => "greetd",
             Self::Regreet => "ReGreet",
+            Self::Veila => "Veila",
         }
     }
 }
@@ -47,6 +56,7 @@ pub struct Detection {
     pub niri: Option<PathBuf>,
     pub greetd: Option<PathBuf>,
     pub regreet: Option<PathBuf>,
+    pub veila: Option<PathBuf>,
 }
 
 impl Detection {
@@ -64,6 +74,7 @@ impl Detection {
             niri: find_in_path(Component::Niri, path),
             greetd: find_in_path(Component::Greetd, path),
             regreet: find_in_path(Component::Regreet, path),
+            veila: find_in_path(Component::Veila, path),
         }
     }
 
@@ -75,6 +86,7 @@ impl Detection {
             Component::Niri => self.niri.is_some(),
             Component::Greetd => self.greetd.is_some(),
             Component::Regreet => self.regreet.is_some(),
+            Component::Veila => self.veila.is_some(),
         }
     }
 
@@ -85,6 +97,7 @@ impl Detection {
             Component::Niri => self.niri.as_deref(),
             Component::Greetd => self.greetd.as_deref(),
             Component::Regreet => self.regreet.as_deref(),
+            Component::Veila => self.veila.as_deref(),
         }
     }
 
@@ -92,9 +105,7 @@ impl Detection {
     pub fn validator(&self, component: Component) -> Option<&Path> {
         match component {
             Component::Ashell => self.ashell_validate.as_deref(),
-            Component::Niri => self.niri.as_deref(),
-            Component::Greetd => self.greetd.as_deref(),
-            Component::Regreet => self.regreet.as_deref(),
+            _ => self.binary(component),
         }
     }
 }

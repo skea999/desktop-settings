@@ -23,6 +23,7 @@ use desktop_settings_model::niri::{
     NiriValues, NiriVrr,
 };
 use desktop_settings_model::regreet::{self, RegreetConfig, RegreetValues};
+use desktop_settings_model::veila::{self, VeilaConfig, VeilaValues};
 use iced::widget::{
     button, checkbox, column, container, pick_list, row, scrollable, text, text_input,
 };
@@ -55,6 +56,7 @@ pub struct App {
     niri_form: Option<NiriForm>,
     greetd_form: Option<GreetdForm>,
     regreet_form: Option<RegreetForm>,
+    veila_form: Option<VeilaForm>,
     niri_version: Option<String>,
     validation: Option<ValidationState>,
 }
@@ -86,6 +88,71 @@ struct RegreetForm {
     values: RegreetValues,
     env_rows: Vec<(String, String)>,
     error: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+struct VeilaForm {
+    baseline: VeilaConfig,
+    values: VeilaValues,
+    error: Option<String>,
+}
+
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VeilaField {
+    Theme,
+    LockAcquireTimeout,
+    LockAutoReload,
+    LockAutoReloadDebounce,
+    LockLogToFile,
+    LockLogFilePath,
+    LockAuthBackoffBase,
+    LockAuthBackoffMax,
+    LockHideCursor,
+    LockAllowEmptyPassword,
+    LockScreenOffSeconds,
+    LockPowerOffSecondary,
+    LockSuspendSeconds,
+    LockSuspendOnlyOnBattery,
+    LockSkipSuspendWhileMedia,
+    LockAvatarPath,
+    IdleEnabled,
+    IdleLockAfterSeconds,
+    IdleLockBeforeSleep,
+    BatteryEnabled,
+    BatteryRefreshSeconds,
+    FingerprintEnabled,
+    FingerprintMaxFailed,
+    WeatherEnabled,
+    WeatherLocation,
+    WeatherLatitude,
+    WeatherLongitude,
+    WeatherRefreshMinutes,
+    WeatherUnit,
+}
+
+impl VeilaField {
+    fn placeholder(self) -> &'static str {
+        match self {
+            Self::Theme => "e.g. normandy",
+            Self::LockAcquireTimeout => "e.g. 5 (seconds)",
+            Self::LockAutoReloadDebounce => "e.g. 250 (milliseconds)",
+            Self::LockLogFilePath => "e.g. ~/.local/state/veila/veila.log",
+            Self::LockAuthBackoffBase => "e.g. 500 (milliseconds)",
+            Self::LockAuthBackoffMax => "e.g. 30 (seconds)",
+            Self::LockScreenOffSeconds => "seconds; empty disables",
+            Self::LockSuspendSeconds => "seconds; empty disables",
+            Self::LockAvatarPath => "image path; empty uses the system avatar",
+            Self::IdleLockAfterSeconds => "e.g. 300 (5 to 86400)",
+            Self::BatteryRefreshSeconds => "e.g. 30",
+            Self::FingerprintMaxFailed => "e.g. 3",
+            Self::WeatherLocation => "e.g. Rome,IT",
+            Self::WeatherLatitude => "e.g. 4189 (degrees x100)",
+            Self::WeatherLongitude => "e.g. 1250 (degrees x100)",
+            Self::WeatherRefreshMinutes => "e.g. 30",
+            _ => "",
+        }
+    }
 }
 
 #[doc(hidden)]
@@ -720,6 +787,7 @@ pub enum Section {
     Niri,
     Greetd,
     Regreet,
+    Veila,
 }
 
 #[derive(Debug, Clone)]
@@ -749,6 +817,9 @@ pub enum Message {
     RegreetEnvDelete(usize),
     RegreetEnvKey(usize, String),
     RegreetEnvValue(usize, String),
+    VeilaText(VeilaField, String),
+    VeilaBool(VeilaField, bool),
+    VeilaChoice(VeilaField, String),
     SetLanguage(String),
     OpenAbout,
     OpenPreferences,
@@ -814,6 +885,7 @@ impl App {
                 niri_form: None,
                 greetd_form: None,
                 regreet_form: None,
+                veila_form: None,
                 niri_version,
                 validation: None,
             },
@@ -850,6 +922,7 @@ impl App {
             niri_form: None,
             greetd_form: None,
             regreet_form: None,
+            veila_form: None,
             niri_version,
             validation: None,
         }
@@ -897,6 +970,7 @@ impl App {
                         Component::Niri => Section::Niri,
                         Component::Greetd => Section::Greetd,
                         Component::Regreet => Section::Regreet,
+                        Component::Veila => Section::Veila,
                     };
                 }
                 Task::none()
@@ -967,6 +1041,18 @@ impl App {
             }
             Message::RegreetEnvValue(index, value) => {
                 self.update_regreet_env_row(index, false, &value);
+                Task::none()
+            }
+            Message::VeilaText(field, value) => {
+                self.update_veila_text(field, &value);
+                Task::none()
+            }
+            Message::VeilaBool(field, value) => {
+                self.update_veila_bool(field, value);
+                Task::none()
+            }
+            Message::VeilaChoice(field, value) => {
+                self.update_veila_text(field, &value);
                 Task::none()
             }
             Message::SetLanguage(tag) => {
@@ -1147,6 +1233,9 @@ impl App {
         if component == Component::Regreet {
             self.rebuild_regreet_form();
         }
+        if component == Component::Veila {
+            self.rebuild_veila_form();
+        }
     }
 
     fn open_child(kind: WindowKind, size: (f32, f32)) -> Task<Message> {
@@ -1203,6 +1292,9 @@ impl App {
         if component == Component::Regreet {
             self.rebuild_regreet_form();
         }
+        if component == Component::Veila {
+            self.rebuild_veila_form();
+        }
     }
 
     fn reload_component(&mut self, component: Component) {
@@ -1220,6 +1312,9 @@ impl App {
         }
         if component == Component::Regreet {
             self.rebuild_regreet_form();
+        }
+        if component == Component::Veila {
+            self.rebuild_veila_form();
         }
     }
 
@@ -1244,6 +1339,7 @@ impl App {
             Component::Niri => paths.niri.clone(),
             Component::Greetd => paths.greetd.clone(),
             Component::Regreet => paths.regreet.clone(),
+            Component::Veila => paths.veila.clone(),
         })
     }
 
@@ -1290,6 +1386,23 @@ impl App {
                     .as_deref()
                     .ok_or_else(|| self.tr("validate-not-found", &[("binary", "niri")]))?;
                 validate::validate_niri(niri, content).map_err(|error| error.to_string())
+            }
+            Component::Veila => {
+                let text = String::from_utf8_lossy(content);
+                match VeilaConfig::parse(text.as_ref()) {
+                    Ok(_) => Ok(ValidationReport {
+                        exit_code: Some(0),
+                        stdout: String::new(),
+                        stderr: String::new(),
+                        truncated: false,
+                    }),
+                    Err(error) => Ok(ValidationReport {
+                        exit_code: Some(1),
+                        stdout: String::new(),
+                        stderr: error.to_string(),
+                        truncated: false,
+                    }),
+                }
             }
             Component::Regreet => {
                 let text = String::from_utf8_lossy(content);
@@ -1402,6 +1515,9 @@ impl App {
                 }
                 if component == Component::Regreet {
                     self.rebuild_regreet_form();
+                }
+                if component == Component::Veila {
+                    self.rebuild_veila_form();
                 }
                 Task::none()
             }
@@ -1946,6 +2062,249 @@ impl App {
             return;
         };
         if let Some(editor) = self.editors.get_mut(&Component::Regreet) {
+            editor.draft = draft.into_bytes();
+            editor.dirty = editor.draft != editor.original;
+            editor.notice = None;
+        }
+    }
+
+    fn rebuild_veila_form(&mut self) {
+        let Some(editor) = self.editors.get(&Component::Veila) else {
+            self.veila_form = None;
+            return;
+        };
+        let source = String::from_utf8(editor.draft.clone());
+        let (baseline, error) = match source {
+            Ok(source) => match VeilaConfig::parse(source) {
+                Ok(baseline) => (baseline, None),
+                Err(error) => (
+                    VeilaConfig::parse("").expect("empty Veila config parses"),
+                    Some(error.to_string()),
+                ),
+            },
+            Err(_) => (
+                VeilaConfig::parse("").expect("empty Veila config parses"),
+                Some("Veila config is not UTF-8".to_owned()),
+            ),
+        };
+        self.veila_form = Some(VeilaForm {
+            values: baseline.values().clone(),
+            baseline,
+            error,
+        });
+    }
+
+    fn update_veila_text(&mut self, field: VeilaField, value: &str) {
+        let Some(form) = &mut self.veila_form else {
+            return;
+        };
+        let option = (!value.is_empty()).then(|| value.to_owned());
+        let number = |value: &str| value.parse::<u64>().ok();
+        let signed = |value: &str| value.parse::<i32>().ok();
+        match field {
+            VeilaField::Theme => form.values.theme = option,
+            VeilaField::LockAcquireTimeout => {
+                form.values
+                    .lock
+                    .get_or_insert_with(Default::default)
+                    .acquire_timeout_seconds = number(value);
+            }
+            VeilaField::LockAutoReloadDebounce => {
+                form.values
+                    .lock
+                    .get_or_insert_with(Default::default)
+                    .auto_reload_debounce_ms = number(value);
+            }
+            VeilaField::LockLogFilePath => {
+                form.values
+                    .lock
+                    .get_or_insert_with(Default::default)
+                    .log_file_path = option;
+            }
+            VeilaField::LockAuthBackoffBase => {
+                form.values
+                    .lock
+                    .get_or_insert_with(Default::default)
+                    .auth_backoff_base_ms = number(value);
+            }
+            VeilaField::LockAuthBackoffMax => {
+                form.values
+                    .lock
+                    .get_or_insert_with(Default::default)
+                    .auth_backoff_max_seconds = number(value);
+            }
+            VeilaField::LockScreenOffSeconds => {
+                form.values
+                    .lock
+                    .get_or_insert_with(Default::default)
+                    .screen_off_seconds = number(value);
+            }
+            VeilaField::LockSuspendSeconds => {
+                form.values
+                    .lock
+                    .get_or_insert_with(Default::default)
+                    .suspend_seconds = number(value);
+            }
+            VeilaField::LockAvatarPath => {
+                form.values
+                    .lock
+                    .get_or_insert_with(Default::default)
+                    .avatar_path = option;
+            }
+            VeilaField::IdleLockAfterSeconds => {
+                form.values
+                    .idle
+                    .get_or_insert_with(Default::default)
+                    .lock_after_seconds = number(value);
+            }
+            VeilaField::BatteryRefreshSeconds => {
+                form.values
+                    .battery
+                    .get_or_insert_with(Default::default)
+                    .refresh_seconds = number(value);
+            }
+            VeilaField::FingerprintMaxFailed => {
+                form.values
+                    .fingerprint
+                    .get_or_insert_with(Default::default)
+                    .max_failed_attempts = number(value);
+            }
+            VeilaField::WeatherLocation => {
+                form.values
+                    .weather
+                    .get_or_insert_with(Default::default)
+                    .location = option;
+            }
+            VeilaField::WeatherLatitude => {
+                form.values
+                    .weather
+                    .get_or_insert_with(Default::default)
+                    .latitude = signed(value);
+            }
+            VeilaField::WeatherLongitude => {
+                form.values
+                    .weather
+                    .get_or_insert_with(Default::default)
+                    .longitude = signed(value);
+            }
+            VeilaField::WeatherRefreshMinutes => {
+                form.values
+                    .weather
+                    .get_or_insert_with(Default::default)
+                    .refresh_minutes = number(value);
+            }
+            VeilaField::WeatherUnit => {
+                form.values
+                    .weather
+                    .get_or_insert_with(Default::default)
+                    .unit = option;
+            }
+            VeilaField::LockAutoReload
+            | VeilaField::LockLogToFile
+            | VeilaField::LockHideCursor
+            | VeilaField::LockAllowEmptyPassword
+            | VeilaField::LockPowerOffSecondary
+            | VeilaField::LockSuspendOnlyOnBattery
+            | VeilaField::LockSkipSuspendWhileMedia
+            | VeilaField::IdleEnabled
+            | VeilaField::IdleLockBeforeSleep
+            | VeilaField::BatteryEnabled
+            | VeilaField::FingerprintEnabled
+            | VeilaField::WeatherEnabled => {}
+        }
+        self.render_veila_draft();
+    }
+
+    fn update_veila_bool(&mut self, field: VeilaField, value: bool) {
+        let Some(form) = &mut self.veila_form else {
+            return;
+        };
+        match field {
+            VeilaField::LockAutoReload => {
+                form.values
+                    .lock
+                    .get_or_insert_with(Default::default)
+                    .auto_reload_config = Some(value);
+            }
+            VeilaField::LockLogToFile => {
+                form.values
+                    .lock
+                    .get_or_insert_with(Default::default)
+                    .log_to_file = Some(value);
+            }
+            VeilaField::LockHideCursor => {
+                form.values
+                    .lock
+                    .get_or_insert_with(Default::default)
+                    .hide_cursor = Some(value);
+            }
+            VeilaField::LockAllowEmptyPassword => {
+                form.values
+                    .lock
+                    .get_or_insert_with(Default::default)
+                    .allow_empty_password = Some(value);
+            }
+            VeilaField::LockPowerOffSecondary => {
+                form.values
+                    .lock
+                    .get_or_insert_with(Default::default)
+                    .power_off_secondary_outputs = Some(value);
+            }
+            VeilaField::LockSuspendOnlyOnBattery => {
+                form.values
+                    .lock
+                    .get_or_insert_with(Default::default)
+                    .suspend_only_on_battery = Some(value);
+            }
+            VeilaField::LockSkipSuspendWhileMedia => {
+                form.values
+                    .lock
+                    .get_or_insert_with(Default::default)
+                    .skip_suspend_while_media_playing = Some(value);
+            }
+            VeilaField::IdleEnabled => {
+                form.values
+                    .idle
+                    .get_or_insert_with(Default::default)
+                    .enabled = Some(value);
+            }
+            VeilaField::IdleLockBeforeSleep => {
+                form.values
+                    .idle
+                    .get_or_insert_with(Default::default)
+                    .lock_before_sleep = Some(value);
+            }
+            VeilaField::BatteryEnabled => {
+                form.values
+                    .battery
+                    .get_or_insert_with(Default::default)
+                    .enabled = Some(value);
+            }
+            VeilaField::FingerprintEnabled => {
+                form.values
+                    .fingerprint
+                    .get_or_insert_with(Default::default)
+                    .enabled = Some(value);
+            }
+            VeilaField::WeatherEnabled => {
+                form.values
+                    .weather
+                    .get_or_insert_with(Default::default)
+                    .enabled = Some(value);
+            }
+            _ => {}
+        }
+        self.render_veila_draft();
+    }
+
+    fn render_veila_draft(&mut self) {
+        let Some(form) = &self.veila_form else {
+            return;
+        };
+        let Ok(draft) = veila::apply::apply(&form.baseline, &form.values) else {
+            return;
+        };
+        if let Some(editor) = self.editors.get_mut(&Component::Veila) {
             editor.draft = draft.into_bytes();
             editor.dirty = editor.draft != editor.original;
             editor.notice = None;
@@ -3088,6 +3447,7 @@ impl App {
             Section::Niri => self.view_niri(),
             Section::Greetd => self.view_greetd(),
             Section::Regreet => self.view_regreet(),
+            Section::Veila => self.view_veila(),
         };
 
         scrollable(container(body).padding(24).width(Fill))
@@ -3670,6 +4030,267 @@ impl App {
         scrollable(container(items).padding(24).width(Fill))
             .height(Fill)
             .into()
+    }
+
+    fn view_veila(&self) -> Element<'_, Message> {
+        let Some(form) = &self.veila_form else {
+            return self.view_placeholder(
+                Component::Veila,
+                self.tr("section-veila-desc", &[]).as_str(),
+                self.args.veila_config.as_deref(),
+            );
+        };
+        let values = &form.values;
+        let lock = values.lock.as_ref();
+        let idle = values.idle.as_ref();
+        let battery = values.battery.as_ref();
+        let fingerprint = values.fingerprint.as_ref();
+        let weather = values.weather.as_ref();
+        let dirty = self.is_dirty(Component::Veila);
+        let mut items = column![
+            text(self.component_name(Component::Veila)).size(32),
+            text(self.tr("veila-theme", &[])).size(20),
+        ]
+        .spacing(10);
+        if let Some(error) = &form.error {
+            items = items.push(text(self.tr("read-error", &[("error", error)])));
+        }
+        items = items.push(self.veila_text_field(
+            "veila-theme-name",
+            values.theme.clone().unwrap_or_default(),
+            VeilaField::Theme,
+        ));
+        items = items.push(text(self.tr("veila-lock", &[])).size(20));
+        for (label, checked, field) in [
+            (
+                "veila-lock-auto-reload",
+                lock.and_then(|lock| lock.auto_reload_config)
+                    .unwrap_or(true),
+                VeilaField::LockAutoReload,
+            ),
+            (
+                "veila-lock-log-to-file",
+                lock.and_then(|lock| lock.log_to_file).unwrap_or(true),
+                VeilaField::LockLogToFile,
+            ),
+            (
+                "veila-lock-hide-cursor",
+                lock.and_then(|lock| lock.hide_cursor).unwrap_or(false),
+                VeilaField::LockHideCursor,
+            ),
+            (
+                "veila-lock-allow-empty-password",
+                lock.and_then(|lock| lock.allow_empty_password)
+                    .unwrap_or(false),
+                VeilaField::LockAllowEmptyPassword,
+            ),
+            (
+                "veila-lock-power-off-secondary",
+                lock.and_then(|lock| lock.power_off_secondary_outputs)
+                    .unwrap_or(false),
+                VeilaField::LockPowerOffSecondary,
+            ),
+            (
+                "veila-lock-suspend-only-on-battery",
+                lock.and_then(|lock| lock.suspend_only_on_battery)
+                    .unwrap_or(false),
+                VeilaField::LockSuspendOnlyOnBattery,
+            ),
+            (
+                "veila-lock-skip-suspend-media",
+                lock.and_then(|lock| lock.skip_suspend_while_media_playing)
+                    .unwrap_or(false),
+                VeilaField::LockSkipSuspendWhileMedia,
+            ),
+        ] {
+            items = items.push(
+                checkbox(checked)
+                    .label(self.tr(label, &[]))
+                    .on_toggle(move |value| Message::VeilaBool(field, value)),
+            );
+        }
+        for (label, value, field) in [
+            (
+                "veila-lock-acquire-timeout",
+                number_text(lock.and_then(|lock| lock.acquire_timeout_seconds)),
+                VeilaField::LockAcquireTimeout,
+            ),
+            (
+                "veila-lock-auto-reload-debounce",
+                number_text(lock.and_then(|lock| lock.auto_reload_debounce_ms)),
+                VeilaField::LockAutoReloadDebounce,
+            ),
+            (
+                "veila-lock-log-file-path",
+                lock.and_then(|lock| lock.log_file_path.clone())
+                    .unwrap_or_default(),
+                VeilaField::LockLogFilePath,
+            ),
+            (
+                "veila-lock-auth-backoff-base",
+                number_text(lock.and_then(|lock| lock.auth_backoff_base_ms)),
+                VeilaField::LockAuthBackoffBase,
+            ),
+            (
+                "veila-lock-auth-backoff-max",
+                number_text(lock.and_then(|lock| lock.auth_backoff_max_seconds)),
+                VeilaField::LockAuthBackoffMax,
+            ),
+            (
+                "veila-lock-screen-off-seconds",
+                number_text(lock.and_then(|lock| lock.screen_off_seconds)),
+                VeilaField::LockScreenOffSeconds,
+            ),
+            (
+                "veila-lock-suspend-seconds",
+                number_text(lock.and_then(|lock| lock.suspend_seconds)),
+                VeilaField::LockSuspendSeconds,
+            ),
+            (
+                "veila-lock-avatar-path",
+                lock.and_then(|lock| lock.avatar_path.clone())
+                    .unwrap_or_default(),
+                VeilaField::LockAvatarPath,
+            ),
+        ] {
+            items = items.push(self.veila_text_field(label, value, field));
+        }
+        items = items.push(text(self.tr("veila-idle", &[])).size(20));
+        for (label, checked, field) in [
+            (
+                "veila-idle-enabled",
+                idle.and_then(|idle| idle.enabled).unwrap_or(false),
+                VeilaField::IdleEnabled,
+            ),
+            (
+                "veila-idle-lock-before-sleep",
+                idle.and_then(|idle| idle.lock_before_sleep).unwrap_or(true),
+                VeilaField::IdleLockBeforeSleep,
+            ),
+        ] {
+            items = items.push(
+                checkbox(checked)
+                    .label(self.tr(label, &[]))
+                    .on_toggle(move |value| Message::VeilaBool(field, value)),
+            );
+        }
+        items = items.push(self.veila_text_field(
+            "veila-idle-lock-after",
+            number_text(idle.and_then(|idle| idle.lock_after_seconds)),
+            VeilaField::IdleLockAfterSeconds,
+        ));
+        items = items.push(text(self.tr("veila-battery", &[])).size(20));
+        items = items.push(
+            checkbox(battery.and_then(|battery| battery.enabled).unwrap_or(true))
+                .label(self.tr("veila-battery-enabled", &[]))
+                .on_toggle(|value| Message::VeilaBool(VeilaField::BatteryEnabled, value)),
+        );
+        items = items.push(self.veila_text_field(
+            "veila-battery-refresh",
+            number_text(battery.and_then(|battery| battery.refresh_seconds)),
+            VeilaField::BatteryRefreshSeconds,
+        ));
+        items = items.push(text(self.tr("veila-fingerprint", &[])).size(20));
+        items = items.push(
+            checkbox(
+                fingerprint
+                    .and_then(|fingerprint| fingerprint.enabled)
+                    .unwrap_or(true),
+            )
+            .label(self.tr("veila-fingerprint-enabled", &[]))
+            .on_toggle(|value| Message::VeilaBool(VeilaField::FingerprintEnabled, value)),
+        );
+        items = items.push(self.veila_text_field(
+            "veila-fingerprint-max-failed",
+            number_text(fingerprint.and_then(|fingerprint| fingerprint.max_failed_attempts)),
+            VeilaField::FingerprintMaxFailed,
+        ));
+        items = items.push(text(self.tr("veila-weather", &[])).size(20));
+        items = items.push(
+            checkbox(weather.and_then(|weather| weather.enabled).unwrap_or(false))
+                .label(self.tr("veila-weather-enabled", &[]))
+                .on_toggle(|value| Message::VeilaBool(VeilaField::WeatherEnabled, value)),
+        );
+        for (label, value, field) in [
+            (
+                "veila-weather-location",
+                weather
+                    .and_then(|weather| weather.location.clone())
+                    .unwrap_or_default(),
+                VeilaField::WeatherLocation,
+            ),
+            (
+                "veila-weather-latitude",
+                number_text(weather.and_then(|weather| weather.latitude)),
+                VeilaField::WeatherLatitude,
+            ),
+            (
+                "veila-weather-longitude",
+                number_text(weather.and_then(|weather| weather.longitude)),
+                VeilaField::WeatherLongitude,
+            ),
+            (
+                "veila-weather-refresh",
+                number_text(weather.and_then(|weather| weather.refresh_minutes)),
+                VeilaField::WeatherRefreshMinutes,
+            ),
+        ] {
+            items = items.push(self.veila_text_field(label, value, field));
+        }
+        items = items.push(self.veila_choice_field(
+            "veila-weather-unit",
+            &["celsius", "fahrenheit"],
+            weather.and_then(|weather| weather.unit.clone()),
+            VeilaField::WeatherUnit,
+        ));
+        items = items.push(self.view_editor_actions(Component::Veila, dirty));
+        if let Some(state) = &self.validation
+            && state.component == Component::Veila
+            && !matches!(&state.result, Ok(report) if report.is_valid())
+        {
+            items = items.push(
+                button(text(self.tr("validation-open", &[])))
+                    .style(theme::danger_button)
+                    .on_press(Message::OpenValidation),
+            );
+        }
+        items.into()
+    }
+
+    fn veila_text_field(
+        &self,
+        label: &str,
+        value: impl Into<String>,
+        field: VeilaField,
+    ) -> Element<'_, Message> {
+        let value: String = value.into();
+        row![
+            text(self.tr(label, &[])),
+            text_input(field.placeholder(), &value)
+                .on_input(move |value| Message::VeilaText(field, value))
+                .width(Fill),
+        ]
+        .spacing(8)
+        .into()
+    }
+
+    fn veila_choice_field(
+        &self,
+        label: &str,
+        options: &[&str],
+        value: Option<String>,
+        field: VeilaField,
+    ) -> Element<'_, Message> {
+        let options: Vec<String> = options.iter().map(|option| (*option).to_owned()).collect();
+        row![
+            text(self.tr(label, &[])),
+            pick_list(options, value, move |value| Message::VeilaChoice(
+                field, value
+            ))
+            .width(Fill),
+        ]
+        .spacing(8)
+        .into()
     }
 
     fn view_regreet(&self) -> Element<'_, Message> {
@@ -6446,14 +7067,16 @@ impl App {
             ConfirmKind::Overwrite(Component::Ashell)
             | ConfirmKind::Overwrite(Component::Niri)
             | ConfirmKind::Overwrite(Component::Greetd)
-            | ConfirmKind::Overwrite(Component::Regreet) => (
+            | ConfirmKind::Overwrite(Component::Regreet)
+            | ConfirmKind::Overwrite(Component::Veila) => (
                 self.tr("confirm-overwrite", &[]),
                 self.tr("confirm-overwrite-action", &[]),
             ),
             ConfirmKind::ResetDefaults(Component::Ashell)
             | ConfirmKind::ResetDefaults(Component::Niri)
             | ConfirmKind::ResetDefaults(Component::Greetd)
-            | ConfirmKind::ResetDefaults(Component::Regreet) => (
+            | ConfirmKind::ResetDefaults(Component::Regreet)
+            | ConfirmKind::ResetDefaults(Component::Veila) => (
                 self.tr("confirm-reset", &[]),
                 self.tr("confirm-reset-action", &[]),
             ),
@@ -6500,6 +7123,7 @@ impl App {
                 Component::Niri => "section-niri-title",
                 Component::Greetd => "section-greetd-title",
                 Component::Regreet => "section-regreet-title",
+                Component::Veila => "section-veila-title",
             },
             &[],
         )
@@ -6512,6 +7136,7 @@ impl App {
             Section::Niri => self.detection.is_available(Component::Niri),
             Section::Greetd => self.detection.is_available(Component::Greetd),
             Section::Regreet => self.detection.is_available(Component::Regreet),
+            Section::Veila => self.detection.is_available(Component::Veila),
         }
     }
 
@@ -6567,6 +7192,7 @@ impl Section {
             Self::Niri => Some(Component::Niri),
             Self::Greetd => Some(Component::Greetd),
             Self::Regreet => Some(Component::Regreet),
+            Self::Veila => Some(Component::Veila),
         }
     }
 }
@@ -6705,6 +7331,7 @@ fn overrides(args: &Args) -> PathOverrides {
         niri: args.niri_config.clone(),
         greetd: args.greetd_config.clone(),
         regreet: args.regreet_config.clone(),
+        veila: args.veila_config.clone(),
     }
 }
 

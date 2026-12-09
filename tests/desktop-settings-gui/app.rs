@@ -5,13 +5,14 @@ use std::path::PathBuf;
 use desktop_settings_core::detect::{Component, Detection};
 use desktop_settings_gui::app::{
     AshellField, ButtonField, ConfirmKind, CustomModuleField, GreetdField, NiriEnvField, NiriField,
-    NiriOutputField, RegreetField, WindowKind,
+    NiriOutputField, RegreetField, VeilaField, WindowKind,
 };
 use desktop_settings_gui::{App, Args, Message, Section};
 use desktop_settings_model::ashell::AshellConfig;
 use desktop_settings_model::greetd::GreetdConfig;
 use desktop_settings_model::niri::NiriConfig;
 use desktop_settings_model::regreet::RegreetConfig;
+use desktop_settings_model::veila::VeilaConfig;
 
 fn args() -> Args {
     Args {
@@ -19,6 +20,7 @@ fn args() -> Args {
         niri_config: None,
         greetd_config: None,
         regreet_config: None,
+        veila_config: None,
         lang: None,
     }
 }
@@ -34,6 +36,7 @@ fn ashell_detected() -> Detection {
         niri: None,
         greetd: None,
         regreet: None,
+        veila: None,
     }
 }
 
@@ -63,6 +66,7 @@ fn ashell_without_validator_is_hidden() {
         niri: None,
         greetd: None,
         regreet: None,
+        veila: None,
     });
 
     let _ = app.update(Message::SelectComponent(Component::Ashell));
@@ -125,6 +129,7 @@ fn explicit_language_selects_the_catalog() {
         niri_config: None,
         greetd_config: None,
         regreet_config: None,
+        veila_config: None,
         lang: Some("it-IT".to_owned()),
     };
 
@@ -144,6 +149,7 @@ fn validation_uses_the_detected_validator() {
             niri_config: None,
             greetd_config: None,
             regreet_config: None,
+            veila_config: None,
             lang: None,
         },
         Detection {
@@ -152,6 +158,7 @@ fn validation_uses_the_detected_validator() {
             niri: None,
             greetd: None,
             regreet: None,
+            veila: None,
         },
     );
     let _ = app.update(Message::SelectComponent(Component::Ashell));
@@ -191,6 +198,7 @@ fn ashell_app(path: PathBuf) -> App {
             niri_config: None,
             greetd_config: None,
             regreet_config: None,
+            veila_config: None,
             lang: None,
         },
         Detection {
@@ -199,6 +207,7 @@ fn ashell_app(path: PathBuf) -> App {
             niri: None,
             greetd: None,
             regreet: None,
+            veila: None,
         },
     )
 }
@@ -244,6 +253,7 @@ fn niri_app(path: PathBuf) -> App {
             niri_config: Some(path),
             greetd_config: None,
             regreet_config: None,
+            veila_config: None,
             lang: None,
         },
         Detection {
@@ -256,6 +266,7 @@ fn niri_app(path: PathBuf) -> App {
             ),
             greetd: None,
             regreet: None,
+            veila: None,
         },
     )
 }
@@ -685,6 +696,7 @@ fn greetd_fields_reach_the_file() {
             niri_config: None,
             greetd_config: Some(path.clone()),
             regreet_config: None,
+            veila_config: None,
             lang: None,
         },
         Detection {
@@ -693,6 +705,7 @@ fn greetd_fields_reach_the_file() {
             niri: None,
             greetd: Some(PathBuf::from("/bin/greetd")),
             regreet: None,
+            veila: None,
         },
     );
     let _ = app.update(Message::SelectComponent(Component::Greetd));
@@ -727,6 +740,7 @@ fn regreet_fields_and_env_reach_the_file() {
             niri_config: None,
             greetd_config: None,
             regreet_config: Some(path.clone()),
+            veila_config: None,
             lang: None,
         },
         Detection {
@@ -735,6 +749,7 @@ fn regreet_fields_and_env_reach_the_file() {
             niri: None,
             greetd: None,
             regreet: Some(PathBuf::from("/bin/regreet")),
+            veila: None,
         },
     );
     let _ = app.update(Message::SelectComponent(Component::Regreet));
@@ -758,4 +773,48 @@ fn regreet_fields_and_env_reach_the_file() {
     let env = values.env.as_ref().unwrap();
     assert_eq!(env.get("FOO").map(String::as_str), Some("bar"));
     assert_eq!(env.get("SHELL").map(String::as_str), Some("/bin/sh"));
+}
+
+#[test]
+fn veila_fields_reach_the_file() {
+    let path = temp_config(
+        "veila",
+        b"theme = \"normandy\"\n\n[idle]\nenabled = false\nlock_after_seconds = 300\n",
+    );
+    let mut app = App::for_test(
+        Args {
+            ashell_config: None,
+            niri_config: None,
+            greetd_config: None,
+            regreet_config: None,
+            veila_config: Some(path.clone()),
+            lang: None,
+        },
+        Detection {
+            ashell: None,
+            ashell_validate: None,
+            niri: None,
+            greetd: None,
+            regreet: None,
+            veila: Some(PathBuf::from("/bin/veila")),
+        },
+    );
+    let _ = app.update(Message::SelectComponent(Component::Veila));
+    let _ = app.update(Message::VeilaText(
+        VeilaField::Theme,
+        "catppuccin".to_owned(),
+    ));
+    let _ = app.update(Message::VeilaBool(VeilaField::IdleEnabled, true));
+    let _ = app.update(Message::VeilaText(
+        VeilaField::IdleLockAfterSeconds,
+        "600".to_owned(),
+    ));
+    let _ = app.update(Message::Apply(Component::Veila));
+
+    let config = VeilaConfig::parse(std::fs::read_to_string(&path).unwrap()).unwrap();
+    let values = config.values();
+    assert_eq!(values.theme.as_deref(), Some("catppuccin"));
+    let idle = values.idle.as_ref().unwrap();
+    assert_eq!(idle.enabled, Some(true));
+    assert_eq!(idle.lock_after_seconds, Some(600));
 }

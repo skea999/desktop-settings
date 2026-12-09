@@ -19,6 +19,9 @@ Limite = "Limite"
 Tema = "Tema"
 automatico = "automatico"
 configurato = "configurato"
+Latitudine = "Latitudine"
+Longitudine = "Longitudine"
+"Unità" = "Unità"
 
 [type.md]
 extend-ignore-re = ["<!--.*-->"]

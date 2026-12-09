@@ -1,11 +1,11 @@
 # desktop-settings
 
-A native settings application for **ashell**, **Niri**, **greetd**, and
-**ReGreet**, written in Rust with iced. It edits configuration files directly.
+A native settings application for **ashell**, **Niri**, **greetd**,
+**ReGreet**, and **Veila**, written in Rust with iced. It edits configuration files directly.
 No daemon, no IPC, no background service.
 
-**Status:** alpha; v0.6.0 released. The Ashell, Niri, greetd, and ReGreet
-editors, validation/apply pipeline, CLI, i18n, packaging, and release
+**Status:** alpha; v0.7.0 released. The Ashell, Niri, greetd, ReGreet, and
+Veila editors, validation/apply pipeline, CLI, i18n, packaging, and release
 automation are implemented.
 
 ## Features
@@ -14,8 +14,9 @@ automation are implemented.
 - Ursine-parity editor for the managed subset of Niri
   `~/.config/niri/config.kdl`.
 - Editor for the greetd greeter `config.toml` and the ReGreet `regreet.toml`.
+- Editor for the Veila `~/.config/veila/config.toml` managed subset.
 - Sections are hidden when their required binaries are absent: `ashell` plus
-  `ashell-validate`, `niri`, `greetd`, or `regreet`.
+  `ashell-validate`, `niri`, `greetd`, `regreet`, or `veila`.
 - Lossless edits: comments, ordering, includes, and unknown keys are preserved.
 - Blocking validation before every write.
 - Explicit Apply per component, timestamped backup, atomic replace.

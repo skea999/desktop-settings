@@ -7,5 +7,6 @@ pub mod greetd;
 pub mod niri;
 pub mod regreet;
 mod toml;
+pub mod veila;
 
 pub use error::Error;
