@@ -708,3 +708,47 @@ fn item_rejects_duplicate_or_wrong_component() {
     ]);
     assert_eq!(wrong.status.code(), Some(2));
 }
+#[test]
+fn greetd_show_set_validate_and_apply() {
+    let path = temp_config(
+        "greetd",
+        b"[default_session]\ncommand = \"agreety --cmd /bin/sh\"\nuser = \"greeter\"\n",
+    );
+    let show = run(&[
+        "show",
+        "greetd",
+        "--json",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+    assert!(show.status.success(), "{}", stderr(&show));
+    assert!(stdout(&show).contains("default_session"));
+
+    let set = run(&[
+        "set",
+        "greetd",
+        "--path",
+        "default_session.user",
+        "--value",
+        "\"nobody\"",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+    assert!(set.status.success(), "{}", stderr(&set));
+
+    let validate = run(&["validate", "greetd", "--config", path.to_str().unwrap()]);
+    assert!(validate.status.success(), "{}", stderr(&validate));
+
+    let apply = run(&[
+        "apply",
+        "greetd",
+        "--data",
+        "{\"default_session\":{\"command\":\"foot\"}}",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+    assert!(apply.status.success(), "{}", stderr(&apply));
+    let rendered = fs::read_to_string(&path).expect("read greetd");
+    assert!(rendered.contains("nobody"));
+    assert!(rendered.contains("foot"));
+}

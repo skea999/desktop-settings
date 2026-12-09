@@ -238,7 +238,7 @@ Each item is implemented one at a time: confirm the upstream config/API, add
 binary detection, typed values, validation, lossless apply, guided GUI fields,
 per-item `dsctl` commands, and tests.
 
-- [ ] **T10.1** Support `greetd`.
+- [x] **T10.1** Support `greetd`: detection, typed terminal/general/session TOML, guided GUI, CLI show/set/apply/validate, tests.
 - [ ] **T10.2** Support `greetd-regreet`.
 - [ ] **T10.3** Support `awww`.
 - [ ] **T10.4** Support `veila`.

@@ -17,6 +17,7 @@ pub const PREFERENCES_FILE: &str = "desktop-settings/preferences.toml";
 pub struct PathOverrides {
     pub ashell: Option<PathBuf>,
     pub niri: Option<PathBuf>,
+    pub greetd: Option<PathBuf>,
 }
 
 /// Resolved config and preferences paths.
@@ -24,6 +25,7 @@ pub struct PathOverrides {
 pub struct ConfigPaths {
     pub ashell: PathBuf,
     pub niri: PathBuf,
+    pub greetd: PathBuf,
     pub preferences: PathBuf,
 }
 
@@ -53,6 +55,10 @@ impl ConfigPaths {
                 .niri
                 .clone()
                 .unwrap_or_else(|| config_home.join(NIRI_CONFIG)),
+            greetd: overrides
+                .greetd
+                .clone()
+                .unwrap_or_else(|| PathBuf::from("/etc/greetd/config.toml")),
             preferences: config_home.join(PREFERENCES_FILE),
         })
     }

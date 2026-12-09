@@ -11,16 +11,18 @@ use std::path::{Path, PathBuf};
 pub enum Component {
     Ashell,
     Niri,
+    Greetd,
 }
 
 impl Component {
-    pub const ALL: [Self; 2] = [Self::Ashell, Self::Niri];
+    pub const ALL: [Self; 3] = [Self::Ashell, Self::Niri, Self::Greetd];
 
     #[must_use]
     pub const fn binary(self) -> &'static str {
         match self {
             Self::Ashell => "ashell",
             Self::Niri => "niri",
+            Self::Greetd => "greetd",
         }
     }
 
@@ -29,6 +31,7 @@ impl Component {
         match self {
             Self::Ashell => "Ashell",
             Self::Niri => "Niri",
+            Self::Greetd => "greetd",
         }
     }
 }
@@ -39,6 +42,7 @@ pub struct Detection {
     pub ashell: Option<PathBuf>,
     pub ashell_validate: Option<PathBuf>,
     pub niri: Option<PathBuf>,
+    pub greetd: Option<PathBuf>,
 }
 
 impl Detection {
@@ -54,6 +58,7 @@ impl Detection {
             ashell: find_in_path(Component::Ashell, path),
             ashell_validate: find_executable("ashell-validate", path),
             niri: find_in_path(Component::Niri, path),
+            greetd: find_in_path(Component::Greetd, path),
         }
     }
 
@@ -63,6 +68,7 @@ impl Detection {
         match component {
             Component::Ashell => self.ashell.is_some() && self.ashell_validate.is_some(),
             Component::Niri => self.niri.is_some(),
+            Component::Greetd => self.greetd.is_some(),
         }
     }
 
@@ -71,6 +77,7 @@ impl Detection {
         match component {
             Component::Ashell => self.ashell.as_deref(),
             Component::Niri => self.niri.as_deref(),
+            Component::Greetd => self.greetd.as_deref(),
         }
     }
 
@@ -79,6 +86,7 @@ impl Detection {
         match component {
             Component::Ashell => self.ashell_validate.as_deref(),
             Component::Niri => self.niri.as_deref(),
+            Component::Greetd => self.greetd.as_deref(),
         }
     }
 }

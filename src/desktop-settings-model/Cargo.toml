@@ -21,6 +21,10 @@ path = "../../tests/desktop-settings-model/niri.rs"
 name = "ashell"
 path = "../../tests/desktop-settings-model/ashell.rs"
 
+[[test]]
+name = "greetd"
+path = "../../tests/desktop-settings-model/greetd.rs"
+
 [dependencies]
 kdl = { workspace = true, features = [ "v1-fallback" ] }
 serde.workspace = true

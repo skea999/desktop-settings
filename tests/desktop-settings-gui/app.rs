@@ -4,17 +4,19 @@ use std::path::PathBuf;
 
 use desktop_settings_core::detect::{Component, Detection};
 use desktop_settings_gui::app::{
-    AshellField, ButtonField, ConfirmKind, CustomModuleField, NiriEnvField, NiriField,
+    AshellField, ButtonField, ConfirmKind, CustomModuleField, GreetdField, NiriEnvField, NiriField,
     NiriOutputField, WindowKind,
 };
 use desktop_settings_gui::{App, Args, Message, Section};
 use desktop_settings_model::ashell::AshellConfig;
+use desktop_settings_model::greetd::GreetdConfig;
 use desktop_settings_model::niri::NiriConfig;
 
 fn args() -> Args {
     Args {
         ashell_config: None,
         niri_config: None,
+        greetd_config: None,
         lang: None,
     }
 }
@@ -28,6 +30,7 @@ fn ashell_detected() -> Detection {
         ashell: Some(PathBuf::from("/bin/ashell")),
         ashell_validate: Some(PathBuf::from("/bin/ashell-validate")),
         niri: None,
+        greetd: None,
     }
 }
 
@@ -55,6 +58,7 @@ fn ashell_without_validator_is_hidden() {
         ashell: Some(PathBuf::from("/bin/ashell")),
         ashell_validate: None,
         niri: None,
+        greetd: None,
     });
 
     let _ = app.update(Message::SelectComponent(Component::Ashell));
@@ -115,6 +119,7 @@ fn explicit_language_selects_the_catalog() {
     let args = Args {
         ashell_config: None,
         niri_config: None,
+        greetd_config: None,
         lang: Some("it-IT".to_owned()),
     };
 
@@ -132,12 +137,14 @@ fn validation_uses_the_detected_validator() {
         Args {
             ashell_config: Some(fixture),
             niri_config: None,
+            greetd_config: None,
             lang: None,
         },
         Detection {
             ashell: Some(PathBuf::from("/bin/ashell")),
             ashell_validate: Some(validator),
             niri: None,
+            greetd: None,
         },
     );
     let _ = app.update(Message::SelectComponent(Component::Ashell));
@@ -175,12 +182,14 @@ fn ashell_app(path: PathBuf) -> App {
         Args {
             ashell_config: Some(path),
             niri_config: None,
+            greetd_config: None,
             lang: None,
         },
         Detection {
             ashell: Some(PathBuf::from("/bin/ashell")),
             ashell_validate: Some(validator()),
             niri: None,
+            greetd: None,
         },
     )
 }
@@ -224,6 +233,7 @@ fn niri_app(path: PathBuf) -> App {
         Args {
             ashell_config: None,
             niri_config: Some(path),
+            greetd_config: None,
             lang: None,
         },
         Detection {
@@ -234,6 +244,7 @@ fn niri_app(path: PathBuf) -> App {
                     .join("../..")
                     .join("tests/desktop-settings-cli/fixtures/fake-bin/niri"),
             ),
+            greetd: None,
         },
     )
 }
@@ -650,4 +661,43 @@ fn niri_boolean_fields_reach_the_file() {
     let _ = app.update(Message::Apply(Component::Niri));
     let config = NiriConfig::parse(std::fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(config.values().animations_off, Some(true));
+}
+#[test]
+fn greetd_fields_reach_the_file() {
+    let path = temp_config(
+        "greetd",
+        b"[default_session]\ncommand = \"agreety --cmd /bin/sh\"\nuser = \"greeter\"\n",
+    );
+    let mut app = App::for_test(
+        Args {
+            ashell_config: None,
+            niri_config: None,
+            greetd_config: Some(path.clone()),
+            lang: None,
+        },
+        Detection {
+            ashell: None,
+            ashell_validate: None,
+            niri: None,
+            greetd: Some(PathBuf::from("/bin/greetd")),
+        },
+    );
+    let _ = app.update(Message::SelectComponent(Component::Greetd));
+    let _ = app.update(Message::GreetdText(
+        GreetdField::DefaultCommand,
+        "agreety --cmd /bin/zsh".to_owned(),
+    ));
+    let _ = app.update(Message::Apply(Component::Greetd));
+
+    let config = GreetdConfig::parse(std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(
+        config
+            .values()
+            .default_session
+            .as_ref()
+            .unwrap()
+            .command
+            .as_deref(),
+        Some("agreety --cmd /bin/zsh")
+    );
 }

@@ -17,6 +17,7 @@ use desktop_settings_i18n::{Locale, Translator};
 use desktop_settings_model::ashell::{
     self, AshellConfig, AshellValues, CustomButton, CustomModule,
 };
+use desktop_settings_model::greetd::{self, GreetdConfig, GreetdValues};
 use desktop_settings_model::niri::{
     self, NiriBindAction, NiriConfig, NiriEnvVar, NiriKeybind, NiriOutput, NiriPosition, NiriSpawn,
     NiriValues, NiriVrr,
@@ -51,6 +52,7 @@ pub struct App {
     editors: BTreeMap<Component, EditorState>,
     ashell_form: Option<AshellForm>,
     niri_form: Option<NiriForm>,
+    greetd_form: Option<GreetdForm>,
     niri_version: Option<String>,
     validation: Option<ValidationState>,
 }
@@ -67,6 +69,29 @@ struct NiriForm {
     baseline: NiriConfig,
     values: NiriValues,
     error: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+struct GreetdForm {
+    baseline: GreetdConfig,
+    values: GreetdValues,
+    error: Option<String>,
+}
+
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GreetdField {
+    TerminalVt,
+    TerminalSwitch,
+    GeneralSourceProfile,
+    GeneralRunfile,
+    GeneralService,
+    DefaultCommand,
+    DefaultUser,
+    DefaultService,
+    InitialCommand,
+    InitialUser,
+    InitialService,
 }
 
 #[doc(hidden)]
@@ -569,6 +594,23 @@ pub struct ValidationState {
     pub result: Result<ValidationReport, String>,
 }
 
+impl GreetdField {
+    fn placeholder(self) -> &'static str {
+        match self {
+            Self::TerminalVt => "e.g. next, current, none, or 1",
+            Self::GeneralRunfile => "e.g. /run/greetd.run",
+            Self::GeneralService => "e.g. greetd",
+            Self::DefaultCommand => "e.g. agreety --cmd /bin/sh",
+            Self::DefaultUser => "e.g. greeter",
+            Self::DefaultService => "e.g. greetd-greeter",
+            Self::InitialCommand => "optional command",
+            Self::InitialUser => "optional user",
+            Self::InitialService => "optional service",
+            _ => "",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 struct EditorState {
     original: Vec<u8>,
@@ -618,6 +660,7 @@ pub enum Section {
     Overview,
     Ashell,
     Niri,
+    Greetd,
 }
 
 #[derive(Debug, Clone)]
@@ -638,6 +681,8 @@ pub enum Message {
     AshellOutputs(String),
     NiriText(NiriField, String),
     NiriBool(NiriField, bool),
+    GreetdText(GreetdField, String),
+    GreetdBool(GreetdField, bool),
     SetLanguage(String),
     OpenAbout,
     OpenPreferences,
@@ -701,6 +746,7 @@ impl App {
                 editors: BTreeMap::new(),
                 ashell_form: None,
                 niri_form: None,
+                greetd_form: None,
                 niri_version,
                 validation: None,
             },
@@ -735,6 +781,7 @@ impl App {
             editors: BTreeMap::new(),
             ashell_form: None,
             niri_form: None,
+            greetd_form: None,
             niri_version,
             validation: None,
         }
@@ -780,6 +827,7 @@ impl App {
                     self.section = match component {
                         Component::Ashell => Section::Ashell,
                         Component::Niri => Section::Niri,
+                        Component::Greetd => Section::Greetd,
                     };
                 }
                 Task::none()
@@ -814,6 +862,14 @@ impl App {
             }
             Message::NiriBool(field, value) => {
                 self.update_niri_bool(field, value);
+                Task::none()
+            }
+            Message::GreetdText(field, value) => {
+                self.update_greetd_text(field, &value);
+                Task::none()
+            }
+            Message::GreetdBool(field, value) => {
+                self.update_greetd_bool(field, value);
                 Task::none()
             }
             Message::SetLanguage(tag) => {
@@ -988,6 +1044,9 @@ impl App {
         if component == Component::Niri {
             self.rebuild_niri_form();
         }
+        if component == Component::Greetd {
+            self.rebuild_greetd_form();
+        }
     }
 
     fn open_child(kind: WindowKind, size: (f32, f32)) -> Task<Message> {
@@ -1038,6 +1097,9 @@ impl App {
         if component == Component::Niri {
             self.rebuild_niri_form();
         }
+        if component == Component::Greetd {
+            self.rebuild_greetd_form();
+        }
     }
 
     fn reload_component(&mut self, component: Component) {
@@ -1049,6 +1111,9 @@ impl App {
         }
         if component == Component::Niri {
             self.rebuild_niri_form();
+        }
+        if component == Component::Greetd {
+            self.rebuild_greetd_form();
         }
     }
 
@@ -1071,6 +1136,7 @@ impl App {
         Ok(match component {
             Component::Ashell => paths.ashell.clone(),
             Component::Niri => paths.niri.clone(),
+            Component::Greetd => paths.greetd.clone(),
         })
     }
 
@@ -1117,6 +1183,23 @@ impl App {
                     .as_deref()
                     .ok_or_else(|| self.tr("validate-not-found", &[("binary", "niri")]))?;
                 validate::validate_niri(niri, content).map_err(|error| error.to_string())
+            }
+            Component::Greetd => {
+                let text = String::from_utf8_lossy(content);
+                match GreetdConfig::parse(text.as_ref()) {
+                    Ok(_) => Ok(ValidationReport {
+                        exit_code: Some(0),
+                        stdout: String::new(),
+                        stderr: String::new(),
+                        truncated: false,
+                    }),
+                    Err(error) => Ok(ValidationReport {
+                        exit_code: Some(1),
+                        stdout: String::new(),
+                        stderr: error.to_string(),
+                        truncated: false,
+                    }),
+                }
             }
         }
     }
@@ -1189,6 +1272,9 @@ impl App {
                 }
                 if component == Component::Niri {
                     self.rebuild_niri_form();
+                }
+                if component == Component::Greetd {
+                    self.rebuild_greetd_form();
                 }
                 Task::none()
             }
@@ -1355,6 +1441,136 @@ impl App {
             return;
         };
         if let Some(editor) = self.editors.get_mut(&Component::Niri) {
+            editor.draft = draft.into_bytes();
+            editor.dirty = editor.draft != editor.original;
+            editor.notice = None;
+        }
+    }
+
+    fn rebuild_greetd_form(&mut self) {
+        let Some(editor) = self.editors.get(&Component::Greetd) else {
+            self.greetd_form = None;
+            return;
+        };
+        let source = String::from_utf8(editor.draft.clone());
+        let form = match source {
+            Ok(source) => match GreetdConfig::parse(source) {
+                Ok(baseline) => GreetdForm {
+                    values: baseline.values().clone(),
+                    baseline,
+                    error: None,
+                },
+                Err(error) => GreetdForm {
+                    baseline: GreetdConfig::parse("").expect("empty greetd config parses"),
+                    values: GreetdValues::default(),
+                    error: Some(error.to_string()),
+                },
+            },
+            Err(error) => GreetdForm {
+                baseline: GreetdConfig::parse("").expect("empty greetd config parses"),
+                values: GreetdValues::default(),
+                error: Some(error.to_string()),
+            },
+        };
+        self.greetd_form = Some(form);
+    }
+
+    fn update_greetd_text(&mut self, field: GreetdField, value: &str) {
+        let Some(form) = &mut self.greetd_form else {
+            return;
+        };
+        let option = (!value.is_empty()).then(|| value.to_owned());
+        match field {
+            GreetdField::TerminalVt => {
+                form.values.terminal.get_or_insert_with(Default::default).vt =
+                    option.map(|value| match value.parse::<i64>() {
+                        Ok(number) => toml::Value::Integer(number),
+                        Err(_) => toml::Value::String(value),
+                    });
+            }
+            GreetdField::GeneralRunfile => {
+                form.values
+                    .general
+                    .get_or_insert_with(Default::default)
+                    .runfile = option;
+            }
+            GreetdField::GeneralService => {
+                form.values
+                    .general
+                    .get_or_insert_with(Default::default)
+                    .service = option;
+            }
+            GreetdField::DefaultCommand => {
+                form.values
+                    .default_session
+                    .get_or_insert_with(Default::default)
+                    .command = option;
+            }
+            GreetdField::DefaultUser => {
+                form.values
+                    .default_session
+                    .get_or_insert_with(Default::default)
+                    .user = option;
+            }
+            GreetdField::DefaultService => {
+                form.values
+                    .default_session
+                    .get_or_insert_with(Default::default)
+                    .service = option;
+            }
+            GreetdField::InitialCommand => {
+                form.values
+                    .initial_session
+                    .get_or_insert_with(Default::default)
+                    .command = option;
+            }
+            GreetdField::InitialUser => {
+                form.values
+                    .initial_session
+                    .get_or_insert_with(Default::default)
+                    .user = option;
+            }
+            GreetdField::InitialService => {
+                form.values
+                    .initial_session
+                    .get_or_insert_with(Default::default)
+                    .service = option;
+            }
+            GreetdField::TerminalSwitch | GreetdField::GeneralSourceProfile => {}
+        }
+        self.render_greetd_draft();
+    }
+
+    fn update_greetd_bool(&mut self, field: GreetdField, value: bool) {
+        let Some(form) = &mut self.greetd_form else {
+            return;
+        };
+        match field {
+            GreetdField::TerminalSwitch => {
+                form.values
+                    .terminal
+                    .get_or_insert_with(Default::default)
+                    .switch = Some(value);
+            }
+            GreetdField::GeneralSourceProfile => {
+                form.values
+                    .general
+                    .get_or_insert_with(Default::default)
+                    .source_profile = Some(value);
+            }
+            _ => {}
+        }
+        self.render_greetd_draft();
+    }
+
+    fn render_greetd_draft(&mut self) {
+        let Some(form) = &self.greetd_form else {
+            return;
+        };
+        let Ok(draft) = greetd::apply::apply(&form.baseline, &form.values) else {
+            return;
+        };
+        if let Some(editor) = self.editors.get_mut(&Component::Greetd) {
             editor.draft = draft.into_bytes();
             editor.dirty = editor.draft != editor.original;
             editor.notice = None;
@@ -2495,6 +2711,7 @@ impl App {
             Section::Overview => self.view_overview(),
             Section::Ashell => self.view_ashell(),
             Section::Niri => self.view_niri(),
+            Section::Greetd => self.view_greetd(),
         };
 
         scrollable(container(body).padding(24).width(Fill))
@@ -3077,6 +3294,158 @@ impl App {
         scrollable(container(items).padding(24).width(Fill))
             .height(Fill)
             .into()
+    }
+
+    fn view_greetd(&self) -> Element<'_, Message> {
+        let Some(form) = &self.greetd_form else {
+            return self.view_placeholder(
+                Component::Greetd,
+                self.tr("section-greetd-desc", &[]).as_str(),
+                self.args.greetd_config.as_deref(),
+            );
+        };
+        let values = &form.values;
+        let terminal = values.terminal.as_ref();
+        let general = values.general.as_ref();
+        let default_session = values.default_session.as_ref();
+        let initial_session = values.initial_session.as_ref();
+        let dirty = self.is_dirty(Component::Greetd);
+        let mut items = column![
+            text(self.component_name(Component::Greetd)).size(32),
+            text(self.tr("greetd-terminal", &[])).size(20),
+        ]
+        .spacing(10);
+        if let Some(error) = &form.error {
+            items = items.push(text(self.tr("read-error", &[("error", error)])));
+        }
+        items = items.push(
+            self.greetd_text_field(
+                "greetd-vt",
+                terminal
+                    .and_then(|terminal| terminal.vt.as_ref())
+                    .map(toml_value_text)
+                    .unwrap_or_default(),
+                GreetdField::TerminalVt,
+            ),
+        );
+        items = items.push(
+            checkbox(
+                terminal
+                    .and_then(|terminal| terminal.switch)
+                    .unwrap_or(false),
+            )
+            .label(self.tr("greetd-switch", &[]))
+            .on_toggle(|value| Message::GreetdBool(GreetdField::TerminalSwitch, value)),
+        );
+        items = items.push(text(self.tr("greetd-general", &[])).size(20));
+        items = items.push(
+            checkbox(
+                general
+                    .and_then(|general| general.source_profile)
+                    .unwrap_or(true),
+            )
+            .label(self.tr("greetd-source-profile", &[]))
+            .on_toggle(|value| Message::GreetdBool(GreetdField::GeneralSourceProfile, value)),
+        );
+        for (label, value, field) in [
+            (
+                "greetd-runfile",
+                general
+                    .and_then(|general| general.runfile.as_deref())
+                    .unwrap_or_default(),
+                GreetdField::GeneralRunfile,
+            ),
+            (
+                "greetd-service",
+                general
+                    .and_then(|general| general.service.as_deref())
+                    .unwrap_or_default(),
+                GreetdField::GeneralService,
+            ),
+        ] {
+            items = items.push(self.greetd_text_field(label, value, field));
+        }
+        items = items.push(text(self.tr("greetd-default-session", &[])).size(20));
+        for (label, value, field) in [
+            (
+                "greetd-command",
+                default_session
+                    .and_then(|session| session.command.as_deref())
+                    .unwrap_or_default(),
+                GreetdField::DefaultCommand,
+            ),
+            (
+                "greetd-user",
+                default_session
+                    .and_then(|session| session.user.as_deref())
+                    .unwrap_or_default(),
+                GreetdField::DefaultUser,
+            ),
+            (
+                "greetd-session-service",
+                default_session
+                    .and_then(|session| session.service.as_deref())
+                    .unwrap_or_default(),
+                GreetdField::DefaultService,
+            ),
+        ] {
+            items = items.push(self.greetd_text_field(label, value, field));
+        }
+        items = items.push(text(self.tr("greetd-initial-session", &[])).size(20));
+        for (label, value, field) in [
+            (
+                "greetd-command",
+                initial_session
+                    .and_then(|session| session.command.as_deref())
+                    .unwrap_or_default(),
+                GreetdField::InitialCommand,
+            ),
+            (
+                "greetd-user",
+                initial_session
+                    .and_then(|session| session.user.as_deref())
+                    .unwrap_or_default(),
+                GreetdField::InitialUser,
+            ),
+            (
+                "greetd-session-service",
+                initial_session
+                    .and_then(|session| session.service.as_deref())
+                    .unwrap_or_default(),
+                GreetdField::InitialService,
+            ),
+        ] {
+            items = items.push(self.greetd_text_field(label, value, field));
+        }
+        items = items.push(self.view_editor_actions(Component::Greetd, dirty));
+        if let Some(state) = &self.validation
+            && state.component == Component::Greetd
+            && !matches!(&state.result, Ok(report) if report.is_valid())
+        {
+            items = items.push(
+                button(text(self.tr("validation-open", &[])))
+                    .style(theme::danger_button)
+                    .on_press(Message::OpenValidation),
+            );
+        }
+        items.into()
+    }
+
+    fn greetd_text_field(
+        &self,
+        label: &str,
+        value: impl Into<String>,
+        field: GreetdField,
+    ) -> Element<'_, Message> {
+        let value: String = value.into();
+        row![
+            text(self.tr(label, &[])),
+            text_input(field.placeholder(), &value)
+                .on_input(move |value| Message::GreetdText(field, value))
+                .width(Fill),
+        ]
+        .spacing(8)
+        .into()
     }
 
     fn view_niri(&self) -> Element<'_, Message> {
@@ -5436,14 +5805,15 @@ impl App {
 
     fn view_confirm(&self, id: window::Id, kind: ConfirmKind) -> Element<'_, Message> {
         let (message, action) = match kind {
-            ConfirmKind::Overwrite(Component::Ashell) | ConfirmKind::Overwrite(Component::Niri) => {
-                (
-                    self.tr("confirm-overwrite", &[]),
-                    self.tr("confirm-overwrite-action", &[]),
-                )
-            }
+            ConfirmKind::Overwrite(Component::Ashell)
+            | ConfirmKind::Overwrite(Component::Niri)
+            | ConfirmKind::Overwrite(Component::Greetd) => (
+                self.tr("confirm-overwrite", &[]),
+                self.tr("confirm-overwrite-action", &[]),
+            ),
             ConfirmKind::ResetDefaults(Component::Ashell)
-            | ConfirmKind::ResetDefaults(Component::Niri) => (
+            | ConfirmKind::ResetDefaults(Component::Niri)
+            | ConfirmKind::ResetDefaults(Component::Greetd) => (
                 self.tr("confirm-reset", &[]),
                 self.tr("confirm-reset-action", &[]),
             ),
@@ -5488,6 +5858,7 @@ impl App {
             match component {
                 Component::Ashell => "section-ashell-title",
                 Component::Niri => "section-niri-title",
+                Component::Greetd => "section-greetd-title",
             },
             &[],
         )
@@ -5498,6 +5869,7 @@ impl App {
             Section::Overview => true,
             Section::Ashell => self.detection.is_available(Component::Ashell),
             Section::Niri => self.detection.is_available(Component::Niri),
+            Section::Greetd => self.detection.is_available(Component::Greetd),
         }
     }
 
@@ -5551,6 +5923,7 @@ impl Section {
             Self::Overview => None,
             Self::Ashell => Some(Component::Ashell),
             Self::Niri => Some(Component::Niri),
+            Self::Greetd => Some(Component::Greetd),
         }
     }
 }
@@ -5634,6 +6007,13 @@ fn split_actions(value: &str) -> Vec<&str> {
     actions
 }
 
+fn toml_value_text(value: &toml::Value) -> String {
+    match value {
+        toml::Value::String(value) => value.clone(),
+        value => value.to_string(),
+    }
+}
+
 fn number_text<T: std::fmt::Display>(value: Option<T>) -> String {
     value.map(|value| value.to_string()).unwrap_or_default()
 }
@@ -5680,6 +6060,7 @@ fn overrides(args: &Args) -> PathOverrides {
     PathOverrides {
         ashell: args.ashell_config.clone(),
         niri: args.niri_config.clone(),
+        greetd: args.greetd_config.clone(),
     }
 }
 

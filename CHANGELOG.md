@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.5.0] — 2026-12-09
+
+### Added
+
+- `greetd` support: binary detection, typed terminal/general/default-session/
+  initial-session configuration, guided GUI fields, CLI `show`/`set`/`apply`/
+  `validate`, and model tests.
+
 ## [0.3.0] — 2026-12-09
 
 ### Fixed

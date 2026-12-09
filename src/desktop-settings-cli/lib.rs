@@ -16,6 +16,7 @@ use desktop_settings_core::validate::{
 };
 use desktop_settings_i18n::{Locale, Translator};
 use desktop_settings_model::ashell::{self, AshellConfig, AshellValues};
+use desktop_settings_model::greetd::{self, GreetdConfig, GreetdValues};
 use desktop_settings_model::niri::{self, NiriConfig, NiriValues};
 use toml_edit::{DocumentMut, Item, Table, Value};
 
@@ -139,6 +140,7 @@ pub enum Command {
 pub enum ComponentArg {
     Ashell,
     Niri,
+    Greetd,
 }
 
 /// Editable list section for per-item operations.
@@ -166,6 +168,7 @@ impl ComponentArg {
         match self {
             Self::Ashell => "ashell",
             Self::Niri => "niri",
+            Self::Greetd => "greetd",
         }
     }
 }
@@ -175,6 +178,7 @@ impl From<ComponentArg> for Component {
         match value {
             ComponentArg::Ashell => Self::Ashell,
             ComponentArg::Niri => Self::Niri,
+            ComponentArg::Greetd => Self::Greetd,
         }
     }
 }
@@ -321,6 +325,7 @@ fn print_values(
     let path = match component {
         ComponentArg::Ashell => &paths.ashell,
         ComponentArg::Niri => &paths.niri,
+        ComponentArg::Greetd => &paths.greetd,
     };
     let source = read_text(path)?;
     match component {
@@ -339,6 +344,16 @@ fn print_values(
             let rendered = serde_json::to_string_pretty(config.values()).map_err(invalid)?;
             println!("{rendered}");
         }
+        ComponentArg::Greetd => {
+            let config = GreetdConfig::parse(source).map_err(invalid)?;
+            if json {
+                let rendered = serde_json::to_string_pretty(config.values()).map_err(invalid)?;
+                println!("{rendered}");
+            } else {
+                let rendered = toml::to_string_pretty(config.values()).map_err(invalid)?;
+                print!("{rendered}");
+            }
+        }
     }
     Ok(())
 }
@@ -355,6 +370,7 @@ fn validate_component(
         let source = match component {
             ComponentArg::Ashell => read_text(&paths.ashell)?,
             ComponentArg::Niri => read_text(&paths.niri)?,
+            ComponentArg::Greetd => read_text(&paths.greetd)?,
         };
         validate_bytes(component, source.as_bytes()).map_err(failure)?
     };
@@ -375,7 +391,7 @@ fn set_component(
 ) -> Result<ExitCode, CliError> {
     let (config_path, original, source) = load_source(component, config)?;
     let proposed = match component {
-        ComponentArg::Ashell => {
+        ComponentArg::Ashell | ComponentArg::Greetd => {
             let mut document = source
                 .parse::<DocumentMut>()
                 .map_err(|error| failure(format!("cannot parse {config_path:?}: {error}")))?;
@@ -566,6 +582,11 @@ fn item_command(
             serde_json::to_value(baseline.values())
                 .map_err(|error| failure(format!("cannot serialize niri values: {error}")))?
         }
+        ComponentArg::Greetd => {
+            let baseline = GreetdConfig::parse(source.clone()).map_err(failure)?;
+            serde_json::to_value(baseline.values())
+                .map_err(|error| failure(format!("cannot serialize greetd values: {error}")))?
+        }
     };
     mutate_item(&mut root, component, kind, action, key, index, data, to)?;
     let proposed = match component {
@@ -582,6 +603,14 @@ fn item_command(
                 .map_err(|error| failure(format!("invalid niri item: {error}")))?;
             let baseline = NiriConfig::parse(source).map_err(failure)?;
             niri::apply::apply(&baseline, &values)
+                .map_err(failure)?
+                .into_bytes()
+        }
+        ComponentArg::Greetd => {
+            let values: GreetdValues = serde_json::from_value(root)
+                .map_err(|error| failure(format!("invalid greetd item: {error}")))?;
+            let baseline = GreetdConfig::parse(source).map_err(failure)?;
+            greetd::apply::apply(&baseline, &values)
                 .map_err(failure)?
                 .into_bytes()
         }
@@ -781,6 +810,13 @@ fn apply_values(
                 .map_err(failure)?
                 .into_bytes()
         }
+        ComponentArg::Greetd => {
+            let baseline = GreetdConfig::parse(text).map_err(failure)?;
+            let values: GreetdValues = merge_values(baseline.values(), data, "greetd")?;
+            greetd::apply::apply(&baseline, &values)
+                .map_err(failure)?
+                .into_bytes()
+        }
     };
     apply_proposed(component, &target_path, &before, &next, overwrite)
 }
@@ -863,6 +899,24 @@ fn validate_bytes(component: ComponentArg, content: &[u8]) -> Result<ValidationR
                 .ok_or_else(|| "niri not found on PATH".to_owned())?;
             validate::validate_niri(&niri, content).map_err(|error| error.to_string())
         }
+        ComponentArg::Greetd => {
+            let text = std::str::from_utf8(content)
+                .map_err(|error| format!("greetd config is not UTF-8: {error}"))?;
+            match GreetdConfig::parse(text) {
+                Ok(_) => Ok(ValidationReport {
+                    exit_code: Some(0),
+                    stdout: String::new(),
+                    stderr: String::new(),
+                    truncated: false,
+                }),
+                Err(error) => Ok(ValidationReport {
+                    exit_code: Some(1),
+                    stdout: String::new(),
+                    stderr: error.to_string(),
+                    truncated: false,
+                }),
+            }
+        }
     }
 }
 
@@ -928,6 +982,7 @@ fn config_path(component: ComponentArg, config: Option<&Path>) -> Result<PathBuf
     Ok(match component {
         ComponentArg::Ashell => paths.ashell,
         ComponentArg::Niri => paths.niri,
+        ComponentArg::Greetd => paths.greetd,
     })
 }
 
@@ -954,10 +1009,17 @@ fn resolve_paths(component: ComponentArg, config: Option<&Path>) -> Result<Confi
         ComponentArg::Ashell => PathOverrides {
             ashell: config.map(Path::to_path_buf),
             niri: None,
+            greetd: None,
         },
         ComponentArg::Niri => PathOverrides {
             ashell: None,
             niri: config.map(Path::to_path_buf),
+            greetd: None,
+        },
+        ComponentArg::Greetd => PathOverrides {
+            ashell: None,
+            niri: None,
+            greetd: config.map(Path::to_path_buf),
         },
     };
     ConfigPaths::resolve(&overrides).map_err(failure)
