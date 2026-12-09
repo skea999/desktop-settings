@@ -163,7 +163,7 @@ explicit reason to be read-only; full config round-trips.
 - [x] **T5.7** Gestures section: hot corners, edge-scroll and workspace-switch
   tuning.
 - [x] **T5.8** Screenshot path and hotkey overlay.
-- [ ] **T5.9** Niri version warning and validation error window.
+- [x] **T5.9** Niri version warning and validation error window.
 
 **Verification:** every Ursine managed field is editable; `niri validate`
 accepts saved output; comments and includes survive.

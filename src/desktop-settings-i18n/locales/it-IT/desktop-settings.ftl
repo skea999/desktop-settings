@@ -280,3 +280,7 @@ niri-binds-hint = Una scorciatoia per riga. Le azioni usano `nome arg1 arg2`, se
 niri-bind-key = Tasto
 niri-bind-actions = Azioni
 niri-bind-add = Aggiungi scorciatoia
+niri-version-warning = Rilevato Niri { $version }; questa build supporta 25.11.x.
+validation-title = Errori di validazione
+validation-open = Mostra errori di validazione
+warning = Avviso

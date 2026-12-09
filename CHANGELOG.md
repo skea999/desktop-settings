@@ -45,7 +45,8 @@ All notable changes to this project are documented in this file (Keep a Changelo
   full JSON values document, covering list editors.
 - Niri editor covers layout, animations, input, gestures, screenshot, hotkey
   overlay, outputs, environment, startup commands, and key bindings, with
-  `dsctl set niri` and JSON `dsctl apply niri` parity.
+  `dsctl set niri` and JSON `dsctl apply niri` parity. Niri version warnings and
+  a validation-error child window are included.
 - Security: bumped `serde_json` to 1.0.157 and `serde` to 1.0.230 for the
   RawValue advisories and yanked-crate warnings.
 

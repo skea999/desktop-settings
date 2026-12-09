@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::env;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use desktop_settings_core::detect::{Component, Detection};
 use desktop_settings_core::fs::apply::{self, ApplyError};
@@ -46,6 +47,7 @@ pub struct App {
     editors: BTreeMap<Component, EditorState>,
     ashell_form: Option<AshellForm>,
     niri_form: Option<NiriForm>,
+    niri_version: Option<String>,
     validation: Option<ValidationState>,
 }
 
@@ -317,6 +319,7 @@ pub enum WindowKind {
     NiriOutputs,
     NiriLists,
     NiriBinds,
+    Validation,
     Confirm(ConfirmKind),
 }
 
@@ -362,6 +365,7 @@ pub enum Message {
     OpenNiriOutputs,
     OpenNiriLists,
     OpenNiriBinds,
+    OpenValidation,
     NiriBindAdd,
     NiriBindDelete(usize),
     NiriBindKey(usize, String),
@@ -396,11 +400,13 @@ impl App {
         windows.insert(id, WindowKind::Main);
         let paths = ConfigPaths::resolve(&overrides(&args));
         let locale = initial_locale(&args);
+        let detection = Detection::detect();
+        let niri_version = query_niri_version(&detection.niri);
 
         (
             Self {
                 args,
-                detection: Detection::detect(),
+                detection,
                 section: Section::Overview,
                 windows,
                 main_window: Some(id),
@@ -410,6 +416,7 @@ impl App {
                 editors: BTreeMap::new(),
                 ashell_form: None,
                 niri_form: None,
+                niri_version,
                 validation: None,
             },
             open.map(Message::WindowOpened),
@@ -427,6 +434,7 @@ impl App {
             .as_deref()
             .and_then(Locale::from_tag)
             .unwrap_or(Locale::EnUs);
+        let niri_version = query_niri_version(&detection.niri);
         Self {
             args,
             detection,
@@ -439,6 +447,7 @@ impl App {
             editors: BTreeMap::new(),
             ashell_form: None,
             niri_form: None,
+            niri_version,
             validation: None,
         }
     }
@@ -532,6 +541,7 @@ impl App {
             Message::OpenNiriOutputs => Self::open_child(WindowKind::NiriOutputs, (720.0, 560.0)),
             Message::OpenNiriLists => Self::open_child(WindowKind::NiriLists, (720.0, 620.0)),
             Message::OpenNiriBinds => Self::open_child(WindowKind::NiriBinds, (720.0, 620.0)),
+            Message::OpenValidation => Self::open_child(WindowKind::Validation, (620.0, 440.0)),
             Message::NiriBindAdd => {
                 self.add_niri_bind();
                 Task::none()
@@ -613,6 +623,7 @@ impl App {
 
     /// Replace detection results and hide an unavailable active section.
     pub fn set_detection(&mut self, detection: Detection) {
+        self.niri_version = query_niri_version(&detection.niri);
         self.detection = detection;
         if !self.section_available() {
             self.section = Section::Overview;
@@ -2058,6 +2069,7 @@ impl App {
             Some(WindowKind::NiriOutputs) => self.tr("niri-outputs", &[]),
             Some(WindowKind::NiriLists) => self.tr("niri-lists", &[]),
             Some(WindowKind::NiriBinds) => self.tr("niri-binds", &[]),
+            Some(WindowKind::Validation) => self.tr("validation-title", &[]),
             Some(WindowKind::Confirm(_)) => self.tr("confirm-title", &[]),
             None => self.tr("app-title", &[]),
         }
@@ -2073,6 +2085,7 @@ impl App {
             Some(WindowKind::NiriOutputs) => self.view_niri_outputs(window_id),
             Some(WindowKind::NiriLists) => self.view_niri_lists(window_id),
             Some(WindowKind::NiriBinds) => self.view_niri_binds(window_id),
+            Some(WindowKind::Validation) => self.view_validation(window_id),
             Some(WindowKind::Confirm(kind)) => self.view_confirm(window_id, *kind),
             None => container(text("")).into(),
         }
@@ -2469,6 +2482,35 @@ impl App {
         }
     }
 
+    fn view_validation(&self, id: window::Id) -> Element<'_, Message> {
+        let mut items = column![text(self.tr("validation-title", &[])).size(24)].spacing(10);
+        match &self.validation {
+            Some(state) => match &state.result {
+                Ok(report) if report.is_valid() => {
+                    items = items.push(text(self.tr("validate-valid", &[])));
+                }
+                Ok(report) => {
+                    let details = if report.stderr.is_empty() {
+                        &report.stdout
+                    } else {
+                        &report.stderr
+                    };
+                    items = items.push(text(details.clone()));
+                }
+                Err(error) => {
+                    items = items.push(text(self.tr("validate-error", &[("error", error)])));
+                }
+            },
+            None => items = items.push(text(self.tr("clean", &[]))),
+        }
+        items = items.push(
+            button(text(self.tr("cancel", &[])))
+                .style(theme::sidebar_button)
+                .on_press(Message::Cancel(id)),
+        );
+        container(items).padding(24).width(Fill).into()
+    }
+
     fn view_niri_binds(&self, id: window::Id) -> Element<'_, Message> {
         let binds = self
             .niri_form
@@ -2703,6 +2745,13 @@ impl App {
         if let Some(path) = self.args.niri_config.as_deref() {
             items = items.push(text(
                 self.tr("section-override", &[("path", &path.display().to_string())]),
+            ));
+        }
+        if let Some(version) = &self.niri_version
+            && !version.starts_with("25.11")
+        {
+            items = items.push(text(
+                self.tr("niri-version-warning", &[("version", version)]),
             ));
         }
         for (label, value, field) in [
@@ -2956,6 +3005,16 @@ impl App {
                 .style(theme::sidebar_button)
                 .on_press(Message::OpenNiriBinds),
         );
+        if let Some(state) = &self.validation
+            && state.component == Component::Niri
+            && !matches!(&state.result, Ok(report) if report.is_valid())
+        {
+            items = items.push(
+                button(text(self.tr("validation-open", &[])))
+                    .style(theme::danger_button)
+                    .on_press(Message::OpenValidation),
+            );
+        }
         items = items.push(self.view_editor_actions(Component::Niri, dirty));
         if let Some(state) = &self.validation
             && state.component == Component::Niri
@@ -4913,6 +4972,13 @@ impl Section {
             Self::Niri => Some(Component::Niri),
         }
     }
+}
+
+fn query_niri_version(niri: &Option<PathBuf>) -> Option<String> {
+    let niri = niri.as_ref()?;
+    let output = Command::new(niri).arg("--version").output().ok()?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    text.split_whitespace().nth(1).map(str::to_owned)
 }
 
 fn number_text<T: std::fmt::Display>(value: Option<T>) -> String {

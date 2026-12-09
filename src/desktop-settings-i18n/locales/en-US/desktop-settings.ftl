@@ -280,3 +280,7 @@ niri-binds-hint = One binding per row. Actions use `name arg1 arg2`, separated b
 niri-bind-key = Key
 niri-bind-actions = Actions
 niri-bind-add = Add key binding
+niri-version-warning = Detected Niri { $version }; this build targets 25.11.x.
+validation-title = Validation errors
+validation-open = Show validation errors
+warning = Warning
