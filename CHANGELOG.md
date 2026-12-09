@@ -18,6 +18,9 @@ All notable changes to this project are documented in this file (Keep a Changelo
 
 ### Added
 
+- Guided GUI forms: dropdowns for language, position, layer, formats, profiles,
+  transforms, VRR, and other enumerated values; inline examples on numeric and
+  free-form inputs.
 - Per-item `dsctl item` commands for Niri outputs, environment, spawn entries,
   and bindings, plus Ashell custom modules and buttons: add, update, delete,
   move. Whole-document JSON is no longer required for list edits.

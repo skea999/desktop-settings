@@ -21,7 +21,9 @@ use desktop_settings_model::niri::{
     self, NiriBindAction, NiriConfig, NiriEnvVar, NiriKeybind, NiriOutput, NiriPosition, NiriSpawn,
     NiriValues, NiriVrr,
 };
-use iced::widget::{button, checkbox, column, container, row, scrollable, text, text_input};
+use iced::widget::{
+    button, checkbox, column, container, pick_list, row, scrollable, text, text_input,
+};
 use iced::{Element, Fill, Length, Size, Subscription, Task, Theme, window};
 
 use crate::cli::Args;
@@ -129,6 +131,81 @@ pub enum NiriField {
     EdgeWorkspaceSpeed,
 }
 
+impl NiriField {
+    fn options(self) -> Option<&'static [&'static str]> {
+        match self {
+            Self::WindowOpenCurve | Self::WindowCloseCurve => {
+                Some(&["ease-out-quad", "ease-out-cubic", "ease-out-expo", "linear"])
+            }
+            Self::KeyboardTrackLayout => Some(&["global", "window"]),
+            Self::TouchpadAccelProfile | Self::MouseAccelProfile => Some(&["adaptive", "flat"]),
+            _ => None,
+        }
+    }
+
+    fn placeholder(self) -> &'static str {
+        match self {
+            Self::LayoutGaps => "pixels, e.g. 16",
+            Self::BorderWidth | Self::FocusRingWidth => "pixels, e.g. 4",
+            Self::StrutLeft | Self::StrutRight | Self::StrutTop | Self::StrutBottom => {
+                "pixels, e.g. 0"
+            }
+            Self::AnimationsSlowdown => "factor, e.g. 1.0",
+            Self::WindowOpenMs | Self::WindowCloseMs => "milliseconds, e.g. 150",
+            Self::KeyboardLayout => "e.g. us,it",
+            Self::KeyboardRepeatDelay => "milliseconds, e.g. 300",
+            Self::KeyboardRepeatRate => "per second, e.g. 40",
+            Self::TouchpadAccelSpeed | Self::MouseAccelSpeed => "-1.0..1.0, e.g. 0.2",
+            Self::CursorSize => "pixels, e.g. 24",
+            Self::CursorTheme => "e.g. Adwaita",
+            Self::ScreenshotPath => "e.g. ~/Pictures/Screenshots/%Y-%m-%d.png",
+            Self::HotCorners => "comma separated, e.g. top-left, top-right",
+            Self::EdgeViewWidth | Self::EdgeWorkspaceHeight => "pixels, e.g. 30",
+            Self::EdgeViewDelay | Self::EdgeWorkspaceDelay => "milliseconds, e.g. 100",
+            Self::EdgeViewSpeed | Self::EdgeWorkspaceSpeed => "pixels/sec, e.g. 1500",
+            _ => "",
+        }
+    }
+}
+
+impl NiriOutputField {
+    fn options(self) -> Option<&'static [&'static str]> {
+        match self {
+            Self::Transform => Some(&[
+                "normal",
+                "90",
+                "180",
+                "270",
+                "flipped",
+                "flipped-90",
+                "flipped-180",
+                "flipped-270",
+            ]),
+            Self::VariableRefreshRate => Some(&["always", "on-demand", "off"]),
+            _ => None,
+        }
+    }
+
+    fn placeholder(self) -> &'static str {
+        match self {
+            Self::Name => "e.g. eDP-1",
+            Self::Mode => "e.g. 1920x1080@60",
+            Self::Scale => "e.g. 1.5",
+            Self::X | Self::Y => "pixels, e.g. 0",
+            _ => "",
+        }
+    }
+}
+
+impl NiriEnvField {
+    fn placeholder(self) -> &'static str {
+        match self {
+            Self::Name => "e.g. QT_QPA_PLATFORM",
+            Self::Value => "e.g. wayland",
+        }
+    }
+}
+
 #[doc(hidden)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CustomModuleField {
@@ -143,6 +220,43 @@ pub enum CustomModuleField {
     MiddleClick,
     ScrollUp,
     ScrollDown,
+}
+
+impl CustomModuleField {
+    fn options(self) -> Option<&'static [&'static str]> {
+        match self {
+            Self::Kind => Some(&["Button", "Text"]),
+            _ => None,
+        }
+    }
+
+    fn placeholder(self) -> &'static str {
+        match self {
+            Self::Name => "e.g. appLauncher",
+            Self::Command => "e.g. walker",
+            Self::Icon => "e.g. A",
+            Self::Icons => "regex=icon, e.g. ^spotify=S, ^firefox=F",
+            Self::ListenCommand => "e.g. walker --listen",
+            Self::Alert => "regex, e.g. ^urgent",
+            Self::RightClick => "command for right click",
+            Self::MiddleClick => "command for middle click",
+            Self::ScrollUp => "command for scroll up",
+            Self::ScrollDown => "command for scroll down",
+            _ => "",
+        }
+    }
+}
+
+impl ButtonField {
+    fn placeholder(self) -> &'static str {
+        match self {
+            Self::Name => "e.g. Lock screen",
+            Self::Icon => "e.g. lock",
+            Self::Command => "e.g. loginctl lock-session",
+            Self::StatusCommand => "optional status command",
+            Self::Tooltip => "e.g. Lock the session",
+        }
+    }
 }
 
 #[doc(hidden)]
@@ -294,6 +408,159 @@ pub enum AshellField {
     ModulesLeft,
     ModulesCenter,
     ModulesRight,
+}
+
+impl AshellField {
+    fn options(self) -> Option<&'static [&'static str]> {
+        match self {
+            Self::Language | Self::Region => Some(&["en-US", "it-IT"]),
+            Self::Position => Some(&["Top", "Bottom"]),
+            Self::Layer => Some(&["Bottom", "Top", "Overlay"]),
+            Self::LoggingLevel => Some(&["error", "warn", "info", "debug"]),
+            Self::LoggingTarget => Some(&["file", "stdout", "stderr"]),
+            Self::WorkspacesVisibility => {
+                Some(&["All", "MonitorSpecific", "MonitorSpecificExclusive"])
+            }
+            Self::WorkspacesIndicator => Some(&["Name", "NameAndIcons"]),
+            Self::WorkspacesInvertScroll => Some(&["All", "Mouse", "Trackpad"]),
+            Self::WindowTitleMode => Some(&["Title", "Class", "InitialTitle", "InitialClass"]),
+            Self::KeyboardLocksCaps | Self::KeyboardLocksNum | Self::KeyboardLocksScroll => {
+                Some(&["Hidden", "ActiveOnly", "AlwaysVisible"])
+            }
+            Self::SystemCpuFormat => Some(&["Percentage", "Frequency"]),
+            Self::SystemMemoryFormat => Some(&["Percentage", "Amount", "Fraction"]),
+            Self::SystemTemperatureUnits => Some(&["Celsius", "Fahrenheit"]),
+            Self::SystemDiskFormat => Some(&["Percentage", "Fraction"]),
+            Self::NotificationsToastPosition => Some(&[
+                "TopLeft",
+                "TopRight",
+                "TopCenter",
+                "BottomLeft",
+                "BottomRight",
+                "BottomCenter",
+            ]),
+            Self::TrayRightClick => Some(&["Open", "Menu"]),
+            Self::TempoWeatherIndicator => Some(&["IconAndTemperature", "Icon", "None"]),
+            Self::TempoWindSpeedUnit => Some(&["Kmh", "Mph", "Ms"]),
+            Self::MediaIndicatorFormat => {
+                Some(&["Icon", "Text", "IconAndText", "Cover", "CoverAndText"])
+            }
+            Self::MediaVisualizer => Some(&["Background", "Before", "After"]),
+            Self::MediaControlLeft | Self::MediaControlMiddle | Self::MediaControlRight => {
+                Some(&["Menu", "Prev", "PlayPause", "Next", "None"])
+            }
+            Self::MediaControlScroll => Some(&["Volume", "None"]),
+            Self::SettingsBatteryFormat
+            | Self::SettingsPeripheralBatteryFormat
+            | Self::SettingsAudioIndicatorFormat
+            | Self::SettingsMicrophoneIndicatorFormat
+            | Self::SettingsNetworkIndicatorFormat
+            | Self::SettingsBluetoothIndicatorFormat
+            | Self::SettingsBrightnessIndicatorFormat => Some(&[
+                "Icon",
+                "Percentage",
+                "IconAndPercentage",
+                "Time",
+                "IconAndTime",
+                "Name",
+                "IconAndName",
+                "PercentageAndTime",
+                "IconAndPercentageAndTime",
+            ]),
+            Self::SettingsNetworkBackend => Some(&["auto", "disabled"]),
+            Self::AppearanceFontWeight => Some(&[
+                "thin",
+                "extralight",
+                "light",
+                "normal",
+                "medium",
+                "semibold",
+                "bold",
+                "extrabold",
+                "black",
+            ]),
+            Self::AppearanceBlur => Some(&["auto", "always", "never"]),
+            Self::AppearanceBarSurface => Some(&["transparent", "solid"]),
+            _ => None,
+        }
+    }
+
+    fn placeholder(self) -> &'static str {
+        match self {
+            Self::Outputs => "e.g. [\"eDP-1\"] or \"All\"",
+            Self::LoggingDirectory => "e.g. ~/.local/log",
+            Self::OsdTimeout => "milliseconds, e.g. 1500",
+            Self::UpdatesCheckCommand => "e.g. checkupdates",
+            Self::UpdatesUpdateCommand => "e.g. paru -Syu",
+            Self::UpdatesInterval => "seconds, e.g. 3600",
+            Self::WorkspacesMax => "e.g. 10",
+            Self::WorkspacesNames => "comma separated, e.g. 1, 2, 3",
+            Self::WindowTitleTruncate => "characters, e.g. 150",
+            Self::KeyboardLayoutLabels => "name=label, e.g. Italian=IT",
+            Self::SystemIndicators => "e.g. [\"Cpu\", \"Memory\"]",
+            Self::SystemInterval => "seconds, e.g. 5",
+            Self::SystemCpuWarn
+            | Self::SystemCpuAlert
+            | Self::SystemMemoryWarn
+            | Self::SystemMemoryAlert
+            | Self::SystemDiskWarn
+            | Self::SystemDiskAlert => "percent, e.g. 80",
+            Self::SystemTemperatureWarn | Self::SystemTemperatureAlert => "degrees, e.g. 70",
+            Self::SystemTemperatureSensor => "e.g. Cpu or acpitz temp1",
+            Self::SystemDiskMounts => "comma separated, e.g. /, /home",
+            Self::NotificationsFormat => "e.g. %H:%M",
+            Self::NotificationsToastTimeout => "milliseconds, e.g. 5000",
+            Self::NotificationsToastLimit => "e.g. 5",
+            Self::NotificationsToastMaxHeight => "pixels, e.g. 150",
+            Self::NotificationsHistoryLimit => "e.g. 200",
+            Self::NotificationsBlocklist | Self::TrayBlocklist => "regex, comma separated",
+            Self::TempoClockFormat => "e.g. %a %d %b %R",
+            Self::TempoFormats => "comma separated, e.g. %H:%M, %Y-%m-%d %H:%M",
+            Self::TempoTimezones => "comma separated, e.g. UTC, Europe/Rome",
+            Self::TempoWeatherLocation => "e.g. { City = \"Rome\" }",
+            Self::MediaIndicatorFields => "comma separated, e.g. Artist, Title",
+            Self::MediaMaxTextLength => "characters, e.g. 100",
+            Self::MediaFramerate => "frames/sec, e.g. 30",
+            Self::SettingsLockCmd
+            | Self::SettingsShutdownCmd
+            | Self::SettingsSuspendCmd
+            | Self::SettingsHibernateCmd
+            | Self::SettingsRebootCmd
+            | Self::SettingsLogoutCmd => "shell command, e.g. systemctl suspend",
+            Self::SettingsAudioSinksMoreCmd
+            | Self::SettingsAudioSourcesMoreCmd
+            | Self::SettingsAudioSinkPostSwitchCmd
+            | Self::SettingsAudioSourcePostSwitchCmd
+            | Self::SettingsWifiMoreCmd
+            | Self::SettingsVpnMoreCmd
+            | Self::SettingsBluetoothMoreCmd => "command, e.g. pavucontrol",
+            Self::SettingsVolumeStep => "1..50, e.g. 5",
+            Self::SettingsMaxVolume => "1..200, e.g. 100",
+            Self::SettingsPeripheralIndicators => "e.g. All or { Specific = [\"Keyboard\"] }",
+            Self::SettingsIndicators => "e.g. [\"Audio\", \"Network\"]",
+            Self::AppearanceFontName => "e.g. Noto Sans",
+            Self::AppearanceScaleFactor => "0.1..2.0, e.g. 1.0",
+            Self::AppearanceOpacity => "0.0..1.0, e.g. 0.95",
+            Self::AppearanceBackgroundColor
+            | Self::AppearancePrimaryColor
+            | Self::AppearanceSuccessColor
+            | Self::AppearanceWarningColor
+            | Self::AppearanceDangerColor
+            | Self::AppearanceTextColor => "e.g. #7aa2f7",
+            Self::AppearanceWorkspaceColors | Self::AppearanceSpecialWorkspaceColors => {
+                "e.g. [\"#7aa2f7\", \"#9ece6a\"]"
+            }
+            Self::AppearanceModules => "named styles, e.g. { default = { radius = \"lg\" } }",
+            Self::AppearanceBarRadius => "e.g. lg",
+            Self::AppearanceBarMargin => "e.g. md",
+            Self::AppearanceBarPadding => "e.g. xs",
+            Self::AppearanceBarBorderWidth => "pixels, e.g. 1",
+            Self::AppearanceBarBorderColor => "e.g. background.strong",
+            Self::AppearanceMenuBackdrop => "0.0..1.0, e.g. 0.3",
+            Self::ModulesLeft | Self::ModulesCenter | Self::ModulesRight => "e.g. [\"Workspaces\"]",
+            _ => "",
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -2417,9 +2684,22 @@ impl App {
         field: NiriOutputField,
     ) -> Element<'_, Message> {
         let value: String = value.into();
+        if let Some(options) = field.options() {
+            let options: Vec<String> = options.iter().map(|option| (*option).to_owned()).collect();
+            let selected = (!value.is_empty()).then_some(value);
+            return row![
+                text(self.tr(label, &[])),
+                pick_list(options, selected, move |value| {
+                    Message::NiriOutputText(index, field, value)
+                })
+                .width(Fill),
+            ]
+            .spacing(8)
+            .into();
+        }
         row![
             text(self.tr(label, &[])),
-            text_input("", &value)
+            text_input(field.placeholder(), &value)
                 .on_input(move |value| Message::NiriOutputText(index, field, value))
                 .width(Fill),
         ]
@@ -2499,7 +2779,7 @@ impl App {
         let value: String = value.into();
         row![
             text(self.tr(label, &[])),
-            text_input("", &value)
+            text_input(field.placeholder(), &value)
                 .on_input(move |value| Message::NiriEnvText(index, field, value))
                 .width(Fill),
         ]
@@ -3106,9 +3386,22 @@ impl App {
         field: NiriField,
     ) -> Element<'_, Message> {
         let value: String = value.into();
+        if let Some(options) = field.options() {
+            let options: Vec<String> = options.iter().map(|option| (*option).to_owned()).collect();
+            let selected = (!value.is_empty()).then_some(value);
+            return row![
+                text(self.tr(label, &[])),
+                pick_list(options, selected, move |value| {
+                    Message::NiriText(field, value)
+                })
+                .width(Fill),
+            ]
+            .spacing(8)
+            .into();
+        }
         row![
             text(self.tr(label, &[])),
-            text_input("", &value)
+            text_input(field.placeholder(), &value)
                 .on_input(move |value| Message::NiriText(field, value))
                 .width(Fill),
         ]
@@ -4647,9 +4940,22 @@ impl App {
         field: AshellField,
     ) -> Element<'_, Message> {
         let value: String = value.into();
+        if let Some(options) = field.options() {
+            let options: Vec<String> = options.iter().map(|option| (*option).to_owned()).collect();
+            let selected = (!value.is_empty()).then_some(value);
+            return row![
+                text(self.tr(label, &[])),
+                pick_list(options, selected, move |value| {
+                    Message::AshellText(field, value)
+                })
+                .width(Fill),
+            ]
+            .spacing(8)
+            .into();
+        }
         row![
             text(self.tr(label, &[])),
-            text_input("", &value)
+            text_input(field.placeholder(), &value)
                 .on_input(move |value| Message::AshellText(field, value))
                 .width(Fill),
         ]
@@ -4799,7 +5105,7 @@ impl App {
         let value: String = value.into();
         row![
             text(self.tr(label, &[])),
-            text_input("", &value)
+            text_input(field.placeholder(), &value)
                 .on_input(move |value| Message::ButtonText(index, field, value))
                 .width(Fill),
         ]
@@ -4951,9 +5257,22 @@ impl App {
         field: CustomModuleField,
     ) -> Element<'_, Message> {
         let value: String = value.into();
+        if let Some(options) = field.options() {
+            let options: Vec<String> = options.iter().map(|option| (*option).to_owned()).collect();
+            let selected = (!value.is_empty()).then_some(value);
+            return row![
+                text(self.tr(label, &[])),
+                pick_list(options, selected, move |value| {
+                    Message::CustomModuleText(index, field, value)
+                })
+                .width(Fill),
+            ]
+            .spacing(8)
+            .into();
+        }
         row![
             text(self.tr(label, &[])),
-            text_input("", &value)
+            text_input(field.placeholder(), &value)
                 .on_input(move |value| Message::CustomModuleText(index, field, value))
                 .width(Fill),
         ]

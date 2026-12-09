@@ -122,6 +122,8 @@ round-trips are byte-identical outside touched values; `dsctl detect`,
   unsaved-changes guard on close.
 - [x] **T3.7** Implement the file guard: path, size, permissions, symlink,
   external-change detection.
+- [x] **T3.8** Guided form UX: dropdowns for enumerated values and inline
+  examples for numeric/free-form fields.
 
 **Verification:** app launches; sections appear and disappear with fake
 binaries; child windows open and close; language changes reload strings.
