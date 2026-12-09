@@ -1,10 +1,10 @@
 {
   "goal": "desktop-settings: a daemon-free Rust/iced GUI that edits ashell and Niri configuration with lossless writes, blocking validation, and explicit Apply.",
-  "status": "phase-5-in-progress",
+  "status": "phase-5-complete",
   "repository": "https://github.com/skea999/desktop-settings",
   "active_goals": [
-    "Phases 1-4 complete.",
-    "Phase 5 in progress: Niri layout, animations, input, gestures, screenshot, and hotkey overlay are editable in GUI and CLI."
+    "Phases 1-5 complete.",
+    "Phase 5: full Niri editor surface with outputs, environment, startup, keybindings, version warning, validation errors, and CLI parity."
   ],
   "decisions": [
     "Repository: public github.com/skea999/desktop-settings, current folder is project root.",
@@ -46,12 +46,10 @@
     "The upstream ashell validate command does not exist yet."
   ],
   "next_actions": [
-    "T5.4 Niri outputs child window and dsctl parity.",
-    "T5.5 Niri environment and spawn-at-startup child windows.",
-    "T5.6 Niri key bindings child window.",
-    "T5.9 Niri version warning and validation error window.",
-    "Phase 6: apply UX/property tests.",
-    "Phase 7-9: tests, Nix/release, upstream."
+    "Phase 6: apply success/recovery UX and property tests.",
+    "Phase 7: complete schema/Niri/child-window test matrices and record gate evidence.",
+    "Phase 8: Nix flake, release assets, tag.",
+    "Phase 9: upstream ashell validate proposal and delegation."
   ],
   "upstream": {
     "ashell": {

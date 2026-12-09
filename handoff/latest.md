@@ -5,9 +5,9 @@
 
 ## Current position
 
-Phases 3 and 4 are complete. Phase 5 has started: the Niri editor exposes
-layout, animations, input, gestures, screenshot, and hotkey-overlay fields,
-with matching `dsctl set niri` scalar paths.
+Phases 3, 4, and 5 are complete. The Niri editor covers layout, animations,
+input, gestures, screenshot, hotkey overlay, outputs, environment, startup
+commands, key bindings, version warnings, and validation-error windows.
 
 CLI parity is now a project rule (DS-077): `dsctl` has `detect`, `show`,
 `validate`, `set`, `reset`, `preferences`, and `about`, mirroring the GUI.
@@ -28,9 +28,8 @@ CLI parity is now a project rule (DS-077): `dsctl` has `detect`, `show`,
 
 ## Next work
 
-Continue Phase 5: outputs, environment, spawn-at-startup, and key-bindings
-child windows, then the version warning and validation-error window. Add the
-matching `dsctl` commands in the same changes.
+Phase 6 is next: apply success/recovery UX and property tests. Then Phase 7
+test completion, Phase 8 Nix/release, and Phase 9 upstream follow-up.
 
 ## Read next
 
