@@ -13,8 +13,8 @@ All backlogged integrations are implemented and released:
 - `v0.7.0` Veila theme/lock/idle/battery/fingerprint/weather subset.
 - `v0.8.0` Stasis managed scalar subset of the `default:` RUNE block.
 - `v0.9.0` Raffi managed scalar subset of the `general:` YAML mapping.
-- `v0.10.0` awww wallpaper picker: runs `awww img` and rewrites the matching
-  `awww img` or legacy `swww img` Niri startup entry, adding it when missing.
+- `v0.11.0` awww wallpaper picker: visible only with awww plus niri, rewrites
+  or removes the matching `awww img`/`swww img` and daemon startup entries.
 
 `sh scripts/verify.sh` passes in the Alpine CI image for every release tag.
 Release tarball and sha256 are published per tag; Nix runs only on tags.
