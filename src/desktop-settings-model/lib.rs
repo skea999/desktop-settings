@@ -6,6 +6,7 @@ pub mod error;
 pub mod greetd;
 mod lines;
 pub mod niri;
+pub mod raffi;
 pub mod regreet;
 pub mod stasis;
 mod toml;

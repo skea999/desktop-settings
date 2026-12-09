@@ -229,6 +229,15 @@ pub(crate) fn int_value(raw: Option<String>) -> Result<Option<u64>, Error> {
     .transpose()
 }
 
+/// Parse a floating-point scalar.
+pub(crate) fn float_value(raw: Option<String>) -> Result<Option<f64>, Error> {
+    raw.map(|raw| {
+        raw.parse::<f64>()
+            .map_err(|_| Error::Invalid(format!("invalid number: {raw}")))
+    })
+    .transpose()
+}
+
 /// Parse a string scalar, mapping the RUNE `None` sentinel to an absent value.
 pub(crate) fn text_value(raw: Option<String>) -> Option<String> {
     let text = unquote(&raw?);
@@ -257,6 +266,18 @@ pub(crate) fn push_int(
     key: &'static str,
     old: Option<u64>,
     new: Option<u64>,
+) {
+    if old != new {
+        changes.push((key, new.map(|value| value.to_string())));
+    }
+}
+
+/// Record a changed floating-point number.
+pub(crate) fn push_float(
+    changes: &mut Vec<(&'static str, Option<String>)>,
+    key: &'static str,
+    old: Option<f64>,
+    new: Option<f64>,
 ) {
     if old != new {
         changes.push((key, new.map(|value| value.to_string())));

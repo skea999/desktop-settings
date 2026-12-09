@@ -18,6 +18,7 @@ use desktop_settings_i18n::{Locale, Translator};
 use desktop_settings_model::ashell::{self, AshellConfig, AshellValues};
 use desktop_settings_model::greetd::{self, GreetdConfig, GreetdValues};
 use desktop_settings_model::niri::{self, NiriConfig, NiriValues};
+use desktop_settings_model::raffi::{self, RaffiConfig, RaffiValues};
 use desktop_settings_model::regreet::{self, RegreetConfig, RegreetValues};
 use desktop_settings_model::stasis::{self, StasisConfig, StasisValues};
 use desktop_settings_model::veila::{self, VeilaConfig, VeilaValues};
@@ -147,6 +148,7 @@ pub enum ComponentArg {
     Regreet,
     Veila,
     Stasis,
+    Raffi,
 }
 
 /// Editable list section for per-item operations.
@@ -179,6 +181,7 @@ impl ComponentArg {
             Self::Regreet => "regreet",
             Self::Veila => "veila",
             Self::Stasis => "stasis",
+            Self::Raffi => "raffi",
         }
     }
 }
@@ -192,6 +195,7 @@ impl From<ComponentArg> for Component {
             ComponentArg::Regreet => Self::Regreet,
             ComponentArg::Veila => Self::Veila,
             ComponentArg::Stasis => Self::Stasis,
+            ComponentArg::Raffi => Self::Raffi,
         }
     }
 }
@@ -342,6 +346,7 @@ fn print_values(
         ComponentArg::Regreet => &paths.regreet,
         ComponentArg::Veila => &paths.veila,
         ComponentArg::Stasis => &paths.stasis,
+        ComponentArg::Raffi => &paths.raffi,
     };
     let source = read_text(path)?;
     match component {
@@ -385,6 +390,11 @@ fn print_values(
             let rendered = serde_json::to_string_pretty(config.values()).map_err(invalid)?;
             println!("{rendered}");
         }
+        ComponentArg::Raffi => {
+            let config = RaffiConfig::parse(source).map_err(invalid)?;
+            let rendered = serde_json::to_string_pretty(config.values()).map_err(invalid)?;
+            println!("{rendered}");
+        }
         ComponentArg::Greetd => {
             let config = GreetdConfig::parse(source).map_err(invalid)?;
             if json {
@@ -415,6 +425,7 @@ fn validate_component(
             ComponentArg::Regreet => read_text(&paths.regreet)?,
             ComponentArg::Veila => read_text(&paths.veila)?,
             ComponentArg::Stasis => read_text(&paths.stasis)?,
+            ComponentArg::Raffi => read_text(&paths.raffi)?,
         };
         validate_bytes(component, source.as_bytes()).map_err(failure)?
     };
@@ -471,8 +482,57 @@ fn set_component(
                 .map_err(failure)?
                 .into_bytes()
         }
+        ComponentArg::Raffi => {
+            let config = RaffiConfig::parse(source).map_err(failure)?;
+            let mut values = config.values().clone();
+            set_raffi_value(&mut values, path, value)?;
+            raffi::apply::apply(&config, &values)
+                .map_err(failure)?
+                .into_bytes()
+        }
     };
     apply_proposed(component, &config_path, &original, &proposed, overwrite)
+}
+
+fn set_raffi_value(values: &mut RaffiValues, path: &str, value: &str) -> Result<(), CliError> {
+    let boolean = || {
+        value
+            .parse::<bool>()
+            .map_err(|_| failure(format!("{path} needs true or false")))
+    };
+    let integer = || {
+        value
+            .parse::<u64>()
+            .map_err(|_| failure(format!("{path} needs a positive integer")))
+    };
+    let number = || {
+        value
+            .parse::<f64>()
+            .map_err(|_| failure(format!("{path} needs a number")))
+    };
+    let text = || {
+        let text = value.trim().trim_matches('"');
+        (!text.is_empty() && !text.eq_ignore_ascii_case("null")).then(|| text.to_owned())
+    };
+    let key = path.strip_prefix("general.").unwrap_or(path);
+    let general = &mut values.general;
+    match key {
+        "theme" => general.theme = text(),
+        "font_size" => general.font_size = Some(integer()?),
+        "font_family" => general.font_family = text(),
+        "window_width" => general.window_width = Some(integer()?),
+        "window_height" => general.window_height = Some(integer()?),
+        "padding" => general.padding = Some(integer()?),
+        "opacity" => general.opacity = Some(number()?),
+        "show_preview" => general.show_preview = Some(boolean()?),
+        "close_on_action" => general.close_on_action = Some(boolean()?),
+        "launch" => general.launch = text(),
+        "raise_running" => general.raise_running = Some(boolean()?),
+        "max_history" => general.max_history = Some(integer()?),
+        "sort_mode" => general.sort_mode = text(),
+        _ => return Err(failure(format!("unsupported raffi path: {path}"))),
+    }
+    Ok(())
 }
 
 fn set_stasis_value(values: &mut StasisValues, path: &str, value: &str) -> Result<(), CliError> {
@@ -699,6 +759,11 @@ fn item_command(
             serde_json::to_value(baseline.values())
                 .map_err(|error| failure(format!("cannot serialize Stasis values: {error}")))?
         }
+        ComponentArg::Raffi => {
+            let baseline = RaffiConfig::parse(source.clone()).map_err(failure)?;
+            serde_json::to_value(baseline.values())
+                .map_err(|error| failure(format!("cannot serialize Raffi values: {error}")))?
+        }
     };
     mutate_item(&mut root, component, kind, action, key, index, data, to)?;
     let proposed = match component {
@@ -747,6 +812,14 @@ fn item_command(
                 .map_err(|error| failure(format!("invalid Stasis item: {error}")))?;
             let baseline = StasisConfig::parse(source).map_err(failure)?;
             stasis::apply::apply(&baseline, &values)
+                .map_err(failure)?
+                .into_bytes()
+        }
+        ComponentArg::Raffi => {
+            let values: RaffiValues = serde_json::from_value(root)
+                .map_err(|error| failure(format!("invalid Raffi item: {error}")))?;
+            let baseline = RaffiConfig::parse(source).map_err(failure)?;
+            raffi::apply::apply(&baseline, &values)
                 .map_err(failure)?
                 .into_bytes()
         }
@@ -1027,6 +1100,13 @@ fn apply_values(
                 .map_err(failure)?
                 .into_bytes()
         }
+        ComponentArg::Raffi => {
+            let baseline = RaffiConfig::parse(text).map_err(failure)?;
+            let values: RaffiValues = merge_values(baseline.values(), data, "Raffi")?;
+            raffi::apply::apply(&baseline, &values)
+                .map_err(failure)?
+                .into_bytes()
+        }
     };
     apply_proposed(component, &target_path, &before, &next, overwrite)
 }
@@ -1108,6 +1188,24 @@ fn validate_bytes(component: ComponentArg, content: &[u8]) -> Result<ValidationR
                 .niri
                 .ok_or_else(|| "niri not found on PATH".to_owned())?;
             validate::validate_niri(&niri, content).map_err(|error| error.to_string())
+        }
+        ComponentArg::Raffi => {
+            let text = std::str::from_utf8(content)
+                .map_err(|error| format!("Raffi config is not UTF-8: {error}"))?;
+            match RaffiConfig::parse(text) {
+                Ok(_) => Ok(ValidationReport {
+                    exit_code: Some(0),
+                    stdout: String::new(),
+                    stderr: String::new(),
+                    truncated: false,
+                }),
+                Err(error) => Ok(ValidationReport {
+                    exit_code: Some(1),
+                    stdout: String::new(),
+                    stderr: error.to_string(),
+                    truncated: false,
+                }),
+            }
         }
         ComponentArg::Stasis => {
             let text = std::str::from_utf8(content)
@@ -1250,6 +1348,7 @@ fn config_path(component: ComponentArg, config: Option<&Path>) -> Result<PathBuf
         ComponentArg::Regreet => paths.regreet,
         ComponentArg::Veila => paths.veila,
         ComponentArg::Stasis => paths.stasis,
+        ComponentArg::Raffi => paths.raffi,
     })
 }
 
@@ -1280,6 +1379,7 @@ fn resolve_paths(component: ComponentArg, config: Option<&Path>) -> Result<Confi
             regreet: None,
             veila: None,
             stasis: None,
+            raffi: None,
         },
         ComponentArg::Niri => PathOverrides {
             ashell: None,
@@ -1288,6 +1388,7 @@ fn resolve_paths(component: ComponentArg, config: Option<&Path>) -> Result<Confi
             regreet: None,
             veila: None,
             stasis: None,
+            raffi: None,
         },
         ComponentArg::Greetd => PathOverrides {
             ashell: None,
@@ -1296,6 +1397,7 @@ fn resolve_paths(component: ComponentArg, config: Option<&Path>) -> Result<Confi
             regreet: None,
             veila: None,
             stasis: None,
+            raffi: None,
         },
         ComponentArg::Regreet => PathOverrides {
             ashell: None,
@@ -1304,6 +1406,7 @@ fn resolve_paths(component: ComponentArg, config: Option<&Path>) -> Result<Confi
             regreet: config.map(Path::to_path_buf),
             veila: None,
             stasis: None,
+            raffi: None,
         },
         ComponentArg::Veila => PathOverrides {
             ashell: None,
@@ -1312,6 +1415,7 @@ fn resolve_paths(component: ComponentArg, config: Option<&Path>) -> Result<Confi
             regreet: None,
             veila: config.map(Path::to_path_buf),
             stasis: None,
+            raffi: None,
         },
         ComponentArg::Stasis => PathOverrides {
             ashell: None,
@@ -1320,6 +1424,16 @@ fn resolve_paths(component: ComponentArg, config: Option<&Path>) -> Result<Confi
             regreet: None,
             veila: None,
             stasis: config.map(Path::to_path_buf),
+            raffi: None,
+        },
+        ComponentArg::Raffi => PathOverrides {
+            ashell: None,
+            niri: None,
+            greetd: None,
+            regreet: None,
+            veila: None,
+            stasis: None,
+            raffi: config.map(Path::to_path_buf),
         },
     };
     ConfigPaths::resolve(&overrides).map_err(failure)

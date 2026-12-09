@@ -754,6 +754,50 @@ fn greetd_show_set_validate_and_apply() {
 }
 
 #[test]
+fn raffi_show_set_validate_and_apply() {
+    let path = temp_config("raffi", b"version: 1\n\ngeneral:\n  font_size: 20\n");
+
+    let show = run(&[
+        "show",
+        "raffi",
+        "--json",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+    assert!(show.status.success(), "{}", stderr(&show));
+    assert!(stdout(&show).contains("general"));
+
+    let set = run(&[
+        "set",
+        "raffi",
+        "--path",
+        "general.font_size",
+        "--value",
+        "24",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+    assert!(set.status.success(), "{}", stderr(&set));
+
+    let validate = run(&["validate", "raffi", "--config", path.to_str().unwrap()]);
+    assert!(validate.status.success(), "{}", stderr(&validate));
+
+    let apply = run(&[
+        "apply",
+        "raffi",
+        "--data",
+        "{\"general\":{\"show_preview\":false,\"theme\":\"light\"}}",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+    assert!(apply.status.success(), "{}", stderr(&apply));
+    let rendered = fs::read_to_string(&path).expect("read Raffi");
+    assert!(rendered.contains("font_size: 24"));
+    assert!(rendered.contains("show_preview: false"));
+    assert!(rendered.contains("theme: light"));
+}
+
+#[test]
 fn stasis_show_set_validate_and_apply() {
     let path = temp_config("stasis", b"default:\n  monitor_games true\n");
 

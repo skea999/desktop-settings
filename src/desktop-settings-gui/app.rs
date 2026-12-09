@@ -22,6 +22,7 @@ use desktop_settings_model::niri::{
     self, NiriBindAction, NiriConfig, NiriEnvVar, NiriKeybind, NiriOutput, NiriPosition, NiriSpawn,
     NiriValues, NiriVrr,
 };
+use desktop_settings_model::raffi::{self, RaffiConfig, RaffiValues};
 use desktop_settings_model::regreet::{self, RegreetConfig, RegreetValues};
 use desktop_settings_model::stasis::{self, StasisConfig, StasisValues};
 use desktop_settings_model::veila::{self, VeilaConfig, VeilaValues};
@@ -59,6 +60,7 @@ pub struct App {
     regreet_form: Option<RegreetForm>,
     veila_form: Option<VeilaForm>,
     stasis_form: Option<StasisForm>,
+    raffi_form: Option<RaffiForm>,
     niri_version: Option<String>,
     validation: Option<ValidationState>,
 }
@@ -104,6 +106,46 @@ struct StasisForm {
     baseline: StasisConfig,
     values: StasisValues,
     error: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+struct RaffiForm {
+    baseline: RaffiConfig,
+    values: RaffiValues,
+    error: Option<String>,
+}
+
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RaffiField {
+    Theme,
+    FontSize,
+    FontFamily,
+    WindowWidth,
+    WindowHeight,
+    Padding,
+    Opacity,
+    ShowPreview,
+    CloseOnAction,
+    Launch,
+    RaiseRunning,
+    MaxHistory,
+    SortMode,
+}
+
+impl RaffiField {
+    fn placeholder(self) -> &'static str {
+        match self {
+            Self::FontSize => "e.g. 20",
+            Self::FontFamily => "e.g. Inter",
+            Self::WindowWidth => "e.g. 800",
+            Self::WindowHeight => "e.g. 600",
+            Self::Padding => "e.g. 20",
+            Self::Opacity => "0.0 to 1.0, e.g. 0.95",
+            Self::MaxHistory => "e.g. 10",
+            _ => "",
+        }
+    }
 }
 
 #[doc(hidden)]
@@ -831,6 +873,7 @@ pub enum Section {
     Regreet,
     Veila,
     Stasis,
+    Raffi,
 }
 
 #[derive(Debug, Clone)]
@@ -865,6 +908,9 @@ pub enum Message {
     VeilaChoice(VeilaField, String),
     StasisText(StasisField, String),
     StasisBool(StasisField, bool),
+    RaffiText(RaffiField, String),
+    RaffiBool(RaffiField, bool),
+    RaffiChoice(RaffiField, String),
     SetLanguage(String),
     OpenAbout,
     OpenPreferences,
@@ -932,6 +978,7 @@ impl App {
                 regreet_form: None,
                 veila_form: None,
                 stasis_form: None,
+                raffi_form: None,
                 niri_version,
                 validation: None,
             },
@@ -970,6 +1017,7 @@ impl App {
             regreet_form: None,
             veila_form: None,
             stasis_form: None,
+            raffi_form: None,
             niri_version,
             validation: None,
         }
@@ -1019,6 +1067,7 @@ impl App {
                         Component::Regreet => Section::Regreet,
                         Component::Veila => Section::Veila,
                         Component::Stasis => Section::Stasis,
+                        Component::Raffi => Section::Raffi,
                     };
                 }
                 Task::none()
@@ -1109,6 +1158,18 @@ impl App {
             }
             Message::StasisBool(field, value) => {
                 self.update_stasis_bool(field, value);
+                Task::none()
+            }
+            Message::RaffiText(field, value) => {
+                self.update_raffi_text(field, &value);
+                Task::none()
+            }
+            Message::RaffiBool(field, value) => {
+                self.update_raffi_bool(field, value);
+                Task::none()
+            }
+            Message::RaffiChoice(field, value) => {
+                self.update_raffi_text(field, &value);
                 Task::none()
             }
             Message::SetLanguage(tag) => {
@@ -1295,6 +1356,9 @@ impl App {
         if component == Component::Stasis {
             self.rebuild_stasis_form();
         }
+        if component == Component::Raffi {
+            self.rebuild_raffi_form();
+        }
     }
 
     fn open_child(kind: WindowKind, size: (f32, f32)) -> Task<Message> {
@@ -1357,6 +1421,9 @@ impl App {
         if component == Component::Stasis {
             self.rebuild_stasis_form();
         }
+        if component == Component::Raffi {
+            self.rebuild_raffi_form();
+        }
     }
 
     fn reload_component(&mut self, component: Component) {
@@ -1380,6 +1447,9 @@ impl App {
         }
         if component == Component::Stasis {
             self.rebuild_stasis_form();
+        }
+        if component == Component::Raffi {
+            self.rebuild_raffi_form();
         }
     }
 
@@ -1406,6 +1476,7 @@ impl App {
             Component::Regreet => paths.regreet.clone(),
             Component::Veila => paths.veila.clone(),
             Component::Stasis => paths.stasis.clone(),
+            Component::Raffi => paths.raffi.clone(),
         })
     }
 
@@ -1452,6 +1523,23 @@ impl App {
                     .as_deref()
                     .ok_or_else(|| self.tr("validate-not-found", &[("binary", "niri")]))?;
                 validate::validate_niri(niri, content).map_err(|error| error.to_string())
+            }
+            Component::Raffi => {
+                let text = String::from_utf8_lossy(content);
+                match RaffiConfig::parse(text.as_ref()) {
+                    Ok(_) => Ok(ValidationReport {
+                        exit_code: Some(0),
+                        stdout: String::new(),
+                        stderr: String::new(),
+                        truncated: false,
+                    }),
+                    Err(error) => Ok(ValidationReport {
+                        exit_code: Some(1),
+                        stdout: String::new(),
+                        stderr: error.to_string(),
+                        truncated: false,
+                    }),
+                }
             }
             Component::Stasis => {
                 let text = String::from_utf8_lossy(content);
@@ -1604,6 +1692,9 @@ impl App {
                 }
                 if component == Component::Stasis {
                     self.rebuild_stasis_form();
+                }
+                if component == Component::Raffi {
+                    self.rebuild_raffi_form();
                 }
                 Task::none()
             }
@@ -2472,6 +2563,82 @@ impl App {
             return;
         };
         if let Some(editor) = self.editors.get_mut(&Component::Stasis) {
+            editor.draft = draft.into_bytes();
+            editor.dirty = editor.draft != editor.original;
+            editor.notice = None;
+        }
+    }
+
+    fn rebuild_raffi_form(&mut self) {
+        let Some(editor) = self.editors.get(&Component::Raffi) else {
+            self.raffi_form = None;
+            return;
+        };
+        let source = String::from_utf8(editor.draft.clone());
+        let (baseline, error) = match source {
+            Ok(source) => match RaffiConfig::parse(source) {
+                Ok(baseline) => (baseline, None),
+                Err(error) => (
+                    RaffiConfig::parse("general:\n").expect("empty Raffi config parses"),
+                    Some(error.to_string()),
+                ),
+            },
+            Err(_) => (
+                RaffiConfig::parse("general:\n").expect("empty Raffi config parses"),
+                Some("Raffi config is not UTF-8".to_owned()),
+            ),
+        };
+        self.raffi_form = Some(RaffiForm {
+            values: baseline.values().clone(),
+            baseline,
+            error,
+        });
+    }
+
+    fn update_raffi_text(&mut self, field: RaffiField, value: &str) {
+        let Some(form) = &mut self.raffi_form else {
+            return;
+        };
+        let option = (!value.is_empty()).then(|| value.to_owned());
+        let general = &mut form.values.general;
+        match field {
+            RaffiField::Theme => general.theme = option,
+            RaffiField::FontFamily => general.font_family = option,
+            RaffiField::Launch => general.launch = option,
+            RaffiField::SortMode => general.sort_mode = option,
+            RaffiField::FontSize => general.font_size = value.parse::<u64>().ok(),
+            RaffiField::WindowWidth => general.window_width = value.parse::<u64>().ok(),
+            RaffiField::WindowHeight => general.window_height = value.parse::<u64>().ok(),
+            RaffiField::Padding => general.padding = value.parse::<u64>().ok(),
+            RaffiField::MaxHistory => general.max_history = value.parse::<u64>().ok(),
+            RaffiField::Opacity => general.opacity = value.parse::<f64>().ok(),
+            RaffiField::ShowPreview | RaffiField::CloseOnAction | RaffiField::RaiseRunning => {}
+        }
+        self.render_raffi_draft();
+    }
+
+    fn update_raffi_bool(&mut self, field: RaffiField, value: bool) {
+        let Some(form) = &mut self.raffi_form else {
+            return;
+        };
+        let general = &mut form.values.general;
+        match field {
+            RaffiField::ShowPreview => general.show_preview = Some(value),
+            RaffiField::CloseOnAction => general.close_on_action = Some(value),
+            RaffiField::RaiseRunning => general.raise_running = Some(value),
+            _ => {}
+        }
+        self.render_raffi_draft();
+    }
+
+    fn render_raffi_draft(&mut self) {
+        let Some(form) = &self.raffi_form else {
+            return;
+        };
+        let Ok(draft) = raffi::apply::apply(&form.baseline, &form.values) else {
+            return;
+        };
+        if let Some(editor) = self.editors.get_mut(&Component::Raffi) {
             editor.draft = draft.into_bytes();
             editor.dirty = editor.draft != editor.original;
             editor.notice = None;
@@ -3616,6 +3783,7 @@ impl App {
             Section::Regreet => self.view_regreet(),
             Section::Veila => self.view_veila(),
             Section::Stasis => self.view_stasis(),
+            Section::Raffi => self.view_raffi(),
         };
 
         scrollable(container(body).padding(24).width(Fill))
@@ -4198,6 +4366,158 @@ impl App {
         scrollable(container(items).padding(24).width(Fill))
             .height(Fill)
             .into()
+    }
+
+    fn view_raffi(&self) -> Element<'_, Message> {
+        let Some(form) = &self.raffi_form else {
+            return self.view_placeholder(
+                Component::Raffi,
+                self.tr("section-raffi-desc", &[]).as_str(),
+                self.args.raffi_config.as_deref(),
+            );
+        };
+        let general = &form.values.general;
+        let dirty = self.is_dirty(Component::Raffi);
+        let mut items = column![
+            text(self.component_name(Component::Raffi)).size(32),
+            text(self.tr("raffi-general", &[])).size(20),
+        ]
+        .spacing(10);
+        if let Some(error) = &form.error {
+            items = items.push(text(self.tr("read-error", &[("error", error)])));
+        }
+        for (label, options, value, field) in [
+            (
+                "raffi-theme",
+                &["light", "dark"][..],
+                general.theme.clone(),
+                RaffiField::Theme,
+            ),
+            (
+                "raffi-launch",
+                &["auto", "direct"][..],
+                general.launch.clone(),
+                RaffiField::Launch,
+            ),
+            (
+                "raffi-sort-mode",
+                &["hybrid", "frequency", "recency"][..],
+                general.sort_mode.clone(),
+                RaffiField::SortMode,
+            ),
+        ] {
+            items = items.push(self.raffi_choice_field(label, options, value, field));
+        }
+        for (label, value, field) in [
+            (
+                "raffi-font-size",
+                number_text(general.font_size),
+                RaffiField::FontSize,
+            ),
+            (
+                "raffi-font-family",
+                general.font_family.clone().unwrap_or_default(),
+                RaffiField::FontFamily,
+            ),
+            (
+                "raffi-window-width",
+                number_text(general.window_width),
+                RaffiField::WindowWidth,
+            ),
+            (
+                "raffi-window-height",
+                number_text(general.window_height),
+                RaffiField::WindowHeight,
+            ),
+            (
+                "raffi-padding",
+                number_text(general.padding),
+                RaffiField::Padding,
+            ),
+            (
+                "raffi-opacity",
+                number_text(general.opacity),
+                RaffiField::Opacity,
+            ),
+            (
+                "raffi-max-history",
+                number_text(general.max_history),
+                RaffiField::MaxHistory,
+            ),
+        ] {
+            items = items.push(self.raffi_text_field(label, value, field));
+        }
+        for (label, checked, field) in [
+            (
+                "raffi-show-preview",
+                general.show_preview.unwrap_or(true),
+                RaffiField::ShowPreview,
+            ),
+            (
+                "raffi-close-on-action",
+                general.close_on_action.unwrap_or(true),
+                RaffiField::CloseOnAction,
+            ),
+            (
+                "raffi-raise-running",
+                general.raise_running.unwrap_or(false),
+                RaffiField::RaiseRunning,
+            ),
+        ] {
+            items = items.push(
+                checkbox(checked)
+                    .label(self.tr(label, &[]))
+                    .on_toggle(move |value| Message::RaffiBool(field, value)),
+            );
+        }
+        items = items.push(self.view_editor_actions(Component::Raffi, dirty));
+        if let Some(state) = &self.validation
+            && state.component == Component::Raffi
+            && !matches!(&state.result, Ok(report) if report.is_valid())
+        {
+            items = items.push(
+                button(text(self.tr("validation-open", &[])))
+                    .style(theme::danger_button)
+                    .on_press(Message::OpenValidation),
+            );
+        }
+        items.into()
+    }
+
+    fn raffi_text_field(
+        &self,
+        label: &str,
+        value: impl Into<String>,
+        field: RaffiField,
+    ) -> Element<'_, Message> {
+        let value: String = value.into();
+        row![
+            text(self.tr(label, &[])),
+            text_input(field.placeholder(), &value)
+                .on_input(move |value| Message::RaffiText(field, value))
+                .width(Fill),
+        ]
+        .spacing(8)
+        .into()
+    }
+
+    fn raffi_choice_field(
+        &self,
+        label: &str,
+        options: &[&str],
+        value: Option<String>,
+        field: RaffiField,
+    ) -> Element<'_, Message> {
+        let options: Vec<String> = options.iter().map(|option| (*option).to_owned()).collect();
+        row![
+            text(self.tr(label, &[])),
+            pick_list(options, value, move |value| Message::RaffiChoice(
+                field, value
+            ))
+            .width(Fill),
+        ]
+        .spacing(8)
+        .into()
     }
 
     fn view_stasis(&self) -> Element<'_, Message> {
@@ -7375,7 +7695,8 @@ impl App {
             | ConfirmKind::Overwrite(Component::Greetd)
             | ConfirmKind::Overwrite(Component::Regreet)
             | ConfirmKind::Overwrite(Component::Veila)
-            | ConfirmKind::Overwrite(Component::Stasis) => (
+            | ConfirmKind::Overwrite(Component::Stasis)
+            | ConfirmKind::Overwrite(Component::Raffi) => (
                 self.tr("confirm-overwrite", &[]),
                 self.tr("confirm-overwrite-action", &[]),
             ),
@@ -7384,7 +7705,8 @@ impl App {
             | ConfirmKind::ResetDefaults(Component::Greetd)
             | ConfirmKind::ResetDefaults(Component::Regreet)
             | ConfirmKind::ResetDefaults(Component::Veila)
-            | ConfirmKind::ResetDefaults(Component::Stasis) => (
+            | ConfirmKind::ResetDefaults(Component::Stasis)
+            | ConfirmKind::ResetDefaults(Component::Raffi) => (
                 self.tr("confirm-reset", &[]),
                 self.tr("confirm-reset-action", &[]),
             ),
@@ -7433,6 +7755,7 @@ impl App {
                 Component::Regreet => "section-regreet-title",
                 Component::Veila => "section-veila-title",
                 Component::Stasis => "section-stasis-title",
+                Component::Raffi => "section-raffi-title",
             },
             &[],
         )
@@ -7447,6 +7770,7 @@ impl App {
             Section::Regreet => self.detection.is_available(Component::Regreet),
             Section::Veila => self.detection.is_available(Component::Veila),
             Section::Stasis => self.detection.is_available(Component::Stasis),
+            Section::Raffi => self.detection.is_available(Component::Raffi),
         }
     }
 
@@ -7504,6 +7828,7 @@ impl Section {
             Self::Regreet => Some(Component::Regreet),
             Self::Veila => Some(Component::Veila),
             Self::Stasis => Some(Component::Stasis),
+            Self::Raffi => Some(Component::Raffi),
         }
     }
 }
@@ -7644,6 +7969,7 @@ fn overrides(args: &Args) -> PathOverrides {
         regreet: args.regreet_config.clone(),
         veila: args.veila_config.clone(),
         stasis: args.stasis_config.clone(),
+        raffi: args.raffi_config.clone(),
     }
 }
 

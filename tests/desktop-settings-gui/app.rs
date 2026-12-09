@@ -5,12 +5,13 @@ use std::path::PathBuf;
 use desktop_settings_core::detect::{Component, Detection};
 use desktop_settings_gui::app::{
     AshellField, ButtonField, ConfirmKind, CustomModuleField, GreetdField, NiriEnvField, NiriField,
-    NiriOutputField, RegreetField, StasisField, VeilaField, WindowKind,
+    NiriOutputField, RaffiField, RegreetField, StasisField, VeilaField, WindowKind,
 };
 use desktop_settings_gui::{App, Args, Message, Section};
 use desktop_settings_model::ashell::AshellConfig;
 use desktop_settings_model::greetd::GreetdConfig;
 use desktop_settings_model::niri::NiriConfig;
+use desktop_settings_model::raffi::RaffiConfig;
 use desktop_settings_model::regreet::RegreetConfig;
 use desktop_settings_model::stasis::StasisConfig;
 use desktop_settings_model::veila::VeilaConfig;
@@ -23,6 +24,7 @@ fn args() -> Args {
         regreet_config: None,
         veila_config: None,
         stasis_config: None,
+        raffi_config: None,
         lang: None,
     }
 }
@@ -40,6 +42,7 @@ fn ashell_detected() -> Detection {
         regreet: None,
         veila: None,
         stasis: None,
+        raffi: None,
     }
 }
 
@@ -71,6 +74,7 @@ fn ashell_without_validator_is_hidden() {
         regreet: None,
         veila: None,
         stasis: None,
+        raffi: None,
     });
 
     let _ = app.update(Message::SelectComponent(Component::Ashell));
@@ -135,6 +139,7 @@ fn explicit_language_selects_the_catalog() {
         regreet_config: None,
         veila_config: None,
         stasis_config: None,
+        raffi_config: None,
         lang: Some("it-IT".to_owned()),
     };
 
@@ -156,6 +161,7 @@ fn validation_uses_the_detected_validator() {
             regreet_config: None,
             veila_config: None,
             stasis_config: None,
+            raffi_config: None,
             lang: None,
         },
         Detection {
@@ -166,6 +172,7 @@ fn validation_uses_the_detected_validator() {
             regreet: None,
             veila: None,
             stasis: None,
+            raffi: None,
         },
     );
     let _ = app.update(Message::SelectComponent(Component::Ashell));
@@ -199,26 +206,11 @@ fn validator() -> PathBuf {
 }
 
 fn ashell_app(path: PathBuf) -> App {
-    App::for_test(
-        Args {
-            ashell_config: Some(path),
-            niri_config: None,
-            greetd_config: None,
-            regreet_config: None,
-            veila_config: None,
-            stasis_config: None,
-            lang: None,
-        },
-        Detection {
-            ashell: Some(PathBuf::from("/bin/ashell")),
-            ashell_validate: Some(validator()),
-            niri: None,
-            greetd: None,
-            regreet: None,
-            veila: None,
-            stasis: None,
-        },
-    )
+    let mut args = args();
+    args.ashell_config = Some(path);
+    let mut detection = ashell_detected();
+    detection.ashell_validate = Some(validator());
+    App::for_test(args, detection)
 }
 
 fn ashell_app_selected(name: &str, source: &[u8]) -> (App, PathBuf) {
@@ -264,6 +256,7 @@ fn niri_app(path: PathBuf) -> App {
             regreet_config: None,
             veila_config: None,
             stasis_config: None,
+            raffi_config: None,
             lang: None,
         },
         Detection {
@@ -278,6 +271,7 @@ fn niri_app(path: PathBuf) -> App {
             regreet: None,
             veila: None,
             stasis: None,
+            raffi: None,
         },
     )
 }
@@ -709,6 +703,7 @@ fn greetd_fields_reach_the_file() {
             regreet_config: None,
             veila_config: None,
             stasis_config: None,
+            raffi_config: None,
             lang: None,
         },
         Detection {
@@ -719,6 +714,7 @@ fn greetd_fields_reach_the_file() {
             regreet: None,
             veila: None,
             stasis: None,
+            raffi: None,
         },
     );
     let _ = app.update(Message::SelectComponent(Component::Greetd));
@@ -755,6 +751,7 @@ fn regreet_fields_and_env_reach_the_file() {
             regreet_config: Some(path.clone()),
             veila_config: None,
             stasis_config: None,
+            raffi_config: None,
             lang: None,
         },
         Detection {
@@ -765,6 +762,7 @@ fn regreet_fields_and_env_reach_the_file() {
             regreet: Some(PathBuf::from("/bin/regreet")),
             veila: None,
             stasis: None,
+            raffi: None,
         },
     );
     let _ = app.update(Message::SelectComponent(Component::Regreet));
@@ -804,6 +802,7 @@ fn veila_fields_reach_the_file() {
             regreet_config: None,
             veila_config: Some(path.clone()),
             stasis_config: None,
+            raffi_config: None,
             lang: None,
         },
         Detection {
@@ -814,6 +813,7 @@ fn veila_fields_reach_the_file() {
             regreet: None,
             veila: Some(PathBuf::from("/bin/veila")),
             stasis: None,
+            raffi: None,
         },
     );
     let _ = app.update(Message::SelectComponent(Component::Veila));
@@ -850,6 +850,7 @@ fn stasis_fields_reach_the_file() {
             regreet_config: None,
             veila_config: None,
             stasis_config: Some(path.clone()),
+            raffi_config: None,
             lang: None,
         },
         Detection {
@@ -860,6 +861,7 @@ fn stasis_fields_reach_the_file() {
             regreet: None,
             veila: None,
             stasis: Some(PathBuf::from("/bin/stasis")),
+            raffi: None,
         },
     );
     let _ = app.update(Message::SelectComponent(Component::Stasis));
@@ -874,4 +876,45 @@ fn stasis_fields_reach_the_file() {
     let defaults = &config.values().default;
     assert_eq!(defaults.monitor_games, Some(false));
     assert_eq!(defaults.debounce_seconds, Some(15));
+}
+
+#[test]
+fn raffi_fields_reach_the_file() {
+    let path = temp_config(
+        "raffi",
+        b"version: 1\n\ngeneral:\n  font_size: 20\n  show_preview: true\n",
+    );
+    let mut app = App::for_test(
+        Args {
+            ashell_config: None,
+            niri_config: None,
+            greetd_config: None,
+            regreet_config: None,
+            veila_config: None,
+            stasis_config: None,
+            raffi_config: Some(path.clone()),
+            lang: None,
+        },
+        Detection {
+            ashell: None,
+            ashell_validate: None,
+            niri: None,
+            greetd: None,
+            regreet: None,
+            veila: None,
+            stasis: None,
+            raffi: Some(PathBuf::from("/bin/raffi")),
+        },
+    );
+    let _ = app.update(Message::SelectComponent(Component::Raffi));
+    let _ = app.update(Message::RaffiText(RaffiField::FontSize, "24".to_owned()));
+    let _ = app.update(Message::RaffiChoice(RaffiField::Theme, "light".to_owned()));
+    let _ = app.update(Message::RaffiBool(RaffiField::ShowPreview, false));
+    let _ = app.update(Message::Apply(Component::Raffi));
+
+    let config = RaffiConfig::parse(std::fs::read_to_string(&path).unwrap()).unwrap();
+    let general = &config.values().general;
+    assert_eq!(general.font_size, Some(24));
+    assert_eq!(general.theme.as_deref(), Some("light"));
+    assert_eq!(general.show_preview, Some(false));
 }

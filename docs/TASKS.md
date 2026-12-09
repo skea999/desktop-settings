@@ -243,7 +243,7 @@ per-item `dsctl` commands, and tests.
 - [ ] **T10.3** Support `awww`: blocked, upstream exposes no configuration file; revisit if it adds one.
 - [x] **T10.4** Support `veila`: detection, typed theme/lock/idle/battery/fingerprint/weather TOML, guided GUI, CLI show/set/apply/validate, tests.
 - [x] **T10.5** Support `stasis`: detection, managed scalar RUNE subset, line-preserving writer, guided GUI, CLI show/set/apply/validate, tests.
-- [ ] **T10.6** Support `raffi`.
+- [x] **T10.6** Support `raffi`: detection, managed scalar YAML subset, line-preserving writer, guided GUI, CLI show/set/apply/validate, tests.
 
 **Verification:** each integration is hidden unless its binary is present;
 configuration round-trips; invalid files are rejected; GUI and per-item CLI

@@ -15,6 +15,9 @@ pub const VEILA_CONFIG: &str = "veila/config.toml";
 /// Relative path of the Stasis config under the XDG config directory.
 pub const STASIS_CONFIG: &str = "stasis/stasis.rune";
 
+/// Relative path of the Raffi config under the XDG config directory.
+pub const RAFFI_CONFIG: &str = "raffi/raffi.yaml";
+
 /// Relative path of the preferences file under the XDG config directory.
 pub const PREFERENCES_FILE: &str = "desktop-settings/preferences.toml";
 
@@ -23,10 +26,11 @@ pub const PREFERENCES_FILE: &str = "desktop-settings/preferences.toml";
 pub struct PathOverrides {
     pub ashell: Option<PathBuf>,
     pub niri: Option<PathBuf>,
+    pub stasis: Option<PathBuf>,
     pub greetd: Option<PathBuf>,
     pub regreet: Option<PathBuf>,
     pub veila: Option<PathBuf>,
-    pub stasis: Option<PathBuf>,
+    pub raffi: Option<PathBuf>,
 }
 
 /// Resolved config and preferences paths.
@@ -38,6 +42,7 @@ pub struct ConfigPaths {
     pub regreet: PathBuf,
     pub veila: PathBuf,
     pub stasis: PathBuf,
+    pub raffi: PathBuf,
     pub preferences: PathBuf,
 }
 
@@ -83,6 +88,10 @@ impl ConfigPaths {
                 .stasis
                 .clone()
                 .unwrap_or_else(|| config_home.join(STASIS_CONFIG)),
+            raffi: overrides
+                .raffi
+                .clone()
+                .unwrap_or_else(|| config_home.join(RAFFI_CONFIG)),
             preferences: config_home.join(PREFERENCES_FILE),
         })
     }

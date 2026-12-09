@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.9.0] — 2026-12-09
+
+### Added
+
+- `raffi` support: binary detection, typed managed scalar subset of the
+  `general:` YAML mapping, comment-preserving line editor, guided GUI fields,
+  CLI `show`/`set`/`apply`/`validate`, and tests.
+
 ## [0.8.0] — 2026-12-09
 
 ### Added
