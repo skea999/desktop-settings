@@ -1,6 +1,6 @@
 {
   "goal": "desktop-settings: a daemon-free Rust/iced GUI that edits ashell and Niri configuration with lossless writes, blocking validation, and explicit Apply.",
-  "status": "release-0.3.0",
+  "status": "release-0.9.0",
   "repository": "https://github.com/skea999/desktop-settings",
   "active_goals": [
     "Phases 1-8 complete.",
@@ -48,15 +48,10 @@
     "The upstream ashell validate command does not exist yet."
   ],
   "next_actions": [
-    "Wait for ashell maintainer reply; then open the upstream PR.",
-    "Keep every feature and bugfix covered by automated tests (DS-078).",
-    "Keep dsctl aligned with every GUI capability (DS-077).",
-    "Backlog T10.1 greetd: detection, typed model, validation, lossless apply, guided GUI, per-item CLI, tests.",
-    "Backlog T10.2 greetd-regreet: detection, typed model, validation, lossless apply, guided GUI, per-item CLI, tests.",
-    "Backlog T10.3 awww: detection, typed model, validation, lossless apply, guided GUI, per-item CLI, tests.",
-    "Backlog T10.4 veila: detection, typed model, validation, lossless apply, guided GUI, per-item CLI, tests.",
-    "Backlog T10.5 stasis: detection, typed model, validation, lossless apply, guided GUI, per-item CLI, tests.",
-    "Backlog T10.6 raffi: detection, typed model, validation, lossless apply, guided GUI, per-item CLI, tests."
+    "All planned integrations except awww are implemented; awww stays blocked because upstream has no configuration file.",
+    "Security: rotate exposed Context7 key, switch config to {env:CONTEXT7_API_KEY}, remove local key dumps.",
+    "Review host NOPASSWD sudo and add the missing PII scan.",
+    "Propose ashell config validate <path> upstream and wait for the maintainer reply."
   ],
   "upstream": {
     "ashell": {
