@@ -1,0 +1,60 @@
+name: Release
+
+on:
+  push:
+    tags: [ "v*" ]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: never
+  CI_IMAGE: desktop-settings-ci:release
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Build the CI image
+        run: docker build --file ci/Containerfile --tag "$CI_IMAGE" .
+
+      - name: Create writable artifact directories
+        run: mkdir -p artifacts dist
+
+      - name: Verify and build in the container
+        run: |
+          docker run --rm --network=host \
+            -v "$PWD:/work:ro" \
+            -v "$PWD/artifacts:/work/artifacts:rw" \
+            -w /work \
+            -e CARGO_HOME=/work/artifacts/cargo-home \
+            "$CI_IMAGE" \
+            sh -c 'git config --global --add safe.directory /work && sh scripts/verify.sh'
+
+      - name: Assemble the release tree
+        run: |
+          set -eu
+          version="${GITHUB_REF_NAME#v}"
+          package=$(sh scripts/release-package.sh "$version")
+          echo "package=${package}" >> "$GITHUB_ENV"
+
+      - name: Publish the GitHub release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            "dist/${package}.tar.gz" \
+            "dist/${package}.tar.gz.sha256" \
+            --title "desktop-settings ${GITHUB_REF_NAME}" \
+            --generate-notes

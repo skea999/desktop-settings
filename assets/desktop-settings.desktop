@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Desktop Settings
+Comment=Configure ashell and Niri without a daemon
+Exec=desktop-settings
+Icon=desktop-settings
+Terminal=false
+Categories=Settings;DesktopSettings;
+Keywords=ashell;niri;wayland;config;
+StartupNotify=true

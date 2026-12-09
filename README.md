@@ -4,10 +4,10 @@ A native settings application for **ashell** and **Niri**, written in Rust with
 iced. It edits configuration files directly. No daemon, no IPC, no background
 service.
 
-**Status:** pre-alpha. Documentation and repository are established; the
-application is not implemented yet.
+**Status:** alpha. The Ashell and Niri editors, validation/apply pipeline, CLI,
+i18n, packaging, and release automation are implemented.
 
-## Planned behavior
+## Features
 
 - Full editor for ashell `0.12.1` `~/.config/ashell/config.toml`.
 - Ursine-parity editor for the managed subset of Niri
@@ -53,6 +53,16 @@ make check       # full blocking gate
 ```
 
 The release binary is currently a static-pie musl executable.
+
+Nix:
+
+```bash
+nix build .#default
+nix develop
+```
+
+The release workflow publishes a tarball with `desktop-settings`, `dsctl`,
+`ashell-validate`, the desktop entry, the icon, README, LICENSE, and sha256.
 
 ## License
 

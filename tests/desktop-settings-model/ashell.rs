@@ -18,13 +18,13 @@ fn validator() -> PathBuf {
     let target = std::env::var_os("CARGO_TARGET_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| root.join("artifacts/target"));
-    let path = target.join("debug/ashell-validate");
-    assert!(
-        path.is_file(),
-        "ashell-validate binary missing at {}",
-        path.display()
-    );
-    path
+    for profile in ["debug", "release"] {
+        let path = target.join(profile).join("ashell-validate");
+        if path.is_file() {
+            return path;
+        }
+    }
+    panic!("ashell-validate binary missing under {}", target.display());
 }
 
 #[test]
