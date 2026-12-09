@@ -53,9 +53,14 @@
             runHook preInstall
             mkdir -p $out/bin $out/share/applications \
               $out/share/icons/hicolor/scalable/apps
-            install -m755 target/release/desktop-settings $out/bin/
-            install -m755 target/release/dsctl $out/bin/
-            install -m755 target/release/ashell-validate $out/bin/
+            for bin in desktop-settings dsctl ashell-validate; do
+              path=$(find target -type f -path "*/release/$bin" | head -1)
+              if [ -z "$path" ]; then
+                echo "missing release binary: $bin" >&2
+                exit 1
+              fi
+              install -m755 "$path" "$out/bin/$bin"
+            done
             install -m644 assets/desktop-settings.desktop \
               $out/share/applications/
             install -m644 assets/desktop-settings.svg \
