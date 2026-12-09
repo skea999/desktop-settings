@@ -198,14 +198,14 @@ backups rotate correctly.
 
 ## Phase 8 — Nix and release
 
-- [ ] **T8.1** Add `flake.nix` with `packages.x86_64-linux.default` and
+- [x] **T8.1** Add `flake.nix` with `packages.x86_64-linux.default` and
   `checks`.
-- [ ] **T8.2** Add Nix CI job with statix, deadnix, and alejandra.
-- [ ] **T8.3** Add release workflow: musl tarball, desktop file, icon,
+- [x] **T8.2** Add Nix CI job with statix, deadnix, and alejandra.
+- [x] **T8.3** Add release workflow: musl tarball, desktop file, icon,
   checksums, GitHub release.
-- [ ] **T8.4** Smoke-test the tarball in a clean Alpine container.
+- [x] **T8.4** Smoke-test the tarball in a clean Alpine container.
 - [ ] **T8.5** Tag `v0.1.0` and verify the release assets.
-- [ ] **T8.6** Add `scripts/upstream-check.sh` schedule and issue automation.
+- [x] **T8.6** Add `scripts/upstream-check.sh` schedule and issue automation.
 
 **Verification:** `nix build` succeeds; tagged release contains the binary,
 desktop entry, icon, README, LICENSE, and sha256.

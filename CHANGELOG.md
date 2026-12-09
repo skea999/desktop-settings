@@ -54,6 +54,8 @@ All notable changes to this project are documented in this file (Keep a Changelo
   failed-rename cleanup.
 - Test completion: full ashell section fixture, all Niri scalar round-trips,
   dirty-close guard, and KDL string quoting fixes for generated values.
+- Packaging: Nix flake/checks, release workflow, desktop entry, icon, release
+  tarball script, weekly upstream issue automation.
 
 ### Changed
 - Architecture respec via ADR 0004: six-crate workspace split by
