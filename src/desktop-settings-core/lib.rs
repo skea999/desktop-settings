@@ -6,3 +6,4 @@ pub mod fs;
 pub mod paths;
 pub mod prefs;
 pub mod validate;
+pub mod wallpaper;

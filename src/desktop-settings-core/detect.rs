@@ -16,10 +16,11 @@ pub enum Component {
     Veila,
     Stasis,
     Raffi,
+    Awww,
 }
 
 impl Component {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Ashell,
         Self::Niri,
         Self::Greetd,
@@ -27,6 +28,7 @@ impl Component {
         Self::Veila,
         Self::Stasis,
         Self::Raffi,
+        Self::Awww,
     ];
 
     #[must_use]
@@ -39,6 +41,7 @@ impl Component {
             Self::Veila => "veila",
             Self::Stasis => "stasis",
             Self::Raffi => "raffi",
+            Self::Awww => "awww",
         }
     }
 
@@ -52,6 +55,7 @@ impl Component {
             Self::Veila => "Veila",
             Self::Stasis => "Stasis",
             Self::Raffi => "Raffi",
+            Self::Awww => "awww",
         }
     }
 }
@@ -67,6 +71,7 @@ pub struct Detection {
     pub veila: Option<PathBuf>,
     pub stasis: Option<PathBuf>,
     pub raffi: Option<PathBuf>,
+    pub awww: Option<PathBuf>,
 }
 
 impl Detection {
@@ -87,6 +92,7 @@ impl Detection {
             veila: find_in_path(Component::Veila, path),
             stasis: find_in_path(Component::Stasis, path),
             raffi: find_in_path(Component::Raffi, path),
+            awww: find_in_path(Component::Awww, path),
         }
     }
 
@@ -101,6 +107,7 @@ impl Detection {
             Component::Veila => self.veila.is_some(),
             Component::Stasis => self.stasis.is_some(),
             Component::Raffi => self.raffi.is_some(),
+            Component::Awww => self.awww.is_some(),
         }
     }
 
@@ -114,6 +121,7 @@ impl Detection {
             Component::Veila => self.veila.as_deref(),
             Component::Stasis => self.stasis.as_deref(),
             Component::Raffi => self.raffi.as_deref(),
+            Component::Awww => self.awww.as_deref(),
         }
     }
 

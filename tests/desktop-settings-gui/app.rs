@@ -43,6 +43,7 @@ fn ashell_detected() -> Detection {
         veila: None,
         stasis: None,
         raffi: None,
+        awww: None,
     }
 }
 
@@ -75,6 +76,7 @@ fn ashell_without_validator_is_hidden() {
         veila: None,
         stasis: None,
         raffi: None,
+        awww: None,
     });
 
     let _ = app.update(Message::SelectComponent(Component::Ashell));
@@ -173,6 +175,7 @@ fn validation_uses_the_detected_validator() {
             veila: None,
             stasis: None,
             raffi: None,
+            awww: None,
         },
     );
     let _ = app.update(Message::SelectComponent(Component::Ashell));
@@ -272,6 +275,7 @@ fn niri_app(path: PathBuf) -> App {
             veila: None,
             stasis: None,
             raffi: None,
+            awww: None,
         },
     )
 }
@@ -715,6 +719,7 @@ fn greetd_fields_reach_the_file() {
             veila: None,
             stasis: None,
             raffi: None,
+            awww: None,
         },
     );
     let _ = app.update(Message::SelectComponent(Component::Greetd));
@@ -763,6 +768,7 @@ fn regreet_fields_and_env_reach_the_file() {
             veila: None,
             stasis: None,
             raffi: None,
+            awww: None,
         },
     );
     let _ = app.update(Message::SelectComponent(Component::Regreet));
@@ -814,6 +820,7 @@ fn veila_fields_reach_the_file() {
             veila: Some(PathBuf::from("/bin/veila")),
             stasis: None,
             raffi: None,
+            awww: None,
         },
     );
     let _ = app.update(Message::SelectComponent(Component::Veila));
@@ -862,6 +869,7 @@ fn stasis_fields_reach_the_file() {
             veila: None,
             stasis: Some(PathBuf::from("/bin/stasis")),
             raffi: None,
+            awww: None,
         },
     );
     let _ = app.update(Message::SelectComponent(Component::Stasis));
@@ -904,6 +912,7 @@ fn raffi_fields_reach_the_file() {
             veila: None,
             stasis: None,
             raffi: Some(PathBuf::from("/bin/raffi")),
+            awww: None,
         },
     );
     let _ = app.update(Message::SelectComponent(Component::Raffi));
@@ -917,4 +926,51 @@ fn raffi_fields_reach_the_file() {
     assert_eq!(general.font_size, Some(24));
     assert_eq!(general.theme.as_deref(), Some("light"));
     assert_eq!(general.show_preview, Some(false));
+}
+
+#[test]
+fn awww_selection_updates_the_niri_startup_entry() {
+    let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let niri = temp_config(
+        "awww-niri",
+        b"spawn-at-startup \"awww-daemon\"\nspawn-at-startup \"awww\" \"img\" \"/old.jpg\"\n",
+    );
+    let image = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("awww-image")
+        .join("wallpaper.png");
+    std::fs::create_dir_all(image.parent().unwrap()).unwrap();
+    std::fs::write(&image, b"png").unwrap();
+    let mut app = App::for_test(
+        Args {
+            ashell_config: None,
+            niri_config: Some(niri.clone()),
+            greetd_config: None,
+            regreet_config: None,
+            veila_config: None,
+            stasis_config: None,
+            raffi_config: None,
+            lang: None,
+        },
+        Detection {
+            ashell: None,
+            ashell_validate: None,
+            niri: Some(workspace.join("tests/desktop-settings-cli/fixtures/fake-bin/niri")),
+            greetd: None,
+            regreet: None,
+            veila: None,
+            stasis: None,
+            raffi: None,
+            awww: Some(workspace.join("tests/desktop-settings-cli/fixtures/fake-bin/awww")),
+        },
+    );
+    let _ = app.update(Message::SelectComponent(Component::Awww));
+    let _ = app.update(Message::AwwwPath(image.display().to_string()));
+    let _ = app.update(Message::AwwwApply);
+
+    let rendered = std::fs::read_to_string(&niri).unwrap();
+    assert!(
+        rendered.contains(&image.display().to_string()),
+        "{rendered}"
+    );
+    assert!(rendered.contains("awww-daemon"));
 }

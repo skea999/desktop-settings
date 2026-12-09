@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.10.0] — 2026-12-09
+
+### Added
+
+- `awww` wallpaper picker: guided image browser, `awww img` execution, and
+  pattern-based rewrite of the matching `awww img` or legacy `swww img`
+  `spawn-at-startup` entry, adding the entry and daemon when missing.
+- `dsctl awww --image PATH` with the same behavior.
+- Model, CLI, GUI, detection, and path tests.
+
 ## [0.9.0] — 2026-12-09
 
 ### Added

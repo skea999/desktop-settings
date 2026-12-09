@@ -754,6 +754,45 @@ fn greetd_show_set_validate_and_apply() {
 }
 
 #[test]
+fn awww_set_changes_the_wallpaper_and_startup_entry() {
+    let niri = temp_config(
+        "awww-niri",
+        b"spawn-at-startup \"awww\" \"img\" \"/old.jpg\"\n",
+    );
+    let image_dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("awww-image");
+    fs::create_dir_all(&image_dir).expect("create image dir");
+    let image = image_dir.join("wall.png");
+    fs::write(&image, b"png").expect("write image");
+    let log = image_dir.join("awww.log");
+    let _ = fs::remove_file(&log);
+    let home = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-home");
+    fs::create_dir_all(&home).expect("create home");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+        .args([
+            "awww",
+            "--image",
+            image.to_str().unwrap(),
+            "--config",
+            niri.to_str().unwrap(),
+        ])
+        .env("PATH", fake_bin())
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", &home)
+        .env("AWWW_LOG", &log)
+        .env("LC_MESSAGES", "en-US")
+        .env("LANG", "en-US")
+        .output()
+        .expect("run dsctl");
+    assert!(output.status.success(), "{}", stderr(&output));
+
+    let rendered = fs::read_to_string(&niri).expect("read niri");
+    assert!(rendered.contains(image.to_str().unwrap()), "{rendered}");
+    let logged = fs::read_to_string(&log).expect("read awww log");
+    assert_eq!(logged.trim(), image.to_str().unwrap());
+}
+
+#[test]
 fn raffi_show_set_validate_and_apply() {
     let path = temp_config("raffi", b"version: 1\n\ngeneral:\n  font_size: 20\n");
 

@@ -14,6 +14,7 @@ use desktop_settings_core::prefs::Preferences;
 use desktop_settings_core::validate::{
     self, ASHELL_SCHEMA_VERSION, NIRI_TARGET_VERSION, ValidationReport,
 };
+use desktop_settings_core::wallpaper;
 use desktop_settings_i18n::{Locale, Translator};
 use desktop_settings_model::ashell::{self, AshellConfig, AshellValues};
 use desktop_settings_model::greetd::{self, GreetdConfig, GreetdValues};
@@ -65,6 +66,18 @@ pub enum Command {
         /// Validate this draft content instead of the file on disk.
         #[arg(long, value_name = "TEXT", conflicts_with = "config")]
         data: Option<String>,
+    },
+    /// Change the wallpaper with `awww img` and persist the Niri startup entry.
+    Awww {
+        /// Wallpaper image path.
+        #[arg(long, value_name = "PATH")]
+        image: PathBuf,
+        /// Override the Niri config path.
+        #[arg(long, value_name = "PATH")]
+        config: Option<PathBuf>,
+        /// Replace the config even after an external change.
+        #[arg(long)]
+        overwrite: bool,
     },
     /// Set one TOML field, validate, back up, and apply.
     Set {
@@ -283,6 +296,11 @@ fn execute(cli: Cli) -> Result<ExitCode, CliError> {
             config,
             overwrite,
         } => reset_component(component, config.as_deref(), overwrite),
+        Command::Awww {
+            image,
+            config,
+            overwrite,
+        } => awww_set(&image, config.as_deref(), overwrite),
         Command::Preferences { lang } => preferences(lang.as_deref()),
         Command::About => {
             print_about();
@@ -1048,6 +1066,39 @@ impl ItemKind {
             Self::Env => &["env"],
         }
     }
+}
+
+fn awww_set(image: &Path, config: Option<&Path>, overwrite: bool) -> Result<ExitCode, CliError> {
+    if !image.is_file() {
+        return Err(failure(format!("{} is not a file", image.display())));
+    }
+    let detection = Detection::detect();
+    let awww = detection
+        .awww
+        .ok_or_else(|| failure("awww not found on PATH"))?;
+    let (config_path, original, source) = load_source(ComponentArg::Niri, config)?;
+    let baseline = NiriConfig::parse(source).map_err(failure)?;
+    let mut values = baseline.values().clone();
+    let image_text = image.to_string_lossy().into_owned();
+    if !niri::wallpaper::set_image(&mut values, &image_text) {
+        return Ok(ExitCode::SUCCESS);
+    }
+    let proposed = niri::apply::apply(&baseline, &values)
+        .map_err(failure)?
+        .into_bytes();
+    let report = validate_bytes(ComponentArg::Niri, &proposed).map_err(failure)?;
+    if !report.is_valid() {
+        print_report(&report);
+        return Ok(ExitCode::from(1));
+    }
+    wallpaper::set(&awww, image).map_err(failure)?;
+    apply_proposed(
+        ComponentArg::Niri,
+        &config_path,
+        &original,
+        &proposed,
+        overwrite,
+    )
 }
 
 fn apply_values(

@@ -13,6 +13,7 @@ use desktop_settings_core::prefs::Preferences;
 use desktop_settings_core::validate::{
     self, ASHELL_SCHEMA_VERSION, NIRI_TARGET_VERSION, ValidationReport,
 };
+use desktop_settings_core::wallpaper;
 use desktop_settings_i18n::{Locale, Translator};
 use desktop_settings_model::ashell::{
     self, AshellConfig, AshellValues, CustomButton, CustomModule,
@@ -61,6 +62,12 @@ pub struct App {
     veila_form: Option<VeilaForm>,
     stasis_form: Option<StasisForm>,
     raffi_form: Option<RaffiForm>,
+    awww_path: String,
+    awww_dir: PathBuf,
+    awww_entries: Vec<PathBuf>,
+    awww_picker: Option<window::Id>,
+    awww_notice: Option<String>,
+    awww_error: Option<String>,
     niri_version: Option<String>,
     validation: Option<ValidationState>,
 }
@@ -852,6 +859,7 @@ pub enum WindowKind {
     NiriLists,
     NiriBinds,
     Validation,
+    AwwwPicker,
     Confirm(ConfirmKind),
 }
 
@@ -874,6 +882,7 @@ pub enum Section {
     Veila,
     Stasis,
     Raffi,
+    Awww,
 }
 
 #[derive(Debug, Clone)]
@@ -911,6 +920,11 @@ pub enum Message {
     RaffiText(RaffiField, String),
     RaffiBool(RaffiField, bool),
     RaffiChoice(RaffiField, String),
+    AwwwPath(String),
+    AwwwBrowse,
+    AwwwEnter(PathBuf),
+    AwwwPick(PathBuf),
+    AwwwApply,
     SetLanguage(String),
     OpenAbout,
     OpenPreferences,
@@ -979,6 +993,12 @@ impl App {
                 veila_form: None,
                 stasis_form: None,
                 raffi_form: None,
+                awww_path: String::new(),
+                awww_dir: PathBuf::from("/"),
+                awww_entries: Vec::new(),
+                awww_picker: None,
+                awww_notice: None,
+                awww_error: None,
                 niri_version,
                 validation: None,
             },
@@ -1018,6 +1038,12 @@ impl App {
             veila_form: None,
             stasis_form: None,
             raffi_form: None,
+            awww_path: String::new(),
+            awww_dir: PathBuf::from("/"),
+            awww_entries: Vec::new(),
+            awww_picker: None,
+            awww_notice: None,
+            awww_error: None,
             niri_version,
             validation: None,
         }
@@ -1032,10 +1058,16 @@ impl App {
             }
             Message::ChildOpened(id, kind) => {
                 self.windows.insert(id, kind);
+                if kind == WindowKind::AwwwPicker {
+                    self.awww_picker = Some(id);
+                }
                 Task::none()
             }
             Message::WindowClosed(id) => {
                 self.windows.remove(&id);
+                if self.awww_picker == Some(id) {
+                    self.awww_picker = None;
+                }
                 if self.main_window == Some(id) {
                     self.main_window = None;
                     iced::exit()
@@ -1059,7 +1091,11 @@ impl App {
             }
             Message::SelectComponent(component) => {
                 if self.detection.is_available(component) {
-                    self.ensure_editor(component);
+                    if component != Component::Awww {
+                        self.ensure_editor(component);
+                    } else {
+                        self.open_awww();
+                    }
                     self.section = match component {
                         Component::Ashell => Section::Ashell,
                         Component::Niri => Section::Niri,
@@ -1068,6 +1104,7 @@ impl App {
                         Component::Veila => Section::Veila,
                         Component::Stasis => Section::Stasis,
                         Component::Raffi => Section::Raffi,
+                        Component::Awww => Section::Awww,
                     };
                 }
                 Task::none()
@@ -1170,6 +1207,20 @@ impl App {
             }
             Message::RaffiChoice(field, value) => {
                 self.update_raffi_text(field, &value);
+                Task::none()
+            }
+            Message::AwwwPath(value) => {
+                self.awww_path = value;
+                Task::none()
+            }
+            Message::AwwwBrowse => self.awww_open_picker(),
+            Message::AwwwEnter(path) => {
+                self.awww_enter(path);
+                Task::none()
+            }
+            Message::AwwwPick(path) => self.awww_pick(path),
+            Message::AwwwApply => {
+                self.apply_awww();
                 Task::none()
             }
             Message::SetLanguage(tag) => {
@@ -1477,6 +1528,9 @@ impl App {
             Component::Veila => paths.veila.clone(),
             Component::Stasis => paths.stasis.clone(),
             Component::Raffi => paths.raffi.clone(),
+            Component::Awww => {
+                return Err(self.tr("awww-no-config", &[]));
+            }
         })
     }
 
@@ -1592,6 +1646,12 @@ impl App {
                     }),
                 }
             }
+            Component::Awww => Ok(ValidationReport {
+                exit_code: Some(0),
+                stdout: String::new(),
+                stderr: String::new(),
+                truncated: false,
+            }),
             Component::Greetd => {
                 let text = String::from_utf8_lossy(content);
                 match GreetdConfig::parse(text.as_ref()) {
@@ -2645,6 +2705,132 @@ impl App {
         }
     }
 
+    fn open_awww(&mut self) {
+        if self.detection.is_available(Component::Niri) {
+            self.ensure_editor(Component::Niri);
+            if self.awww_path.is_empty()
+                && let Some(image) = self
+                    .niri_form
+                    .as_ref()
+                    .and_then(|form| niri::wallpaper::image(&form.values))
+            {
+                self.awww_path = image;
+            }
+        }
+        if self.awww_entries.is_empty() {
+            let start = Path::new(&self.awww_path)
+                .parent()
+                .filter(|parent| parent.is_dir())
+                .map(Path::to_path_buf)
+                .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
+                .unwrap_or_else(|| PathBuf::from("/"));
+            self.awww_enter(start);
+        }
+    }
+
+    fn awww_open_picker(&mut self) -> Task<Message> {
+        if self.awww_entries.is_empty() {
+            self.open_awww();
+        }
+        Self::open_child(WindowKind::AwwwPicker, (540.0, 600.0))
+    }
+
+    fn awww_enter(&mut self, directory: PathBuf) {
+        let directory = directory.canonicalize().unwrap_or(directory);
+        let Ok(read_dir) = std::fs::read_dir(&directory) else {
+            return;
+        };
+        let mut entries: Vec<PathBuf> = read_dir
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| path.is_dir() || is_image_path(path))
+            .collect();
+        entries.sort_by(|left, right| {
+            let left_dir = left.is_dir();
+            let right_dir = right.is_dir();
+            right_dir
+                .cmp(&left_dir)
+                .then_with(|| left.file_name().cmp(&right.file_name()))
+        });
+        entries.truncate(400);
+        self.awww_dir = directory;
+        self.awww_entries = entries;
+    }
+
+    fn awww_pick(&mut self, path: PathBuf) -> Task<Message> {
+        self.awww_path = path.display().to_string();
+        self.awww_error = None;
+        match self.awww_picker {
+            Some(id) => window::close(id),
+            None => Task::none(),
+        }
+    }
+
+    fn apply_awww(&mut self) {
+        self.awww_notice = None;
+        self.awww_error = None;
+        let image = PathBuf::from(self.awww_path.trim());
+        if image.as_os_str().is_empty() || !image.is_file() {
+            self.awww_error = Some(self.tr("awww-missing-image", &[]));
+            return;
+        }
+        let Some(awww) = self.detection.awww.clone() else {
+            self.awww_error = Some(self.tr("awww-not-found", &[]));
+            return;
+        };
+        if let Err(error) = wallpaper::set(&awww, &image) {
+            self.awww_error = Some(error);
+            return;
+        }
+
+        let mut persisted = false;
+        if self.detection.is_available(Component::Niri) {
+            self.ensure_editor(Component::Niri);
+            let source = self
+                .editors
+                .get(&Component::Niri)
+                .map(|editor| String::from_utf8(editor.draft.clone()));
+            match source {
+                Some(Ok(source)) => match NiriConfig::parse(source) {
+                    Ok(baseline) => {
+                        let mut values = baseline.values().clone();
+                        let image_text = image.display().to_string();
+                        if niri::wallpaper::set_image(&mut values, &image_text) {
+                            match niri::apply::apply(&baseline, &values) {
+                                Ok(proposed) => {
+                                    if let Some(editor) = self.editors.get_mut(&Component::Niri) {
+                                        editor.draft = proposed.into_bytes();
+                                        editor.dirty = editor.draft != editor.original;
+                                    }
+                                    let _ = self.apply_component(Component::Niri, false);
+                                    persisted = self
+                                        .editors
+                                        .get(&Component::Niri)
+                                        .is_some_and(|editor| !editor.dirty);
+                                }
+                                Err(error) => self.awww_error = Some(error.to_string()),
+                            }
+                        } else {
+                            persisted = true;
+                        }
+                    }
+                    Err(error) => self.awww_error = Some(error.to_string()),
+                },
+                Some(Err(_)) | None => {
+                    self.awww_error = Some(self.tr("awww-persist-failed", &[]));
+                }
+            }
+        }
+
+        if self.awww_error.is_none() {
+            self.awww_notice = Some(if persisted {
+                self.tr("awww-applied", &[])
+            } else {
+                self.tr("awww-applied-runtime", &[])
+            });
+        }
+    }
+
     fn update_ashell_text(&mut self, field: AshellField, value: &str) {
         let Some(form) = &mut self.ashell_form else {
             return;
@@ -3681,6 +3867,7 @@ impl App {
             Some(WindowKind::NiriLists) => self.tr("niri-lists", &[]),
             Some(WindowKind::NiriBinds) => self.tr("niri-binds", &[]),
             Some(WindowKind::Validation) => self.tr("validation-title", &[]),
+            Some(WindowKind::AwwwPicker) => self.tr("awww-browse-title", &[]),
             Some(WindowKind::Confirm(_)) => self.tr("confirm-title", &[]),
             None => self.tr("app-title", &[]),
         }
@@ -3698,6 +3885,7 @@ impl App {
             Some(WindowKind::NiriLists) => self.view_niri_lists(window_id),
             Some(WindowKind::NiriBinds) => self.view_niri_binds(window_id),
             Some(WindowKind::Validation) => self.view_validation(window_id),
+            Some(WindowKind::AwwwPicker) => self.view_awww_picker(window_id),
             Some(WindowKind::Confirm(kind)) => self.view_confirm(window_id, *kind),
             None => container(text("")).into(),
         }
@@ -3784,6 +3972,7 @@ impl App {
             Section::Veila => self.view_veila(),
             Section::Stasis => self.view_stasis(),
             Section::Raffi => self.view_raffi(),
+            Section::Awww => self.view_awww(),
         };
 
         scrollable(container(body).padding(24).width(Fill))
@@ -4518,6 +4707,94 @@ impl App {
         ]
         .spacing(8)
         .into()
+    }
+
+    fn view_awww(&self) -> Element<'_, Message> {
+        let current = self
+            .niri_form
+            .as_ref()
+            .and_then(|form| niri::wallpaper::image(&form.values));
+        let mut items = column![
+            text(self.component_name(Component::Awww)).size(32),
+            text(self.tr("awww-wallpaper", &[])).size(20),
+        ]
+        .spacing(10);
+        if let Some(current) = current {
+            items = items.push(text(self.tr("awww-current", &[("path", current.as_str())])));
+        }
+        items = items.push(
+            row![
+                text(self.tr("awww-image", &[])),
+                text_input("/path/to/wallpaper.jpg", &self.awww_path)
+                    .on_input(Message::AwwwPath)
+                    .width(Fill),
+                button(text(self.tr("awww-browse", &[])))
+                    .style(theme::sidebar_button)
+                    .on_press(Message::AwwwBrowse),
+            ]
+            .spacing(8),
+        );
+        items = items.push(
+            button(text(self.tr("awww-apply", &[])))
+                .style(theme::primary_button)
+                .on_press(Message::AwwwApply),
+        );
+        if !self.detection.is_available(Component::Niri) {
+            items = items.push(text(self.tr("awww-no-niri", &[])));
+        }
+        if let Some(error) = &self.awww_error {
+            items = items.push(text(self.tr("awww-error", &[("error", error.as_str())])));
+        }
+        if let Some(notice) = &self.awww_notice {
+            items = items.push(text(notice));
+        }
+        items.into()
+    }
+
+    fn view_awww_picker(&self, id: window::Id) -> Element<'_, Message> {
+        let mut items = column![
+            text(self.tr("awww-browse-title", &[])).size(24),
+            text(self.awww_dir.display().to_string()),
+        ]
+        .spacing(8);
+        if let Some(parent) = self.awww_dir.parent() {
+            items = items.push(
+                button(text(".."))
+                    .style(theme::sidebar_button)
+                    .width(Fill)
+                    .on_press(Message::AwwwEnter(parent.to_path_buf())),
+            );
+        }
+        let mut listing = column![].spacing(4);
+        for entry in &self.awww_entries {
+            let label = entry.file_name().map_or_else(
+                || entry.display().to_string(),
+                |name| name.to_string_lossy().into_owned(),
+            );
+            let label = if entry.is_dir() {
+                format!("{label}/")
+            } else {
+                label
+            };
+            let message = if entry.is_dir() {
+                Message::AwwwEnter(entry.clone())
+            } else {
+                Message::AwwwPick(entry.clone())
+            };
+            listing = listing.push(
+                button(text(label))
+                    .style(theme::sidebar_button)
+                    .width(Fill)
+                    .on_press(message),
+            );
+        }
+        items = items.push(scrollable(listing).height(Fill));
+        items = items.push(
+            button(text(self.tr("cancel", &[])))
+                .style(theme::sidebar_button)
+                .on_press(Message::Cancel(id)),
+        );
+        container(items).padding(20).width(Fill).height(Fill).into()
     }
 
     fn view_stasis(&self) -> Element<'_, Message> {
@@ -7696,7 +7973,8 @@ impl App {
             | ConfirmKind::Overwrite(Component::Regreet)
             | ConfirmKind::Overwrite(Component::Veila)
             | ConfirmKind::Overwrite(Component::Stasis)
-            | ConfirmKind::Overwrite(Component::Raffi) => (
+            | ConfirmKind::Overwrite(Component::Raffi)
+            | ConfirmKind::Overwrite(Component::Awww) => (
                 self.tr("confirm-overwrite", &[]),
                 self.tr("confirm-overwrite-action", &[]),
             ),
@@ -7706,7 +7984,8 @@ impl App {
             | ConfirmKind::ResetDefaults(Component::Regreet)
             | ConfirmKind::ResetDefaults(Component::Veila)
             | ConfirmKind::ResetDefaults(Component::Stasis)
-            | ConfirmKind::ResetDefaults(Component::Raffi) => (
+            | ConfirmKind::ResetDefaults(Component::Raffi)
+            | ConfirmKind::ResetDefaults(Component::Awww) => (
                 self.tr("confirm-reset", &[]),
                 self.tr("confirm-reset-action", &[]),
             ),
@@ -7756,6 +8035,7 @@ impl App {
                 Component::Veila => "section-veila-title",
                 Component::Stasis => "section-stasis-title",
                 Component::Raffi => "section-raffi-title",
+                Component::Awww => "section-awww-title",
             },
             &[],
         )
@@ -7771,6 +8051,7 @@ impl App {
             Section::Veila => self.detection.is_available(Component::Veila),
             Section::Stasis => self.detection.is_available(Component::Stasis),
             Section::Raffi => self.detection.is_available(Component::Raffi),
+            Section::Awww => self.detection.is_available(Component::Awww),
         }
     }
 
@@ -7829,6 +8110,7 @@ impl Section {
             Self::Veila => Some(Component::Veila),
             Self::Stasis => Some(Component::Stasis),
             Self::Raffi => Some(Component::Raffi),
+            Self::Awww => Some(Component::Awww),
         }
     }
 }
@@ -7910,6 +8192,18 @@ fn split_actions(value: &str) -> Vec<&str> {
     }
     actions.push(value[start..].trim());
     actions
+}
+
+fn is_image_path(path: &std::path::Path) -> bool {
+    [
+        "jpg", "jpeg", "png", "webp", "gif", "bmp", "jxl", "tif", "tiff",
+    ]
+    .iter()
+    .any(|extension| {
+        path.extension()
+            .and_then(|value| value.to_str())
+            .is_some_and(|value| value.eq_ignore_ascii_case(extension))
+    })
 }
 
 fn toml_value_text(value: &toml::Value) -> String {

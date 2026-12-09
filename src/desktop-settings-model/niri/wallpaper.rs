@@ -1,0 +1,80 @@
+//! Wallpaper startup-command detection inside Niri `spawn-at-startup`.
+
+use std::path::Path;
+
+use super::values::{NiriSpawn, NiriValues};
+
+const IMAGE_EXTENSIONS: [&str; 9] = [
+    "jpg", "jpeg", "png", "webp", "gif", "bmp", "jxl", "tif", "tiff",
+];
+
+fn program(command: &[String]) -> &str {
+    command
+        .first()
+        .and_then(|token| Path::new(token).file_name())
+        .and_then(|name| name.to_str())
+        .unwrap_or_default()
+}
+
+fn is_wallpaper(command: &[String]) -> bool {
+    matches!(program(command), "awww" | "swww") && command.get(1).is_some_and(|arg| arg == "img")
+}
+
+fn is_daemon(command: &[String]) -> bool {
+    matches!(program(command), "awww-daemon" | "swww-daemon")
+}
+
+fn image_position(command: &[String]) -> Option<usize> {
+    command
+        .iter()
+        .rposition(|token| {
+            Path::new(token)
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .is_some_and(|extension| {
+                    IMAGE_EXTENSIONS.contains(&extension.to_ascii_lowercase().as_str())
+                })
+        })
+        .or_else(|| (command.len() > 2).then(|| command.len() - 1))
+}
+
+/// Current wallpaper path from the first matching startup entry.
+#[must_use]
+pub fn image(values: &NiriValues) -> Option<String> {
+    let spawn = values
+        .spawn_at_startup
+        .iter()
+        .find(|spawn| is_wallpaper(&spawn.command))?;
+    let position = image_position(&spawn.command)?;
+    Some(spawn.command[position].clone())
+}
+
+/// Replace the wallpaper argument, or add the startup entries when missing.
+pub fn set_image(values: &mut NiriValues, image: &str) -> bool {
+    if let Some(spawn) = values
+        .spawn_at_startup
+        .iter_mut()
+        .find(|spawn| is_wallpaper(&spawn.command))
+    {
+        let position = image_position(&spawn.command).unwrap_or(spawn.command.len() - 1);
+        if spawn.command[position] == image {
+            return false;
+        }
+        spawn.command[position] = image.to_owned();
+        return true;
+    }
+
+    if !values
+        .spawn_at_startup
+        .iter()
+        .any(|spawn| is_daemon(&spawn.command))
+    {
+        values.spawn_at_startup.push(NiriSpawn {
+            command: vec!["awww-daemon".to_owned()],
+        });
+    }
+    values.spawn_at_startup.push(NiriSpawn {
+        command: vec!["awww".to_owned(), "img".to_owned(), image.to_owned()],
+    });
+    true
+}

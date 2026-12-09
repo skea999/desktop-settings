@@ -41,6 +41,10 @@ path = "../../tests/desktop-settings-model/stasis.rs"
 name = "raffi"
 path = "../../tests/desktop-settings-model/raffi.rs"
 
+[[test]]
+name = "wallpaper"
+path = "../../tests/desktop-settings-model/wallpaper.rs"
+
 [dependencies]
 kdl = { workspace = true, features = [ "v1-fallback" ] }
 serde.workspace = true

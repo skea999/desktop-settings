@@ -240,7 +240,7 @@ per-item `dsctl` commands, and tests.
 
 - [x] **T10.1** Support `greetd`: detection, typed terminal/general/session TOML, guided GUI, CLI show/set/apply/validate, tests.
 - [x] **T10.2** Support `greetd-regreet`: detection, typed TOML, guided GUI, CLI show/set/apply/validate, per-item env commands, tests.
-- [ ] **T10.3** Support `awww`: blocked, upstream exposes no configuration file; revisit if it adds one.
+- [x] **T10.3** Support `awww` as a wallpaper picker: detection, `awww img`, pattern-based Niri startup entry update, guided file picker, CLI `awww --image`, tests.
 - [x] **T10.4** Support `veila`: detection, typed theme/lock/idle/battery/fingerprint/weather TOML, guided GUI, CLI show/set/apply/validate, tests.
 - [x] **T10.5** Support `stasis`: detection, managed scalar RUNE subset, line-preserving writer, guided GUI, CLI show/set/apply/validate, tests.
 - [x] **T10.6** Support `raffi`: detection, managed scalar YAML subset, line-preserving writer, guided GUI, CLI show/set/apply/validate, tests.

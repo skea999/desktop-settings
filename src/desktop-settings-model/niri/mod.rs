@@ -3,6 +3,7 @@
 pub mod apply;
 pub mod read;
 pub mod values;
+pub mod wallpaper;
 
 pub use read::NiriConfig;
 pub use values::{
