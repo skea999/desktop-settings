@@ -28,8 +28,9 @@ CLI parity is now a project rule (DS-077): `dsctl` has `detect`, `show`,
 
 ## Next work
 
-Phase 6 is next: apply success/recovery UX and property tests. Then Phase 7
-test completion, Phase 8 Nix/release, and Phase 9 upstream follow-up.
+Phase 6 is complete: apply shows the backup path and hot-reload note, and
+atomic/rotation property-style tests cover mode preservation and failed-rename
+cleanup. Phase 7 test completion is next, then Nix/release and upstream.
 
 ## Read next
 
