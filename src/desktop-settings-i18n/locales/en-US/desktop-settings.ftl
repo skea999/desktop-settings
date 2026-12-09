@@ -286,3 +286,11 @@ validation-open = Show validation errors
 warning = Warning
 apply-success-backup = Applied. Backup: { $path }
 apply-success-note = The running app hot reloads the config file.
+custom-module-icons = Icon regexes (pattern=icon, comma separated)
+settings-buttons = Custom buttons
+settings-button-add = Add custom button
+settings-button-name = Name
+settings-button-icon = Icon
+settings-button-command = Command
+settings-button-status = Status command
+settings-button-tooltip = Tooltip

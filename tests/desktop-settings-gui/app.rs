@@ -3,7 +3,10 @@
 use std::path::PathBuf;
 
 use desktop_settings_core::detect::{Component, Detection};
-use desktop_settings_gui::app::{AshellField, ConfirmKind, NiriField, WindowKind};
+use desktop_settings_gui::app::{
+    AshellField, ButtonField, ConfirmKind, CustomModuleField, NiriEnvField, NiriField,
+    NiriOutputField, WindowKind,
+};
 use desktop_settings_gui::{App, Args, Message, Section};
 
 fn args() -> Args {
@@ -180,12 +183,50 @@ fn ashell_app(path: PathBuf) -> App {
     )
 }
 
-#[test]
-fn dirty_draft_applies_and_clears_dirty_state() {
-    let path = temp_config("apply", b"position = \"Top\"\n");
+fn ashell_app_with_draft(name: &str, source: &[u8], draft: &[u8]) -> (App, PathBuf) {
+    let path = temp_config(name, source);
     let mut app = ashell_app(path.clone());
     let _ = app.update(Message::SelectComponent(Component::Ashell));
-    app.set_draft(Component::Ashell, b"position = \"Bottom\"\n".to_vec());
+    app.set_draft(Component::Ashell, draft.to_vec());
+    (app, path)
+}
+
+fn ashell_app_with_button(name: &str, button_name: &str) -> (App, PathBuf) {
+    let path = temp_config(name, b"[settings]\n");
+    let mut app = ashell_app(path.clone());
+    let _ = app.update(Message::SelectComponent(Component::Ashell));
+    let _ = app.update(Message::ButtonAdd);
+    let _ = app.update(Message::ButtonText(
+        0,
+        ButtonField::Name,
+        button_name.to_owned(),
+    ));
+    (app, path)
+}
+
+fn niri_app(path: PathBuf) -> App {
+    App::for_test(
+        Args {
+            ashell_config: None,
+            niri_config: Some(path),
+            lang: None,
+        },
+        Detection {
+            ashell: None,
+            ashell_validate: None,
+            niri: Some(
+                PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("../..")
+                    .join("tests/desktop-settings-cli/fixtures/fake-bin/niri"),
+            ),
+        },
+    )
+}
+
+#[test]
+fn dirty_draft_applies_and_clears_dirty_state() {
+    let (mut app, path) =
+        ashell_app_with_draft("apply", b"position = \"Top\"\n", b"position = \"Bottom\"\n");
     assert!(app.is_dirty(Component::Ashell));
 
     let _ = app.update(Message::Apply(Component::Ashell));
@@ -305,22 +346,7 @@ fn dirty_close_request_keeps_the_window_open() {
 #[test]
 fn niri_field_edit_reaches_the_file() {
     let path = temp_niri("niri-field", b"layout {\n    gaps 8\n}\n");
-    let mut app = App::for_test(
-        Args {
-            ashell_config: None,
-            niri_config: Some(path.clone()),
-            lang: None,
-        },
-        Detection {
-            ashell: None,
-            ashell_validate: None,
-            niri: Some(
-                PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                    .join("../..")
-                    .join("tests/desktop-settings-cli/fixtures/fake-bin/niri"),
-            ),
-        },
-    );
+    let mut app = niri_app(path.clone());
     let _ = app.update(Message::SelectComponent(Component::Niri));
 
     let _ = app.update(Message::NiriText(NiriField::LayoutGaps, "20".to_owned()));
@@ -330,4 +356,148 @@ fn niri_field_edit_reaches_the_file() {
     assert!(!app.is_dirty(Component::Niri));
     let rendered = std::fs::read_to_string(&path).expect("read applied niri config");
     assert!(rendered.contains("gaps 20"));
+}
+#[test]
+fn custom_module_icons_are_editable() {
+    let path = temp_config(
+        "module-icons",
+        b"[[CustomModule]]\nname = \"foo\"\ncommand = \"bar\"\n",
+    );
+    let mut app = ashell_app(path.clone());
+    let _ = app.update(Message::SelectComponent(Component::Ashell));
+
+    let _ = app.update(Message::CustomModuleText(
+        0,
+        CustomModuleField::Icons,
+        "spotify=icon-spotify".to_owned(),
+    ));
+    assert!(app.is_dirty(Component::Ashell));
+    let _ = app.update(Message::Apply(Component::Ashell));
+
+    let rendered = std::fs::read_to_string(&path).expect("read applied module");
+    assert!(rendered.contains("spotify"));
+    assert!(rendered.contains("icon-spotify"));
+}
+
+#[test]
+fn settings_custom_buttons_are_editable() {
+    let (mut app, path) = ashell_app_with_button("buttons", "Test");
+    let _ = app.update(Message::ButtonText(
+        0,
+        ButtonField::Command,
+        "true".to_owned(),
+    ));
+    let _ = app.update(Message::Apply(Component::Ashell));
+
+    let rendered = std::fs::read_to_string(&path).expect("read applied buttons");
+    assert!(rendered.contains("Test"), "rendered: {rendered}");
+    assert!(rendered.contains("command = \"true\""));
+}
+#[test]
+fn reset_requires_confirmation_before_writing() {
+    let (mut app, path) = ashell_app_with_draft(
+        "reset-confirm",
+        b"position = \"Top\"\n",
+        b"position = \"Bottom\"\n",
+    );
+
+    let _ = app.update(Message::ResetDefaults(Component::Ashell));
+
+    assert_eq!(
+        std::fs::read(&path).expect("read before reset"),
+        b"position = \"Top\"\n"
+    );
+    let confirm = iced::window::Id::unique();
+    let _ = app.update(Message::ChildOpened(
+        confirm,
+        WindowKind::Confirm(ConfirmKind::ResetDefaults(Component::Ashell)),
+    ));
+    let _ = app.update(Message::Confirm(confirm));
+
+    assert_eq!(std::fs::read(&path).expect("read reset"), b"");
+    assert!(!app.is_dirty(Component::Ashell));
+}
+
+#[test]
+fn niri_outputs_environment_and_binds_are_editable() {
+    let path = temp_niri("niri-editors", b"gestures {\n    hot-corners {\n    }\n}\n");
+    let mut app = niri_app(path.clone());
+    let _ = app.update(Message::SelectComponent(Component::Niri));
+
+    let _ = app.update(Message::NiriOutputAdd);
+    let _ = app.update(Message::NiriOutputText(
+        0,
+        NiriOutputField::Scale,
+        "2".to_owned(),
+    ));
+    let _ = app.update(Message::NiriEnvAdd);
+    let _ = app.update(Message::NiriEnvText(
+        0,
+        NiriEnvField::Name,
+        "TEST_VAR".to_owned(),
+    ));
+    let _ = app.update(Message::NiriEnvText(0, NiriEnvField::Value, "1".to_owned()));
+    let _ = app.update(Message::NiriSpawnAdd);
+    let _ = app.update(Message::NiriSpawnText(0, "true".to_owned()));
+    let _ = app.update(Message::NiriBindAdd);
+    let _ = app.update(Message::NiriBindKey(0, "Mod+E".to_owned()));
+    let _ = app.update(Message::NiriBindActions(0, "spawn foot".to_owned()));
+    assert!(app.is_dirty(Component::Niri));
+
+    let _ = app.update(Message::Apply(Component::Niri));
+
+    let rendered = std::fs::read_to_string(&path).expect("read niri editors");
+    assert!(
+        rendered.contains("output \"eDP-1\""),
+        "rendered:\n{rendered}"
+    );
+    assert!(rendered.contains("TEST_VAR"));
+    assert!(rendered.contains("spawn-at-startup"));
+    assert!(rendered.contains("Mod+E"));
+    assert!(rendered.contains("scale 2"));
+}
+#[test]
+fn custom_module_add_and_delete_round_trip() {
+    let path = temp_config("module-add", b"position = \"Top\"\n");
+    let mut app = ashell_app(path.clone());
+    let _ = app.update(Message::SelectComponent(Component::Ashell));
+
+    let _ = app.update(Message::CustomModuleAdd);
+    let _ = app.update(Message::CustomModuleText(
+        0,
+        CustomModuleField::Name,
+        "new-module".to_owned(),
+    ));
+    let _ = app.update(Message::Apply(Component::Ashell));
+    let rendered = std::fs::read_to_string(&path).expect("read added module");
+    assert!(rendered.contains("new-module"));
+
+    let confirm = iced::window::Id::unique();
+    let _ = app.update(Message::ChildOpened(
+        confirm,
+        WindowKind::Confirm(ConfirmKind::DeleteCustomModule(0)),
+    ));
+    let _ = app.update(Message::Confirm(confirm));
+    let _ = app.update(Message::Apply(Component::Ashell));
+    let rendered = std::fs::read_to_string(&path).expect("read deleted module");
+    assert!(!rendered.contains("new-module"), "rendered:\n{rendered}");
+}
+
+#[test]
+fn settings_button_delete_round_trip() {
+    let (mut app, path) = ashell_app_with_button("button-delete", "DeleteMe");
+    let _ = app.update(Message::Apply(Component::Ashell));
+    assert!(
+        std::fs::read_to_string(&path)
+            .expect("read added button")
+            .contains("DeleteMe")
+    );
+
+    let _ = app.update(Message::ButtonDelete(0));
+    let _ = app.update(Message::Apply(Component::Ashell));
+    assert!(
+        !std::fs::read_to_string(&path)
+            .expect("read deleted button")
+            .contains("DeleteMe")
+    );
 }

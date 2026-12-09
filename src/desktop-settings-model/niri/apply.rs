@@ -331,7 +331,7 @@ fn ensure_output<'a>(document: &'a mut KdlDocument, name: &str) -> &'a mut KdlNo
         Some(index) => index,
         None => {
             let mut node = new_node("output");
-            node.push(KdlValue::String(name.to_owned()));
+            set_arg(&mut node, KdlValue::String(name.to_owned()));
             document.nodes_mut().push(node);
             document.nodes().len() - 1
         }
@@ -384,7 +384,7 @@ fn apply_spawn(document: &mut KdlDocument, desired: &[NiriSpawn]) {
         .map(|spawn| {
             let mut node = new_node("spawn-at-startup");
             for argument in &spawn.command {
-                node.push(KdlValue::String(argument.clone()));
+                push_arg(&mut node, KdlValue::String(argument.clone()));
             }
             node
         })
@@ -423,7 +423,7 @@ fn apply_keybinds(document: &mut KdlDocument, desired: &[NiriKeybind]) {
         for action in &bind.actions {
             let mut action_node = new_node(action.name.as_str());
             for argument in &action.args {
-                action_node.push(KdlValue::String(argument.clone()));
+                push_arg(&mut action_node, KdlValue::String(argument.clone()));
             }
             actions.nodes_mut().push(action_node);
         }
@@ -518,6 +518,7 @@ fn new_node(name: &str) -> KdlNode {
     let mut node = KdlNode::new(name);
     node.set_format(KdlNodeFormat {
         leading: "\n    ".to_owned(),
+        before_children: " ".to_owned(),
         trailing: "\n".to_owned(),
         ..KdlNodeFormat::default()
     });
@@ -585,6 +586,13 @@ fn set_integer(document: &mut KdlDocument, path: &[&str], value: u32) {
 fn set_number(document: &mut KdlDocument, path: &[&str], value: f64) {
     let node = ensure_path(document, path);
     set_arg(node, number_value(value));
+}
+
+fn push_arg(node: &mut KdlNode, value: KdlValue) {
+    node.push(value.clone());
+    if let Some(entry) = node.entries_mut().last_mut() {
+        update_entry(entry, value);
+    }
 }
 
 fn set_arg(node: &mut KdlNode, value: KdlValue) {

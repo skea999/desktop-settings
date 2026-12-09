@@ -5,7 +5,9 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use desktop_settings_model::Error;
-use desktop_settings_model::ashell::{AshellConfig, AshellValues, Settings, apply::apply};
+use desktop_settings_model::ashell::{
+    AshellConfig, AshellValues, CustomButton, Settings, apply::apply,
+};
 
 const FULL: &str = include_str!("../ashell-validate/fixtures/ashell-full.toml");
 
@@ -215,4 +217,38 @@ fn validator_accepts_the_rendered_full_config() {
     );
     let reparsed = AshellConfig::parse(&rendered).expect("reparse");
     assert_eq!(reparsed.values().language.as_deref(), Some("it-IT"));
+}
+#[test]
+fn custom_buttons_round_trip() {
+    let config = AshellConfig::parse("[settings]\n").expect("parse settings");
+    let mut values = config.values().clone();
+    values.settings = Some(Settings {
+        custom_buttons: Some(vec![CustomButton {
+            name: Some("Test".to_owned()),
+            command: Some("true".to_owned()),
+            ..CustomButton::default()
+        }]),
+        ..Settings::default()
+    });
+
+    let serialized = toml::to_string(&values).expect("serialize values");
+    let rendered = apply(&config, &values).expect("apply buttons");
+
+    assert!(
+        rendered.contains("[[settings.CustomButton]]"),
+        "serialized:\n{serialized}\nrendered:\n{rendered}"
+    );
+    assert!(rendered.contains("name = \"Test\""));
+    let reparsed = AshellConfig::parse(&rendered).expect("reparse buttons");
+    assert_eq!(
+        reparsed
+            .values()
+            .settings
+            .as_ref()
+            .unwrap()
+            .custom_buttons
+            .as_ref()
+            .map(Vec::len),
+        Some(1)
+    );
 }

@@ -205,6 +205,9 @@ TOML and KDL.
   preferences file.
 - **DS-077** Every GUI capability has a headless `dsctl` equivalent. A feature
   is not complete until both surfaces expose it.
+- **DS-078** Every feature, option, and bugfix has at least one automated test.
+  A change is not complete until its behavior is covered; tests are never
+  skipped.
 
 ## 7. Architecture
 

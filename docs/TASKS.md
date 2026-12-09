@@ -144,6 +144,8 @@ binaries; child windows open and close; language changes reload strings.
 - [x] **T4.9** Appearance section: font, weight, scale, opacity, blur, bar
   surface, radius, margin, padding, border, colors, menu, workspace colors.
 - [x] **T4.10** Reset-to-defaults action and canonical rewrite confirmation.
+- [x] **T4.12** Cover custom-module icon regexes and settings custom buttons in
+  both GUI and CLI tests.
 - [x] **T4.11** Keep `dsctl` aligned with the Ashell editor: `set`, `apply`,
   `reset`, `preferences`, and `about` commands, plus tests. Do not ship GUI-only
   actions.
@@ -193,6 +195,8 @@ backups rotate correctly.
 - [x] **T7.6** Full Ursine gate green in the Alpine container.
 - [x] **T7.7** `cargo geiger`, SBOM, jscpd, gitleaks, cargo-deny and
   cargo-audit green.
+- [x] **T7.8** Enforce the one-test-per-feature rule: every option and bugfix
+  has automated coverage before release.
 
 **Verification:** `scripts/verify.sh` exits 0 from a clean checkout.
 

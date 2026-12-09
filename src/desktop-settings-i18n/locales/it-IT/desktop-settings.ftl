@@ -286,3 +286,11 @@ validation-open = Mostra errori di validazione
 warning = Avviso
 apply-success-backup = Applicato. Backup: { $path }
 apply-success-note = L'app in esecuzione ricarica automaticamente il file.
+custom-module-icons = Regex icone (pattern=icona, separate da virgola)
+settings-buttons = Pulsanti personalizzati
+settings-button-add = Aggiungi pulsante personalizzato
+settings-button-name = Nome
+settings-button-icon = Icona
+settings-button-command = Comando
+settings-button-status = Comando di stato
+settings-button-tooltip = Tooltip

@@ -14,7 +14,9 @@ use desktop_settings_core::validate::{
     self, ASHELL_SCHEMA_VERSION, NIRI_TARGET_VERSION, ValidationReport,
 };
 use desktop_settings_i18n::{Locale, Translator};
-use desktop_settings_model::ashell::{self, AshellConfig, AshellValues, CustomModule};
+use desktop_settings_model::ashell::{
+    self, AshellConfig, AshellValues, CustomButton, CustomModule,
+};
 use desktop_settings_model::niri::{
     self, NiriBindAction, NiriConfig, NiriEnvVar, NiriKeybind, NiriOutput, NiriPosition, NiriSpawn,
     NiriValues, NiriVrr,
@@ -133,6 +135,7 @@ pub enum CustomModuleField {
     Name,
     Command,
     Icon,
+    Icons,
     ListenCommand,
     Alert,
     Kind,
@@ -140,6 +143,16 @@ pub enum CustomModuleField {
     MiddleClick,
     ScrollUp,
     ScrollDown,
+}
+
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ButtonField {
+    Name,
+    Icon,
+    Command,
+    StatusCommand,
+    Tooltip,
 }
 
 #[doc(hidden)]
@@ -316,6 +329,7 @@ pub enum WindowKind {
     Preferences,
     ModuleLayout,
     CustomModules,
+    AshellButtons,
     NiriOutputs,
     NiriLists,
     NiriBinds,
@@ -362,6 +376,10 @@ pub enum Message {
     OpenPreferences,
     OpenModuleLayout,
     OpenCustomModules,
+    OpenAshellButtons,
+    ButtonAdd,
+    ButtonDelete(usize),
+    ButtonText(usize, ButtonField, String),
     OpenNiriOutputs,
     OpenNiriLists,
     OpenNiriBinds,
@@ -595,6 +613,21 @@ impl App {
             }
             Message::NiriOutputText(index, field, value) => {
                 self.update_niri_output(index, field, &value);
+                Task::none()
+            }
+            Message::OpenAshellButtons => {
+                Self::open_child(WindowKind::AshellButtons, (680.0, 560.0))
+            }
+            Message::ButtonAdd => {
+                self.add_button();
+                Task::none()
+            }
+            Message::ButtonDelete(index) => {
+                self.delete_button(index);
+                Task::none()
+            }
+            Message::ButtonText(index, field, value) => {
+                self.update_button(index, field, &value);
                 Task::none()
             }
             Message::CustomModuleAdd => {
@@ -2092,6 +2125,7 @@ impl App {
             Some(WindowKind::Preferences) => self.tr("preferences-title", &[]),
             Some(WindowKind::ModuleLayout) => self.tr("module-layout", &[]),
             Some(WindowKind::CustomModules) => self.tr("custom-modules", &[]),
+            Some(WindowKind::AshellButtons) => self.tr("settings-buttons", &[]),
             Some(WindowKind::NiriOutputs) => self.tr("niri-outputs", &[]),
             Some(WindowKind::NiriLists) => self.tr("niri-lists", &[]),
             Some(WindowKind::NiriBinds) => self.tr("niri-binds", &[]),
@@ -2108,6 +2142,7 @@ impl App {
             Some(WindowKind::Preferences) => self.view_preferences(window_id),
             Some(WindowKind::ModuleLayout) => self.view_module_layout(window_id),
             Some(WindowKind::CustomModules) => self.view_custom_modules(window_id),
+            Some(WindowKind::AshellButtons) => self.view_buttons(window_id),
             Some(WindowKind::NiriOutputs) => self.view_niri_outputs(window_id),
             Some(WindowKind::NiriLists) => self.view_niri_lists(window_id),
             Some(WindowKind::NiriBinds) => self.view_niri_binds(window_id),
@@ -4568,6 +4603,11 @@ impl App {
                 .style(theme::sidebar_button)
                 .on_press(Message::OpenCustomModules),
         );
+        items = items.push(
+            button(text(self.tr("settings-buttons", &[])))
+                .style(theme::sidebar_button)
+                .on_press(Message::OpenAshellButtons),
+        );
         if let Some(state) = &self.validation
             && state.component == Component::Ashell
         {
@@ -4658,6 +4698,138 @@ impl App {
         container(items).padding(24).width(Fill).into()
     }
 
+    fn add_button(&mut self) {
+        if let Some(form) = &mut self.ashell_form {
+            form.values
+                .settings
+                .get_or_insert_with(Default::default)
+                .custom_buttons
+                .get_or_insert_with(Vec::new)
+                .push(CustomButton {
+                    name: Some("Button".to_owned()),
+                    ..CustomButton::default()
+                });
+        }
+        self.render_ashell_draft();
+    }
+
+    fn delete_button(&mut self, index: usize) {
+        if let Some(form) = &mut self.ashell_form
+            && let Some(buttons) = form
+                .values
+                .settings
+                .as_mut()
+                .and_then(|settings| settings.custom_buttons.as_mut())
+            && index < buttons.len()
+        {
+            buttons.remove(index);
+        }
+        self.render_ashell_draft();
+    }
+
+    fn update_button(&mut self, index: usize, field: ButtonField, value: &str) {
+        let Some(form) = &mut self.ashell_form else {
+            return;
+        };
+        let Some(button) = form
+            .values
+            .settings
+            .as_mut()
+            .and_then(|settings| settings.custom_buttons.as_mut())
+            .and_then(|buttons| buttons.get_mut(index))
+        else {
+            return;
+        };
+        let value = (!value.is_empty()).then(|| value.to_owned());
+        match field {
+            ButtonField::Name => button.name = value,
+            ButtonField::Icon => button.icon = value,
+            ButtonField::Command => button.command = value,
+            ButtonField::StatusCommand => button.status_command = value,
+            ButtonField::Tooltip => button.tooltip = value,
+        }
+        self.render_ashell_draft();
+    }
+
+    fn button_field(
+        &self,
+        label: &str,
+        value: impl Into<String>,
+        index: usize,
+        field: ButtonField,
+    ) -> Element<'_, Message> {
+        let value: String = value.into();
+        row![
+            text(self.tr(label, &[])),
+            text_input("", &value)
+                .on_input(move |value| Message::ButtonText(index, field, value))
+                .width(Fill),
+        ]
+        .spacing(8)
+        .into()
+    }
+
+    fn view_buttons(&self, id: window::Id) -> Element<'_, Message> {
+        let buttons = self
+            .ashell_form
+            .as_ref()
+            .and_then(|form| form.values.settings.as_ref())
+            .and_then(|settings| settings.custom_buttons.clone())
+            .unwrap_or_default();
+        let mut items = column![text(self.tr("settings-buttons", &[])).size(24)].spacing(10);
+        for (index, custom_button) in buttons.iter().enumerate() {
+            items = items.push(text(format!("#{}", index + 1)).size(18));
+            items = items.push(self.button_field(
+                "settings-button-name",
+                custom_button.name.as_deref().unwrap_or_default(),
+                index,
+                ButtonField::Name,
+            ));
+            items = items.push(self.button_field(
+                "settings-button-icon",
+                custom_button.icon.as_deref().unwrap_or_default(),
+                index,
+                ButtonField::Icon,
+            ));
+            items = items.push(self.button_field(
+                "settings-button-command",
+                custom_button.command.as_deref().unwrap_or_default(),
+                index,
+                ButtonField::Command,
+            ));
+            items = items.push(self.button_field(
+                "settings-button-status",
+                custom_button.status_command.as_deref().unwrap_or_default(),
+                index,
+                ButtonField::StatusCommand,
+            ));
+            items = items.push(self.button_field(
+                "settings-button-tooltip",
+                custom_button.tooltip.as_deref().unwrap_or_default(),
+                index,
+                ButtonField::Tooltip,
+            ));
+            items = items.push(
+                button(text(self.tr("delete", &[])))
+                    .style(theme::danger_button)
+                    .on_press(Message::ButtonDelete(index)),
+            );
+        }
+        items = items.push(
+            button(text(self.tr("settings-button-add", &[])))
+                .style(theme::primary_button)
+                .on_press(Message::ButtonAdd),
+        );
+        items = items.push(
+            button(text(self.tr("cancel", &[])))
+                .style(theme::sidebar_button)
+                .on_press(Message::Cancel(id)),
+        );
+        scrollable(container(items).padding(24).width(Fill))
+            .height(Fill)
+            .into()
+    }
+
     fn add_custom_module(&mut self) {
         if let Some(form) = &mut self.ashell_form {
             form.values
@@ -4688,6 +4860,15 @@ impl App {
             CustomModuleField::Name => module.name = value,
             CustomModuleField::Command => module.command = value,
             CustomModuleField::Icon => module.icon = value,
+            CustomModuleField::Icons => {
+                module.icons = value.map(|value| {
+                    value
+                        .split(',')
+                        .filter_map(|entry| entry.split_once('='))
+                        .map(|(pattern, icon)| (pattern.trim().to_owned(), icon.trim().to_owned()))
+                        .collect()
+                });
+            }
             CustomModuleField::ListenCommand => module.listen_cmd = value,
             CustomModuleField::Alert => module.alert = value,
             CustomModuleField::Kind => module.kind = value,
@@ -4772,6 +4953,23 @@ impl App {
                 module.icon.as_deref().unwrap_or_default(),
                 index,
                 CustomModuleField::Icon,
+            ));
+            let icons = module
+                .icons
+                .as_ref()
+                .map(|icons| {
+                    icons
+                        .iter()
+                        .map(|(pattern, icon)| format!("{pattern}={icon}"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                })
+                .unwrap_or_default();
+            items = items.push(self.custom_text_field(
+                "custom-module-icons",
+                icons,
+                index,
+                CustomModuleField::Icons,
             ));
             items = items.push(self.custom_text_field(
                 "custom-module-listen",

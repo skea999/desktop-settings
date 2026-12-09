@@ -271,3 +271,29 @@ fn about_reports_schema_and_target() {
     assert!(text.contains("ashell schema: 0.12.1"));
     assert!(text.contains("niri target: 25.11-r2"));
 }
+#[test]
+fn apply_ashell_custom_buttons_and_modules() {
+    let path = temp_config("apply-ashell", b"[settings]\n");
+    let output = run(&[
+        "apply",
+        "ashell",
+        "--data",
+        "{\"settings\":{\"CustomButton\":[{\"name\":\"Test\",\"command\":\"true\"}]}}",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    let rendered = fs::read_to_string(&path).expect("read applied ashell config");
+    assert!(rendered.contains("[[settings.CustomButton]]"));
+    assert!(rendered.contains("name = \"Test\""));
+}
+
+#[test]
+fn reset_niri_empties_the_file() {
+    let path = temp_config("reset-niri", b"layout {\n    gaps 8\n}\n");
+    let output = run(&["reset", "niri", "--config", path.to_str().unwrap()]);
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(fs::read(&path).expect("read reset niri"), b"");
+}

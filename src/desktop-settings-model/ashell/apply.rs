@@ -53,7 +53,7 @@ fn merge_table(target: &mut Table, old: &Table, desired: &Table) {
 }
 
 fn merge_item(target: &mut Item, old: &Item, desired: &Item) {
-    if old.to_string() == desired.to_string() {
+    if items_equal(old, desired) {
         return;
     }
     if let Item::Table(target_table) = target
@@ -63,6 +63,29 @@ fn merge_item(target: &mut Item, old: &Item, desired: &Item) {
     } else {
         replace_item(target, desired);
     }
+}
+
+fn items_equal(left: &Item, right: &Item) -> bool {
+    match (left, right) {
+        (Item::Table(left), Item::Table(right)) => tables_equal(left, right),
+        (Item::ArrayOfTables(left), Item::ArrayOfTables(right)) => {
+            left.len() == right.len()
+                && left
+                    .iter()
+                    .zip(right.iter())
+                    .all(|(left, right)| tables_equal(left, right))
+        }
+        _ => left.to_string() == right.to_string(),
+    }
+}
+
+fn tables_equal(left: &Table, right: &Table) -> bool {
+    left.len() == right.len()
+        && left.iter().all(|(key, left_item)| {
+            right
+                .get(key)
+                .is_some_and(|right_item| items_equal(left_item, right_item))
+        })
 }
 
 fn replace_item(target: &mut Item, desired: &Item) {
