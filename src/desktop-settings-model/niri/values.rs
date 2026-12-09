@@ -1,12 +1,13 @@
 //! Typed Niri values for the Ursine-parity managed subset.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// Form values for the managed Niri sections.
 ///
 /// Every scalar is optional: `None` means "leave the file alone", so the model
 /// never removes or rewrites a setting the user did not edit.
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct NiriValues {
     pub layout_gaps: Option<f64>,
     pub animations_off: Option<bool>,
@@ -43,21 +44,23 @@ pub struct NiriValues {
 }
 
 /// One Niri key binding.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct NiriKeybind {
     pub key: String,
     pub actions: Vec<NiriBindAction>,
 }
 
 /// One action inside a key binding.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NiriBindAction {
     pub name: String,
     pub args: Vec<String>,
 }
 
 /// Managed Niri gesture settings.
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct NiriGestures {
     pub hot_corners: Vec<String>,
     pub hot_corners_off: bool,
@@ -66,7 +69,8 @@ pub struct NiriGestures {
 }
 
 /// Edge-scroll gesture tuning.
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct NiriEdgeGesture {
     pub trigger_width: Option<f64>,
     pub trigger_height: Option<f64>,
@@ -75,20 +79,20 @@ pub struct NiriEdgeGesture {
 }
 
 /// One managed `spawn-at-startup` command.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NiriSpawn {
     pub command: Vec<String>,
 }
 
 /// One managed Niri environment variable.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NiriEnvVar {
     pub name: String,
     pub value: String,
 }
 
 /// One managed Niri output.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NiriOutput {
     pub name: String,
     pub mode: Option<String>,
@@ -99,21 +103,22 @@ pub struct NiriOutput {
 }
 
 /// Physical position of an output in the layout.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NiriPosition {
     pub x: i32,
     pub y: i32,
 }
 
 /// Variable-refresh-rate mode for one output.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum NiriVrr {
     Always,
     OnDemand,
 }
 
 /// Logical-pixel struts around the layout.
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct NiriStruts {
     pub left: Option<f64>,
     pub right: Option<f64>,

@@ -204,6 +204,23 @@ fn set_niri_updates_a_scalar() {
 }
 
 #[test]
+fn apply_replaces_values_from_json() {
+    let path = temp_config("apply-json", b"layout {\n    gaps 8\n}\n");
+    let output = run(&[
+        "apply",
+        "niri",
+        "--data",
+        "{\"layout_gaps\":20}",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    let rendered = fs::read_to_string(&path).expect("read applied niri config");
+    assert!(rendered.contains("gaps 20"));
+}
+
+#[test]
 fn invalid_set_value_exits_two() {
     let path = temp_config("invalid-set", b"position = \"Top\"\n");
     let output = run(&[

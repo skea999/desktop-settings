@@ -14,7 +14,10 @@ use desktop_settings_core::validate::{
 };
 use desktop_settings_i18n::{Locale, Translator};
 use desktop_settings_model::ashell::{self, AshellConfig, AshellValues, CustomModule};
-use desktop_settings_model::niri::{self, NiriConfig, NiriValues};
+use desktop_settings_model::niri::{
+    self, NiriBindAction, NiriConfig, NiriEnvVar, NiriKeybind, NiriOutput, NiriPosition, NiriSpawn,
+    NiriValues, NiriVrr,
+};
 use iced::widget::{button, checkbox, column, container, row, scrollable, text, text_input};
 use iced::{Element, Fill, Length, Size, Subscription, Task, Theme, window};
 
@@ -58,6 +61,25 @@ struct NiriForm {
     baseline: NiriConfig,
     values: NiriValues,
     error: Option<String>,
+}
+
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NiriEnvField {
+    Name,
+    Value,
+}
+
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NiriOutputField {
+    Name,
+    Mode,
+    Scale,
+    X,
+    Y,
+    Transform,
+    VariableRefreshRate,
 }
 
 #[doc(hidden)]
@@ -292,6 +314,9 @@ pub enum WindowKind {
     Preferences,
     ModuleLayout,
     CustomModules,
+    NiriOutputs,
+    NiriLists,
+    NiriBinds,
     Confirm(ConfirmKind),
 }
 
@@ -334,6 +359,22 @@ pub enum Message {
     OpenPreferences,
     OpenModuleLayout,
     OpenCustomModules,
+    OpenNiriOutputs,
+    OpenNiriLists,
+    OpenNiriBinds,
+    NiriBindAdd,
+    NiriBindDelete(usize),
+    NiriBindKey(usize, String),
+    NiriBindActions(usize, String),
+    NiriEnvAdd,
+    NiriEnvDelete(usize),
+    NiriEnvText(usize, NiriEnvField, String),
+    NiriSpawnAdd,
+    NiriSpawnDelete(usize),
+    NiriSpawnText(usize, String),
+    NiriOutputAdd,
+    NiriOutputDelete(usize),
+    NiriOutputText(usize, NiriOutputField, String),
     CustomModuleAdd,
     CustomModuleText(usize, CustomModuleField, String),
     CustomModuleDelete(usize),
@@ -487,6 +528,61 @@ impl App {
             Message::OpenModuleLayout => Self::open_child(WindowKind::ModuleLayout, (620.0, 420.0)),
             Message::OpenCustomModules => {
                 Self::open_child(WindowKind::CustomModules, (720.0, 560.0))
+            }
+            Message::OpenNiriOutputs => Self::open_child(WindowKind::NiriOutputs, (720.0, 560.0)),
+            Message::OpenNiriLists => Self::open_child(WindowKind::NiriLists, (720.0, 620.0)),
+            Message::OpenNiriBinds => Self::open_child(WindowKind::NiriBinds, (720.0, 620.0)),
+            Message::NiriBindAdd => {
+                self.add_niri_bind();
+                Task::none()
+            }
+            Message::NiriBindDelete(index) => {
+                self.delete_niri_bind(index);
+                Task::none()
+            }
+            Message::NiriBindKey(index, value) => {
+                self.update_niri_bind_key(index, &value);
+                Task::none()
+            }
+            Message::NiriBindActions(index, value) => {
+                self.update_niri_bind_actions(index, &value);
+                Task::none()
+            }
+            Message::NiriEnvAdd => {
+                self.add_niri_env();
+                Task::none()
+            }
+            Message::NiriEnvDelete(index) => {
+                self.delete_niri_env(index);
+                Task::none()
+            }
+            Message::NiriEnvText(index, field, value) => {
+                self.update_niri_env(index, field, &value);
+                Task::none()
+            }
+            Message::NiriSpawnAdd => {
+                self.add_niri_spawn();
+                Task::none()
+            }
+            Message::NiriSpawnDelete(index) => {
+                self.delete_niri_spawn(index);
+                Task::none()
+            }
+            Message::NiriSpawnText(index, value) => {
+                self.update_niri_spawn(index, &value);
+                Task::none()
+            }
+            Message::NiriOutputAdd => {
+                self.add_niri_output();
+                Task::none()
+            }
+            Message::NiriOutputDelete(index) => {
+                self.delete_niri_output(index);
+                Task::none()
+            }
+            Message::NiriOutputText(index, field, value) => {
+                self.update_niri_output(index, field, &value);
+                Task::none()
             }
             Message::CustomModuleAdd => {
                 self.add_custom_module();
@@ -1959,6 +2055,9 @@ impl App {
             Some(WindowKind::Preferences) => self.tr("preferences-title", &[]),
             Some(WindowKind::ModuleLayout) => self.tr("module-layout", &[]),
             Some(WindowKind::CustomModules) => self.tr("custom-modules", &[]),
+            Some(WindowKind::NiriOutputs) => self.tr("niri-outputs", &[]),
+            Some(WindowKind::NiriLists) => self.tr("niri-lists", &[]),
+            Some(WindowKind::NiriBinds) => self.tr("niri-binds", &[]),
             Some(WindowKind::Confirm(_)) => self.tr("confirm-title", &[]),
             None => self.tr("app-title", &[]),
         }
@@ -1971,6 +2070,9 @@ impl App {
             Some(WindowKind::Preferences) => self.view_preferences(window_id),
             Some(WindowKind::ModuleLayout) => self.view_module_layout(window_id),
             Some(WindowKind::CustomModules) => self.view_custom_modules(window_id),
+            Some(WindowKind::NiriOutputs) => self.view_niri_outputs(window_id),
+            Some(WindowKind::NiriLists) => self.view_niri_lists(window_id),
+            Some(WindowKind::NiriBinds) => self.view_niri_binds(window_id),
             Some(WindowKind::Confirm(kind)) => self.view_confirm(window_id, *kind),
             None => container(text("")).into(),
         }
@@ -2159,6 +2261,425 @@ impl App {
         ]
         .spacing(8)
         .into()
+    }
+
+    fn add_niri_output(&mut self) {
+        if let Some(form) = &mut self.niri_form {
+            form.values.outputs.push(NiriOutput {
+                name: "eDP-1".to_owned(),
+                mode: None,
+                scale: None,
+                position: None,
+                transform: None,
+                variable_refresh_rate: None,
+            });
+        }
+        self.render_niri_draft();
+    }
+
+    fn delete_niri_output(&mut self, index: usize) {
+        if let Some(form) = &mut self.niri_form
+            && index < form.values.outputs.len()
+        {
+            form.values.outputs.remove(index);
+        }
+        self.render_niri_draft();
+    }
+
+    fn update_niri_output(&mut self, index: usize, field: NiriOutputField, value: &str) {
+        let Some(form) = &mut self.niri_form else {
+            return;
+        };
+        let Some(output) = form.values.outputs.get_mut(index) else {
+            return;
+        };
+        let string = || (!value.is_empty()).then(|| value.to_owned());
+        match field {
+            NiriOutputField::Name => output.name = value.to_owned(),
+            NiriOutputField::Mode => output.mode = string(),
+            NiriOutputField::Scale => output.scale = value.parse().ok(),
+            NiriOutputField::X => {
+                let mut position = output.position.unwrap_or(NiriPosition { x: 0, y: 0 });
+                position.x = value.parse().unwrap_or(position.x);
+                output.position = Some(position);
+            }
+            NiriOutputField::Y => {
+                let mut position = output.position.unwrap_or(NiriPosition { x: 0, y: 0 });
+                position.y = value.parse().unwrap_or(position.y);
+                output.position = Some(position);
+            }
+            NiriOutputField::Transform => output.transform = string(),
+            NiriOutputField::VariableRefreshRate => {
+                output.variable_refresh_rate = match value {
+                    "always" => Some(NiriVrr::Always),
+                    "on-demand" => Some(NiriVrr::OnDemand),
+                    "off" | "" => None,
+                    _ => output.variable_refresh_rate,
+                };
+            }
+        }
+        self.render_niri_draft();
+    }
+
+    fn niri_output_field(
+        &self,
+        label: &str,
+        value: impl Into<String>,
+        index: usize,
+        field: NiriOutputField,
+    ) -> Element<'_, Message> {
+        let value: String = value.into();
+        row![
+            text(self.tr(label, &[])),
+            text_input("", &value)
+                .on_input(move |value| Message::NiriOutputText(index, field, value))
+                .width(Fill),
+        ]
+        .spacing(8)
+        .into()
+    }
+
+    fn add_niri_env(&mut self) {
+        if let Some(form) = &mut self.niri_form {
+            form.values.environment.push(NiriEnvVar {
+                name: "VARIABLE".to_owned(),
+                value: String::new(),
+            });
+        }
+        self.render_niri_draft();
+    }
+
+    fn delete_niri_env(&mut self, index: usize) {
+        if let Some(form) = &mut self.niri_form
+            && index < form.values.environment.len()
+        {
+            form.values.environment.remove(index);
+        }
+        self.render_niri_draft();
+    }
+
+    fn update_niri_env(&mut self, index: usize, field: NiriEnvField, value: &str) {
+        let Some(form) = &mut self.niri_form else {
+            return;
+        };
+        let Some(variable) = form.values.environment.get_mut(index) else {
+            return;
+        };
+        match field {
+            NiriEnvField::Name => variable.name = value.to_owned(),
+            NiriEnvField::Value => variable.value = value.to_owned(),
+        }
+        self.render_niri_draft();
+    }
+
+    fn add_niri_spawn(&mut self) {
+        if let Some(form) = &mut self.niri_form {
+            form.values.spawn_at_startup.push(NiriSpawn {
+                command: vec!["command".to_owned()],
+            });
+        }
+        self.render_niri_draft();
+    }
+
+    fn delete_niri_spawn(&mut self, index: usize) {
+        if let Some(form) = &mut self.niri_form
+            && index < form.values.spawn_at_startup.len()
+        {
+            form.values.spawn_at_startup.remove(index);
+        }
+        self.render_niri_draft();
+    }
+
+    fn update_niri_spawn(&mut self, index: usize, value: &str) {
+        let Some(form) = &mut self.niri_form else {
+            return;
+        };
+        let Some(spawn) = form.values.spawn_at_startup.get_mut(index) else {
+            return;
+        };
+        spawn.command = value.split_whitespace().map(str::to_owned).collect();
+        self.render_niri_draft();
+    }
+
+    fn niri_env_field(
+        &self,
+        label: &str,
+        value: impl Into<String>,
+        index: usize,
+        field: NiriEnvField,
+    ) -> Element<'_, Message> {
+        let value: String = value.into();
+        row![
+            text(self.tr(label, &[])),
+            text_input("", &value)
+                .on_input(move |value| Message::NiriEnvText(index, field, value))
+                .width(Fill),
+        ]
+        .spacing(8)
+        .into()
+    }
+
+    fn add_niri_bind(&mut self) {
+        if let Some(form) = &mut self.niri_form {
+            form.values.keybinds.push(NiriKeybind {
+                key: "Mod+Return".to_owned(),
+                actions: vec![NiriBindAction {
+                    name: "spawn".to_owned(),
+                    args: vec!["foot".to_owned()],
+                }],
+            });
+        }
+        self.render_niri_draft();
+    }
+
+    fn delete_niri_bind(&mut self, index: usize) {
+        if let Some(form) = &mut self.niri_form
+            && index < form.values.keybinds.len()
+        {
+            form.values.keybinds.remove(index);
+        }
+        self.render_niri_draft();
+    }
+
+    fn update_niri_bind_key(&mut self, index: usize, value: &str) {
+        if let Some(form) = &mut self.niri_form
+            && let Some(bind) = form.values.keybinds.get_mut(index)
+        {
+            bind.key = value.to_owned();
+            self.render_niri_draft();
+        }
+    }
+
+    fn update_niri_bind_actions(&mut self, index: usize, value: &str) {
+        if let Some(form) = &mut self.niri_form
+            && let Some(bind) = form.values.keybinds.get_mut(index)
+        {
+            bind.actions = value
+                .split(';')
+                .filter_map(|action| {
+                    let mut parts = action.split_whitespace();
+                    let name = parts.next()?;
+                    Some(NiriBindAction {
+                        name: name.to_owned(),
+                        args: parts.map(str::to_owned).collect(),
+                    })
+                })
+                .collect();
+            self.render_niri_draft();
+        }
+    }
+
+    fn view_niri_binds(&self, id: window::Id) -> Element<'_, Message> {
+        let binds = self
+            .niri_form
+            .as_ref()
+            .map(|form| form.values.keybinds.clone())
+            .unwrap_or_default();
+        let mut items = column![
+            text(self.tr("niri-binds", &[])).size(24),
+            text(self.tr("niri-binds-hint", &[])),
+        ]
+        .spacing(10);
+        for (index, bind) in binds.iter().enumerate() {
+            let actions = bind
+                .actions
+                .iter()
+                .map(|action| {
+                    if action.args.is_empty() {
+                        action.name.clone()
+                    } else {
+                        format!("{} {}", action.name, action.args.join(" "))
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("; ");
+            items = items.push(
+                row![
+                    text(self.tr("niri-bind-key", &[])),
+                    text_input("", &bind.key)
+                        .on_input(move |value| Message::NiriBindKey(index, value))
+                        .width(Fill),
+                    button(text(self.tr("delete", &[])))
+                        .style(theme::danger_button)
+                        .on_press(Message::NiriBindDelete(index)),
+                ]
+                .spacing(8),
+            );
+            items = items.push(
+                row![
+                    text(self.tr("niri-bind-actions", &[])),
+                    text_input("", &actions)
+                        .on_input(move |value| Message::NiriBindActions(index, value))
+                        .width(Fill),
+                ]
+                .spacing(8),
+            );
+        }
+        items = items.push(
+            button(text(self.tr("niri-bind-add", &[])))
+                .style(theme::primary_button)
+                .on_press(Message::NiriBindAdd),
+        );
+        items = items.push(
+            button(text(self.tr("cancel", &[])))
+                .style(theme::sidebar_button)
+                .on_press(Message::Cancel(id)),
+        );
+        scrollable(container(items).padding(24).width(Fill))
+            .height(Fill)
+            .into()
+    }
+
+    fn view_niri_lists(&self, id: window::Id) -> Element<'_, Message> {
+        let (environment, spawn) = self
+            .niri_form
+            .as_ref()
+            .map(|form| {
+                (
+                    form.values.environment.clone(),
+                    form.values.spawn_at_startup.clone(),
+                )
+            })
+            .unwrap_or_default();
+        let mut items = column![
+            text(self.tr("niri-lists", &[])).size(24),
+            text(self.tr("niri-environment", &[])).size(20),
+        ]
+        .spacing(10);
+        for (index, variable) in environment.iter().enumerate() {
+            items = items.push(self.niri_env_field(
+                "niri-environment-name",
+                &variable.name,
+                index,
+                NiriEnvField::Name,
+            ));
+            items = items.push(self.niri_env_field(
+                "niri-environment-value",
+                &variable.value,
+                index,
+                NiriEnvField::Value,
+            ));
+            items = items.push(
+                button(text(self.tr("delete", &[])))
+                    .style(theme::danger_button)
+                    .on_press(Message::NiriEnvDelete(index)),
+            );
+        }
+        items = items.push(
+            button(text(self.tr("niri-environment-add", &[])))
+                .style(theme::primary_button)
+                .on_press(Message::NiriEnvAdd),
+        );
+        items = items.push(text(self.tr("niri-spawn", &[])).size(20));
+        for (index, entry) in spawn.iter().enumerate() {
+            let value = entry.command.join(" ");
+            items = items.push(
+                row![
+                    text(self.tr("niri-spawn-command", &[])),
+                    text_input("", &value)
+                        .on_input(move |value| Message::NiriSpawnText(index, value))
+                        .width(Fill),
+                    button(text(self.tr("delete", &[])))
+                        .style(theme::danger_button)
+                        .on_press(Message::NiriSpawnDelete(index)),
+                ]
+                .spacing(8),
+            );
+        }
+        items = items.push(
+            button(text(self.tr("niri-spawn-add", &[])))
+                .style(theme::primary_button)
+                .on_press(Message::NiriSpawnAdd),
+        );
+        items = items.push(
+            button(text(self.tr("cancel", &[])))
+                .style(theme::sidebar_button)
+                .on_press(Message::Cancel(id)),
+        );
+        scrollable(container(items).padding(24).width(Fill))
+            .height(Fill)
+            .into()
+    }
+
+    fn view_niri_outputs(&self, id: window::Id) -> Element<'_, Message> {
+        let outputs = self
+            .niri_form
+            .as_ref()
+            .map(|form| form.values.outputs.clone())
+            .unwrap_or_default();
+        let mut items = column![
+            text(self.tr("niri-outputs", &[])).size(24),
+            text(self.tr("niri-outputs-hint", &[])),
+        ]
+        .spacing(10);
+        for (index, output) in outputs.iter().enumerate() {
+            items = items.push(text(format!("#{}", index + 1)).size(18));
+            items = items.push(self.niri_output_field(
+                "niri-output-name",
+                &output.name,
+                index,
+                NiriOutputField::Name,
+            ));
+            items = items.push(self.niri_output_field(
+                "niri-output-mode",
+                output.mode.clone().unwrap_or_default(),
+                index,
+                NiriOutputField::Mode,
+            ));
+            items = items.push(self.niri_output_field(
+                "niri-output-scale",
+                number_text(output.scale),
+                index,
+                NiriOutputField::Scale,
+            ));
+            items = items.push(self.niri_output_field(
+                "niri-output-x",
+                number_text(output.position.map(|position| position.x)),
+                index,
+                NiriOutputField::X,
+            ));
+            items = items.push(self.niri_output_field(
+                "niri-output-y",
+                number_text(output.position.map(|position| position.y)),
+                index,
+                NiriOutputField::Y,
+            ));
+            items = items.push(self.niri_output_field(
+                "niri-output-transform",
+                output.transform.clone().unwrap_or_default(),
+                index,
+                NiriOutputField::Transform,
+            ));
+            let vrr = match output.variable_refresh_rate {
+                Some(NiriVrr::Always) => "always",
+                Some(NiriVrr::OnDemand) => "on-demand",
+                None => "",
+            };
+            items = items.push(self.niri_output_field(
+                "niri-output-vrr",
+                vrr,
+                index,
+                NiriOutputField::VariableRefreshRate,
+            ));
+            items = items.push(
+                button(text(self.tr("delete", &[])))
+                    .style(theme::danger_button)
+                    .on_press(Message::NiriOutputDelete(index)),
+            );
+        }
+        items = items.push(
+            button(text(self.tr("niri-output-add", &[])))
+                .style(theme::primary_button)
+                .on_press(Message::NiriOutputAdd),
+        );
+        items = items.push(
+            button(text(self.tr("cancel", &[])))
+                .style(theme::sidebar_button)
+                .on_press(Message::Cancel(id)),
+        );
+        scrollable(container(items).padding(24).width(Fill))
+            .height(Fill)
+            .into()
     }
 
     fn view_niri(&self) -> Element<'_, Message> {
@@ -2420,6 +2941,21 @@ impl App {
             NiriField::ScreenshotPath,
         ));
 
+        items = items.push(
+            button(text(self.tr("niri-outputs", &[])))
+                .style(theme::sidebar_button)
+                .on_press(Message::OpenNiriOutputs),
+        );
+        items = items.push(
+            button(text(self.tr("niri-lists", &[])))
+                .style(theme::sidebar_button)
+                .on_press(Message::OpenNiriLists),
+        );
+        items = items.push(
+            button(text(self.tr("niri-binds", &[])))
+                .style(theme::sidebar_button)
+                .on_press(Message::OpenNiriBinds),
+        );
         items = items.push(self.view_editor_actions(Component::Niri, dirty));
         if let Some(state) = &self.validation
             && state.component == Component::Niri

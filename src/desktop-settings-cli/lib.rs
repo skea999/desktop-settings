@@ -15,7 +15,7 @@ use desktop_settings_core::validate::{
     self, ASHELL_SCHEMA_VERSION, NIRI_TARGET_VERSION, ValidationReport,
 };
 use desktop_settings_i18n::{Locale, Translator};
-use desktop_settings_model::ashell::AshellConfig;
+use desktop_settings_model::ashell::{self, AshellConfig, AshellValues};
 use desktop_settings_model::niri::{self, NiriConfig, NiriValues};
 use toml_edit::{DocumentMut, Item, Table, Value};
 
@@ -59,6 +59,19 @@ pub enum Command {
         /// TOML value, for example `150`, `"Bottom"`, or `[ "a", "b" ]`.
         #[arg(long, value_name = "TOML")]
         value: String,
+        /// Override the config path.
+        #[arg(long, value_name = "PATH")]
+        config: Option<PathBuf>,
+        /// Replace a file that changed since it was read.
+        #[arg(long)]
+        overwrite: bool,
+    },
+    /// Apply a full JSON values document, validate, back up, and write.
+    Apply {
+        component: ComponentArg,
+        /// JSON object with the component values (as printed by `show`).
+        #[arg(long, value_name = "JSON")]
+        data: String,
         /// Override the config path.
         #[arg(long, value_name = "PATH")]
         config: Option<PathBuf>,
@@ -137,6 +150,12 @@ fn execute(cli: Cli) -> Result<ExitCode, CliError> {
             config,
             overwrite,
         } => set_component(component, &path, &value, config.as_deref(), overwrite),
+        Command::Apply {
+            component,
+            data,
+            config,
+            overwrite,
+        } => apply_values(component, &data, config.as_deref(), overwrite),
         Command::Reset {
             component,
             config,
@@ -251,9 +270,7 @@ fn set_component(
     config: Option<&Path>,
     overwrite: bool,
 ) -> Result<ExitCode, CliError> {
-    let (config_path, original) = load_current(component, config)?;
-    let source = String::from_utf8(original.clone())
-        .map_err(|error| failure(format!("{config_path:?} is not UTF-8: {error}")))?;
+    let (config_path, original, source) = load_source(component, config)?;
     let proposed = match component {
         ComponentArg::Ashell => {
             let mut document = source
@@ -391,6 +408,34 @@ fn set_path(table: &mut Table, parts: &[&str], value: Value) -> Result<(), CliEr
     set_path(child, &parts[1..], value)
 }
 
+fn apply_values(
+    component: ComponentArg,
+    data: &str,
+    config: Option<&Path>,
+    overwrite: bool,
+) -> Result<ExitCode, CliError> {
+    let (target_path, before, text) = load_source(component, config)?;
+    let next = match component {
+        ComponentArg::Ashell => {
+            let values = serde_json::from_str::<AshellValues>(data)
+                .map_err(|error| failure(format!("invalid ashell values: {error}")))?;
+            let baseline = AshellConfig::parse(text).map_err(failure)?;
+            ashell::apply::apply(&baseline, &values)
+                .map_err(failure)?
+                .into_bytes()
+        }
+        ComponentArg::Niri => {
+            let values = serde_json::from_str::<NiriValues>(data)
+                .map_err(|error| failure(format!("invalid niri values: {error}")))?;
+            let baseline = NiriConfig::parse(text).map_err(failure)?;
+            niri::apply::apply(&baseline, &values)
+                .map_err(failure)?
+                .into_bytes()
+        }
+    };
+    apply_proposed(component, &target_path, &before, &next, overwrite)
+}
+
 fn reset_component(
     component: ComponentArg,
     config: Option<&Path>,
@@ -398,6 +443,16 @@ fn reset_component(
 ) -> Result<ExitCode, CliError> {
     let (config_path, original) = load_current(component, config)?;
     apply_proposed(component, &config_path, &original, b"", overwrite)
+}
+
+fn load_source(
+    component: ComponentArg,
+    config: Option<&Path>,
+) -> Result<(PathBuf, Vec<u8>, String), CliError> {
+    let (path, original) = load_current(component, config)?;
+    let source = String::from_utf8(original.clone())
+        .map_err(|error| failure(format!("{path:?} is not UTF-8: {error}")))?;
+    Ok((path, original, source))
 }
 
 fn load_current(

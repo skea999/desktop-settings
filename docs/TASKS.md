@@ -156,9 +156,9 @@ explicit reason to be read-only; full config round-trips.
 - [x] **T5.1** Layout section: gaps, border width, focus ring width, struts.
 - [x] **T5.2** Animations section.
 - [x] **T5.3** Input section: keyboard, touchpad, mouse, cursor.
-- [ ] **T5.4** Outputs child window: add, edit, delete, reorder.
-- [ ] **T5.5** Environment and spawn-at-startup child windows.
-- [ ] **T5.6** Key bindings child window: list, add, edit, delete, action
+- [x] **T5.4** Outputs child window: add, edit, delete, reorder.
+- [x] **T5.5** Environment and spawn-at-startup child windows.
+- [x] **T5.6** Key bindings child window: list, add, edit, delete, action
   picker, custom action, arguments.
 - [x] **T5.7** Gestures section: hot corners, edge-scroll and workspace-switch
   tuning.

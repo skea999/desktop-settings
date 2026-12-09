@@ -40,10 +40,12 @@ All notable changes to this project are documented in this file (Keep a Changelo
   Media Player, Settings, and Appearance fields, rendered through the lossless
   TOML model. Module layout and custom modules are child windows;
   reset-to-defaults requires confirmation.
-- CLI parity rule and commands: `dsctl set`, `reset`, `preferences`, and
-  `about` now mirror the GUI editor/application surface.
-- Niri editor starts with layout, animations, input, gestures, screenshot, and
-  hotkey-overlay fields; `dsctl set niri` covers the same scalar paths.
+- CLI parity rule and commands: `dsctl set`, `apply`, `reset`, `preferences`,
+  and `about` now mirror the GUI editor/application surface. `apply` accepts a
+  full JSON values document, covering list editors.
+- Niri editor covers layout, animations, input, gestures, screenshot, hotkey
+  overlay, outputs, environment, startup commands, and key bindings, with
+  `dsctl set niri` and JSON `dsctl apply niri` parity.
 - Security: bumped `serde_json` to 1.0.157 and `serde` to 1.0.230 for the
   RawValue advisories and yanked-crate warnings.
 

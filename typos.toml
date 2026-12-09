@@ -17,6 +17,7 @@ Comando = "Comando"
 indicatore = "indicatore"
 Limite = "Limite"
 Tema = "Tema"
+automatico = "automatico"
 
 [type.md]
 extend-ignore-re = ["<!--.*-->"]
