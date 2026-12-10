@@ -1,4 +1,6 @@
-# Duplicate crate versions inherited from the iced/ashell stack.
+# Duplicate crate names in the shipped musl graph.
+# Sources: iced/wgpu/winit/cosmic-text, proc-macros, and Niri's KDL v1 parser.
+# ashell contributes no crate to this workspace.
 # One crate name per line. Remove a line when the graph no longer duplicates it.
 # Any duplicate crate not listed here fails the gate.
 # Audit and reasons: docs/coverage/dependency-duplicates.md

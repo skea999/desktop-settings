@@ -2,6 +2,21 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.14.2] — 2026-12-10
+
+### Fixed
+
+- Corrected the duplicate audit. `toml` and `toml_edit` were upgraded together
+  to 1.x/0.25.x instead of downgrading `toml`, unifying `toml_datetime`,
+  `toml_edit`, and removing the extra `winnow` 0.7 branch.
+- Gate scope is explicit: `x86_64-unknown-linux-musl`. Cross-platform-only
+  duplicates are documented as out of scope.
+- Duplicate gate now fails on unparsable output and on stale allowlist
+  entries, and reports version rows versus duplicated crate names.
+- Corrected duplicate causes: `thiserror` survives KDL v1 removal, `foldhash`
+  comes from wgpu, `unicode-width` also comes from miette 7, and ashell
+  contributes no crate.
+
 ## [0.14.1] — 2026-12-10
 
 ### Changed

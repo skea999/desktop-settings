@@ -394,14 +394,16 @@ container:
 14. `cargo machete` (blocking)
 15. `cargo geiger` (blocking)
 16. `jscpd` with the 50-token, threshold-0 config (blocking)
-17. duplicate crate versions outside `scripts/duplicate-crate-allowlist.txt`
-    (blocking; the allowlist is limited to the iced/ashell stack)
+17. duplicate crate names outside `scripts/duplicate-crate-allowlist.txt`
+    on the shipped musl target (blocking; see
+    `docs/coverage/dependency-duplicates.md`)
 18. `cargo cyclonedx` SBOM
 19. `markdownlint-cli2`
 20. release build
 21. Nix flake checks and package build (tag-only `nix.yml`, outside this gate)
 
-A missing tool is a failure. Nothing is skipped silently.
+A missing blocking tool is a failure. The two vulnerability reports are
+intentionally report-only.
 
 Additional application tests:
 
