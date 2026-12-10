@@ -267,6 +267,11 @@ cover the same operations; tests pass in the container gate.
 - [x] `pkexec` helper for root-owned greetd and ReGreet configs, with fixed
   targets, original-byte check, re-validation, backup, and atomic replace.
 
+## Raffi decisions
+
+- ADR 0006: addons are enable-only in the GUI; per-addon customization is
+  deferred to a future change.
+
 ## Coverage backlog
 
 `docs/coverage/README.md` lists every integration and the upstream groups that

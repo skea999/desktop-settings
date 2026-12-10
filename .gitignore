@@ -21,6 +21,8 @@ dist/
 build/
 *.tsbuildinfo
 coverage/
+!docs/coverage/
+!docs/coverage/**
 
 # Environment
 .env*
