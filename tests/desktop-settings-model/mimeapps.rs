@@ -1,0 +1,76 @@
+//! mimeapps.list parsing and lossless application.
+
+use std::collections::BTreeMap;
+
+use desktop_settings_model::mimeapps::{MimeappsConfig, MimeappsValues, apply};
+
+const SAMPLE: &str = "# keep\n[Default Applications]\ntext/html=firefox.desktop\napplication/pdf=zathura.desktop;\n\n[Added Associations]\ntext/html=firefox.desktop;\n\n[Removed Associations]\nimage/png=bad.desktop;\n";
+
+#[test]
+fn reads_only_the_default_section() {
+    let config = MimeappsConfig::parse(SAMPLE).expect("parse mimeapps");
+    let defaults = &config.values().defaults;
+
+    assert_eq!(defaults.get("text/html").unwrap(), &["firefox.desktop"]);
+    assert_eq!(
+        defaults.get("application/pdf").unwrap(),
+        &["zathura.desktop"]
+    );
+    assert!(!defaults.contains_key("image/png"));
+}
+
+#[test]
+fn set_replaces_one_value_and_preserves_everything_else() {
+    let config = MimeappsConfig::parse(SAMPLE).expect("parse mimeapps");
+    let mut values = config.values().clone();
+    values
+        .defaults
+        .insert("text/html".to_owned(), vec!["chromium.desktop".to_owned()]);
+    values
+        .defaults
+        .insert("image/png".to_owned(), vec!["loupe.desktop".to_owned()]);
+
+    let rendered = apply(&config, &values).expect("apply mimeapps");
+
+    assert!(rendered.contains("# keep"));
+    assert!(rendered.contains("text/html=chromium.desktop"));
+    assert!(rendered.contains("image/png=loupe.desktop"));
+    assert!(rendered.contains("[Added Associations]"));
+    assert!(rendered.contains("[Removed Associations]"));
+    let reparsed = MimeappsConfig::parse(rendered).expect("reparse mimeapps");
+    assert_eq!(
+        reparsed.values().defaults.get("image/png").unwrap(),
+        &["loupe.desktop"]
+    );
+}
+
+#[test]
+fn reset_removes_only_that_key() {
+    let config = MimeappsConfig::parse(SAMPLE).expect("parse mimeapps");
+    let mut values = config.values().clone();
+    values.defaults.remove("application/pdf");
+
+    let rendered = apply(&config, &values).expect("apply mimeapps");
+
+    assert!(!rendered.contains("application/pdf"));
+    assert!(rendered.contains("text/html=firefox.desktop"));
+    assert!(rendered.contains("[Added Associations]"));
+}
+
+#[test]
+fn creates_the_section_for_a_missing_file() {
+    let config = MimeappsConfig::parse("").expect("parse empty");
+    let mut defaults = BTreeMap::new();
+    defaults.insert(
+        "application/pdf".to_owned(),
+        vec!["zathura.desktop".to_owned()],
+    );
+    let values = MimeappsValues { defaults };
+
+    let rendered = apply(&config, &values).expect("apply mimeapps");
+
+    assert_eq!(
+        rendered,
+        "[Default Applications]\napplication/pdf=zathura.desktop"
+    );
+}

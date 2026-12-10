@@ -1029,3 +1029,20 @@ fn awww_without_niri_is_hidden() {
 
     assert_eq!(app.section(), Section::Overview);
 }
+
+#[test]
+fn applications_tab_requires_niri() {
+    let mut app = App::for_test(args(), Detection::default());
+    let _ = app.update(Message::OpenApps);
+    assert_eq!(app.section(), Section::Overview);
+
+    let mut app = App::for_test(
+        args(),
+        Detection {
+            niri: Some(PathBuf::from("/bin/niri")),
+            ..Detection::default()
+        },
+    );
+    let _ = app.update(Message::OpenApps);
+    assert_eq!(app.section(), Section::Apps);
+}

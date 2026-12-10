@@ -53,3 +53,7 @@ toml.workspace = true
 
 [lints]
 workspace = true
+
+[[test]]
+name = "applications"
+path = "../../tests/desktop-settings-core/applications.rs"

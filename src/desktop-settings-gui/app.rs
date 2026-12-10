@@ -5,6 +5,7 @@ use std::env;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use desktop_settings_core::applications::{self, DesktopApp};
 use desktop_settings_core::detect::{Component, Detection};
 use desktop_settings_core::fs::apply::{self, ApplyError};
 use desktop_settings_core::fs::guard;
@@ -19,6 +20,7 @@ use desktop_settings_model::ashell::{
     self, AshellConfig, AshellValues, CustomButton, CustomModule,
 };
 use desktop_settings_model::greetd::{self, GreetdConfig, GreetdValues};
+use desktop_settings_model::mimeapps::{self, MimeappsConfig, MimeappsValues, ROLES};
 use desktop_settings_model::niri::{
     self, NiriBindAction, NiriConfig, NiriEnvVar, NiriKeybind, NiriOutput, NiriPosition, NiriSpawn,
     NiriValues, NiriVrr,
@@ -68,6 +70,10 @@ pub struct App {
     awww_picker: Option<window::Id>,
     awww_notice: Option<String>,
     awww_error: Option<String>,
+    apps: Vec<DesktopApp>,
+    apps_search: String,
+    apps_notice: Option<String>,
+    apps_error: Option<String>,
     niri_version: Option<String>,
     validation: Option<ValidationState>,
 }
@@ -883,6 +889,7 @@ pub enum Section {
     Stasis,
     Raffi,
     Awww,
+    Apps,
 }
 
 #[derive(Debug, Clone)]
@@ -926,6 +933,12 @@ pub enum Message {
     AwwwPick(PathBuf),
     AwwwApply,
     AwwwRemove,
+    OpenApps,
+    AppsSearch(String),
+    AppsSetRole(usize, String),
+    AppsResetRole(usize),
+    AppsSetType(String, String),
+    AppsResetType(String),
     SetLanguage(String),
     OpenAbout,
     OpenPreferences,
@@ -1000,6 +1013,10 @@ impl App {
                 awww_picker: None,
                 awww_notice: None,
                 awww_error: None,
+                apps: Vec::new(),
+                apps_search: String::new(),
+                apps_notice: None,
+                apps_error: None,
                 niri_version,
                 validation: None,
             },
@@ -1045,6 +1062,10 @@ impl App {
             awww_picker: None,
             awww_notice: None,
             awww_error: None,
+            apps: Vec::new(),
+            apps_search: String::new(),
+            apps_notice: None,
+            apps_error: None,
             niri_version,
             validation: None,
         }
@@ -1226,6 +1247,33 @@ impl App {
             }
             Message::AwwwRemove => {
                 self.remove_awww();
+                Task::none()
+            }
+            Message::OpenApps => {
+                if self.component_available(Component::Niri) {
+                    self.open_apps();
+                    self.section = Section::Apps;
+                }
+                Task::none()
+            }
+            Message::AppsSearch(value) => {
+                self.apps_search = value;
+                Task::none()
+            }
+            Message::AppsSetRole(index, desktop) => {
+                self.apps_set_role(index, &desktop);
+                Task::none()
+            }
+            Message::AppsResetRole(index) => {
+                self.apps_reset_role(index);
+                Task::none()
+            }
+            Message::AppsSetType(mime_type, desktop) => {
+                self.apps_set_type(&mime_type, &desktop);
+                Task::none()
+            }
+            Message::AppsResetType(mime_type) => {
+                self.apps_reset_type(&mime_type);
                 Task::none()
             }
             Message::SetLanguage(tag) => {
@@ -2887,6 +2935,104 @@ impl App {
         }
     }
 
+    fn open_apps(&mut self) {
+        self.apps = applications::discover();
+        self.apps_notice = None;
+        self.apps_error = None;
+    }
+
+    fn apps_write(&mut self, mutate: impl FnOnce(&mut MimeappsValues)) {
+        self.apps_notice = None;
+        self.apps_error = None;
+        let path = match &self.paths {
+            Ok(paths) => paths.mimeapps.clone(),
+            Err(error) => {
+                self.apps_error = Some(error.to_string());
+                return;
+            }
+        };
+        let original = std::fs::read(&path).unwrap_or_default();
+        let source = match String::from_utf8(original.clone()) {
+            Ok(source) => source,
+            Err(_) => {
+                self.apps_error = Some(self.tr("apps-not-utf8", &[]));
+                return;
+            }
+        };
+        let config = match MimeappsConfig::parse(source) {
+            Ok(config) => config,
+            Err(error) => {
+                self.apps_error = Some(error.to_string());
+                return;
+            }
+        };
+        let mut values = config.values().clone();
+        mutate(&mut values);
+        let proposed = match mimeapps::apply(&config, &values) {
+            Ok(proposed) => proposed.into_bytes(),
+            Err(error) => {
+                self.apps_error = Some(error.to_string());
+                return;
+            }
+        };
+        let report = ValidationReport {
+            exit_code: Some(0),
+            stdout: String::new(),
+            stderr: String::new(),
+            truncated: false,
+        };
+        let apply_report = report.clone();
+        match apply::apply(&path, &original, &proposed, false, move |_| {
+            Ok(apply_report)
+        }) {
+            Ok(_) => self.apps_notice = Some(self.tr("apps-applied", &[])),
+            Err(ApplyError::ExternalChange) => {
+                self.apps_error = Some(self.tr("apps-external-change", &[]));
+            }
+            Err(error) => self.apps_error = Some(error.to_string()),
+        }
+    }
+
+    fn apps_set_role(&mut self, index: usize, desktop: &str) {
+        let Some((_, keys)) = ROLES.get(index) else {
+            return;
+        };
+        let keys: Vec<String> = keys.iter().map(|key| (*key).to_owned()).collect();
+        let desktop = desktop.to_owned();
+        self.apps_write(move |values| {
+            for key in &keys {
+                values.defaults.insert(key.clone(), vec![desktop.clone()]);
+            }
+        });
+    }
+
+    fn apps_reset_role(&mut self, index: usize) {
+        let Some((_, keys)) = ROLES.get(index) else {
+            return;
+        };
+        let keys: Vec<String> = keys.iter().map(|key| (*key).to_owned()).collect();
+        self.apps_write(move |values| {
+            for key in &keys {
+                values.defaults.remove(key);
+            }
+        });
+    }
+
+    fn apps_set_type(&mut self, mime_type: &str, desktop: &str) {
+        let mime_type = mime_type.to_owned();
+        let desktop = desktop.to_owned();
+        self.apps_write(move |values| {
+            values.defaults.insert(mime_type, vec![desktop]);
+        });
+    }
+
+    fn apps_reset_type(&mut self, mime_type: &str) {
+        let mime_type = mime_type.to_owned();
+        self.apps_write(move |values| {
+            values.defaults.remove(&mime_type);
+        });
+    }
+
     fn update_ashell_text(&mut self, field: AshellField, value: &str) {
         let Some(form) = &mut self.ashell_form else {
             return;
@@ -3986,6 +4132,15 @@ impl App {
             }
         }
 
+        if self.component_available(Component::Niri) {
+            items = items.push(
+                button(text(self.tr("section-apps-title", &[])))
+                    .style(theme::sidebar_button)
+                    .width(Fill)
+                    .on_press(Message::OpenApps),
+            );
+        }
+
         items = items.push(
             button(text(self.tr("nav-refresh", &[])))
                 .style(theme::sidebar_button)
@@ -4029,6 +4184,7 @@ impl App {
             Section::Stasis => self.view_stasis(),
             Section::Raffi => self.view_raffi(),
             Section::Awww => self.view_awww(),
+            Section::Apps => self.view_apps(),
         };
 
         scrollable(container(body).padding(24).width(Fill))
@@ -4763,6 +4919,139 @@ impl App {
         ]
         .spacing(8)
         .into()
+    }
+
+    fn view_apps(&self) -> Element<'_, Message> {
+        let values = self.apps_values();
+        let mut items = column![
+            text(self.tr("section-apps-title", &[])).size(32),
+            text(self.tr("apps-common", &[])).size(20),
+        ]
+        .spacing(10);
+        for (index, (role, keys)) in ROLES.iter().enumerate() {
+            let current = keys
+                .iter()
+                .filter_map(|key| values.defaults.get(*key))
+                .filter_map(|desktop| desktop.first())
+                .collect::<std::collections::BTreeSet<_>>();
+            let current =
+                (current.len() == 1).then(|| (*current.first().expect("one value")).clone());
+            let mut options: Vec<String> = self
+                .apps
+                .iter()
+                .filter(|app| {
+                    app.mime_types
+                        .iter()
+                        .any(|mime| keys.contains(&mime.as_str()))
+                })
+                .map(|app| app.id.clone())
+                .collect();
+            if let Some(current) = &current
+                && !options.contains(current)
+            {
+                options.push(current.clone());
+            }
+            options.sort();
+            options.dedup();
+            items = items.push(
+                row![
+                    text(self.tr(&format!("apps-{role}"), &[])),
+                    pick_list(options, current, move |desktop| Message::AppsSetRole(
+                        index, desktop
+                    ))
+                    .width(Fill),
+                    button(text(self.tr("apps-reset", &[])))
+                        .style(theme::danger_button)
+                        .on_press(Message::AppsResetRole(index)),
+                ]
+                .spacing(8),
+            );
+        }
+        items = items.push(text(self.tr("apps-advanced", &[])).size(20));
+        items = items.push(
+            text_input("application/pdf", &self.apps_search)
+                .on_input(Message::AppsSearch)
+                .width(Fill),
+        );
+        items = items.push(text(self.tr("apps-advanced-hint", &[])));
+
+        let mut types: std::collections::BTreeSet<String> =
+            values.defaults.keys().cloned().collect();
+        for app in &self.apps {
+            types.extend(app.mime_types.iter().cloned());
+        }
+        let search = self.apps_search.to_lowercase();
+        let mut listed = 0;
+        for mime_type in &types {
+            if search.is_empty() && !values.defaults.contains_key(mime_type) {
+                continue;
+            }
+            if !search.is_empty() && !mime_type.to_lowercase().contains(&search) {
+                continue;
+            }
+            if listed >= 200 {
+                break;
+            }
+            listed += 1;
+            let current = values
+                .defaults
+                .get(mime_type)
+                .and_then(|desktop| desktop.first())
+                .cloned();
+            let mut options: Vec<String> = self
+                .apps
+                .iter()
+                .filter(|app| app.mime_types.iter().any(|mime| mime == mime_type))
+                .map(|app| app.id.clone())
+                .collect();
+            if let Some(current) = &current
+                && !options.contains(current)
+            {
+                options.push(current.clone());
+            }
+            options.sort();
+            options.dedup();
+            if options.is_empty() {
+                options = self.apps.iter().map(|app| app.id.clone()).collect();
+            }
+            let mime_for_set = mime_type.clone();
+            let mime_for_reset = mime_type.clone();
+            items = items.push(
+                row![
+                    text(mime_type.clone()).width(Length::Fixed(260.0)),
+                    pick_list(options, current, move |desktop| {
+                        Message::AppsSetType(mime_for_set.clone(), desktop)
+                    })
+                    .width(Fill),
+                    button(text(self.tr("apps-unset", &[])))
+                        .style(theme::danger_button)
+                        .on_press(Message::AppsResetType(mime_for_reset)),
+                ]
+                .spacing(8),
+            );
+        }
+        if listed == 0 {
+            items = items.push(text(self.tr("apps-no-matches", &[])));
+        }
+        if let Some(error) = &self.apps_error {
+            items = items.push(text(self.tr("apps-error", &[("error", error.as_str())])));
+        }
+        if let Some(notice) = &self.apps_notice {
+            items = items.push(text(notice));
+        }
+        scrollable(items).height(Fill).into()
+    }
+
+    fn apps_values(&self) -> MimeappsValues {
+        let Ok(paths) = &self.paths else {
+            return MimeappsValues::default();
+        };
+        let Ok(source) = std::fs::read_to_string(&paths.mimeapps) else {
+            return MimeappsValues::default();
+        };
+        MimeappsConfig::parse(source)
+            .map(|config| config.values().clone())
+            .unwrap_or_default()
     }
 
     fn view_awww(&self) -> Element<'_, Message> {
@@ -8119,6 +8408,7 @@ impl App {
             Section::Stasis => self.detection.is_available(Component::Stasis),
             Section::Raffi => self.detection.is_available(Component::Raffi),
             Section::Awww => self.component_available(Component::Awww),
+            Section::Apps => self.component_available(Component::Niri),
         }
     }
 
@@ -8178,6 +8468,7 @@ impl Section {
             Self::Stasis => Some(Component::Stasis),
             Self::Raffi => Some(Component::Raffi),
             Self::Awww => Some(Component::Awww),
+            Self::Apps => None,
         }
     }
 }

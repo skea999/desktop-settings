@@ -249,6 +249,17 @@ per-item `dsctl` commands, and tests.
 configuration round-trips; invalid files are rejected; GUI and per-item CLI
 cover the same operations; tests pass in the container gate.
 
+## Phase 11 — Default applications
+
+- [x] Spec in `docs/specs/default-applications.md`; product requirements
+  DS-067 to DS-069.
+- [x] Typed mimeapps model with lossless `[Default Applications]` edits.
+- [x] XDG desktop-entry discovery with visibility filtering and precedence.
+- [x] Applications tab: role dropdowns, role reset, searchable advanced MIME
+  table, unset.
+- [x] CLI `apps list|show|set|reset` for roles and MIME types.
+- [x] Model, discovery, CLI, GUI, i18n tests.
+
 ## Dependency graph
 
 ```text

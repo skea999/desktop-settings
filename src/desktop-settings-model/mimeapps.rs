@@ -1,0 +1,190 @@
+//! XDG default-application associations in `mimeapps.list`.
+//!
+//! Only the `[Default Applications]` section is edited. Comments, ordering,
+//! unknown keys, and the association sections stay byte-for-byte intact.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::error::Error;
+use crate::lines;
+
+/// Default-application associations.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct MimeappsValues {
+    /// MIME type to ordered desktop IDs.
+    pub defaults: BTreeMap<String, Vec<String>>,
+}
+
+/// Parsed mimeapps file plus typed values.
+#[derive(Debug, Clone)]
+pub struct MimeappsConfig {
+    pub(crate) source: String,
+    pub(crate) values: MimeappsValues,
+}
+
+const HEADER: &str = "[Default Applications]";
+
+impl MimeappsConfig {
+    /// Parse `mimeapps.list`; a missing file is represented by an empty string.
+    pub fn parse(source: impl Into<String>) -> Result<Self, Error> {
+        let source = source.into();
+        let mut defaults = BTreeMap::new();
+        let mut in_defaults = false;
+        for line in source.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with('[') && trimmed.ends_with(']') {
+                in_defaults = trimmed == HEADER;
+                continue;
+            }
+            if !in_defaults || trimmed.is_empty() || trimmed.starts_with('#') {
+                continue;
+            }
+            let Some((key, value)) = trimmed.split_once('=') else {
+                continue;
+            };
+            let key = key.trim();
+            if key.is_empty() {
+                continue;
+            }
+            let values: Vec<String> = value
+                .split(';')
+                .map(str::trim)
+                .filter(|desktop| !desktop.is_empty())
+                .map(str::to_owned)
+                .collect();
+            if !values.is_empty() {
+                defaults.insert(key.to_owned(), values);
+            }
+        }
+        Ok(Self {
+            source,
+            values: MimeappsValues { defaults },
+        })
+    }
+
+    #[must_use]
+    pub fn source(&self) -> &str {
+        &self.source
+    }
+
+    #[must_use]
+    pub fn values(&self) -> &MimeappsValues {
+        &self.values
+    }
+
+    #[must_use]
+    pub fn into_values(self) -> MimeappsValues {
+        self.values
+    }
+}
+
+/// Render only changed default associations into the original file.
+pub fn apply(config: &MimeappsConfig, values: &MimeappsValues) -> Result<String, Error> {
+    let (mut lines, trailing) = lines::split(&config.source);
+    let keys: Vec<&String> = config
+        .values
+        .defaults
+        .keys()
+        .chain(values.defaults.keys())
+        .collect();
+    let mut seen = Vec::new();
+    for key in keys {
+        if seen.contains(&key) {
+            continue;
+        }
+        seen.push(key);
+        let before = config.values.defaults.get(key);
+        let after = values.defaults.get(key).filter(|value| !value.is_empty());
+        if before == after {
+            continue;
+        }
+        match (find_key(&lines, key), after) {
+            (Some(index), Some(desktop)) => {
+                let line = &lines[index];
+                let prefix = &line[..line.find('=').map_or(0, |position| position + 1)];
+                lines[index] = format!("{prefix}{}", desktop.join(";"));
+            }
+            (Some(index), None) => {
+                lines.remove(index);
+            }
+            (None, Some(desktop)) => {
+                let position = section_end(&lines);
+                let line = format!("{key}={}", desktop.join(";"));
+                match position {
+                    Some(position) => lines.insert(position, line),
+                    None => {
+                        if !lines.is_empty()
+                            && !lines.last().is_some_and(|line| line.trim().is_empty())
+                        {
+                            lines.push(String::new());
+                        }
+                        lines.push(HEADER.to_owned());
+                        lines.push(line);
+                    }
+                }
+            }
+            (None, None) => {}
+        }
+    }
+    Ok(lines::join(&lines, trailing))
+}
+
+fn find_key(lines: &[String], key: &str) -> Option<usize> {
+    let start = section_start(lines)?;
+    let mut inside = false;
+    for (index, line) in lines.iter().enumerate() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            inside = trimmed == HEADER;
+            continue;
+        }
+        if !inside || index <= start {
+            continue;
+        }
+        if let Some((candidate, _)) = trimmed.split_once('=')
+            && candidate.trim() == key
+        {
+            return Some(index);
+        }
+    }
+    None
+}
+
+fn section_start(lines: &[String]) -> Option<usize> {
+    lines.iter().position(|line| line.trim() == HEADER)
+}
+
+fn section_end(lines: &[String]) -> Option<usize> {
+    let start = section_start(lines)?;
+    for (index, line) in lines.iter().enumerate().skip(start + 1) {
+        if line.trim_start().starts_with('[') {
+            let mut position = index;
+            while position > start + 1 && lines[position - 1].trim().is_empty() {
+                position -= 1;
+            }
+            return Some(position);
+        }
+    }
+    Some(lines.len())
+}
+
+/// Common application roles and the MIME keys each one owns.
+pub const ROLES: [(&str, &[&str]); 8] = [
+    (
+        "browser",
+        &[
+            "x-scheme-handler/http",
+            "x-scheme-handler/https",
+            "text/html",
+        ],
+    ),
+    ("mail", &["x-scheme-handler/mailto"]),
+    ("files", &["inode/directory"]),
+    ("image", &["image/png", "image/jpeg", "image/webp"]),
+    ("video", &["video/mp4", "video/x-matroska"]),
+    ("audio", &["audio/mpeg", "audio/ogg"]),
+    ("pdf", &["application/pdf"]),
+    ("editor", &["text/plain"]),
+];

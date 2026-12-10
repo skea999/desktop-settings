@@ -43,6 +43,7 @@ pub struct ConfigPaths {
     pub veila: PathBuf,
     pub stasis: PathBuf,
     pub raffi: PathBuf,
+    pub mimeapps: PathBuf,
     pub preferences: PathBuf,
 }
 
@@ -92,6 +93,7 @@ impl ConfigPaths {
                 .raffi
                 .clone()
                 .unwrap_or_else(|| config_home.join(RAFFI_CONFIG)),
+            mimeapps: config_home.join("mimeapps.list"),
             preferences: config_home.join(PREFERENCES_FILE),
         })
     }

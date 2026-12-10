@@ -42,6 +42,10 @@ name = "raffi"
 path = "../../tests/desktop-settings-model/raffi.rs"
 
 [[test]]
+name = "mimeapps"
+path = "../../tests/desktop-settings-model/mimeapps.rs"
+
+[[test]]
 name = "wallpaper"
 path = "../../tests/desktop-settings-model/wallpaper.rs"
 

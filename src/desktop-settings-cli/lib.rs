@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand, ValueEnum};
+use desktop_settings_core::applications::{self, DesktopApp};
 use desktop_settings_core::detect::{Component, Detection};
 use desktop_settings_core::fs::apply::{self, ApplyError};
 use desktop_settings_core::fs::guard;
@@ -18,6 +19,7 @@ use desktop_settings_core::wallpaper;
 use desktop_settings_i18n::{Locale, Translator};
 use desktop_settings_model::ashell::{self, AshellConfig, AshellValues};
 use desktop_settings_model::greetd::{self, GreetdConfig, GreetdValues};
+use desktop_settings_model::mimeapps::{self, MimeappsConfig, MimeappsValues, ROLES};
 use desktop_settings_model::niri::{self, NiriConfig, NiriValues};
 use desktop_settings_model::raffi::{self, RaffiConfig, RaffiValues};
 use desktop_settings_model::regreet::{self, RegreetConfig, RegreetValues};
@@ -66,6 +68,11 @@ pub enum Command {
         /// Validate this draft content instead of the file on disk.
         #[arg(long, value_name = "TEXT", conflicts_with = "config")]
         data: Option<String>,
+    },
+    /// Inspect or change XDG default applications.
+    Apps {
+        #[command(subcommand)]
+        command: AppsCommand,
     },
     /// Change the wallpaper with `awww img` and persist the Niri startup entry.
     Awww {
@@ -177,6 +184,75 @@ pub enum ItemKind {
     CustomModules,
     CustomButtons,
     Env,
+}
+
+/// Applications subcommands.
+#[derive(Debug, Subcommand)]
+pub enum AppsCommand {
+    /// List installed applications.
+    List {
+        /// Filter by name or desktop ID.
+        #[arg(long, default_value = "")]
+        search: String,
+    },
+    /// Print current default associations.
+    Show {
+        /// Role: browser, mail, files, image, video, audio, pdf, editor.
+        #[arg(long, value_enum)]
+        role: Option<RoleArg>,
+        /// MIME type, for example `application/pdf`.
+        #[arg(long = "type", conflicts_with = "role")]
+        mime_type: Option<String>,
+    },
+    /// Set the default application for a role or MIME type.
+    Set {
+        /// Role: browser, mail, files, image, video, audio, pdf, editor.
+        #[arg(long, value_enum)]
+        role: Option<RoleArg>,
+        /// MIME type, for example `application/pdf`.
+        #[arg(long = "type", conflicts_with = "role")]
+        mime_type: Option<String>,
+        /// Desktop file ID, for example `firefox.desktop`.
+        #[arg(long)]
+        desktop: String,
+    },
+    /// Remove the user default for a role or MIME type.
+    Reset {
+        /// Role: browser, mail, files, image, video, audio, pdf, editor.
+        #[arg(long, value_enum)]
+        role: Option<RoleArg>,
+        /// MIME type, for example `application/pdf`.
+        #[arg(long = "type", conflicts_with = "role")]
+        mime_type: Option<String>,
+    },
+}
+
+/// Common application role.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum RoleArg {
+    Browser,
+    Mail,
+    Files,
+    Image,
+    Video,
+    Audio,
+    Pdf,
+    Editor,
+}
+
+impl RoleArg {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Browser => "browser",
+            Self::Mail => "mail",
+            Self::Files => "files",
+            Self::Image => "image",
+            Self::Video => "video",
+            Self::Audio => "audio",
+            Self::Pdf => "pdf",
+            Self::Editor => "editor",
+        }
+    }
 }
 
 /// Operation on one list item.
@@ -313,6 +389,7 @@ fn execute(cli: Cli) -> Result<ExitCode, CliError> {
                 Err(failure("awww needs --image or --remove"))
             }
         }
+        Command::Apps { command } => apps_command(command),
         Command::Preferences { lang } => preferences(lang.as_deref()),
         Command::About => {
             print_about();
@@ -1374,6 +1451,159 @@ fn validate_bytes(component: ComponentArg, content: &[u8]) -> Result<ValidationR
             }
         }
     }
+}
+
+fn apps_command(command: AppsCommand) -> Result<ExitCode, CliError> {
+    match command {
+        AppsCommand::List { search } => apps_list(&search),
+        AppsCommand::Show { role, mime_type } => apps_show(role, mime_type.as_deref()),
+        AppsCommand::Set {
+            role,
+            mime_type,
+            desktop,
+        } => apps_set(role, mime_type.as_deref(), &desktop),
+        AppsCommand::Reset { role, mime_type } => apps_reset(role, mime_type.as_deref()),
+    }
+}
+
+fn apps_path() -> Result<PathBuf, CliError> {
+    let paths = ConfigPaths::resolve(&PathOverrides::default()).map_err(failure)?;
+    Ok(paths.mimeapps)
+}
+
+fn load_mimeapps() -> Result<(PathBuf, Vec<u8>, MimeappsConfig), CliError> {
+    let path = apps_path()?;
+    let original = std::fs::read(&path).unwrap_or_default();
+    let source = String::from_utf8(original.clone())
+        .map_err(|error| failure(format!("{path:?} is not UTF-8: {error}")))?;
+    let config = MimeappsConfig::parse(source).map_err(failure)?;
+    Ok((path, original, config))
+}
+
+fn write_mimeapps(
+    path: &Path,
+    original: &[u8],
+    values: &MimeappsValues,
+    config: &MimeappsConfig,
+) -> Result<ExitCode, CliError> {
+    let proposed = mimeapps::apply(config, values)
+        .map_err(failure)?
+        .into_bytes();
+    let report = ValidationReport {
+        exit_code: Some(0),
+        stdout: String::new(),
+        stderr: String::new(),
+        truncated: false,
+    };
+    let apply_report = report.clone();
+    match apply::apply(path, original, &proposed, false, move |_| Ok(apply_report)) {
+        Ok(outcome) => {
+            if let Some(backup) = outcome.backup {
+                println!("applied {} (backup: {})", path.display(), backup.display());
+            } else {
+                println!("applied {}", path.display());
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        Err(error) => Err(failure(error)),
+    }
+}
+
+fn apps_list(search: &str) -> Result<ExitCode, CliError> {
+    let search = search.to_lowercase();
+    for app in applications::discover() {
+        if search.is_empty()
+            || app.name.to_lowercase().contains(&search)
+            || app.id.to_lowercase().contains(&search)
+        {
+            println!("{}\t{}", app.id, app.name);
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn apps_show(role: Option<RoleArg>, mime_type: Option<&str>) -> Result<ExitCode, CliError> {
+    let (_, _, config) = load_mimeapps()?;
+    let defaults = &config.values().defaults;
+    match (role, mime_type) {
+        (Some(role), None) => {
+            let Some((_, keys)) = ROLES.iter().find(|(name, _)| *name == role.name()) else {
+                return Err(failure("unknown role"));
+            };
+            for key in *keys {
+                let value = defaults
+                    .get(*key)
+                    .map(|value| value.join(";"))
+                    .unwrap_or_default();
+                println!("{key}={value}");
+            }
+        }
+        (None, Some(mime_type)) => {
+            println!(
+                "{}",
+                defaults
+                    .get(mime_type)
+                    .map(|value| value.join(";"))
+                    .unwrap_or_default()
+            );
+        }
+        _ => return Err(failure("apps show needs --role or --type")),
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn apps_set(
+    role: Option<RoleArg>,
+    mime_type: Option<&str>,
+    desktop: &str,
+) -> Result<ExitCode, CliError> {
+    let apps: Vec<DesktopApp> = applications::discover();
+    if !apps.iter().any(|app| app.id == desktop) {
+        return Err(failure(format!("{desktop} is not installed")));
+    }
+    let (path, original, config) = load_mimeapps()?;
+    let mut values = config.values().clone();
+    match (role, mime_type) {
+        (Some(role), None) => {
+            let (_, keys) = ROLES
+                .iter()
+                .find(|(name, _)| *name == role.name())
+                .ok_or_else(|| failure("unknown role"))?;
+            for key in *keys {
+                values
+                    .defaults
+                    .insert((*key).to_owned(), vec![desktop.to_owned()]);
+            }
+        }
+        (None, Some(mime_type)) => {
+            values
+                .defaults
+                .insert(mime_type.to_owned(), vec![desktop.to_owned()]);
+        }
+        _ => return Err(failure("apps set needs --role or --type")),
+    }
+    write_mimeapps(&path, &original, &values, &config)
+}
+
+fn apps_reset(role: Option<RoleArg>, mime_type: Option<&str>) -> Result<ExitCode, CliError> {
+    let (path, original, config) = load_mimeapps()?;
+    let mut values = config.values().clone();
+    match (role, mime_type) {
+        (Some(role), None) => {
+            let (_, keys) = ROLES
+                .iter()
+                .find(|(name, _)| *name == role.name())
+                .ok_or_else(|| failure("unknown role"))?;
+            for key in *keys {
+                values.defaults.remove(*key);
+            }
+        }
+        (None, Some(mime_type)) => {
+            values.defaults.remove(mime_type);
+        }
+        _ => return Err(failure("apps reset needs --role or --type")),
+    }
+    write_mimeapps(&path, &original, &values, &config)
 }
 
 fn preferences(lang: Option<&str>) -> Result<ExitCode, CliError> {

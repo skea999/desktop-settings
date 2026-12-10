@@ -2,6 +2,18 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.12.0] — 2026-12-10
+
+### Added
+
+- Applications tab, visible with `niri`, for XDG default associations:
+  guided role dropdowns, role reset, searchable advanced MIME table, and
+  unset, editing only `~/.config/mimeapps.list`.
+- XDG desktop-entry discovery with `NoDisplay`/`Hidden` filtering and
+  first-directory precedence.
+- `dsctl apps list|show|set|reset` for roles and individual MIME types, with
+  the same validate → backup → atomic pipeline.
+
 ## [0.11.1] — 2026-12-10
 
 ### Changed

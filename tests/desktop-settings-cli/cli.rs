@@ -754,6 +754,80 @@ fn greetd_show_set_validate_and_apply() {
 }
 
 #[test]
+fn apps_set_show_and_reset_roles_and_types() {
+    let home = prefs_home("apps-home");
+    let apps = home.join(".local/share/applications");
+    fs::create_dir_all(&apps).expect("create applications dir");
+    fs::write(
+        apps.join("firefox.desktop"),
+        "[Desktop Entry]\nType=Application\nName=Firefox\nMimeType=text/html;x-scheme-handler/http;x-scheme-handler/https;\n",
+    )
+    .expect("write firefox");
+    fs::write(
+        apps.join("zathura.desktop"),
+        "[Desktop Entry]\nType=Application\nName=Zathura\nMimeType=application/pdf;\n",
+    )
+    .expect("write zathura");
+
+    let list = run_with_home(&["apps", "list", "--search", "fire"], &home);
+    assert!(list.status.success(), "{}", stderr(&list));
+    assert!(stdout(&list).contains("firefox.desktop"));
+
+    let set = run_with_home(
+        &[
+            "apps",
+            "set",
+            "--role",
+            "browser",
+            "--desktop",
+            "firefox.desktop",
+        ],
+        &home,
+    );
+    assert!(set.status.success(), "{}", stderr(&set));
+    let path = home.join("mimeapps.list");
+    let rendered = fs::read_to_string(&path).expect("read mimeapps");
+    assert!(rendered.contains("text/html=firefox.desktop"));
+    assert!(rendered.contains("x-scheme-handler/https=firefox.desktop"));
+
+    let show = run_with_home(&["apps", "show", "--role", "browser"], &home);
+    assert!(show.status.success(), "{}", stderr(&show));
+    assert!(stdout(&show).contains("text/html=firefox.desktop"));
+
+    let advanced = run_with_home(
+        &[
+            "apps",
+            "set",
+            "--type",
+            "application/pdf",
+            "--desktop",
+            "zathura.desktop",
+        ],
+        &home,
+    );
+    assert!(advanced.status.success(), "{}", stderr(&advanced));
+
+    let reset = run_with_home(&["apps", "reset", "--role", "browser"], &home);
+    assert!(reset.status.success(), "{}", stderr(&reset));
+    let rendered = fs::read_to_string(&path).expect("read mimeapps");
+    assert!(!rendered.contains("text/html"));
+    assert!(rendered.contains("application/pdf=zathura.desktop"));
+
+    let missing = run_with_home(
+        &[
+            "apps",
+            "set",
+            "--type",
+            "application/pdf",
+            "--desktop",
+            "missing.desktop",
+        ],
+        &home,
+    );
+    assert!(!missing.status.success());
+}
+
+#[test]
 fn awww_set_changes_the_wallpaper_and_startup_entry() {
     let niri = temp_config(
         "awww-niri",
