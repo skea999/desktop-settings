@@ -81,6 +81,10 @@ The gate runs with the project root read-only and only `artifacts/` writable.
 - Never write host `/tmp` or paths outside the workspace.
 - Use the full Ursine blocking gate. A missing tool is a failure, never a skip.
 - Update `CHANGELOG.md` for notable changes. Never put change logs in this file.
+- Before creating a release tag, commit every pending change first: code, tests,
+  `CHANGELOG.md`, `docs/`, `state/session-state.json`, and `handoff/latest.md`.
+  Tag only a clean tree and only that final commit. Never tag and then commit
+  docs or state afterwards.
 - Conventional commits: `type(scope): description`.
 - Run the build, gate, and info scan before every commit.
 - Session state lives in `state/session-state.json`.
