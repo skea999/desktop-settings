@@ -2,6 +2,15 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.12.3] — 2026-12-10
+
+### Fixed
+
+- The awww picker now rewrites every matching `awww img` or legacy
+  `swww img` startup entry, not only the first, so no stale wallpaper command
+  survives. The displayed wallpaper comes from the last entry, which is the
+  one that wins at login.
+
 ## [0.12.2] — 2026-12-10
 
 ### Fixed

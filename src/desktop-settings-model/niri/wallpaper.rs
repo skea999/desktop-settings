@@ -38,15 +38,20 @@ fn image_position(command: &[String]) -> Option<usize> {
         .or_else(|| (command.len() > 2).then(|| command.len() - 1))
 }
 
-/// Current wallpaper path from the first matching startup entry.
+/// Current wallpaper path from the last matching startup entry.
+///
+/// Startup entries run in order, so the last `awww img` wins.
 #[must_use]
 pub fn image(values: &NiriValues) -> Option<String> {
-    let spawn = values
+    values
         .spawn_at_startup
         .iter()
-        .find(|spawn| is_wallpaper(&spawn.command))?;
-    let position = image_position(&spawn.command)?;
-    Some(spawn.command[position].clone())
+        .rev()
+        .filter(|spawn| is_wallpaper(&spawn.command))
+        .find_map(|spawn| {
+            let position = image_position(&spawn.command)?;
+            Some(spawn.command[position].clone())
+        })
 }
 
 /// Whether a wallpaper or daemon startup entry exists.
@@ -71,17 +76,22 @@ pub fn remove_entries(values: &mut NiriValues) -> bool {
 
 /// Replace the wallpaper argument, or add the startup entries when missing.
 pub fn set_image(values: &mut NiriValues, image: &str) -> bool {
-    if let Some(spawn) = values
+    let mut found = false;
+    let mut changed = false;
+    for spawn in values
         .spawn_at_startup
         .iter_mut()
-        .find(|spawn| is_wallpaper(&spawn.command))
+        .filter(|spawn| is_wallpaper(&spawn.command))
     {
+        found = true;
         let position = image_position(&spawn.command).unwrap_or(spawn.command.len() - 1);
-        if spawn.command[position] == image {
-            return false;
+        if spawn.command[position] != image {
+            spawn.command[position] = image.to_owned();
+            changed = true;
         }
-        spawn.command[position] = image.to_owned();
-        return true;
+    }
+    if found {
+        return changed;
     }
 
     if !values

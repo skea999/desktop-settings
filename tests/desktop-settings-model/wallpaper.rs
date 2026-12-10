@@ -32,6 +32,25 @@ fn finds_the_image_in_awww_and_swww_entries() {
 }
 
 #[test]
+fn rewrites_every_wallpaper_entry_and_reads_the_last() {
+    let mut values = NiriValues {
+        spawn_at_startup: vec![
+            spawn(&["awww", "img", "/old-one.jpg"]),
+            spawn(&["swww", "img", "/old-two.png"]),
+        ],
+        ..NiriValues::default()
+    };
+    assert_eq!(image(&values).as_deref(), Some("/old-two.png"));
+
+    assert!(set_image(&mut values, "/new.jpg"));
+
+    assert_eq!(values.spawn_at_startup[0].command[2], "/new.jpg");
+    assert_eq!(values.spawn_at_startup[1].command[2], "/new.jpg");
+    assert_eq!(image(&values).as_deref(), Some("/new.jpg"));
+    assert!(!set_image(&mut values, "/new.jpg"));
+}
+
+#[test]
 fn adds_daemon_and_image_entries_when_missing() {
     let mut values = NiriValues::default();
 

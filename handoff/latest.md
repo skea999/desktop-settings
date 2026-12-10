@@ -1,7 +1,7 @@
 # Handoff
 
 **Active state:** `state/session-state.json`
-**Release:** `v0.12.2`
+**Release:** `v0.12.3`
 **Changelog:** `CHANGELOG.md`
 
 ## Current position
@@ -39,7 +39,6 @@ Release tarball and sha256 are published per tag; Nix runs only on tags.
 
 - Runtime validation for greetd, ReGreet, and Veila stays open until upstream
   provides a validator. Reset to defaults is Ashell-only by policy.
-- `awww` rewrites only the first matching `awww img` startup entry.
 - Upstream: propose `ashell config validate <path>`; pending maintainer reply.
 
 ## Read next

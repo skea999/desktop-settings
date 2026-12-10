@@ -266,8 +266,6 @@ cover the same operations; tests pass in the container gate.
   checked structurally only. Upstream exposes no validation command. Do not
   add a runtime validator until upstream provides one or a safe contract
   exists. Reset to defaults stays disabled for every component except Ashell.
-- **awww multiple wallpaper entries.** Only the first matching `awww img`
-  startup entry is rewritten; removal deletes all matching entries.
 
 ## Dependency graph
 

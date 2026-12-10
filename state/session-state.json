@@ -1,6 +1,6 @@
 {
   "goal": "desktop-settings: a daemon-free Rust/iced GUI that edits ashell and Niri configuration with lossless writes, blocking validation, and explicit Apply.",
-  "status": "release-0.12.2",
+  "status": "release-0.12.3",
   "repository": "https://github.com/skea999/desktop-settings",
   "active_goals": [
     "Phases 1-8 complete.",
@@ -49,7 +49,6 @@
   ],
   "next_actions": [
     "Runtime validation for greetd, ReGreet, and Veila stays open until upstream provides a validator.",
-    "awww rewrites only the first matching img entry; document or fix when multiple entries matter.",
     "Propose ashell config validate <path> upstream and wait for the maintainer reply."
   ],
   "upstream": {
