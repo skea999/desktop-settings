@@ -36,8 +36,13 @@ scan_file() {
   [ -n "$matches" ] || return 0
   while IFS= read -r match; do
     [ -n "$match" ] || continue
+    if [ -n "$GIT_EMAIL" ]; then
+      case "$match" in
+      *"$GIT_EMAIL"*) continue ;;
+      esac
+    fi
     case "$match" in
-    *"$GIT_EMAIL"* | *"@users.noreply.github.com"* | *"@example.com"* | *"@example.org"*)
+    *"@users.noreply.github.com"* | *"@example.com"* | *"@example.org"*)
       continue
       ;;
     esac
@@ -68,7 +73,7 @@ run_scan() {
 
 self_test() {
   tmp=$(mktemp -d)
-  printf 'contact: alice@example.net\n' >"$tmp/dirty.txt"
+  printf 'contact: alice@%s\n' 'example.net' >"$tmp/dirty.txt"
   printf 'contact: test@example.com\nversion 1.2.3\n' >"$tmp/clean.txt"
   if sh "$0" --scan-root "$tmp" >/dev/null 2>&1; then
     echo "pii-scan self-test: dirty sample was not detected" >&2

@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.14.4] — 2026-12-10
+
+### Fixed
+
+- `pii-scan` self-test failed in CI when no git email was configured: an empty
+  `GIT_EMAIL` made the allowlist pattern match every address. The git email
+  check now runs only when the value is non-empty.
+
 ## [0.14.3] — 2026-12-10
 
 ### Added
