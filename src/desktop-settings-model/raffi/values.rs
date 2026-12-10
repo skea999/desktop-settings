@@ -45,4 +45,43 @@ pub struct RaffiGeneral {
     pub clipboard_history: Option<String>,
     pub show_tips: Option<bool>,
     pub vim_mode: Option<bool>,
+    pub theme_colors: Option<ThemeColors>,
+    pub preview: Option<Preview>,
+}
+
+/// Per-colour overrides under `general.theme_colors`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ThemeColors {
+    pub bg_base: Option<String>,
+    pub bg_input: Option<String>,
+    pub accent: Option<String>,
+    pub accent_hover: Option<String>,
+    pub text_main: Option<String>,
+    pub text_muted: Option<String>,
+    pub selection_bg: Option<String>,
+    pub border: Option<String>,
+}
+
+/// Preview pane under `general.preview`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Preview {
+    pub font_size: Option<u64>,
+    pub font_family: Option<String>,
+    pub mono_font_family: Option<String>,
+    pub width_percent: Option<f64>,
+    pub colors: Option<PreviewColors>,
+}
+
+/// Preview colours under `general.preview.colors`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PreviewColors {
+    pub bg: Option<String>,
+    pub bg_block: Option<String>,
+    pub text_main: Option<String>,
+    pub text_muted: Option<String>,
+    pub accent: Option<String>,
+    pub border: Option<String>,
 }

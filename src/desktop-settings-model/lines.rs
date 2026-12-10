@@ -27,13 +27,27 @@ pub(crate) fn join(lines: &[String], trailing: bool) -> String {
     joined
 }
 
-fn indent_of(line: &str) -> usize {
+pub(crate) fn indent_of(line: &str) -> usize {
     line.len() - line.trim_start().len()
 }
 
-fn is_ignorable(line: &str) -> bool {
+pub(crate) fn is_ignorable(line: &str) -> bool {
     let trimmed = line.trim();
     trimmed.is_empty() || trimmed.starts_with('#')
+}
+
+/// First line after the block opened at `index` that is not indented deeper.
+pub(crate) fn block_end(lines: &[String], index: usize) -> usize {
+    let base = indent_of(&lines[index]);
+    for (offset, line) in lines.iter().enumerate().skip(index + 1) {
+        if is_ignorable(line) {
+            continue;
+        }
+        if indent_of(line) <= base {
+            return offset;
+        }
+    }
+    lines.len()
 }
 
 /// Find `<header>` at top level and the body that follows it.
@@ -94,7 +108,7 @@ fn key_value_start(lines: &[String], block: &Block, key: &str) -> Option<(usize,
 }
 
 /// Index of the first `#` that starts a comment, ignoring quoted text.
-fn comment_start(text: &str) -> Option<usize> {
+pub(crate) fn comment_start(text: &str) -> Option<usize> {
     let mut quote = None;
     let mut escaped = false;
     for (index, character) in text.char_indices() {

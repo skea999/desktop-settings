@@ -2,6 +2,7 @@
 
 use super::read::RaffiConfig;
 use super::values::RaffiValues;
+use super::yaml;
 use crate::error::Error;
 use crate::lines;
 
@@ -116,8 +117,186 @@ pub fn apply(config: &RaffiConfig, values: &RaffiValues) -> Result<String, Error
     );
     lines::push_bool(&mut changes, "show_tips", old.show_tips, new.show_tips);
     lines::push_bool(&mut changes, "vim_mode", old.vim_mode, new.vim_mode);
-    if changes.is_empty() {
-        return Ok(config.source.clone());
+    let mut source = if changes.is_empty() {
+        config.source.clone()
+    } else {
+        lines::set_keys(&config.source, "general:", ": ", &changes)?
+    };
+    source = apply_theme_colors(&source, old, new)?;
+    source = apply_preview(&source, old, new)?;
+    Ok(source)
+}
+
+fn apply_text(
+    source: &str,
+    path: &[&str],
+    old: Option<&str>,
+    new: Option<&str>,
+) -> Result<String, Error> {
+    if old == new {
+        return Ok(source.to_owned());
     }
-    lines::set_keys(&config.source, "general:", ": ", &changes)
+    let rendered = new.map(lines::render_string);
+    yaml::set(source, path, rendered.as_deref())
+}
+
+fn apply_number(
+    source: &str,
+    path: &[&str],
+    old: Option<f64>,
+    new: Option<f64>,
+) -> Result<String, Error> {
+    if old == new {
+        return Ok(source.to_owned());
+    }
+    let rendered = new.map(|value| value.to_string());
+    yaml::set(source, path, rendered.as_deref())
+}
+
+fn apply_theme_colors(
+    source: &str,
+    old: &super::values::RaffiGeneral,
+    new: &super::values::RaffiGeneral,
+) -> Result<String, Error> {
+    let old = old.theme_colors.as_ref();
+    let new = new.theme_colors.as_ref();
+    let mut source = source.to_owned();
+    for (key, old, new) in [
+        (
+            "bg_base",
+            old.and_then(|c| c.bg_base.as_deref()),
+            new.and_then(|c| c.bg_base.as_deref()),
+        ),
+        (
+            "bg_input",
+            old.and_then(|c| c.bg_input.as_deref()),
+            new.and_then(|c| c.bg_input.as_deref()),
+        ),
+        (
+            "accent",
+            old.and_then(|c| c.accent.as_deref()),
+            new.and_then(|c| c.accent.as_deref()),
+        ),
+        (
+            "accent_hover",
+            old.and_then(|c| c.accent_hover.as_deref()),
+            new.and_then(|c| c.accent_hover.as_deref()),
+        ),
+        (
+            "text_main",
+            old.and_then(|c| c.text_main.as_deref()),
+            new.and_then(|c| c.text_main.as_deref()),
+        ),
+        (
+            "text_muted",
+            old.and_then(|c| c.text_muted.as_deref()),
+            new.and_then(|c| c.text_muted.as_deref()),
+        ),
+        (
+            "selection_bg",
+            old.and_then(|c| c.selection_bg.as_deref()),
+            new.and_then(|c| c.selection_bg.as_deref()),
+        ),
+        (
+            "border",
+            old.and_then(|c| c.border.as_deref()),
+            new.and_then(|c| c.border.as_deref()),
+        ),
+    ] {
+        source = apply_text(&source, &["general", "theme_colors", key], old, new)?;
+    }
+    Ok(source)
+}
+
+fn apply_preview(
+    source: &str,
+    old: &super::values::RaffiGeneral,
+    new: &super::values::RaffiGeneral,
+) -> Result<String, Error> {
+    let old_preview = old.preview.as_ref();
+    let new_preview = new.preview.as_ref();
+    let mut source = source.to_owned();
+    source = apply_number(
+        &source,
+        &["general", "preview", "font_size"],
+        old_preview.and_then(|p| p.font_size).map(|v| v as f64),
+        new_preview.and_then(|p| p.font_size).map(|v| v as f64),
+    )?;
+    source = apply_text(
+        &source,
+        &["general", "preview", "font_family"],
+        old_preview.and_then(|p| p.font_family.as_deref()),
+        new_preview.and_then(|p| p.font_family.as_deref()),
+    )?;
+    source = apply_text(
+        &source,
+        &["general", "preview", "mono_font_family"],
+        old_preview.and_then(|p| p.mono_font_family.as_deref()),
+        new_preview.and_then(|p| p.mono_font_family.as_deref()),
+    )?;
+    source = apply_number(
+        &source,
+        &["general", "preview", "width_percent"],
+        old_preview.and_then(|p| p.width_percent),
+        new_preview.and_then(|p| p.width_percent),
+    )?;
+    for (key, old, new) in [
+        (
+            "bg",
+            old_preview
+                .and_then(|p| p.colors.as_ref())
+                .and_then(|c| c.bg.as_deref()),
+            new_preview
+                .and_then(|p| p.colors.as_ref())
+                .and_then(|c| c.bg.as_deref()),
+        ),
+        (
+            "bg_block",
+            old_preview
+                .and_then(|p| p.colors.as_ref())
+                .and_then(|c| c.bg_block.as_deref()),
+            new_preview
+                .and_then(|p| p.colors.as_ref())
+                .and_then(|c| c.bg_block.as_deref()),
+        ),
+        (
+            "text_main",
+            old_preview
+                .and_then(|p| p.colors.as_ref())
+                .and_then(|c| c.text_main.as_deref()),
+            new_preview
+                .and_then(|p| p.colors.as_ref())
+                .and_then(|c| c.text_main.as_deref()),
+        ),
+        (
+            "text_muted",
+            old_preview
+                .and_then(|p| p.colors.as_ref())
+                .and_then(|c| c.text_muted.as_deref()),
+            new_preview
+                .and_then(|p| p.colors.as_ref())
+                .and_then(|c| c.text_muted.as_deref()),
+        ),
+        (
+            "accent",
+            old_preview
+                .and_then(|p| p.colors.as_ref())
+                .and_then(|c| c.accent.as_deref()),
+            new_preview
+                .and_then(|p| p.colors.as_ref())
+                .and_then(|c| c.accent.as_deref()),
+        ),
+        (
+            "border",
+            old_preview
+                .and_then(|p| p.colors.as_ref())
+                .and_then(|c| c.border.as_deref()),
+            new_preview
+                .and_then(|p| p.colors.as_ref())
+                .and_then(|c| c.border.as_deref()),
+        ),
+    ] {
+        source = apply_text(&source, &["general", "preview", "colors", key], old, new)?;
+    }
+    Ok(source)
 }

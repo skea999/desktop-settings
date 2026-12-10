@@ -4,6 +4,7 @@ pub mod addons;
 pub mod apply;
 pub mod read;
 pub mod values;
+pub mod yaml;
 
 pub use read::RaffiConfig;
 pub use values::{RaffiGeneral, RaffiValues};

@@ -622,6 +622,23 @@ fn set_component(
                 raffi::addons::set_addon_enabled(&source, name, enabled)
                     .map_err(failure)?
                     .into_bytes()
+            } else if path.starts_with("general.")
+                && (path.contains("theme_colors.") || path.contains("preview."))
+            {
+                let parts: Vec<&str> = path.split('.').collect();
+                let rendered = if value.starts_with('"')
+                    || value.starts_with('\'')
+                    || value == "true"
+                    || value == "false"
+                    || value.parse::<f64>().is_ok()
+                {
+                    value.to_owned()
+                } else {
+                    format!("\"{}\"", value.trim_matches('"'))
+                };
+                raffi::yaml::set(&source, &parts, Some(&rendered))
+                    .map_err(failure)?
+                    .into_bytes()
             } else {
                 let config = RaffiConfig::parse(source).map_err(failure)?;
                 let mut values = config.values().clone();

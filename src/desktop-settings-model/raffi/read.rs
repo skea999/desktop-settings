@@ -1,6 +1,7 @@
 //! Lossless Raffi YAML reader for the managed scalar subset.
 
-use super::values::{RaffiGeneral, RaffiValues};
+use super::values::{Preview, PreviewColors, RaffiGeneral, RaffiValues, ThemeColors};
+use super::yaml;
 use crate::error::Error;
 use crate::lines;
 
@@ -42,6 +43,8 @@ impl RaffiConfig {
             clipboard_history: lines::text_value(raw("clipboard_history")),
             show_tips: lines::bool_value(raw("show_tips"))?,
             vim_mode: lines::bool_value(raw("vim_mode"))?,
+            theme_colors: theme_colors(&source),
+            preview: preview(&source),
         };
         Ok(Self {
             source,
@@ -63,4 +66,49 @@ impl RaffiConfig {
     pub fn into_values(self) -> RaffiValues {
         self.values
     }
+}
+
+fn theme_colors(source: &str) -> Option<ThemeColors> {
+    let get = |key: &str| {
+        yaml::get(source, &["general", "theme_colors", key]).map(|value| lines::unquote(&value))
+    };
+    let colors = ThemeColors {
+        bg_base: get("bg_base"),
+        bg_input: get("bg_input"),
+        accent: get("accent"),
+        accent_hover: get("accent_hover"),
+        text_main: get("text_main"),
+        text_muted: get("text_muted"),
+        selection_bg: get("selection_bg"),
+        border: get("border"),
+    };
+    (colors != ThemeColors::default()).then_some(colors)
+}
+
+fn preview(source: &str) -> Option<Preview> {
+    let get = |key: &str| {
+        yaml::get(source, &["general", "preview", key]).map(|value| lines::unquote(&value))
+    };
+    let colors = |key: &str| {
+        yaml::get(source, &["general", "preview", "colors", key])
+            .map(|value| lines::unquote(&value))
+    };
+    let preview = Preview {
+        font_size: lines::int_value(get("font_size")).ok().flatten(),
+        font_family: get("font_family"),
+        mono_font_family: get("mono_font_family"),
+        width_percent: lines::float_value(get("width_percent")).ok().flatten(),
+        colors: {
+            let colors = PreviewColors {
+                bg: colors("bg"),
+                bg_block: colors("bg_block"),
+                text_main: colors("text_main"),
+                text_muted: colors("text_muted"),
+                accent: colors("accent"),
+                border: colors("border"),
+            };
+            (colors != PreviewColors::default()).then_some(colors)
+        },
+    };
+    (preview != Preview::default()).then_some(preview)
 }

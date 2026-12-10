@@ -2,6 +2,22 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.17.0] — 2026-12-10
+
+### Added
+
+- Raffi nested general tables: `theme_colors` (8 colours) and `preview`
+  (font size/family, mono font family, width, 6 colours) with a lossless
+  indentation-aware YAML scalar editor.
+- CLI `dsctl set raffi --path general.theme_colors.<key>` and
+  `general.preview.<key>`.
+- Model tests for nested read, apply, and comment preservation.
+
+### Notes
+
+- GUI controls for these nested tables are not wired yet.
+- `main_view`, `fallbacks`, and `terminal_classes` remain.
+
 ## [0.16.0] — 2026-12-10
 
 ### Added
