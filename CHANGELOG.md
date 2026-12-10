@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.12.2] — 2026-12-10
+
+### Fixed
+
+- Reset to defaults is available only for Ashell. The GUI hides the action and
+  the CLI rejects it for every other component, because emptying Niri, greetd,
+  ReGreet, Veila, Stasis, or Raffi configs can break the session or greeter.
+- Documented the open runtime-validation gap for greetd, ReGreet, and Veila.
+- Removed unrelated host and MCP security notes from project state.
+
 ## [0.12.1] — 2026-12-10
 
 ### Fixed

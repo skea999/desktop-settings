@@ -309,12 +309,26 @@ fn apply_ashell_custom_buttons_and_modules() {
 }
 
 #[test]
-fn reset_niri_empties_the_file() {
-    let path = temp_config("reset-niri", b"layout {\n    gaps 8\n}\n");
-    let output = run(&["reset", "niri", "--config", path.to_str().unwrap()]);
+fn reset_is_rejected_for_non_ashell_configs() {
+    let niri = temp_config("reset-niri", b"layout {\n    gaps 8\n}\n");
+    let output = run(&["reset", "niri", "--config", niri.to_str().unwrap()]);
+    assert!(!output.status.success());
+    assert_eq!(
+        fs::read(&niri).expect("read niri"),
+        b"layout {\n    gaps 8\n}\n"
+    );
 
-    assert!(output.status.success(), "{}", stderr(&output));
-    assert_eq!(fs::read(&path).expect("read reset niri"), b"");
+    let greetd = temp_config(
+        "reset-greetd",
+        b"[default_session]\ncommand = \"agreety --cmd /bin/sh\"\nuser = \"greeter\"\n",
+    );
+    let output = run(&["reset", "greetd", "--config", greetd.to_str().unwrap()]);
+    assert!(!output.status.success());
+    assert!(
+        fs::read_to_string(&greetd)
+            .unwrap()
+            .contains("default_session")
+    );
 }
 
 #[test]

@@ -1153,7 +1153,11 @@ impl App {
                 Task::none()
             }
             Message::ResetDefaults(component) => {
-                self.open_confirm(ConfirmKind::ResetDefaults(component))
+                if component == Component::Ashell {
+                    self.open_confirm(ConfirmKind::ResetDefaults(component))
+                } else {
+                    Task::none()
+                }
             }
             Message::AshellText(field, value) => {
                 self.update_ashell_text(field, &value);
@@ -4326,7 +4330,7 @@ impl App {
     }
 
     fn view_editor_actions(&self, component: Component, dirty: bool) -> Element<'_, Message> {
-        row![
+        let mut actions = row![
             button(text(self.tr("validate-current", &[])))
                 .style(theme::sidebar_button)
                 .on_press(Message::ValidateCurrent),
@@ -4336,12 +4340,16 @@ impl App {
             button(text(self.tr("reload", &[])))
                 .style(theme::sidebar_button)
                 .on_press(Message::Reload(component)),
-            button(text(self.tr("reset-defaults", &[])))
-                .style(theme::danger_button)
-                .on_press(Message::ResetDefaults(component)),
         ]
-        .spacing(8)
-        .into()
+        .spacing(8);
+        if component == Component::Ashell {
+            actions = actions.push(
+                button(text(self.tr("reset-defaults", &[])))
+                    .style(theme::danger_button)
+                    .on_press(Message::ResetDefaults(component)),
+            );
+        }
+        actions.into()
     }
 
     fn add_niri_output(&mut self) {

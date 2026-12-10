@@ -138,9 +138,11 @@ TOML and KDL.
   offer `Reload` or `Overwrite`. Overwrite requires confirmation.
 - **DS-035** Failed validation or failed writes leave the original file
   untouched.
-- **DS-036** Destructive actions require a confirmation child window: reset to
-  defaults, overwrite an externally modified file, delete a custom module, and
-  delete a key binding.
+- **DS-036** Destructive actions require a confirmation child window: reset the
+  Ashell config to defaults, overwrite an externally modified file, delete a
+  custom module, and delete a key binding. Reset to defaults exists only for
+  Ashell: emptying Niri or integration configs can make the session or the
+  greeter unusable.
 
 ### 5.5 Multi-window behavior
 

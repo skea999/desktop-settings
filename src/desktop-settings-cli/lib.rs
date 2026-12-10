@@ -163,7 +163,7 @@ pub enum Command {
 }
 
 /// Component argument accepted by subcommands.
-#[derive(Debug, Clone, Copy, ValueEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum ComponentArg {
     Ashell,
     Niri,
@@ -1287,6 +1287,11 @@ fn reset_component(
     config: Option<&Path>,
     overwrite: bool,
 ) -> Result<ExitCode, CliError> {
+    if component != ComponentArg::Ashell {
+        return Err(failure(
+            "reset is only available for ashell; other configs are never emptied",
+        ));
+    }
     let (config_path, original) = load_current(component, config)?;
     apply_proposed(component, &config_path, &original, b"", overwrite)
 }

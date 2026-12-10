@@ -1,7 +1,7 @@
 # Handoff
 
 **Active state:** `state/session-state.json`
-**Release:** `v0.12.1`
+**Release:** `v0.12.2`
 **Changelog:** `CHANGELOG.md`
 
 ## Current position
@@ -37,14 +37,10 @@ Release tarball and sha256 are published per tag; Nix runs only on tags.
 
 ## Next work
 
-Security follow-ups:
-
-1. Rotate the exposed Context7 key and switch config to
-   `{env:CONTEXT7_API_KEY}`.
-2. Remove local key dumps from gitignored artifacts.
-3. Review host `NOPASSWD` sudo and add the missing PII scan.
-
-Upstream: propose `ashell config validate <path>`; pending maintainer reply.
+- Runtime validation for greetd, ReGreet, and Veila stays open until upstream
+  provides a validator. Reset to defaults is Ashell-only by policy.
+- `awww` rewrites only the first matching `awww img` startup entry.
+- Upstream: propose `ashell config validate <path>`; pending maintainer reply.
 
 ## Read next
 
