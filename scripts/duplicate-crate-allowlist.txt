@@ -1,6 +1,7 @@
 # Duplicate crate versions inherited from the iced/ashell stack.
 # One crate name per line. Remove a line when the graph no longer duplicates it.
 # Any duplicate crate not listed here fails the gate.
+# Audit and reasons: docs/coverage/dependency-duplicates.md
 calloop
 calloop-wayland-source
 foldhash
@@ -12,12 +13,10 @@ miette
 read-fonts
 rustc-hash
 rustix
-self_cell
 skrifa
 smithay-client-toolkit
 syn
 thiserror
 thiserror-impl
-toml_datetime
 unicode-width
 winnow

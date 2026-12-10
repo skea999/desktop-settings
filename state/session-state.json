@@ -1,6 +1,6 @@
 {
   "goal": "desktop-settings: a daemon-free Rust/iced GUI that edits ashell and Niri configuration with lossless writes, blocking validation, and explicit Apply.",
-  "status": "release-0.14.0",
+  "status": "release-0.14.1",
   "repository": "https://github.com/skea999/desktop-settings",
   "active_goals": [
     "Phases 1-8 complete.",
@@ -50,7 +50,8 @@
   "next_actions": [
     "Complete partial coverage from docs/coverage one integration at a time.",
     "Runtime validation for greetd, ReGreet, and Veila stays open until upstream provides it.",
-    "Propose ashell config validate <path> upstream."
+    "Propose ashell config validate <path> upstream.",
+    "Duplicates: only iced/ashell-stack crates remain; see docs/coverage/dependency-duplicates.md."
   ],
   "upstream": {
     "ashell": {

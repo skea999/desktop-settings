@@ -2,6 +2,18 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.14.1] — 2026-12-10
+
+### Changed
+
+- Audited every duplicate crate. `toml` downgraded to 0.9 and
+  `fluent-bundle` upgraded to 0.16, removing the duplicate `toml_datetime` and
+  `self_cell` versions.
+- Added `docs/coverage/dependency-duplicates.md` with the source and reason
+  for every remaining duplicate. `kdl` stays duplicated because Niri needs the
+  KDL v1 fallback; all others are transitively pinned by the iced/ashell
+  stack.
+
 ## [0.14.0] — 2026-12-10
 
 ### Added

@@ -148,7 +148,7 @@ dependencies = [
 
 [[package]]
 name = "ashell-validate"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "hex_color",
  "regex",
@@ -506,7 +506,7 @@ dependencies = [
  "log",
  "rangemap",
  "rustc-hash 1.1.0",
- "self_cell 1.3.0",
+ "self_cell",
  "skrifa 0.37.0",
  "smol_str",
  "swash",
@@ -550,7 +550,7 @@ checksum = "f27ae1dd37df86211c42e150270f82743308803d90a6f6e6651cd730d5e1732f"
 
 [[package]]
 name = "desktop-settings-cli"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "clap",
  "desktop-settings-core",
@@ -564,7 +564,7 @@ dependencies = [
 
 [[package]]
 name = "desktop-settings-core"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "desktop-settings-model",
  "serde",
@@ -574,7 +574,7 @@ dependencies = [
 
 [[package]]
 name = "desktop-settings-gui"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "clap",
  "desktop-settings-core",
@@ -587,7 +587,7 @@ dependencies = [
 
 [[package]]
 name = "desktop-settings-i18n"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "fluent-bundle",
  "thiserror 2.0.21",
@@ -596,7 +596,7 @@ dependencies = [
 
 [[package]]
 name = "desktop-settings-model"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "kdl 6.5.0",
  "serde",
@@ -740,16 +740,16 @@ checksum = "3e44f110d1777dc6559a51e7d45083945ded4f1bf3305494350f693b6d20b9c8"
 
 [[package]]
 name = "fluent-bundle"
-version = "0.15.3"
+version = "0.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7fe0a21ee80050c678013f82edf4b705fe2f26f1f9877593d13198612503f493"
+checksum = "01203cb8918f5711e73891b347816d932046f95f54207710bda99beaeb423bf4"
 dependencies = [
  "fluent-langneg",
  "fluent-syntax",
  "intl-memoizer",
  "intl_pluralrules",
- "rustc-hash 1.1.0",
- "self_cell 0.10.3",
+ "rustc-hash 2.1.3",
+ "self_cell",
  "smallvec",
  "unic-langid",
 ]
@@ -765,11 +765,12 @@ dependencies = [
 
 [[package]]
 name = "fluent-syntax"
-version = "0.11.1"
+version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2a530c4694a6a8d528794ee9bbd8ba0122e779629ac908d15ad5a7ae7763a33d"
+checksum = "54f0d287c53ffd184d04d8677f590f4ac5379785529e5e08b1c8083acdd5c198"
 dependencies = [
- "thiserror 1.0.69",
+ "memchr",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -2562,15 +2563,6 @@ dependencies = [
 
 [[package]]
 name = "self_cell"
-version = "0.10.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e14e4d63b804dc0c7ec4a1e52bcb63f02c7ac94476755aa579edac21e01f915d"
-dependencies = [
- "self_cell 1.3.0",
-]
-
-[[package]]
-name = "self_cell"
 version = "1.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2ab42ca02749e120097e328d91d415325bdf43b1c72c4c8badf37375fe40a813"
@@ -2983,17 +2975,17 @@ dependencies = [
 
 [[package]]
 name = "toml"
-version = "1.2.3+spec-1.1.0"
+version = "0.9.12+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "26b1f26e9485c1fa43ee89fe76e9f3fb9e2e52bb227f8594b4d687496b83d073"
+checksum = "cf92845e79fc2e2def6a5d828f0801e29a2f8acc037becc5ab08595c7d5e9863"
 dependencies = [
  "indexmap",
  "serde_core",
  "serde_spanned",
- "toml_datetime 1.1.3+spec-1.1.0",
+ "toml_datetime 0.7.5+spec-1.1.0",
  "toml_parser",
  "toml_writer",
- "winnow 1.0.5",
+ "winnow 0.7.15",
 ]
 
 [[package]]
