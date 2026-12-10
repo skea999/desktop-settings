@@ -1,6 +1,7 @@
 # Handoff
 
 **Active state:** `state/session-state.json`
+**Release:** `v0.11.1` (docs-only refresh after `v0.11.0`)
 **Changelog:** `CHANGELOG.md`
 
 ## Current position

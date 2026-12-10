@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.11.1] — 2026-12-10
+
+### Changed
+
+- Documentation and release-metadata refresh. No code changes; the tag now
+  includes the final state and handoff files.
+
 ## [0.11.0] — 2026-12-10
 
 ### Changed
