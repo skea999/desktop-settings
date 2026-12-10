@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.16.0] — 2026-12-10
+
+### Added
+
+- Raffi general scalars: `ui_type`, `default_script_shell`, `no_icons`,
+  `blur`, `renderer`, `main_view_chips`, `clipboard_history`, `show_tips`,
+  `vim_mode`, with guided GUI controls and lossless writes.
+
 ## [0.15.0] — 2026-12-10
 
 ### Added

@@ -33,6 +33,15 @@ impl RaffiConfig {
             raise_running: lines::bool_value(raw("raise_running"))?,
             max_history: lines::int_value(raw("max_history"))?,
             sort_mode: lines::text_value(raw("sort_mode")),
+            ui_type: lines::text_value(raw("ui_type")),
+            default_script_shell: lines::text_value(raw("default_script_shell")),
+            no_icons: lines::bool_value(raw("no_icons"))?,
+            blur: lines::bool_value(raw("blur"))?,
+            renderer: lines::text_value(raw("renderer")),
+            main_view_chips: lines::text_value(raw("main_view_chips")),
+            clipboard_history: lines::text_value(raw("clipboard_history")),
+            show_tips: lines::bool_value(raw("show_tips"))?,
+            vim_mode: lines::bool_value(raw("vim_mode"))?,
         };
         Ok(Self {
             source,

@@ -1135,3 +1135,36 @@ fn raffi_addon_toggle_reaches_the_file() {
     assert!(rendered.contains("enabled: false"), "{rendered}");
     assert!(rendered.contains("max_items: 20"));
 }
+
+#[test]
+fn raffi_new_general_fields_reach_the_file() {
+    let path = temp_config("raffi-general", b"general:\n  theme: dark\n");
+    let mut app = App::for_test(
+        Args {
+            ashell_config: None,
+            niri_config: None,
+            greetd_config: None,
+            regreet_config: None,
+            veila_config: None,
+            stasis_config: None,
+            raffi_config: Some(path.clone()),
+            mimeapps_config: None,
+            lang: None,
+        },
+        Detection {
+            raffi: Some(PathBuf::from("/bin/raffi")),
+            ..Detection::default()
+        },
+    );
+    let _ = app.update(Message::SelectComponent(Component::Raffi));
+    let _ = app.update(Message::RaffiChoice(
+        RaffiField::UiType,
+        "fuzzel".to_owned(),
+    ));
+    let _ = app.update(Message::RaffiBool(RaffiField::Blur, false));
+    let _ = app.update(Message::Apply(Component::Raffi));
+
+    let rendered = std::fs::read_to_string(&path).unwrap();
+    assert!(rendered.contains("ui_type: fuzzel"), "{rendered}");
+    assert!(rendered.contains("blur: false"), "{rendered}");
+}

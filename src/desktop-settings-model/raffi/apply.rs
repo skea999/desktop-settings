@@ -77,6 +77,45 @@ pub fn apply(config: &RaffiConfig, values: &RaffiValues) -> Result<String, Error
         new.sort_mode.as_deref(),
         false,
     );
+    lines::push_text(
+        &mut changes,
+        "ui_type",
+        old.ui_type.as_deref(),
+        new.ui_type.as_deref(),
+        false,
+    );
+    lines::push_text(
+        &mut changes,
+        "default_script_shell",
+        old.default_script_shell.as_deref(),
+        new.default_script_shell.as_deref(),
+        false,
+    );
+    lines::push_bool(&mut changes, "no_icons", old.no_icons, new.no_icons);
+    lines::push_bool(&mut changes, "blur", old.blur, new.blur);
+    lines::push_text(
+        &mut changes,
+        "renderer",
+        old.renderer.as_deref(),
+        new.renderer.as_deref(),
+        false,
+    );
+    lines::push_text(
+        &mut changes,
+        "main_view_chips",
+        old.main_view_chips.as_deref(),
+        new.main_view_chips.as_deref(),
+        false,
+    );
+    lines::push_text(
+        &mut changes,
+        "clipboard_history",
+        old.clipboard_history.as_deref(),
+        new.clipboard_history.as_deref(),
+        false,
+    );
+    lines::push_bool(&mut changes, "show_tips", old.show_tips, new.show_tips);
+    lines::push_bool(&mut changes, "vim_mode", old.vim_mode, new.vim_mode);
     if changes.is_empty() {
         return Ok(config.source.clone());
     }

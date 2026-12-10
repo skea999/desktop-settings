@@ -58,3 +58,21 @@ fn a_missing_general_mapping_is_an_error() {
 
     assert!(matches!(error, Error::Invalid(_)));
 }
+
+#[test]
+fn reads_and_writes_new_general_scalars() {
+    let source = "general:\n  ui_type: native\n  renderer: gpu\n  blur: false\n  vim_mode: true\n";
+    let config = RaffiConfig::parse(source).expect("parse raffi");
+    let general = &config.values().general;
+    assert_eq!(general.ui_type.as_deref(), Some("native"));
+    assert_eq!(general.renderer.as_deref(), Some("gpu"));
+    assert_eq!(general.blur, Some(false));
+    assert_eq!(general.vim_mode, Some(true));
+
+    let mut values = config.values().clone();
+    values.general.ui_type = Some("fuzzel".to_owned());
+    values.general.blur = Some(true);
+    let rendered = desktop_settings_model::raffi::apply::apply(&config, &values).unwrap();
+    assert!(rendered.contains("ui_type: fuzzel"));
+    assert!(rendered.contains("blur: true"));
+}

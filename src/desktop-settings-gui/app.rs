@@ -147,6 +147,15 @@ pub enum RaffiField {
     RaiseRunning,
     MaxHistory,
     SortMode,
+    UiType,
+    DefaultScriptShell,
+    NoIcons,
+    Blur,
+    Renderer,
+    MainViewChips,
+    ClipboardHistory,
+    ShowTips,
+    VimMode,
 }
 
 impl RaffiField {
@@ -2814,13 +2823,24 @@ impl App {
             RaffiField::FontFamily => general.font_family = option,
             RaffiField::Launch => general.launch = option,
             RaffiField::SortMode => general.sort_mode = option,
+            RaffiField::UiType => general.ui_type = option,
+            RaffiField::DefaultScriptShell => general.default_script_shell = option,
+            RaffiField::Renderer => general.renderer = option,
+            RaffiField::MainViewChips => general.main_view_chips = option,
+            RaffiField::ClipboardHistory => general.clipboard_history = option,
             RaffiField::FontSize => general.font_size = value.parse::<u64>().ok(),
             RaffiField::WindowWidth => general.window_width = value.parse::<u64>().ok(),
             RaffiField::WindowHeight => general.window_height = value.parse::<u64>().ok(),
             RaffiField::Padding => general.padding = value.parse::<u64>().ok(),
             RaffiField::MaxHistory => general.max_history = value.parse::<u64>().ok(),
             RaffiField::Opacity => general.opacity = value.parse::<f64>().ok(),
-            RaffiField::ShowPreview | RaffiField::CloseOnAction | RaffiField::RaiseRunning => {}
+            RaffiField::ShowPreview
+            | RaffiField::CloseOnAction
+            | RaffiField::RaiseRunning
+            | RaffiField::NoIcons
+            | RaffiField::Blur
+            | RaffiField::ShowTips
+            | RaffiField::VimMode => {}
         }
         self.render_raffi_draft();
     }
@@ -2834,6 +2854,10 @@ impl App {
             RaffiField::ShowPreview => general.show_preview = Some(value),
             RaffiField::CloseOnAction => general.close_on_action = Some(value),
             RaffiField::RaiseRunning => general.raise_running = Some(value),
+            RaffiField::NoIcons => general.no_icons = Some(value),
+            RaffiField::Blur => general.blur = Some(value),
+            RaffiField::ShowTips => general.show_tips = Some(value),
+            RaffiField::VimMode => general.vim_mode = Some(value),
             _ => {}
         }
         self.render_raffi_draft();
@@ -4948,6 +4972,30 @@ impl App {
                 general.sort_mode.clone(),
                 RaffiField::SortMode,
             ),
+            (
+                "raffi-ui-type",
+                &["native", "fuzzel"][..],
+                general.ui_type.clone(),
+                RaffiField::UiType,
+            ),
+            (
+                "raffi-renderer",
+                &["auto", "cpu", "gpu"][..],
+                general.renderer.clone(),
+                RaffiField::Renderer,
+            ),
+            (
+                "raffi-main-view-chips",
+                &["name", "keyword", "off"][..],
+                general.main_view_chips.clone(),
+                RaffiField::MainViewChips,
+            ),
+            (
+                "raffi-clipboard-history",
+                &["auto", "cliphist", "copyq", "clipman", "none"][..],
+                general.clipboard_history.clone(),
+                RaffiField::ClipboardHistory,
+            ),
         ] {
             items = items.push(self.raffi_choice_field(label, options, value, field));
         }
@@ -4987,6 +5035,11 @@ impl App {
                 number_text(general.max_history),
                 RaffiField::MaxHistory,
             ),
+            (
+                "raffi-default-script-shell",
+                general.default_script_shell.clone().unwrap_or_default(),
+                RaffiField::DefaultScriptShell,
+            ),
         ] {
             items = items.push(self.raffi_text_field(label, value, field));
         }
@@ -5005,6 +5058,22 @@ impl App {
                 "raffi-raise-running",
                 general.raise_running.unwrap_or(false),
                 RaffiField::RaiseRunning,
+            ),
+            (
+                "raffi-no-icons",
+                general.no_icons.unwrap_or(false),
+                RaffiField::NoIcons,
+            ),
+            ("raffi-blur", general.blur.unwrap_or(true), RaffiField::Blur),
+            (
+                "raffi-show-tips",
+                general.show_tips.unwrap_or(true),
+                RaffiField::ShowTips,
+            ),
+            (
+                "raffi-vim-mode",
+                general.vim_mode.unwrap_or(false),
+                RaffiField::VimMode,
             ),
         ] {
             items = items.push(

@@ -32,4 +32,17 @@ pub struct RaffiGeneral {
     pub max_history: Option<u64>,
     /// `hybrid`, `frequency`, or `recency`.
     pub sort_mode: Option<String>,
+    /// `native` or `fuzzel`.
+    pub ui_type: Option<String>,
+    pub default_script_shell: Option<String>,
+    pub no_icons: Option<bool>,
+    pub blur: Option<bool>,
+    /// `auto`, `cpu`, or `gpu`.
+    pub renderer: Option<String>,
+    /// `name`, `keyword`, or `off`.
+    pub main_view_chips: Option<String>,
+    /// `auto`, `cliphist`, `copyq`, `clipman`, or `none`.
+    pub clipboard_history: Option<String>,
+    pub show_tips: Option<bool>,
+    pub vim_mode: Option<bool>,
 }
