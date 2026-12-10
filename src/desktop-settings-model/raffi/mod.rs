@@ -7,4 +7,4 @@ pub mod values;
 pub mod yaml;
 
 pub use read::RaffiConfig;
-pub use values::{RaffiGeneral, RaffiValues};
+pub use values::{Preview, PreviewColors, RaffiGeneral, RaffiValues, ThemeColors};

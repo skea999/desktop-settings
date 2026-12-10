@@ -1168,3 +1168,42 @@ fn raffi_new_general_fields_reach_the_file() {
     assert!(rendered.contains("ui_type: fuzzel"), "{rendered}");
     assert!(rendered.contains("blur: false"), "{rendered}");
 }
+
+#[test]
+fn raffi_nested_general_fields_reach_the_file() {
+    let path = temp_config(
+        "raffi-nested",
+        b"general:\n  theme: dark\n  theme_colors:\n    accent: \"#111111\"\n",
+    );
+    let mut app = App::for_test(
+        Args {
+            ashell_config: None,
+            niri_config: None,
+            greetd_config: None,
+            regreet_config: None,
+            veila_config: None,
+            stasis_config: None,
+            raffi_config: Some(path.clone()),
+            mimeapps_config: None,
+            lang: None,
+        },
+        Detection {
+            raffi: Some(PathBuf::from("/bin/raffi")),
+            ..Detection::default()
+        },
+    );
+    let _ = app.update(Message::SelectComponent(Component::Raffi));
+    let _ = app.update(Message::RaffiText(
+        RaffiField::ThemeColor(2),
+        "#ff0000".to_owned(),
+    ));
+    let _ = app.update(Message::RaffiText(
+        RaffiField::PreviewFontSize,
+        "16".to_owned(),
+    ));
+    let _ = app.update(Message::Apply(Component::Raffi));
+
+    let rendered = std::fs::read_to_string(&path).unwrap();
+    assert!(rendered.contains("accent: \"#ff0000\""), "{rendered}");
+    assert!(rendered.contains("font_size: 16"), "{rendered}");
+}

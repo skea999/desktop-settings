@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.18.0] — 2026-12-10
+
+### Added
+
+- Raffi GUI controls for `general.theme_colors` (8 colours) and
+  `general.preview` (font size/family, mono font, width, 6 colours), with a
+  GUI write test.
+
 ## [0.17.0] — 2026-12-10
 
 ### Added

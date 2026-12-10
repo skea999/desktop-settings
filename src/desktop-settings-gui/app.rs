@@ -156,6 +156,12 @@ pub enum RaffiField {
     ClipboardHistory,
     ShowTips,
     VimMode,
+    ThemeColor(usize),
+    PreviewFontSize,
+    PreviewFontFamily,
+    PreviewMonoFont,
+    PreviewWidth,
+    PreviewColor(usize),
 }
 
 impl RaffiField {
@@ -2828,6 +2834,45 @@ impl App {
             RaffiField::Renderer => general.renderer = option,
             RaffiField::MainViewChips => general.main_view_chips = option,
             RaffiField::ClipboardHistory => general.clipboard_history = option,
+            RaffiField::PreviewFontFamily => {
+                general
+                    .preview
+                    .get_or_insert_with(Default::default)
+                    .font_family = option;
+            }
+            RaffiField::PreviewMonoFont => {
+                general
+                    .preview
+                    .get_or_insert_with(Default::default)
+                    .mono_font_family = option;
+            }
+            RaffiField::PreviewFontSize => {
+                general
+                    .preview
+                    .get_or_insert_with(Default::default)
+                    .font_size = value.parse::<u64>().ok();
+            }
+            RaffiField::PreviewWidth => {
+                general
+                    .preview
+                    .get_or_insert_with(Default::default)
+                    .width_percent = value.parse::<f64>().ok();
+            }
+            RaffiField::ThemeColor(index) => {
+                set_theme_color(
+                    general.theme_colors.get_or_insert_with(Default::default),
+                    index,
+                    option,
+                );
+            }
+            RaffiField::PreviewColor(index) => {
+                let preview = general.preview.get_or_insert_with(Default::default);
+                set_preview_color(
+                    preview.colors.get_or_insert_with(Default::default),
+                    index,
+                    option,
+                );
+            }
             RaffiField::FontSize => general.font_size = value.parse::<u64>().ok(),
             RaffiField::WindowWidth => general.window_width = value.parse::<u64>().ok(),
             RaffiField::WindowHeight => general.window_height = value.parse::<u64>().ok(),
@@ -5081,6 +5126,68 @@ impl App {
                     .label(self.tr(label, &[]))
                     .on_toggle(move |value| Message::RaffiBool(field, value)),
             );
+        }
+        items = items.push(text(self.tr("raffi-theme-colors", &[])).size(20));
+        for (index, key) in THEME_COLOR_KEYS.iter().enumerate() {
+            let value = general
+                .theme_colors
+                .as_ref()
+                .and_then(|colors| theme_color(colors, index))
+                .unwrap_or_default();
+            items = items.push(self.raffi_text_field(key, value, RaffiField::ThemeColor(index)));
+        }
+        items = items.push(text(self.tr("raffi-preview", &[])).size(20));
+        for (label, value, field) in [
+            (
+                "raffi-preview-font-size",
+                number_text(
+                    general
+                        .preview
+                        .as_ref()
+                        .and_then(|preview| preview.font_size),
+                ),
+                RaffiField::PreviewFontSize,
+            ),
+            (
+                "raffi-preview-font-family",
+                general
+                    .preview
+                    .as_ref()
+                    .and_then(|preview| preview.font_family.clone())
+                    .unwrap_or_default(),
+                RaffiField::PreviewFontFamily,
+            ),
+            (
+                "raffi-preview-mono-font",
+                general
+                    .preview
+                    .as_ref()
+                    .and_then(|preview| preview.mono_font_family.clone())
+                    .unwrap_or_default(),
+                RaffiField::PreviewMonoFont,
+            ),
+            (
+                "raffi-preview-width",
+                number_text(
+                    general
+                        .preview
+                        .as_ref()
+                        .and_then(|preview| preview.width_percent),
+                ),
+                RaffiField::PreviewWidth,
+            ),
+        ] {
+            items = items.push(self.raffi_text_field(label, value, field));
+        }
+        items = items.push(text(self.tr("raffi-preview-colors", &[])).size(20));
+        for (index, key) in PREVIEW_COLOR_KEYS.iter().enumerate() {
+            let value = general
+                .preview
+                .as_ref()
+                .and_then(|preview| preview.colors.as_ref())
+                .and_then(|colors| preview_color(colors, index))
+                .unwrap_or_default();
+            items = items.push(self.raffi_text_field(key, value, RaffiField::PreviewColor(index)));
         }
         items = items.push(text(self.tr("raffi-addons", &[])).size(20));
         for (name, enabled) in &form.addons {
@@ -8799,6 +8906,87 @@ pub fn page_bounds(len: usize, page: usize, size: usize) -> (usize, usize, usize
     let page = page.min(pages.saturating_sub(1));
     let start = page * size;
     (start, (start + size).min(len), pages)
+}
+
+const THEME_COLOR_KEYS: [&str; 8] = [
+    "bg_base",
+    "bg_input",
+    "accent",
+    "accent_hover",
+    "text_main",
+    "text_muted",
+    "selection_bg",
+    "border",
+];
+const PREVIEW_COLOR_KEYS: [&str; 6] = [
+    "bg",
+    "bg_block",
+    "text_main",
+    "text_muted",
+    "accent",
+    "border",
+];
+
+fn theme_color(
+    colors: &desktop_settings_model::raffi::ThemeColors,
+    index: usize,
+) -> Option<String> {
+    match index {
+        0 => colors.bg_base.clone(),
+        1 => colors.bg_input.clone(),
+        2 => colors.accent.clone(),
+        3 => colors.accent_hover.clone(),
+        4 => colors.text_main.clone(),
+        5 => colors.text_muted.clone(),
+        6 => colors.selection_bg.clone(),
+        _ => colors.border.clone(),
+    }
+}
+
+fn set_theme_color(
+    colors: &mut desktop_settings_model::raffi::ThemeColors,
+    index: usize,
+    value: Option<String>,
+) {
+    match index {
+        0 => colors.bg_base = value,
+        1 => colors.bg_input = value,
+        2 => colors.accent = value,
+        3 => colors.accent_hover = value,
+        4 => colors.text_main = value,
+        5 => colors.text_muted = value,
+        6 => colors.selection_bg = value,
+        _ => colors.border = value,
+    }
+}
+
+fn preview_color(
+    colors: &desktop_settings_model::raffi::PreviewColors,
+    index: usize,
+) -> Option<String> {
+    match index {
+        0 => colors.bg.clone(),
+        1 => colors.bg_block.clone(),
+        2 => colors.text_main.clone(),
+        3 => colors.text_muted.clone(),
+        4 => colors.accent.clone(),
+        _ => colors.border.clone(),
+    }
+}
+
+fn set_preview_color(
+    colors: &mut desktop_settings_model::raffi::PreviewColors,
+    index: usize,
+    value: Option<String>,
+) {
+    match index {
+        0 => colors.bg = value,
+        1 => colors.bg_block = value,
+        2 => colors.text_main = value,
+        3 => colors.text_muted = value,
+        4 => colors.accent = value,
+        _ => colors.border = value,
+    }
 }
 
 fn is_image_path(path: &std::path::Path) -> bool {
