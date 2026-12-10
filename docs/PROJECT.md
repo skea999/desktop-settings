@@ -189,6 +189,18 @@ TOML and KDL.
   When it exists, `ashell-validate` may delegate to it; the GUI keeps using the
   standalone binary.
 
+### 5.8 Default applications
+
+- **DS-067** The Applications tab sets XDG default associations for common
+  roles and individual MIME types. It edits only
+  `${XDG_CONFIG_HOME}/mimeapps.list`.
+- **DS-068** The tab is visible only when `niri` is detected. Terminal
+  associations are out of scope; there is no portable XDG role for terminals.
+- **DS-069** Only `[Default Applications]` is written. Comments, ordering,
+  unknown declarations, and the `[Added Associations]` and
+  `[Removed Associations]` sections are preserved byte-for-byte.
+  See `docs/specs/default-applications.md`.
+
 ## 6. Safety Requirements
 
 - **DS-070** No secrets, tokens, or credentials are read or stored.
