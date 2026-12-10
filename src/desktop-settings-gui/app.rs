@@ -127,6 +127,7 @@ struct StasisForm {
 struct RaffiForm {
     baseline: RaffiConfig,
     values: RaffiValues,
+    addons: Vec<(String, bool)>,
     error: Option<String>,
 }
 
@@ -929,6 +930,7 @@ pub enum Message {
     RaffiText(RaffiField, String),
     RaffiBool(RaffiField, bool),
     RaffiChoice(RaffiField, String),
+    RaffiAddon(String, bool),
     AwwwPath(String),
     AwwwBrowse,
     AwwwEnter(PathBuf),
@@ -1251,6 +1253,10 @@ impl App {
             }
             Message::RaffiChoice(field, value) => {
                 self.update_raffi_text(field, &value);
+                Task::none()
+            }
+            Message::RaffiAddon(name, enabled) => {
+                self.toggle_raffi_addon(&name, enabled);
                 Task::none()
             }
             Message::AwwwPath(value) => {
@@ -2762,6 +2768,20 @@ impl App {
             return;
         };
         let source = String::from_utf8(editor.draft.clone());
+        let addons = source
+            .as_ref()
+            .map(|source| {
+                raffi::addons::ADDONS
+                    .iter()
+                    .map(|name| {
+                        (
+                            (*name).to_owned(),
+                            raffi::addons::addon_enabled(source, name),
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         let (baseline, error) = match source {
             Ok(source) => match RaffiConfig::parse(source) {
                 Ok(baseline) => (baseline, None),
@@ -2778,6 +2798,7 @@ impl App {
         self.raffi_form = Some(RaffiForm {
             values: baseline.values().clone(),
             baseline,
+            addons,
             error,
         });
     }
@@ -2816,6 +2837,25 @@ impl App {
             _ => {}
         }
         self.render_raffi_draft();
+    }
+
+    fn toggle_raffi_addon(&mut self, name: &str, enabled: bool) {
+        self.ensure_editor(Component::Raffi);
+        let Some(editor) = self.editors.get(&Component::Raffi) else {
+            return;
+        };
+        let Ok(source) = String::from_utf8(editor.draft.clone()) else {
+            return;
+        };
+        let Ok(updated) = raffi::addons::set_addon_enabled(&source, name, enabled) else {
+            return;
+        };
+        if let Some(editor) = self.editors.get_mut(&Component::Raffi) {
+            editor.draft = updated.into_bytes();
+            editor.dirty = editor.draft != editor.original;
+            editor.notice = None;
+        }
+        let _ = self.apply_component(Component::Raffi, false);
     }
 
     fn render_raffi_draft(&mut self) {
@@ -4971,6 +5011,15 @@ impl App {
                 checkbox(checked)
                     .label(self.tr(label, &[]))
                     .on_toggle(move |value| Message::RaffiBool(field, value)),
+            );
+        }
+        items = items.push(text(self.tr("raffi-addons", &[])).size(20));
+        for (name, enabled) in &form.addons {
+            let name = name.clone();
+            items = items.push(
+                checkbox(*enabled)
+                    .label(name.clone())
+                    .on_toggle(move |value| Message::RaffiAddon(name.clone(), value)),
             );
         }
         items = items.push(self.view_editor_actions(Component::Raffi, dirty));

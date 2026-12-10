@@ -38,6 +38,10 @@ name = "stasis"
 path = "../../tests/desktop-settings-model/stasis.rs"
 
 [[test]]
+name = "raffi_addons"
+path = "../../tests/desktop-settings-model/raffi_addons.rs"
+
+[[test]]
 name = "raffi"
 path = "../../tests/desktop-settings-model/raffi.rs"
 

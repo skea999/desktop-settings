@@ -1131,3 +1131,25 @@ fn regreet_show_set_validate_apply_and_env_items() {
     let rendered = fs::read_to_string(&path).expect("read ReGreet");
     assert!(!rendered.contains("FOO"));
 }
+
+#[test]
+fn raffi_addon_toggle_via_set() {
+    let path = temp_config(
+        "raffi-addon",
+        b"version: 1\ngeneral:\n  theme: dark\naddons:\n  clipboard:\n    enabled: true\n    max_items: 20\n",
+    );
+    let output = run(&[
+        "set",
+        "raffi",
+        "--path",
+        "addons.clipboard.enabled",
+        "--value",
+        "false",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let rendered = fs::read_to_string(&path).unwrap();
+    assert!(rendered.contains("enabled: false"));
+    assert!(rendered.contains("max_items: 20"));
+}

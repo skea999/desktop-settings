@@ -1,5 +1,6 @@
 //! Raffi typed values and lossless YAML reader/applier.
 
+pub mod addons;
 pub mod apply;
 pub mod read;
 pub mod values;

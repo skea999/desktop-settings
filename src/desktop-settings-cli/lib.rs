@@ -612,12 +612,24 @@ fn set_component(
                 .into_bytes()
         }
         ComponentArg::Raffi => {
-            let config = RaffiConfig::parse(source).map_err(failure)?;
-            let mut values = config.values().clone();
-            set_raffi_value(&mut values, path, value)?;
-            raffi::apply::apply(&config, &values)
-                .map_err(failure)?
-                .into_bytes()
+            if let Some(rest) = path.strip_prefix("addons.") {
+                let name = rest
+                    .strip_suffix(".enabled")
+                    .ok_or_else(|| failure(format!("unsupported raffi path: {path}")))?;
+                let enabled = value
+                    .parse::<bool>()
+                    .map_err(|_| failure("addon enabled needs true or false"))?;
+                raffi::addons::set_addon_enabled(&source, name, enabled)
+                    .map_err(failure)?
+                    .into_bytes()
+            } else {
+                let config = RaffiConfig::parse(source).map_err(failure)?;
+                let mut values = config.values().clone();
+                set_raffi_value(&mut values, path, value)?;
+                raffi::apply::apply(&config, &values)
+                    .map_err(failure)?
+                    .into_bytes()
+            }
         }
     };
     apply_proposed(component, &config_path, &original, &proposed, overwrite)

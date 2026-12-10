@@ -1104,3 +1104,34 @@ fn advanced_pages_cover_every_row() {
     assert_eq!(page_bounds(120, 2, 50), (100, 120, 3));
     assert_eq!(page_bounds(120, 9, 50), (100, 120, 3));
 }
+
+#[test]
+fn raffi_addon_toggle_reaches_the_file() {
+    let path = temp_config(
+        "raffi-addons",
+        b"version: 1\ngeneral:\n  theme: dark\naddons:\n  clipboard:\n    enabled: true\n    max_items: 20\n",
+    );
+    let mut app = App::for_test(
+        Args {
+            ashell_config: None,
+            niri_config: None,
+            greetd_config: None,
+            regreet_config: None,
+            veila_config: None,
+            stasis_config: None,
+            raffi_config: Some(path.clone()),
+            mimeapps_config: None,
+            lang: None,
+        },
+        Detection {
+            raffi: Some(PathBuf::from("/bin/raffi")),
+            ..Detection::default()
+        },
+    );
+    let _ = app.update(Message::SelectComponent(Component::Raffi));
+    let _ = app.update(Message::RaffiAddon("clipboard".to_owned(), false));
+
+    let rendered = std::fs::read_to_string(&path).unwrap();
+    assert!(rendered.contains("enabled: false"), "{rendered}");
+    assert!(rendered.contains("max_items: 20"));
+}

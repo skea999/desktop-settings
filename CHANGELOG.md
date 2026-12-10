@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.15.0] — 2026-12-10
+
+### Added
+
+- Raffi addon section: one checkbox per known addon, writing only
+  `addons.<name>.enabled` and preserving per-addon settings. Per-addon
+  customization is deferred by ADR 0006.
+- CLI parity through `dsctl set raffi --path addons.<name>.enabled`.
+- Model and GUI tests for addon toggles.
+
 ## [0.14.4] — 2026-12-10
 
 ### Fixed

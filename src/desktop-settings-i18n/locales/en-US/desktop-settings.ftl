@@ -459,3 +459,4 @@ apps-page-prev = Previous
 apps-page-next = Next
 apps-page = Page { $page } of { $pages }
 privileged-helper-missing = dsctl is missing next to the application; cannot request privileges.
+raffi-addons = Addons (enable only)
