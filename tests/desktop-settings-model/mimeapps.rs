@@ -74,3 +74,13 @@ fn creates_the_section_for_a_missing_file() {
         "[Default Applications]\napplication/pdf=zathura.desktop"
     );
 }
+
+#[test]
+fn validates_desktop_ids() {
+    use desktop_settings_model::mimeapps::validate_desktop_id;
+
+    assert!(validate_desktop_id("firefox.desktop").is_ok());
+    assert!(validate_desktop_id("firefox").is_err());
+    assert!(validate_desktop_id("../firefox.desktop").is_err());
+    assert!(validate_desktop_id("sub/firefox.desktop").is_err());
+}

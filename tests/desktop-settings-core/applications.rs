@@ -73,3 +73,24 @@ fn first_data_dir_wins_for_duplicate_ids() {
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].name, "User Browser");
 }
+
+#[test]
+fn merges_user_and_system_mimeapps_with_user_first() {
+    let root = fixture("merge");
+    let user = root.join("user-mimeapps.list");
+    let system = root.join("system-mimeapps.list");
+    fs::write(&user, "[Default Applications]\ntext/html=user.desktop\n").unwrap();
+    fs::write(
+        &system,
+        "[Default Applications]\ntext/html=system.desktop\napplication/pdf=zathura.desktop\n",
+    )
+    .unwrap();
+
+    let values = desktop_settings_core::applications::merge_sources(&[user, system]);
+
+    assert_eq!(values.defaults.get("text/html").unwrap(), &["user.desktop"]);
+    assert_eq!(
+        values.defaults.get("application/pdf").unwrap(),
+        &["zathura.desktop"]
+    );
+}

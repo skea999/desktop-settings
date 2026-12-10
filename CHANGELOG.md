@@ -2,6 +2,19 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.12.1] — 2026-12-10
+
+### Fixed
+
+- Applications tab now shows effective defaults from user, `XDG_CONFIG_DIRS`,
+  legacy user, and system mimeapps files, not only the user file.
+- Role dropdowns fall back to all installed apps when none declare the role
+  keys.
+- Setting a MIME type an app does not declare shows a non-blocking notice.
+- Desktop IDs are explicitly checked for `.desktop` suffix and path
+  traversal.
+- Added a GUI test for role write, type write, and role reset.
+
 ## [0.12.0] — 2026-12-10
 
 ### Added

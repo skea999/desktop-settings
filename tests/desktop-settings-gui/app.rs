@@ -25,6 +25,7 @@ fn args() -> Args {
         veila_config: None,
         stasis_config: None,
         raffi_config: None,
+        mimeapps_config: None,
         lang: None,
     }
 }
@@ -142,6 +143,7 @@ fn explicit_language_selects_the_catalog() {
         veila_config: None,
         stasis_config: None,
         raffi_config: None,
+        mimeapps_config: None,
         lang: Some("it-IT".to_owned()),
     };
 
@@ -164,6 +166,7 @@ fn validation_uses_the_detected_validator() {
             veila_config: None,
             stasis_config: None,
             raffi_config: None,
+            mimeapps_config: None,
             lang: None,
         },
         Detection {
@@ -260,6 +263,7 @@ fn niri_app(path: PathBuf) -> App {
             veila_config: None,
             stasis_config: None,
             raffi_config: None,
+            mimeapps_config: None,
             lang: None,
         },
         Detection {
@@ -708,6 +712,7 @@ fn greetd_fields_reach_the_file() {
             veila_config: None,
             stasis_config: None,
             raffi_config: None,
+            mimeapps_config: None,
             lang: None,
         },
         Detection {
@@ -757,6 +762,7 @@ fn regreet_fields_and_env_reach_the_file() {
             veila_config: None,
             stasis_config: None,
             raffi_config: None,
+            mimeapps_config: None,
             lang: None,
         },
         Detection {
@@ -809,6 +815,7 @@ fn veila_fields_reach_the_file() {
             veila_config: Some(path.clone()),
             stasis_config: None,
             raffi_config: None,
+            mimeapps_config: None,
             lang: None,
         },
         Detection {
@@ -858,6 +865,7 @@ fn stasis_fields_reach_the_file() {
             veila_config: None,
             stasis_config: Some(path.clone()),
             raffi_config: None,
+            mimeapps_config: None,
             lang: None,
         },
         Detection {
@@ -901,6 +909,7 @@ fn raffi_fields_reach_the_file() {
             veila_config: None,
             stasis_config: None,
             raffi_config: Some(path.clone()),
+            mimeapps_config: None,
             lang: None,
         },
         Detection {
@@ -949,6 +958,7 @@ fn awww_selection_updates_the_niri_startup_entry() {
             veila_config: None,
             stasis_config: None,
             raffi_config: None,
+            mimeapps_config: None,
             lang: None,
         },
         Detection {
@@ -993,6 +1003,7 @@ fn awww_requires_niri_and_removes_startup_entries() {
             veila_config: None,
             stasis_config: None,
             raffi_config: None,
+            mimeapps_config: None,
             lang: None,
         },
         Detection {
@@ -1045,4 +1056,43 @@ fn applications_tab_requires_niri() {
     );
     let _ = app.update(Message::OpenApps);
     assert_eq!(app.section(), Section::Apps);
+}
+
+#[test]
+fn applications_role_and_type_writes_reach_the_file() {
+    let mimeapps = temp_config("apps-write", b"");
+    let mut app = App::for_test(
+        Args {
+            ashell_config: None,
+            niri_config: None,
+            greetd_config: None,
+            regreet_config: None,
+            veila_config: None,
+            stasis_config: None,
+            raffi_config: None,
+            mimeapps_config: Some(mimeapps.clone()),
+            lang: None,
+        },
+        Detection {
+            niri: Some(PathBuf::from("/bin/niri")),
+            ..Detection::default()
+        },
+    );
+    let _ = app.update(Message::OpenApps);
+    let _ = app.update(Message::AppsSetRole(0, "firefox.desktop".to_owned()));
+
+    let rendered = std::fs::read_to_string(&mimeapps).unwrap();
+    assert!(rendered.contains("text/html=firefox.desktop"), "{rendered}");
+
+    let _ = app.update(Message::AppsSetType(
+        "application/pdf".to_owned(),
+        "zathura.desktop".to_owned(),
+    ));
+    let rendered = std::fs::read_to_string(&mimeapps).unwrap();
+    assert!(rendered.contains("application/pdf=zathura.desktop"));
+
+    let _ = app.update(Message::AppsResetRole(0));
+    let rendered = std::fs::read_to_string(&mimeapps).unwrap();
+    assert!(!rendered.contains("text/html"));
+    assert!(rendered.contains("application/pdf=zathura.desktop"));
 }

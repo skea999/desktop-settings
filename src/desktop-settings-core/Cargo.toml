@@ -47,6 +47,7 @@ path = "../../tests/desktop-settings-core/guard.rs"
 path = "lib.rs"
 
 [dependencies]
+desktop-settings-model.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 toml.workspace = true

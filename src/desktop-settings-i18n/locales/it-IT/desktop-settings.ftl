@@ -454,3 +454,4 @@ apps-applied = Associazioni predefinite salvate.
 apps-not-utf8 = mimeapps.list non è UTF-8.
 apps-external-change = mimeapps.list è cambiato su disco; riapri la scheda e riprova.
 apps-error = { $error }
+apps-undeclared = Salvato, ma { $desktop } non dichiara { $mime }.

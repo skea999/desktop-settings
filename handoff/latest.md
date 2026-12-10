@@ -1,7 +1,7 @@
 # Handoff
 
 **Active state:** `state/session-state.json`
-**Release:** `v0.12.0`
+**Release:** `v0.12.1`
 **Changelog:** `CHANGELOG.md`
 
 ## Current position
@@ -16,11 +16,9 @@ All backlogged integrations are implemented and released:
 - `v0.9.0` Raffi managed scalar subset of the `general:` YAML mapping.
 - `v0.11.0` awww wallpaper picker: visible only with awww plus niri, rewrites
   or removes the matching `awww img`/`swww img` and daemon startup entries.
-- `v0.12.0` Applications tab: XDG default associations via role dropdowns and
-  a searchable MIME table, writing only `~/.config/mimeapps.list`.
-
-Note: the Applications GUI write path currently lacks a direct GUI test;
-model, discovery, CLI, and visibility are covered.
+- `v0.12.1` Applications tab: XDG default associations via role dropdowns and
+  a searchable MIME table, writing only `~/.config/mimeapps.list`; effective
+  defaults include system and legacy files.
 
 `sh scripts/verify.sh` passes in the Alpine CI image for every release tag.
 Release tarball and sha256 are published per tag; Nix runs only on tags.

@@ -1523,8 +1523,9 @@ fn apps_list(search: &str) -> Result<ExitCode, CliError> {
 }
 
 fn apps_show(role: Option<RoleArg>, mime_type: Option<&str>) -> Result<ExitCode, CliError> {
-    let (_, _, config) = load_mimeapps()?;
-    let defaults = &config.values().defaults;
+    let path = apps_path()?;
+    let values = applications::effective_defaults(&path);
+    let defaults = &values.defaults;
     match (role, mime_type) {
         (Some(role), None) => {
             let Some((_, keys)) = ROLES.iter().find(|(name, _)| *name == role.name()) else {
@@ -1557,9 +1558,15 @@ fn apps_set(
     mime_type: Option<&str>,
     desktop: &str,
 ) -> Result<ExitCode, CliError> {
+    mimeapps::validate_desktop_id(desktop).map_err(failure)?;
     let apps: Vec<DesktopApp> = applications::discover();
-    if !apps.iter().any(|app| app.id == desktop) {
+    let Some(app) = apps.iter().find(|app| app.id == desktop) else {
         return Err(failure(format!("{desktop} is not installed")));
+    };
+    if let Some(mime_type) = mime_type
+        && !app.mime_types.iter().any(|declared| declared == mime_type)
+    {
+        eprintln!("notice: {desktop} does not declare {mime_type}");
     }
     let (path, original, config) = load_mimeapps()?;
     let mut values = config.values().clone();

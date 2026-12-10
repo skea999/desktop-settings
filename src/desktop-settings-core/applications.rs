@@ -25,18 +25,31 @@ impl DesktopApp {
 /// Discover applications from `XDG_DATA_HOME` and `XDG_DATA_DIRS`.
 #[must_use]
 pub fn discover() -> Vec<DesktopApp> {
-    let data_home = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")));
-    let data_dirs = std::env::var_os("XDG_DATA_DIRS")
-        .map(|value| std::env::split_paths(&value).collect())
-        .unwrap_or_else(|| {
-            vec![
-                PathBuf::from("/usr/local/share"),
-                PathBuf::from("/usr/share"),
-            ]
-        });
+    let data_home = data_home();
+    let data_dirs = env_dirs("XDG_DATA_DIRS", &["/usr/local/share", "/usr/share"]);
     discover_in(data_home.as_deref(), &data_dirs)
+}
+
+fn home() -> Option<PathBuf> {
+    std::env::var_os("HOME").map(PathBuf::from)
+}
+
+fn data_home() -> Option<PathBuf> {
+    std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .or_else(|| home().map(|home| home.join(".local/share")))
+}
+
+fn config_home() -> Option<PathBuf> {
+    std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| home().map(|home| home.join(".config")))
+}
+
+fn env_dirs(variable: &str, defaults: &[&str]) -> Vec<PathBuf> {
+    std::env::var_os(variable)
+        .map(|value| std::env::split_paths(&value).collect())
+        .unwrap_or_else(|| defaults.iter().map(PathBuf::from).collect())
 }
 
 /// Discover applications from explicit roots; the first root wins on duplicate IDs.
@@ -132,4 +145,58 @@ fn parse_entry(path: &Path, id: String) -> Option<DesktopApp> {
         name,
         mime_types,
     })
+}
+
+/// Effective default associations from user, config-dir, legacy, and system
+/// mimeapps files. `write_path` always has the highest priority.
+#[must_use]
+pub fn effective_defaults(write_path: &Path) -> desktop_settings_model::mimeapps::MimeappsValues {
+    let mut sources = vec![write_path.to_path_buf()];
+    sources.extend(other_mimeapps_sources(write_path));
+    merge_sources(&sources)
+}
+
+/// Merge mimeapps files in priority order: the first file defining a key wins.
+#[must_use]
+pub fn merge_sources(sources: &[PathBuf]) -> desktop_settings_model::mimeapps::MimeappsValues {
+    let mut values = desktop_settings_model::mimeapps::MimeappsValues::default();
+    for source in sources {
+        let Ok(text) = std::fs::read_to_string(source) else {
+            continue;
+        };
+        let Ok(config) = desktop_settings_model::mimeapps::MimeappsConfig::parse(text) else {
+            continue;
+        };
+        for (key, desktop) in &config.values().defaults {
+            values
+                .defaults
+                .entry(key.clone())
+                .or_insert_with(|| desktop.clone());
+        }
+    }
+    values
+}
+
+fn other_mimeapps_sources(write_path: &Path) -> Vec<PathBuf> {
+    let config_home = config_home();
+    let data_home = data_home();
+    let config_dirs = env_dirs("XDG_CONFIG_DIRS", &["/etc/xdg"]);
+    let data_dirs = env_dirs("XDG_DATA_DIRS", &["/usr/local/share", "/usr/share"]);
+    let mut sources = Vec::new();
+    if let Some(config_home) = config_home {
+        let path = config_home.join("mimeapps.list");
+        if path != write_path {
+            sources.push(path);
+        }
+    }
+    sources.extend(config_dirs.into_iter().map(|dir| dir.join("mimeapps.list")));
+    if let Some(data_home) = data_home {
+        sources.push(data_home.join("applications/mimeapps.list"));
+    }
+    sources.extend(
+        data_dirs
+            .into_iter()
+            .map(|dir| dir.join("applications/mimeapps.list")),
+    );
+    sources
 }

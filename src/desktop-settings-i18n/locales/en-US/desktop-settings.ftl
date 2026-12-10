@@ -454,3 +454,4 @@ apps-applied = Default associations saved.
 apps-not-utf8 = mimeapps.list is not UTF-8.
 apps-external-change = mimeapps.list changed on disk; reopen the tab and retry.
 apps-error = { $error }
+apps-undeclared = Saved, but { $desktop } does not declare { $mime }.

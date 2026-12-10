@@ -984,7 +984,12 @@ impl App {
 
         let mut windows = BTreeMap::new();
         windows.insert(id, WindowKind::Main);
-        let paths = ConfigPaths::resolve(&overrides(&args));
+        let paths = ConfigPaths::resolve(&overrides(&args)).map(|mut paths| {
+            if let Some(path) = &args.mimeapps_config {
+                paths.mimeapps = path.clone();
+            }
+            paths
+        });
         let locale = initial_locale(&args);
         let detection = Detection::detect();
         let niri_version = query_niri_version(&detection.niri);
@@ -1029,7 +1034,14 @@ impl App {
     #[must_use]
     pub fn for_test(args: Args, detection: Detection) -> Self {
         let paths =
-            ConfigPaths::from_dirs(Some(Path::new("/nonexistent")), None, &overrides(&args));
+            ConfigPaths::from_dirs(Some(Path::new("/nonexistent")), None, &overrides(&args)).map(
+                |mut paths| {
+                    if let Some(path) = &args.mimeapps_config {
+                        paths.mimeapps = path.clone();
+                    }
+                    paths
+                },
+            );
         let locale = args
             .lang
             .as_deref()
@@ -2994,6 +3006,10 @@ impl App {
     }
 
     fn apps_set_role(&mut self, index: usize, desktop: &str) {
+        if let Err(error) = mimeapps::validate_desktop_id(desktop) {
+            self.apps_error = Some(error);
+            return;
+        }
         let Some((_, keys)) = ROLES.get(index) else {
             return;
         };
@@ -3019,11 +3035,31 @@ impl App {
     }
 
     fn apps_set_type(&mut self, mime_type: &str, desktop: &str) {
+        if let Err(error) = mimeapps::validate_desktop_id(desktop) {
+            self.apps_error = Some(error);
+            return;
+        }
+        let undeclared = self
+            .apps
+            .iter()
+            .find(|app| app.id == desktop)
+            .is_some_and(|app| !app.mime_types.iter().any(|mime| mime == mime_type));
         let mime_type = mime_type.to_owned();
         let desktop = desktop.to_owned();
+        let notice = undeclared.then(|| {
+            self.tr(
+                "apps-undeclared",
+                &[("desktop", desktop.as_str()), ("mime", mime_type.as_str())],
+            )
+        });
         self.apps_write(move |values| {
             values.defaults.insert(mime_type, vec![desktop]);
         });
+        if let Some(notice) = notice
+            && self.apps_error.is_none()
+        {
+            self.apps_notice = Some(notice);
+        }
     }
 
     fn apps_reset_type(&mut self, mime_type: &str) {
@@ -4951,6 +4987,9 @@ impl App {
             {
                 options.push(current.clone());
             }
+            if options.is_empty() {
+                options = self.apps.iter().map(|app| app.id.clone()).collect();
+            }
             options.sort();
             options.dedup();
             items = items.push(
@@ -5046,12 +5085,7 @@ impl App {
         let Ok(paths) = &self.paths else {
             return MimeappsValues::default();
         };
-        let Ok(source) = std::fs::read_to_string(&paths.mimeapps) else {
-            return MimeappsValues::default();
-        };
-        MimeappsConfig::parse(source)
-            .map(|config| config.values().clone())
-            .unwrap_or_default()
+        applications::effective_defaults(&paths.mimeapps)
     }
 
     fn view_awww(&self) -> Element<'_, Message> {

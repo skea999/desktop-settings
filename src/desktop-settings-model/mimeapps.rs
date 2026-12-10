@@ -188,3 +188,14 @@ pub const ROLES: [(&str, &[&str]); 8] = [
     ("pdf", &["application/pdf"]),
     ("editor", &["text/plain"]),
 ];
+
+/// Validate a desktop file ID before writing it.
+pub fn validate_desktop_id(id: &str) -> Result<(), String> {
+    if !id.ends_with(".desktop") {
+        return Err(format!("{id} is not a .desktop file ID"));
+    }
+    if id.contains('/') || id.contains('\\') || id.contains("..") {
+        return Err(format!("{id} contains a path separator or traversal"));
+    }
+    Ok(())
+}
