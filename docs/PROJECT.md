@@ -382,25 +382,26 @@ container:
    `RUSTC_WORKSPACE_WRAPPER=clippy-driver CLIPPY_ARGS=-Dwarnings cargo test --workspace --all-targets --locked`
 3. `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`
 4. `typos`
-5. `editorconfig-checker`
-6. `shellcheck -x` and `shfmt -d` on scripts and hooks
-7. `taplo fmt --check`
-8. `actionlint`
-9. `zizmor .github/workflows`
-10. `gitleaks detect --source . --log-opts=--all --redact --no-banner`
-11. `cargo deny check advisories` (report only: iced/ashell stack)
-12. `cargo audit --deny warnings` (report only: iced/ashell stack)
-13. `cargo deny check licenses bans sources` (blocking)
-14. `cargo machete` (blocking)
-15. `cargo geiger` (blocking)
-16. `jscpd` with the 50-token, threshold-0 config (blocking)
-17. duplicate crate names outside `scripts/duplicate-crate-allowlist.txt`
+5. `pii-scan` self-test and tracked-file scan (email and phone)
+6. `editorconfig-checker`
+7. `shellcheck -x` and `shfmt -d` on scripts and hooks
+8. `taplo fmt --check`
+9. `actionlint`
+10. `zizmor .github/workflows`
+11. `gitleaks detect --source . --log-opts=--all --redact --no-banner`
+12. `cargo deny check advisories` (report only: iced/wgpu/winit stack)
+13. `cargo audit --deny warnings` (report only: iced/wgpu/winit stack)
+14. `cargo deny check licenses bans sources` (blocking)
+15. `cargo machete` (blocking)
+16. `cargo geiger` (blocking)
+17. `jscpd` with the 50-token, threshold-0 config (blocking)
+18. duplicate crate names outside `scripts/duplicate-crate-allowlist.txt`
     on the shipped musl target (blocking; see
     `docs/coverage/dependency-duplicates.md`)
-18. `cargo cyclonedx` SBOM
-19. `markdownlint-cli2`
-20. release build
-21. Nix flake checks and package build (tag-only `nix.yml`, outside this gate)
+19. `cargo cyclonedx` SBOM
+20. `markdownlint-cli2`
+21. release build
+22. Nix flake checks and package build (tag-only `nix.yml`, outside this gate)
 
 A missing blocking tool is a failure. The two vulnerability reports are
 intentionally report-only.

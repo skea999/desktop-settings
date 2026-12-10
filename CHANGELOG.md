@@ -2,6 +2,20 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.14.3] — 2026-12-10
+
+### Added
+
+- `pii-scan` blocking gate: email addresses and phone-like numbers in tracked
+  files, with a self-test, exact path:line allowlist, and the same scan in the
+  pre-commit hook.
+- Removed the tracked personal email from `CHANGELOG.md`.
+
+### Notes
+
+- PII scope is email and phone only. Names, postal addresses, and cities are
+  not detected.
+
 ## [0.14.2] — 2026-12-10
 
 ### Fixed
@@ -410,4 +424,4 @@ All notable changes to this project are documented in this file (Keep a Changelo
 ### Notes
 - Upstream deleted skill `improve-codebase-architecture` (from `anomalyco/opencode`); local copy kept, deletion skipped in non-interactive mode.
 - New untracked marker `.opencode-agents-version` at repo root (written by agents-opencode v2.6.0) — decide: track or gitignore.
-- Local git identity for this repo: `skea999 <sket999@disroot.org>` (repo-only config).
+- Local git identity for this repo is configured locally, not globally.

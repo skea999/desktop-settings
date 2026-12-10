@@ -60,6 +60,10 @@ for FILE in $FILES; do
   done
 done
 
+if ! sh scripts/pii-scan.sh; then
+  BLOCKED=1
+fi
+
 if [ "$BLOCKED" -eq 1 ]; then
   echo "Commit rejected. Remove secrets and try again."
   echo "Known false positives: add an exact path:line entry to $ALLOW_FILE with a reason."

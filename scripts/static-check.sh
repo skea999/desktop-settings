@@ -47,6 +47,8 @@ rust_group() {
 
 repo_group() {
   need typos && run typos
+  run sh scripts/pii-scan.sh --self-test
+  run sh scripts/pii-scan.sh
   if have editorconfig-checker; then
     run editorconfig-checker -exclude '(^|/)(\.agents|\.opencode|references|artifacts|target|vendor)/|^Cargo\.lock$'
   elif have ec; then

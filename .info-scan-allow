@@ -5,3 +5,4 @@
 
 .agents/skills/dast-scanning/SKILL.md:121  # upstream documentation example with a placeholder password
 .agents/skills/python-testing-patterns/resources/implementation-playbook.md:451  # upstream test example with a placeholder API key
+scripts/pii-scan.sh:71  # self-test fixture uses a placeholder address

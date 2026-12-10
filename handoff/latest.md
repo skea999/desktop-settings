@@ -1,7 +1,7 @@
 # Handoff
 
 **Active state:** `state/session-state.json`
-**Release:** `v0.14.2`
+**Release:** `v0.14.3`
 **Changelog:** `CHANGELOG.md`
 
 ## Current position
@@ -39,7 +39,8 @@ Release tarball and sha256 are published per tag; Nix runs only on tags.
 
 - `/etc/greetd` writes use the pkexec helper when the directory is not writable.
 - Complete partial integrations using `docs/coverage/`.
-- Duplicate audit: `docs/coverage/dependency-duplicates.md`; gate scoped to the shipped musl target.
+- PII scan added (email + phone).
+Duplicate audit: `docs/coverage/dependency-duplicates.md`; gate scoped to the shipped musl target.
 - Runtime validation for greetd, ReGreet, and Veila stays open until upstream
   provides a validator. Reset to defaults is Ashell-only by policy.
 - Upstream: propose `ashell config validate <path>`; pending maintainer reply.
