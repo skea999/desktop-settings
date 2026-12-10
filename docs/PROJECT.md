@@ -388,15 +388,18 @@ container:
 8. `actionlint`
 9. `zizmor .github/workflows`
 10. `gitleaks detect --source . --log-opts=--all --redact --no-banner`
-11. `cargo deny check advisories licenses bans sources`
-12. `cargo audit --deny warnings`
-13. `cargo machete`
-14. `cargo geiger`
-15. `jscpd` with the 50-token, threshold-0 config
-16. `cargo cyclonedx` SBOM
-17. `markdownlint-cli2`
-18. release build
-19. Nix flake checks and package build (tag-only `nix.yml`, outside this gate)
+11. `cargo deny check advisories` (report only: iced/ashell stack)
+12. `cargo audit --deny warnings` (report only: iced/ashell stack)
+13. `cargo deny check licenses bans sources` (blocking)
+14. `cargo machete` (blocking)
+15. `cargo geiger` (blocking)
+16. `jscpd` with the 50-token, threshold-0 config (blocking)
+17. duplicate crate versions outside `scripts/duplicate-crate-allowlist.txt`
+    (blocking; the allowlist is limited to the iced/ashell stack)
+18. `cargo cyclonedx` SBOM
+19. `markdownlint-cli2`
+20. release build
+21. Nix flake checks and package build (tag-only `nix.yml`, outside this gate)
 
 A missing tool is a failure. Nothing is skipped silently.
 

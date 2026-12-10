@@ -72,6 +72,7 @@ pub struct App {
     awww_error: Option<String>,
     apps: Vec<DesktopApp>,
     apps_search: String,
+    apps_page: usize,
     apps_notice: Option<String>,
     apps_error: Option<String>,
     niri_version: Option<String>,
@@ -935,6 +936,8 @@ pub enum Message {
     AwwwRemove,
     OpenApps,
     AppsSearch(String),
+    AppsPrevPage,
+    AppsNextPage,
     AppsSetRole(usize, String),
     AppsResetRole(usize),
     AppsSetType(String, String),
@@ -1020,6 +1023,7 @@ impl App {
                 awww_error: None,
                 apps: Vec::new(),
                 apps_search: String::new(),
+                apps_page: 0,
                 apps_notice: None,
                 apps_error: None,
                 niri_version,
@@ -1076,6 +1080,7 @@ impl App {
             awww_error: None,
             apps: Vec::new(),
             apps_search: String::new(),
+            apps_page: 0,
             apps_notice: None,
             apps_error: None,
             niri_version,
@@ -1274,6 +1279,15 @@ impl App {
             }
             Message::AppsSearch(value) => {
                 self.apps_search = value;
+                self.apps_page = 0;
+                Task::none()
+            }
+            Message::AppsPrevPage => {
+                self.apps_page = self.apps_page.saturating_sub(1);
+                Task::none()
+            }
+            Message::AppsNextPage => {
+                self.apps_page = self.apps_page.saturating_add(1);
                 Task::none()
             }
             Message::AppsSetRole(index, desktop) => {
@@ -5028,18 +5042,19 @@ impl App {
             types.extend(app.mime_types.iter().cloned());
         }
         let search = self.apps_search.to_lowercase();
-        let mut listed = 0;
-        for mime_type in &types {
-            if search.is_empty() && !values.defaults.contains_key(mime_type) {
-                continue;
-            }
-            if !search.is_empty() && !mime_type.to_lowercase().contains(&search) {
-                continue;
-            }
-            if listed >= 200 {
-                break;
-            }
-            listed += 1;
+        let filtered: Vec<String> = types
+            .into_iter()
+            .filter(|mime_type| {
+                if search.is_empty() {
+                    values.defaults.contains_key(mime_type)
+                } else {
+                    mime_type.to_lowercase().contains(&search)
+                }
+            })
+            .collect();
+        let (start, end, pages) = page_bounds(filtered.len(), self.apps_page, 50);
+        let page = self.apps_page.min(pages.saturating_sub(1));
+        for mime_type in filtered.get(start..end).unwrap_or_default() {
             let current = values
                 .defaults
                 .get(mime_type)
@@ -5077,8 +5092,27 @@ impl App {
                 .spacing(8),
             );
         }
-        if listed == 0 {
+        if filtered.is_empty() {
             items = items.push(text(self.tr("apps-no-matches", &[])));
+        } else {
+            items = items.push(
+                row![
+                    button(text(self.tr("apps-page-prev", &[])))
+                        .style(theme::sidebar_button)
+                        .on_press_maybe((page > 0).then_some(Message::AppsPrevPage)),
+                    text(self.tr(
+                        "apps-page",
+                        &[
+                            ("page", &(page + 1).to_string()),
+                            ("pages", &pages.to_string()),
+                        ],
+                    )),
+                    button(text(self.tr("apps-page-next", &[])))
+                        .style(theme::sidebar_button)
+                        .on_press_maybe(((page + 1) < pages).then_some(Message::AppsNextPage),),
+                ]
+                .spacing(8),
+            );
         }
         if let Some(error) = &self.apps_error {
             items = items.push(text(self.tr("apps-error", &[("error", error.as_str())])));
@@ -8592,6 +8626,17 @@ fn split_actions(value: &str) -> Vec<&str> {
     }
     actions.push(value[start..].trim());
     actions
+}
+
+/// Bounds for one page; returns `(start, end, page_count)`.
+#[doc(hidden)]
+#[must_use]
+pub fn page_bounds(len: usize, page: usize, size: usize) -> (usize, usize, usize) {
+    let size = size.max(1);
+    let pages = len.div_ceil(size);
+    let page = page.min(pages.saturating_sub(1));
+    let start = page * size;
+    (start, (start + size).min(len), pages)
 }
 
 fn is_image_path(path: &std::path::Path) -> bool {

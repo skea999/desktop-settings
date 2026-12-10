@@ -842,6 +842,31 @@ fn apps_set_show_and_reset_roles_and_types() {
 }
 
 #[test]
+fn apps_show_falls_back_to_system_associations() {
+    let home = prefs_home("apps-system-home");
+    let system = prefs_home("apps-system-dir");
+    fs::write(
+        system.join("mimeapps.list"),
+        "[Default Applications]\ntext/html=system.desktop\n",
+    )
+    .expect("write system mimeapps");
+    std::fs::create_dir_all(&home).expect("create home");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+        .args(["apps", "show", "--role", "browser"])
+        .env("PATH", fake_bin())
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", &home)
+        .env("XDG_CONFIG_DIRS", &system)
+        .env("LC_MESSAGES", "en-US")
+        .env("LANG", "en-US")
+        .output()
+        .expect("run dsctl");
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(stdout(&output).contains("text/html=system.desktop"));
+}
+
+#[test]
 fn awww_set_changes_the_wallpaper_and_startup_entry() {
     let niri = temp_config(
         "awww-niri",

@@ -25,11 +25,26 @@ else
   STATUS=1
 fi
 
-step "dependency duplicates (report)"
+step "dependency duplicates"
 if cargo tree -d --locked --workspace >"$REPORT" 2>&1; then
   count=$(grep -cE '^[a-z0-9_-]+ v[0-9]' "$REPORT" || true)
   echo "duplicates: $count duplicate crate versions in the dependency graph"
   echo "duplicates: report: $RUN_DIR/duplicates/dependency-duplicates.txt"
+  ALLOWLIST=$ROOT/scripts/duplicate-crate-allowlist.txt
+  unknown=0
+  while IFS= read -r crate; do
+    [ -n "$crate" ] || continue
+    if ! grep -qxF "$crate" "$ALLOWLIST"; then
+      echo "duplicates: $crate is duplicated and not in the stack allowlist" >&2
+      unknown=1
+    fi
+  done <<EOF_CRATES
+$(grep -oE '^[a-z0-9_-]+ v[0-9]' "$REPORT" | sed 's/ v[0-9].*//' | sort -u)
+EOF_CRATES
+  if [ "$unknown" -ne 0 ]; then
+    echo "duplicates: add a justification only for iced/ashell stack crates" >&2
+    STATUS=1
+  fi
 else
   echo "duplicates: cargo tree failed" >&2
   STATUS=1

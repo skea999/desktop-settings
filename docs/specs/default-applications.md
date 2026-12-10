@@ -110,8 +110,9 @@ existing Niri-gated behavior and does not require any other binary.
   - every `MimeType=` declared by visible apps;
   - every MIME key present in any read mimeapps file.
 - With an empty search, show only types that already have a user default.
-- With a search, show matching types; cap the rendered list to keep the UI
-  responsive (at most 200 rows).
+- With a search, show all matching types.
+- Paginate the table (50 rows per page) with Previous/Next controls and a
+  page indicator; search resets to page one.
 - Each row shows the MIME type, a dropdown of apps declaring it (plus the
   current value and Unset), and an Unset button.
 - Choosing an app writes only that MIME key.

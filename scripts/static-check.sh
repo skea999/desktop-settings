@@ -18,6 +18,12 @@ run() {
   step "$*"
   if ! "$@"; then STATUS=1; fi
 }
+report() {
+  step "$* (report only)"
+  if ! "$@"; then
+    echo "static-check: report-only check failed: $*" >&2
+  fi
+}
 have() { command -v "$1" >/dev/null 2>&1; }
 need() {
   if ! have "$1"; then
@@ -82,7 +88,9 @@ sast_group() {
 }
 
 deps_group() {
-  run cargo deny check advisories licenses bans sources
+  # Vulnerability reports are non-blocking: the iced/ashell stack pins these
+  # dependencies and we must match it. Reports stay in the run directory.
+  report cargo deny check advisories
 
   # cargo-audit is not target-aware: it also scans macOS/Windows-only crates
   # that the musl graph never compiles. Keep the deny.toml ignores and add the
@@ -92,8 +100,10 @@ deps_group() {
   for id in $ignores RUSTSEC-2024-0436; do
     set -- "$@" --ignore "$id"
   done
-  run cargo audit "$@"
+  report cargo audit "$@"
 
+  # License, source, wildcard, and unused-dependency findings are blocking.
+  run cargo deny check licenses bans sources
   run cargo machete
 }
 

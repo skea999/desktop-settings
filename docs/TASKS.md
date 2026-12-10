@@ -259,6 +259,13 @@ cover the same operations; tests pass in the container gate.
   table, unset.
 - [x] CLI `apps list|show|set|reset` for roles and MIME types.
 - [x] Model, discovery, CLI, GUI, i18n tests.
+- [x] Advanced table pagination (50 rows per page, search resets page).
+- [x] Full configuration coverage inventory in `docs/coverage/`.
+
+## Coverage backlog
+
+`docs/coverage/README.md` lists every integration and the upstream groups that
+remain unmanaged. Move one partial integration to complete per release.
 
 ## Known gaps (open)
 

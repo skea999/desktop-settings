@@ -2,6 +2,30 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.13.0] — 2026-12-10
+
+### Added
+
+- Configuration coverage inventory in `docs/coverage/` for every integration,
+  with implemented and missing upstream groups.
+- Applications advanced table pagination: 50 rows per page, Previous/Next,
+  page indicator, and search resetting to the first page. The 200-row cap is
+  gone.
+
+### Changed
+
+- Static gate: dependency vulnerability reports (`cargo deny advisories`,
+  `cargo audit`) stay non-blocking for the iced/ashell stack; licenses, bans,
+  sources, unused dependencies, code clones, duplicate crates outside the
+  stack allowlist, secrets/PII, SAST, and lint are blocking.
+- kdl keeps the v1 fallback needed by Niri fixtures; the kdl 4/6 duplicate is
+  allowlisted as part of the parser stack.
+
+### Tests
+
+- Pagination bounds.
+- CLI `apps show` fallback to system and legacy mimeapps files.
+
 ## [0.12.3] — 2026-12-10
 
 ### Fixed

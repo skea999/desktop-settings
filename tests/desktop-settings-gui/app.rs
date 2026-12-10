@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use desktop_settings_core::detect::{Component, Detection};
 use desktop_settings_gui::app::{
     AshellField, ButtonField, ConfirmKind, CustomModuleField, GreetdField, NiriEnvField, NiriField,
-    NiriOutputField, RaffiField, RegreetField, StasisField, VeilaField, WindowKind,
+    NiriOutputField, RaffiField, RegreetField, StasisField, VeilaField, WindowKind, page_bounds,
 };
 use desktop_settings_gui::{App, Args, Message, Section};
 use desktop_settings_model::ashell::AshellConfig;
@@ -1095,4 +1095,12 @@ fn applications_role_and_type_writes_reach_the_file() {
     let rendered = std::fs::read_to_string(&mimeapps).unwrap();
     assert!(!rendered.contains("text/html"));
     assert!(rendered.contains("application/pdf=zathura.desktop"));
+}
+
+#[test]
+fn advanced_pages_cover_every_row() {
+    assert_eq!(page_bounds(0, 0, 50), (0, 0, 0));
+    assert_eq!(page_bounds(120, 0, 50), (0, 50, 3));
+    assert_eq!(page_bounds(120, 2, 50), (100, 120, 3));
+    assert_eq!(page_bounds(120, 9, 50), (100, 120, 3));
 }
