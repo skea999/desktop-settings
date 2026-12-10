@@ -1,0 +1,27 @@
+# Configuration coverage
+
+Reconnaissance of every integration against its upstream schema.
+Status values:
+
+- **complete** — every upstream setting this app manages is editable.
+- **partial** — some groups are preserved but not editable.
+- **action-only** — the upstream app has no config file.
+
+The goal is to move every `partial` row to `complete`, one release at a time.
+
+| Integration | Upstream | Status | File |
+|---|---|---|---|
+| ashell | 0.12.1 | complete | [ashell.md](ashell.md) |
+| niri | 25.11 | partial | [niri.md](niri.md) |
+| greetd | current | complete | [greetd.md](greetd.md) |
+| ReGreet | current | complete | [regreet.md](regreet.md) |
+| Veila | current | partial | [veila.md](veila.md) |
+| Stasis | 1.4 | partial | [stasis.md](stasis.md) |
+| Raffi | current | partial | [raffi.md](raffi.md) |
+| awww | current | action-only | [awww.md](awww.md) |
+| XDG defaults | mimeapps spec | complete | [applications.md](applications.md) |
+
+Dependency duplicate audit: [dependency-duplicates.md](dependency-duplicates.md).
+
+Validators for greetd, ReGreet, and Veila remain in the backlog until
+upstream provides them.
