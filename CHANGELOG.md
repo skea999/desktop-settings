@@ -2,6 +2,19 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.14.0] — 2026-12-10
+
+### Added
+
+- Privileged writes for root-owned greetd and ReGreet configs through
+  `pkexec`. The GUI and CLI write the validated draft to a 0600 temp file and
+  invoke a hidden `dsctl privileged-apply` helper. The helper accepts only
+  `/etc/greetd/config.toml` and `/etc/greetd/regreet.toml`, checks the original
+  bytes unless `--overwrite` was confirmed, re-validates the draft, creates a
+  timestamped backup, and atomically replaces the file.
+- Core privilege test for the allowed root, external-change refusal,
+  out-of-root refusal, invalid draft, and backup creation.
+
 ## [0.13.0] — 2026-12-10
 
 ### Added

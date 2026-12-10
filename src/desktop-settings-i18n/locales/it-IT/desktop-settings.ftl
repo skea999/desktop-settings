@@ -458,3 +458,4 @@ apps-undeclared = Salvato, ma { $desktop } non dichiara { $mime }.
 apps-page-prev = Precedente
 apps-page-next = Successiva
 apps-page = Pagina { $page } di { $pages }
+privileged-helper-missing = dsctl non è accanto all'applicazione; impossibile richiedere i privilegi.

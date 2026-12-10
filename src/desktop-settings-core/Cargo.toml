@@ -39,6 +39,10 @@ name = "backup"
 path = "../../tests/desktop-settings-core/backup.rs"
 
 [[test]]
+name = "privilege"
+path = "../../tests/desktop-settings-core/privilege.rs"
+
+[[test]]
 name = "guard"
 path = "../../tests/desktop-settings-core/guard.rs"
 

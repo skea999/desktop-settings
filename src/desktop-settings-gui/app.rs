@@ -7,10 +7,11 @@ use std::process::Command;
 
 use desktop_settings_core::applications::{self, DesktopApp};
 use desktop_settings_core::detect::{Component, Detection};
-use desktop_settings_core::fs::apply::{self, ApplyError};
+use desktop_settings_core::fs::apply::{self, ApplyError, ApplyOutcome};
 use desktop_settings_core::fs::guard;
 use desktop_settings_core::paths::{ConfigPaths, PathOverrides};
 use desktop_settings_core::prefs::Preferences;
+use desktop_settings_core::privilege::{self, PrivilegedComponent};
 use desktop_settings_core::validate::{
     self, ASHELL_SCHEMA_VERSION, NIRI_TARGET_VERSION, ValidationReport,
 };
@@ -1791,56 +1792,47 @@ impl App {
             return Task::none();
         }
 
+        let privileged = match component {
+            Component::Greetd => Some(PrivilegedComponent::Greetd),
+            Component::Regreet => Some(PrivilegedComponent::Regreet),
+            _ => None,
+        };
+        if let Some(privileged) = privileged
+            && let Some(parent) = path.parent()
+            && !privilege::directory_writable(parent)
+        {
+            let helper = std::env::current_exe()
+                .ok()
+                .and_then(|executable| executable.parent().map(|dir| dir.join("dsctl")));
+            let Some(helper) = helper.filter(|helper| helper.is_file()) else {
+                let error = self.tr("privileged-helper-missing", &[]);
+                self.validation = Some(ValidationState {
+                    component,
+                    result: Err(error.clone()),
+                });
+                self.set_read_error(component, error);
+                return Task::none();
+            };
+            return match privilege::apply_with_pkexec(
+                &helper, privileged, &path, &original, &draft, overwrite,
+            ) {
+                Ok(outcome) => self.finish_apply(component, draft, report, outcome),
+                Err(error) => {
+                    self.validation = Some(ValidationState {
+                        component,
+                        result: Err(error.clone()),
+                    });
+                    self.set_read_error(component, error);
+                    Task::none()
+                }
+            };
+        }
         let report_for_apply = report.clone();
         let result = apply::apply(&path, &original, &draft, overwrite, move |_| {
             Ok(report_for_apply)
         });
         match result {
-            Ok(outcome) => {
-                let success = outcome.backup.as_ref().map_or_else(
-                    || self.tr("apply-success", &[]),
-                    |backup| {
-                        self.tr(
-                            "apply-success-backup",
-                            &[("path", &backup.display().to_string())],
-                        )
-                    },
-                );
-                let note = self.tr("apply-success-note", &[]);
-                if let Some(editor) = self.editors.get_mut(&component) {
-                    editor.original = draft;
-                    editor.draft = editor.original.clone();
-                    editor.dirty = false;
-                    editor.read_error = None;
-                    editor.notice = Some(format!("{success} {note}"));
-                }
-                self.validation = Some(ValidationState {
-                    component,
-                    result: Ok(report),
-                });
-                if component == Component::Ashell {
-                    self.rebuild_ashell_form();
-                }
-                if component == Component::Niri {
-                    self.rebuild_niri_form();
-                }
-                if component == Component::Greetd {
-                    self.rebuild_greetd_form();
-                }
-                if component == Component::Regreet {
-                    self.rebuild_regreet_form();
-                }
-                if component == Component::Veila {
-                    self.rebuild_veila_form();
-                }
-                if component == Component::Stasis {
-                    self.rebuild_stasis_form();
-                }
-                if component == Component::Raffi {
-                    self.rebuild_raffi_form();
-                }
-                Task::none()
-            }
+            Ok(outcome) => self.finish_apply(component, draft, report, outcome),
             Err(ApplyError::ExternalChange) => self.open_confirm(ConfirmKind::Overwrite(component)),
             Err(error) => {
                 self.validation = Some(ValidationState {
@@ -1851,6 +1843,58 @@ impl App {
                 Task::none()
             }
         }
+    }
+
+    fn finish_apply(
+        &mut self,
+        component: Component,
+        draft: Vec<u8>,
+        report: ValidationReport,
+        outcome: ApplyOutcome,
+    ) -> Task<Message> {
+        let success = outcome.backup.as_ref().map_or_else(
+            || self.tr("apply-success", &[]),
+            |backup| {
+                self.tr(
+                    "apply-success-backup",
+                    &[("path", &backup.display().to_string())],
+                )
+            },
+        );
+        let note = self.tr("apply-success-note", &[]);
+        if let Some(editor) = self.editors.get_mut(&component) {
+            editor.original = draft;
+            editor.draft = editor.original.clone();
+            editor.dirty = false;
+            editor.read_error = None;
+            editor.notice = Some(format!("{success} {note}"));
+        }
+        self.validation = Some(ValidationState {
+            component,
+            result: Ok(report),
+        });
+        if component == Component::Ashell {
+            self.rebuild_ashell_form();
+        }
+        if component == Component::Niri {
+            self.rebuild_niri_form();
+        }
+        if component == Component::Greetd {
+            self.rebuild_greetd_form();
+        }
+        if component == Component::Regreet {
+            self.rebuild_regreet_form();
+        }
+        if component == Component::Veila {
+            self.rebuild_veila_form();
+        }
+        if component == Component::Stasis {
+            self.rebuild_stasis_form();
+        }
+        if component == Component::Raffi {
+            self.rebuild_raffi_form();
+        }
+        Task::none()
     }
 
     fn rebuild_ashell_form(&mut self) {

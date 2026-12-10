@@ -12,6 +12,7 @@ use desktop_settings_core::fs::apply::{self, ApplyError};
 use desktop_settings_core::fs::guard;
 use desktop_settings_core::paths::{ConfigPaths, PathOverrides};
 use desktop_settings_core::prefs::Preferences;
+use desktop_settings_core::privilege::{self, PrivilegedComponent};
 use desktop_settings_core::validate::{
     self, ASHELL_SCHEMA_VERSION, NIRI_TARGET_VERSION, ValidationReport,
 };
@@ -68,6 +69,20 @@ pub enum Command {
         /// Validate this draft content instead of the file on disk.
         #[arg(long, value_name = "TEXT", conflicts_with = "config")]
         data: Option<String>,
+    },
+    /// Hidden helper used by pkexec to write root-owned greeter configs.
+    #[command(hide = true, name = "privileged-apply")]
+    PrivilegedApply {
+        #[arg(long, value_name = "NAME")]
+        component: String,
+        #[arg(long, value_name = "PATH")]
+        target: PathBuf,
+        #[arg(long, value_name = "PATH")]
+        original: PathBuf,
+        #[arg(long, value_name = "PATH")]
+        proposed: PathBuf,
+        #[arg(long)]
+        overwrite: bool,
     },
     /// Inspect or change XDG default applications.
     Apps {
@@ -389,6 +404,13 @@ fn execute(cli: Cli) -> Result<ExitCode, CliError> {
                 Err(failure("awww needs --image or --remove"))
             }
         }
+        Command::PrivilegedApply {
+            component,
+            target,
+            original,
+            proposed,
+            overwrite,
+        } => privileged_apply(&component, &target, &original, &proposed, overwrite),
         Command::Apps { command } => apps_command(command),
         Command::Preferences { lang } => preferences(lang.as_deref()),
         Command::About => {
@@ -1327,6 +1349,22 @@ fn apply_proposed(
         print_report(&report);
         return Ok(ExitCode::from(1));
     }
+    if let Some(privileged) = privileged_component(component)
+        && let Some(parent) = path.parent()
+        && !privilege::directory_writable(parent)
+    {
+        let helper = std::env::current_exe()
+            .map_err(|error| failure(format!("cannot locate dsctl: {error}")))?;
+        let outcome =
+            privilege::apply_with_pkexec(&helper, privileged, path, original, proposed, overwrite)
+                .map_err(failure)?;
+        if let Some(backup) = outcome.backup {
+            println!("applied {} (backup: {})", path.display(), backup.display());
+        } else {
+            println!("applied {}", path.display());
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
     let report_for_apply = report.clone();
     match apply::apply(path, original, proposed, overwrite, move |_| {
         Ok(report_for_apply)
@@ -1456,6 +1494,28 @@ fn validate_bytes(component: ComponentArg, content: &[u8]) -> Result<ValidationR
             }
         }
     }
+}
+
+fn privileged_component(component: ComponentArg) -> Option<PrivilegedComponent> {
+    match component {
+        ComponentArg::Greetd => Some(PrivilegedComponent::Greetd),
+        ComponentArg::Regreet => Some(PrivilegedComponent::Regreet),
+        _ => None,
+    }
+}
+
+fn privileged_apply(
+    component: &str,
+    target: &Path,
+    original: &Path,
+    proposed: &Path,
+    overwrite: bool,
+) -> Result<ExitCode, CliError> {
+    let component = PrivilegedComponent::parse(component)
+        .ok_or_else(|| failure("unknown privileged component"))?;
+    privilege::privileged_apply(component, target, original, proposed, overwrite)
+        .map_err(failure)?;
+    Ok(ExitCode::SUCCESS)
 }
 
 fn apps_command(command: AppsCommand) -> Result<ExitCode, CliError> {

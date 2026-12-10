@@ -1,7 +1,7 @@
 # Handoff
 
 **Active state:** `state/session-state.json`
-**Release:** `v0.13.0`
+**Release:** `v0.14.0`
 **Changelog:** `CHANGELOG.md`
 
 ## Current position
@@ -37,7 +37,7 @@ Release tarball and sha256 are published per tag; Nix runs only on tags.
 
 ## Next work
 
-- Implement pkexec privileged writes for `/etc/greetd` configs.
+- `/etc/greetd` writes use the pkexec helper when the directory is not writable.
 - Complete partial integrations using `docs/coverage/`.
 - Runtime validation for greetd, ReGreet, and Veila stays open until upstream
   provides a validator. Reset to defaults is Ashell-only by policy.

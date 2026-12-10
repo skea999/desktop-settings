@@ -262,6 +262,11 @@ cover the same operations; tests pass in the container gate.
 - [x] Advanced table pagination (50 rows per page, search resets page).
 - [x] Full configuration coverage inventory in `docs/coverage/`.
 
+### Privileged greeter writes
+
+- [x] `pkexec` helper for root-owned greetd and ReGreet configs, with fixed
+  targets, original-byte check, re-validation, backup, and atomic replace.
+
 ## Coverage backlog
 
 `docs/coverage/README.md` lists every integration and the upstream groups that

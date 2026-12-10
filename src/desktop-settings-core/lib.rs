@@ -6,5 +6,6 @@ pub mod detect;
 pub mod fs;
 pub mod paths;
 pub mod prefs;
+pub mod privilege;
 pub mod validate;
 pub mod wallpaper;

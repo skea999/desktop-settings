@@ -5,7 +5,7 @@ A native settings application for **ashell**, **Niri**, **greetd**,
 **awww**, written in Rust with iced. It edits configuration files directly.
 No daemon, no IPC, no background service.
 
-**Status:** alpha; v0.13.0 released. The Ashell, Niri, greetd, ReGreet,
+**Status:** alpha; v0.14.0 released. The Ashell, Niri, greetd, ReGreet,
 Veila, Stasis, and Raffi editors, plus the awww wallpaper picker,, validation/apply pipeline, CLI, i18n, packaging, and release
 automation are implemented.
 
@@ -15,6 +15,8 @@ automation are implemented.
 - Ursine-parity editor for the managed subset of Niri
   `~/.config/niri/config.kdl`.
 - Editor for the greetd greeter `config.toml` and the ReGreet `regreet.toml`.
+  Root-owned greeter configs are written through a `pkexec` helper with a
+  fixed target, validation, backup, and atomic replace.
 - Editor for the Veila `~/.config/veila/config.toml` managed subset.
 - Editor for the Stasis `~/.config/stasis/stasis.rune` managed scalar subset.
 - Wallpaper picker for `awww`, shown only when both `awww` and `niri` are
