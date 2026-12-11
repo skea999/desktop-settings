@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.27.0] — 2026-12-10
+
+### Added
+
+- Niri tablet and touch GUI controls, completing the device groups.
+
 ## [0.26.0] — 2026-12-10
 
 ### Added

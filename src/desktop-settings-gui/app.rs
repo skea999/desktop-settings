@@ -446,6 +446,18 @@ pub enum NiriField {
     TrackballScrollButtonLock,
     TrackballLeftHanded,
     TrackballMiddleEmulation,
+    TabletOff,
+    TabletMapOutput,
+    TabletLeftHanded,
+    TouchOff,
+    TouchTap,
+    TouchDwt,
+    TouchDwtp,
+    TouchDragLock,
+    TouchNaturalScroll,
+    TouchLeftHanded,
+    TouchDisabledOnExternalMouse,
+    TouchMiddleEmulation,
 }
 
 impl NiriField {
@@ -2113,6 +2125,7 @@ impl App {
             NiriField::TrackballScrollButton => {
                 values.input_trackball.scroll_button = value.parse().ok();
             }
+            NiriField::TabletMapOutput => values.input_tablet.map_to_output = string(),
             NiriField::XwaylandPath => values.xwayland_satellite_path = string(),
             NiriField::EdgeWorkspaceSpeed => {
                 values.gestures.dnd_edge_workspace_switch.max_speed = value.parse().ok();
@@ -2138,7 +2151,18 @@ impl App {
             | NiriField::TrackballNaturalScroll
             | NiriField::TrackballScrollButtonLock
             | NiriField::TrackballLeftHanded
-            | NiriField::TrackballMiddleEmulation => {}
+            | NiriField::TrackballMiddleEmulation
+            | NiriField::TabletOff
+            | NiriField::TabletLeftHanded
+            | NiriField::TouchOff
+            | NiriField::TouchTap
+            | NiriField::TouchDwt
+            | NiriField::TouchDwtp
+            | NiriField::TouchDragLock
+            | NiriField::TouchNaturalScroll
+            | NiriField::TouchLeftHanded
+            | NiriField::TouchDisabledOnExternalMouse
+            | NiriField::TouchMiddleEmulation => {}
         }
         self.render_niri_draft();
     }
@@ -2190,6 +2214,21 @@ impl App {
             }
             NiriField::TrackballMiddleEmulation => {
                 values.input_trackball.middle_emulation = Some(value);
+            }
+            NiriField::TabletOff => values.input_tablet.off = Some(value),
+            NiriField::TabletLeftHanded => values.input_tablet.left_handed = Some(value),
+            NiriField::TouchOff => values.input_touch.off = Some(value),
+            NiriField::TouchTap => values.input_touch.tap = Some(value),
+            NiriField::TouchDwt => values.input_touch.dwt = Some(value),
+            NiriField::TouchDwtp => values.input_touch.dwtp = Some(value),
+            NiriField::TouchDragLock => values.input_touch.drag_lock = Some(value),
+            NiriField::TouchNaturalScroll => values.input_touch.natural_scroll = Some(value),
+            NiriField::TouchLeftHanded => values.input_touch.left_handed = Some(value),
+            NiriField::TouchDisabledOnExternalMouse => {
+                values.input_touch.disabled_on_external_mouse = Some(value);
+            }
+            NiriField::TouchMiddleEmulation => {
+                values.input_touch.middle_emulation = Some(value);
             }
             _ => {}
         }
@@ -7044,6 +7083,93 @@ impl App {
             );
         }
 
+        items = items.push(text(self.tr("niri-tablet", &[])).size(20));
+        items = items.push(
+            self.niri_text_field(
+                "niri-tablet-map-output",
+                values
+                    .input_tablet
+                    .map_to_output
+                    .clone()
+                    .unwrap_or_default(),
+                NiriField::TabletMapOutput,
+            ),
+        );
+        for (label, checked, field) in [
+            (
+                "niri-tablet-off",
+                values.input_tablet.off.unwrap_or(false),
+                NiriField::TabletOff,
+            ),
+            (
+                "niri-tablet-left-handed",
+                values.input_tablet.left_handed.unwrap_or(false),
+                NiriField::TabletLeftHanded,
+            ),
+        ] {
+            items = items.push(
+                checkbox(checked)
+                    .label(self.tr(label, &[]))
+                    .on_toggle(move |value| Message::NiriBool(field, value)),
+            );
+        }
+        items = items.push(text(self.tr("niri-touch", &[])).size(20));
+        for (label, checked, field) in [
+            (
+                "niri-touch-off",
+                values.input_touch.off.unwrap_or(false),
+                NiriField::TouchOff,
+            ),
+            (
+                "niri-touch-tap",
+                values.input_touch.tap.unwrap_or(false),
+                NiriField::TouchTap,
+            ),
+            (
+                "niri-touch-dwt",
+                values.input_touch.dwt.unwrap_or(false),
+                NiriField::TouchDwt,
+            ),
+            (
+                "niri-touch-dwtp",
+                values.input_touch.dwtp.unwrap_or(false),
+                NiriField::TouchDwtp,
+            ),
+            (
+                "niri-touch-drag-lock",
+                values.input_touch.drag_lock.unwrap_or(false),
+                NiriField::TouchDragLock,
+            ),
+            (
+                "niri-touch-natural-scroll",
+                values.input_touch.natural_scroll.unwrap_or(false),
+                NiriField::TouchNaturalScroll,
+            ),
+            (
+                "niri-touch-left-handed",
+                values.input_touch.left_handed.unwrap_or(false),
+                NiriField::TouchLeftHanded,
+            ),
+            (
+                "niri-touch-disabled-external",
+                values
+                    .input_touch
+                    .disabled_on_external_mouse
+                    .unwrap_or(false),
+                NiriField::TouchDisabledOnExternalMouse,
+            ),
+            (
+                "niri-touch-middle-emulation",
+                values.input_touch.middle_emulation.unwrap_or(false),
+                NiriField::TouchMiddleEmulation,
+            ),
+        ] {
+            items = items.push(
+                checkbox(checked)
+                    .label(self.tr(label, &[]))
+                    .on_toggle(move |value| Message::NiriBool(field, value)),
+            );
+        }
         items = items.push(
             button(text(self.tr("niri-outputs", &[])))
                 .style(theme::sidebar_button)
