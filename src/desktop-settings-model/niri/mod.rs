@@ -8,5 +8,5 @@ pub mod wallpaper;
 pub use read::NiriConfig;
 pub use values::{
     NiriBindAction, NiriEdgeGesture, NiriEnvVar, NiriGestures, NiriKeybind, NiriOutput,
-    NiriPosition, NiriSpawn, NiriStruts, NiriValues, NiriVrr,
+    NiriPosition, NiriSpawn, NiriStruts, NiriValues, NiriVrr, NiriWorkspace,
 };

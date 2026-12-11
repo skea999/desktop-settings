@@ -5,7 +5,7 @@ use kdl::{KdlDocument, KdlNode, KdlValue};
 use super::values::{
     NiriBindAction, NiriEdgeGesture, NiriEnvVar, NiriGestures, NiriKeybind, NiriOutput,
     NiriPosition, NiriSpawn, NiriStruts, NiriTablet, NiriTouch, NiriTrackpoint, NiriValues,
-    NiriVrr,
+    NiriVrr, NiriWorkspace,
 };
 use crate::error::Error;
 
@@ -109,7 +109,28 @@ fn parse_values(doc: &KdlDocument) -> NiriValues {
         input_trackball: pointer(doc, "trackball"),
         input_tablet: tablet(doc),
         input_touch: touch(doc),
+        workspaces: workspaces(doc),
     }
+}
+
+fn workspaces(doc: &KdlDocument) -> Vec<NiriWorkspace> {
+    doc.nodes()
+        .iter()
+        .filter(|node| node.name().value() == "workspace")
+        .filter_map(|node| {
+            let name = node.entries().first()?.value().as_string()?.to_owned();
+            let output = node
+                .children()
+                .and_then(|children| children.get("open-on-output"))
+                .and_then(|child| child.entries().first())
+                .and_then(|entry| entry.value().as_string())
+                .map(str::to_owned);
+            Some(NiriWorkspace {
+                name,
+                open_on_output: output,
+            })
+        })
+        .collect()
 }
 
 fn tablet(doc: &KdlDocument) -> NiriTablet {

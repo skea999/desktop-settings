@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.28.0] — 2026-12-10
+
+### Added
+
+- Niri named workspaces: name and `open-on-output` model, KDL read/apply,
+  per-item CLI add/update/delete/move, and tests.
+
 ## [0.27.0] — 2026-12-10
 
 ### Added

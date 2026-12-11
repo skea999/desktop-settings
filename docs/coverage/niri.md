@@ -15,7 +15,7 @@ Missing groups (preserved untouched, not editable):
 |---|---|
 | window rules | match rules, open/close actions, opacity, size, position |
 | layer rules | layer-shell rules |
-| named workspaces | workspace declarations |
+| named workspaces | **model/CLI done:** name + open-on-output; GUI missing |
 | overview | **zoom done**; backdrop colour and workspace shadow missing |
 | xwayland | **off/path done**; remaining satellite settings missing |
 | input extras | **done:** power-key flag, back-and-forth, mod keys, trackpoint, trackball (GUI + CLI), tablet/touch (GUI + CLI). **Missing:** device groups complete |

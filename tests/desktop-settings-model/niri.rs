@@ -3,7 +3,7 @@
 use desktop_settings_model::Error;
 use desktop_settings_model::niri::{
     NiriBindAction, NiriConfig, NiriEnvVar, NiriKeybind, NiriOutput, NiriPosition, NiriSpawn,
-    NiriValues, NiriVrr, apply::apply,
+    NiriValues, NiriVrr, NiriWorkspace, apply::apply,
 };
 
 const FULL: &str = include_str!("fixtures/niri-full.kdl");
@@ -407,4 +407,24 @@ fn reads_and_writes_tablet_and_touch() {
     let rendered = apply(&config, &desired).expect("apply niri");
     let reparsed = NiriConfig::parse(rendered).expect("reparse");
     assert_eq!(reparsed.values().input_touch.middle_emulation, Some(true));
+}
+
+#[test]
+fn reads_and_writes_named_workspaces() {
+    let source = "workspace \"web\" {\n    open-on-output \"eDP-1\"\n}\nworkspace \"code\"\n";
+    let config = NiriConfig::parse(source).expect("parse niri");
+    assert_eq!(config.values().workspaces.len(), 2);
+    assert_eq!(
+        config.values().workspaces[0].open_on_output.as_deref(),
+        Some("eDP-1")
+    );
+
+    let mut desired = config.values().clone();
+    desired.workspaces.push(NiriWorkspace {
+        name: "chat".to_owned(),
+        open_on_output: None,
+    });
+    let rendered = apply(&config, &desired).expect("apply niri");
+    let reparsed = NiriConfig::parse(rendered).expect("reparse");
+    assert_eq!(reparsed.values().workspaces.len(), 3);
 }

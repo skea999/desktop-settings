@@ -196,6 +196,7 @@ pub enum ItemKind {
     Environment,
     Spawn,
     Binds,
+    Workspaces,
     CustomModules,
     CustomButtons,
     Env,
@@ -1211,6 +1212,7 @@ fn item_position(
 fn item_identity(kind: ItemKind, item: &serde_json::Value) -> Option<String> {
     let field = match kind {
         ItemKind::Binds => "key",
+        ItemKind::Workspaces => "name",
         ItemKind::Spawn | ItemKind::Env => return None,
         ItemKind::WebSearch => "name",
         ItemKind::Outputs
@@ -1238,6 +1240,7 @@ impl ItemKind {
             Self::Environment => "environment",
             Self::Spawn => "spawn-at-startup",
             Self::Binds => "binds",
+            Self::Workspaces => "workspaces",
             Self::CustomModules => "custom modules",
             Self::CustomButtons => "custom buttons",
             Self::Env => "environment variables",
@@ -1247,7 +1250,7 @@ impl ItemKind {
 
     fn matches(self, component: ComponentArg) -> bool {
         match self {
-            Self::Outputs | Self::Environment | Self::Spawn | Self::Binds => {
+            Self::Outputs | Self::Environment | Self::Spawn | Self::Binds | Self::Workspaces => {
                 matches!(component, ComponentArg::Niri)
             }
             Self::CustomModules | Self::CustomButtons => {
@@ -1264,6 +1267,7 @@ impl ItemKind {
             Self::Environment => &["environment"],
             Self::Spawn => &["spawn_at_startup"],
             Self::Binds => &["keybinds"],
+            Self::Workspaces => &["workspaces"],
             Self::CustomModules => &["CustomModule"],
             Self::CustomButtons => &["settings", "CustomButton"],
             Self::Env => &["env"],

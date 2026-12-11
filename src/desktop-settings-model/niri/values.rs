@@ -53,6 +53,15 @@ pub struct NiriValues {
     pub input_trackball: NiriTrackpoint,
     pub input_tablet: NiriTablet,
     pub input_touch: NiriTouch,
+    pub workspaces: Vec<NiriWorkspace>,
+}
+
+/// One named workspace declaration.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NiriWorkspace {
+    pub name: String,
+    pub open_on_output: Option<String>,
 }
 
 /// Tablet settings.

@@ -6,7 +6,7 @@ use super::read::NiriConfig;
 use super::values::{
     NiriBindAction, NiriEdgeGesture, NiriEnvVar, NiriGestures, NiriKeybind, NiriOutput,
     NiriPosition, NiriSpawn, NiriStruts, NiriTablet, NiriTouch, NiriTrackpoint, NiriValues,
-    NiriVrr,
+    NiriVrr, NiriWorkspace,
 };
 use crate::error::Error;
 
@@ -19,6 +19,9 @@ pub fn apply(config: &NiriConfig, values: &NiriValues) -> Result<String, Error> 
 
     let mut document = config.document.clone();
     apply_scalars(&mut document, &config.values, values);
+    if values.workspaces != config.values.workspaces {
+        apply_workspaces(&mut document, &values.workspaces);
+    }
     if values.outputs != config.values.outputs {
         apply_outputs(&mut document, &config.values.outputs, &values.outputs);
     }
@@ -1099,4 +1102,44 @@ fn apply_touch(document: &mut KdlDocument, current: &NiriTouch, desired: &NiriTo
             set_flag(document, &["input", "touch", key], desired == Some(true));
         }
     }
+}
+
+fn apply_workspaces(document: &mut KdlDocument, desired: &[NiriWorkspace]) {
+    let names: Vec<&str> = desired.iter().map(|item| item.name.as_str()).collect();
+    document.nodes_mut().retain(|node| {
+        if node.name().value() != "workspace" {
+            return true;
+        }
+        node.entries()
+            .first()
+            .and_then(|entry| entry.value().as_string())
+            .is_none_or(|name| names.contains(&name))
+    });
+    for workspace in desired {
+        let node = ensure_workspace(document, &workspace.name);
+        match &workspace.open_on_output {
+            Some(output) => set_child_string(node, "open-on-output", output),
+            None => remove_child(node, "open-on-output"),
+        }
+    }
+}
+
+fn ensure_workspace<'a>(document: &'a mut KdlDocument, name: &str) -> &'a mut KdlNode {
+    let index = document.nodes().iter().position(|node| {
+        node.name().value() == "workspace"
+            && node
+                .entries()
+                .first()
+                .and_then(|entry| entry.value().as_string())
+                == Some(name)
+    });
+    if let Some(index) = index {
+        return &mut document.nodes_mut()[index];
+    }
+    let mut node = KdlNode::new("workspace");
+    node.entries_mut()
+        .push(KdlEntry::new(KdlValue::String(name.to_owned())));
+    document.nodes_mut().push(node);
+    let index = document.nodes().len() - 1;
+    &mut document.nodes_mut()[index]
 }

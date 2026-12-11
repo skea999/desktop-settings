@@ -1318,3 +1318,20 @@ fn niri_tablet_and_touch_are_settable() {
     }
     assert!(fs::read_to_string(&path).unwrap().contains("tablet"));
 }
+
+#[test]
+fn niri_workspace_items() {
+    let path = temp_config("niri-workspaces", b"layout {\n    gaps 8\n}\n");
+    let add = run(&[
+        "item",
+        "niri",
+        "workspaces",
+        "add",
+        "--data",
+        "{\"name\":\"web\",\"open_on_output\":\"eDP-1\"}",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+    assert!(add.status.success(), "{}", stderr(&add));
+    assert!(fs::read_to_string(&path).unwrap().contains("workspace web"));
+}
