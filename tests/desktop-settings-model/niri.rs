@@ -378,3 +378,18 @@ fn reads_and_writes_trackpoint() {
     let reparsed = NiriConfig::parse(rendered).expect("reparse");
     assert_eq!(reparsed.values().input_trackpoint.scroll_button, Some(2));
 }
+
+#[test]
+fn reads_and_writes_trackball() {
+    let source = "input {\n    trackball {\n        left-handed\n        scroll-method \"button\"\n    }\n}\n";
+    let config = NiriConfig::parse(source).expect("parse niri");
+    assert_eq!(config.values().input_trackball.left_handed, Some(true));
+    let mut desired = config.values().clone();
+    desired.input_trackball.middle_emulation = Some(true);
+    let rendered = apply(&config, &desired).expect("apply niri");
+    let reparsed = NiriConfig::parse(rendered).expect("reparse");
+    assert_eq!(
+        reparsed.values().input_trackball.middle_emulation,
+        Some(true)
+    );
+}

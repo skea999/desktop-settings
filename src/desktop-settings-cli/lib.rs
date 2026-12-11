@@ -785,6 +785,23 @@ fn set_niri_value(values: &mut NiriValues, path: &str, value: &str) -> Result<()
         "input.mouse.accel-speed" => values.mouse_accel_speed = Some(number()?),
         "input.mouse.accel-profile" => values.mouse_accel_profile = Some(string()),
         "input.mouse.natural-scroll" => values.mouse_natural_scroll = Some(boolean()?),
+        "input.trackball.off" => values.input_trackball.off = Some(boolean()?),
+        "input.trackball.natural-scroll" => {
+            values.input_trackball.natural_scroll = Some(boolean()?);
+        }
+        "input.trackball.accel-speed" => values.input_trackball.accel_speed = Some(number()?),
+        "input.trackball.accel-profile" => values.input_trackball.accel_profile = Some(string()),
+        "input.trackball.scroll-method" => values.input_trackball.scroll_method = Some(string()),
+        "input.trackball.scroll-button" => {
+            values.input_trackball.scroll_button = Some(integer()?);
+        }
+        "input.trackball.scroll-button-lock" => {
+            values.input_trackball.scroll_button_lock = Some(boolean()?);
+        }
+        "input.trackball.left-handed" => values.input_trackball.left_handed = Some(boolean()?),
+        "input.trackball.middle-emulation" => {
+            values.input_trackball.middle_emulation = Some(boolean()?);
+        }
         "cursor.xcursor-size" => values.cursor_size = Some(integer()?),
         "cursor.xcursor-theme" => values.cursor_theme = Some(string()),
         "screenshot-path" => values.screenshot_path = Some(string()),

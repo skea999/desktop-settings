@@ -104,12 +104,13 @@ fn parse_values(doc: &KdlDocument) -> NiriValues {
         input_workspace_back_and_forth: flag(child(doc, "input", "workspace-auto-back-and-forth")),
         input_mod_key: string(child(doc, "input", "mod-key")),
         input_mod_key_nested: string(child(doc, "input", "mod-key-nested")),
-        input_trackpoint: trackpoint(doc),
+        input_trackpoint: pointer(doc, "trackpoint"),
+        input_trackball: pointer(doc, "trackball"),
     }
 }
 
-fn trackpoint(doc: &KdlDocument) -> NiriTrackpoint {
-    let get = |key: &str| child(doc, "input", "trackpoint").and_then(|tp| tp.children()?.get(key));
+fn pointer(doc: &KdlDocument, device: &str) -> NiriTrackpoint {
+    let get = |key: &str| child(doc, "input", device).and_then(|node| node.children()?.get(key));
     NiriTrackpoint {
         off: flag(get("off")),
         natural_scroll: flag(get("natural-scroll")),

@@ -154,10 +154,19 @@ fn apply_scalars(document: &mut KdlDocument, current: &NiriValues, desired: &Nir
         );
     }
     if desired.input_trackpoint != current.input_trackpoint {
-        apply_trackpoint(
+        apply_pointer(
             document,
+            "trackpoint",
             &current.input_trackpoint,
             &desired.input_trackpoint,
+        );
+    }
+    if desired.input_trackball != current.input_trackball {
+        apply_pointer(
+            document,
+            "trackball",
+            &current.input_trackball,
+            &desired.input_trackball,
         );
     }
     if differs(desired.overview_zoom, current.overview_zoom) {
@@ -961,40 +970,41 @@ fn check_number(value: Option<f64>, min: f64, max: f64, name: &str) -> Result<()
     Ok(())
 }
 
-fn apply_trackpoint(
+fn apply_pointer(
     document: &mut KdlDocument,
+    device: &str,
     current: &NiriTrackpoint,
     desired: &NiriTrackpoint,
 ) {
     set_flag(
         document,
-        &["input", "trackpoint", "off"],
+        &["input", device, "off"],
         desired.off == Some(true),
     );
     set_flag(
         document,
-        &["input", "trackpoint", "natural-scroll"],
+        &["input", device, "natural-scroll"],
         desired.natural_scroll == Some(true),
     );
     set_flag(
         document,
-        &["input", "trackpoint", "scroll-button-lock"],
+        &["input", device, "scroll-button-lock"],
         desired.scroll_button_lock == Some(true),
     );
     set_flag(
         document,
-        &["input", "trackpoint", "left-handed"],
+        &["input", device, "left-handed"],
         desired.left_handed == Some(true),
     );
     set_flag(
         document,
-        &["input", "trackpoint", "middle-emulation"],
+        &["input", device, "middle-emulation"],
         desired.middle_emulation == Some(true),
     );
     if differs(desired.accel_speed, current.accel_speed) {
         set_number(
             document,
-            &["input", "trackpoint", "accel-speed"],
+            &["input", device, "accel-speed"],
             desired.accel_speed.expect("checked"),
         );
     }
@@ -1004,7 +1014,7 @@ fn apply_trackpoint(
     ) {
         set_string(
             document,
-            &["input", "trackpoint", "accel-profile"],
+            &["input", device, "accel-profile"],
             desired.accel_profile.as_deref().expect("checked"),
         );
     }
@@ -1014,14 +1024,14 @@ fn apply_trackpoint(
     ) {
         set_string(
             document,
-            &["input", "trackpoint", "scroll-method"],
+            &["input", device, "scroll-method"],
             desired.scroll_method.as_deref().expect("checked"),
         );
     }
     if differs(desired.scroll_button, current.scroll_button) {
         set_integer(
             document,
-            &["input", "trackpoint", "scroll-button"],
+            &["input", device, "scroll-button"],
             desired.scroll_button.expect("checked"),
         );
     }

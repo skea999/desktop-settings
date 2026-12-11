@@ -1279,3 +1279,20 @@ fn niri_trackpoint_is_settable() {
     }
     assert!(fs::read_to_string(&path).unwrap().contains("trackpoint"));
 }
+
+#[test]
+fn niri_trackball_is_settable() {
+    let path = temp_config("niri-trackball", b"layout {\n    gaps 8\n}\n");
+    let output = run(&[
+        "set",
+        "niri",
+        "--path",
+        "input.trackball.left-handed",
+        "--value",
+        "true",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(fs::read_to_string(&path).unwrap().contains("trackball"));
+}

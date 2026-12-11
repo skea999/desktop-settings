@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.24.0] — 2026-12-10
+
+### Added
+
+- Niri trackball model and CLI paths, reusing the trackpoint pointer device
+  model, with model/CLI tests.
+
 ## [0.23.0] — 2026-12-10
 
 ### Added

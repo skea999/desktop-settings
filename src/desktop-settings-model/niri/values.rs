@@ -50,6 +50,7 @@ pub struct NiriValues {
     pub input_mod_key: Option<String>,
     pub input_mod_key_nested: Option<String>,
     pub input_trackpoint: NiriTrackpoint,
+    pub input_trackball: NiriTrackpoint,
 }
 
 /// Trackpoint settings.
