@@ -798,6 +798,23 @@ fn set_niri_value(values: &mut NiriValues, path: &str, value: &str) -> Result<()
         }
         "input.mod-key" => values.input_mod_key = Some(string()),
         "input.mod-key-nested" => values.input_mod_key_nested = Some(string()),
+        "input.trackpoint.off" => values.input_trackpoint.off = Some(boolean()?),
+        "input.trackpoint.natural-scroll" => {
+            values.input_trackpoint.natural_scroll = Some(boolean()?);
+        }
+        "input.trackpoint.accel-speed" => values.input_trackpoint.accel_speed = Some(number()?),
+        "input.trackpoint.accel-profile" => values.input_trackpoint.accel_profile = Some(string()),
+        "input.trackpoint.scroll-method" => values.input_trackpoint.scroll_method = Some(string()),
+        "input.trackpoint.scroll-button" => {
+            values.input_trackpoint.scroll_button = Some(integer()?);
+        }
+        "input.trackpoint.scroll-button-lock" => {
+            values.input_trackpoint.scroll_button_lock = Some(boolean()?);
+        }
+        "input.trackpoint.left-handed" => values.input_trackpoint.left_handed = Some(boolean()?),
+        "input.trackpoint.middle-emulation" => {
+            values.input_trackpoint.middle_emulation = Some(boolean()?);
+        }
         "hotkey-overlay.skip-at-startup" => {
             values.hotkey_overlay_skip_at_startup = Some(boolean()?);
         }

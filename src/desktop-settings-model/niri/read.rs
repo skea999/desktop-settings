@@ -4,7 +4,7 @@ use kdl::{KdlDocument, KdlNode, KdlValue};
 
 use super::values::{
     NiriBindAction, NiriEdgeGesture, NiriEnvVar, NiriGestures, NiriKeybind, NiriOutput,
-    NiriPosition, NiriSpawn, NiriStruts, NiriValues, NiriVrr,
+    NiriPosition, NiriSpawn, NiriStruts, NiriTrackpoint, NiriValues, NiriVrr,
 };
 use crate::error::Error;
 
@@ -104,6 +104,22 @@ fn parse_values(doc: &KdlDocument) -> NiriValues {
         input_workspace_back_and_forth: flag(child(doc, "input", "workspace-auto-back-and-forth")),
         input_mod_key: string(child(doc, "input", "mod-key")),
         input_mod_key_nested: string(child(doc, "input", "mod-key-nested")),
+        input_trackpoint: trackpoint(doc),
+    }
+}
+
+fn trackpoint(doc: &KdlDocument) -> NiriTrackpoint {
+    let get = |key: &str| child(doc, "input", "trackpoint").and_then(|tp| tp.children()?.get(key));
+    NiriTrackpoint {
+        off: flag(get("off")),
+        natural_scroll: flag(get("natural-scroll")),
+        accel_speed: number(get("accel-speed")),
+        accel_profile: string(get("accel-profile")),
+        scroll_method: string(get("scroll-method")),
+        scroll_button: u32_value(get("scroll-button")),
+        scroll_button_lock: flag(get("scroll-button-lock")),
+        left_handed: flag(get("left-handed")),
+        middle_emulation: flag(get("middle-emulation")),
     }
 }
 

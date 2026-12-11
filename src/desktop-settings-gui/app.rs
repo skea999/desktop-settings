@@ -428,6 +428,15 @@ pub enum NiriField {
     InputWorkspaceBackAndForth,
     InputModKey,
     InputModKeyNested,
+    TrackpointOff,
+    TrackpointNaturalScroll,
+    TrackpointAccelSpeed,
+    TrackpointAccelProfile,
+    TrackpointScrollMethod,
+    TrackpointScrollButton,
+    TrackpointScrollButtonLock,
+    TrackpointLeftHanded,
+    TrackpointMiddleEmulation,
 }
 
 impl NiriField {
@@ -2079,6 +2088,14 @@ impl App {
             NiriField::OverviewZoom => values.overview_zoom = value.parse().ok(),
             NiriField::InputModKey => values.input_mod_key = string(),
             NiriField::InputModKeyNested => values.input_mod_key_nested = string(),
+            NiriField::TrackpointAccelSpeed => {
+                values.input_trackpoint.accel_speed = value.parse().ok();
+            }
+            NiriField::TrackpointAccelProfile => values.input_trackpoint.accel_profile = string(),
+            NiriField::TrackpointScrollMethod => values.input_trackpoint.scroll_method = string(),
+            NiriField::TrackpointScrollButton => {
+                values.input_trackpoint.scroll_button = value.parse().ok();
+            }
             NiriField::XwaylandPath => values.xwayland_satellite_path = string(),
             NiriField::EdgeWorkspaceSpeed => {
                 values.gestures.dnd_edge_workspace_switch.max_speed = value.parse().ok();
@@ -2094,7 +2111,12 @@ impl App {
             | NiriField::ClipboardDisablePrimary
             | NiriField::XwaylandOff
             | NiriField::InputDisablePowerKey
-            | NiriField::InputWorkspaceBackAndForth => {}
+            | NiriField::InputWorkspaceBackAndForth
+            | NiriField::TrackpointOff
+            | NiriField::TrackpointNaturalScroll
+            | NiriField::TrackpointScrollButtonLock
+            | NiriField::TrackpointLeftHanded
+            | NiriField::TrackpointMiddleEmulation => {}
         }
         self.render_niri_draft();
     }
@@ -2120,6 +2142,19 @@ impl App {
             NiriField::InputDisablePowerKey => values.input_disable_power_key = Some(value),
             NiriField::InputWorkspaceBackAndForth => {
                 values.input_workspace_back_and_forth = Some(value);
+            }
+            NiriField::TrackpointOff => values.input_trackpoint.off = Some(value),
+            NiriField::TrackpointNaturalScroll => {
+                values.input_trackpoint.natural_scroll = Some(value);
+            }
+            NiriField::TrackpointScrollButtonLock => {
+                values.input_trackpoint.scroll_button_lock = Some(value);
+            }
+            NiriField::TrackpointLeftHanded => {
+                values.input_trackpoint.left_handed = Some(value);
+            }
+            NiriField::TrackpointMiddleEmulation => {
+                values.input_trackpoint.middle_emulation = Some(value);
             }
             _ => {}
         }
@@ -6782,6 +6817,73 @@ impl App {
             values.input_mod_key_nested.clone().unwrap_or_default(),
             NiriField::InputModKeyNested,
         ));
+        items = items.push(text(self.tr("niri-trackpoint", &[])).size(20));
+        for (label, value, field) in [
+            (
+                "niri-trackpoint-accel-speed",
+                number_text(values.input_trackpoint.accel_speed),
+                NiriField::TrackpointAccelSpeed,
+            ),
+            (
+                "niri-trackpoint-accel-profile",
+                values
+                    .input_trackpoint
+                    .accel_profile
+                    .clone()
+                    .unwrap_or_default(),
+                NiriField::TrackpointAccelProfile,
+            ),
+            (
+                "niri-trackpoint-scroll-method",
+                values
+                    .input_trackpoint
+                    .scroll_method
+                    .clone()
+                    .unwrap_or_default(),
+                NiriField::TrackpointScrollMethod,
+            ),
+            (
+                "niri-trackpoint-scroll-button",
+                number_text(values.input_trackpoint.scroll_button),
+                NiriField::TrackpointScrollButton,
+            ),
+        ] {
+            items = items.push(self.niri_text_field(label, value, field));
+        }
+        for (label, checked, field) in [
+            (
+                "niri-trackpoint-off",
+                values.input_trackpoint.off.unwrap_or(false),
+                NiriField::TrackpointOff,
+            ),
+            (
+                "niri-trackpoint-natural-scroll",
+                values.input_trackpoint.natural_scroll.unwrap_or(false),
+                NiriField::TrackpointNaturalScroll,
+            ),
+            (
+                "niri-trackpoint-scroll-button-lock",
+                values.input_trackpoint.scroll_button_lock.unwrap_or(false),
+                NiriField::TrackpointScrollButtonLock,
+            ),
+            (
+                "niri-trackpoint-left-handed",
+                values.input_trackpoint.left_handed.unwrap_or(false),
+                NiriField::TrackpointLeftHanded,
+            ),
+            (
+                "niri-trackpoint-middle-emulation",
+                values.input_trackpoint.middle_emulation.unwrap_or(false),
+                NiriField::TrackpointMiddleEmulation,
+            ),
+        ] {
+            items = items.push(
+                checkbox(checked)
+                    .label(self.tr(label, &[]))
+                    .on_toggle(move |value| Message::NiriBool(field, value)),
+            );
+        }
+
         for (label, checked, field) in [
             (
                 "niri-clipboard-disable-primary",

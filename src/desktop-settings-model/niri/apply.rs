@@ -5,7 +5,7 @@ use kdl::{KdlDocument, KdlEntry, KdlEntryFormat, KdlNode, KdlNodeFormat, KdlValu
 use super::read::NiriConfig;
 use super::values::{
     NiriBindAction, NiriEdgeGesture, NiriEnvVar, NiriGestures, NiriKeybind, NiriOutput,
-    NiriPosition, NiriSpawn, NiriStruts, NiriValues, NiriVrr,
+    NiriPosition, NiriSpawn, NiriStruts, NiriTrackpoint, NiriValues, NiriVrr,
 };
 use crate::error::Error;
 
@@ -151,6 +151,13 @@ fn apply_scalars(document: &mut KdlDocument, current: &NiriValues, desired: &Nir
             document,
             &["input", "mod-key-nested"],
             desired.input_mod_key_nested.as_deref().expect("checked"),
+        );
+    }
+    if desired.input_trackpoint != current.input_trackpoint {
+        apply_trackpoint(
+            document,
+            &current.input_trackpoint,
+            &desired.input_trackpoint,
         );
     }
     if differs(desired.overview_zoom, current.overview_zoom) {
@@ -952,4 +959,70 @@ fn check_number(value: Option<f64>, min: f64, max: f64, name: &str) -> Result<()
         return Err(Error::Invalid(format!("{name} is out of range")));
     }
     Ok(())
+}
+
+fn apply_trackpoint(
+    document: &mut KdlDocument,
+    current: &NiriTrackpoint,
+    desired: &NiriTrackpoint,
+) {
+    set_flag(
+        document,
+        &["input", "trackpoint", "off"],
+        desired.off == Some(true),
+    );
+    set_flag(
+        document,
+        &["input", "trackpoint", "natural-scroll"],
+        desired.natural_scroll == Some(true),
+    );
+    set_flag(
+        document,
+        &["input", "trackpoint", "scroll-button-lock"],
+        desired.scroll_button_lock == Some(true),
+    );
+    set_flag(
+        document,
+        &["input", "trackpoint", "left-handed"],
+        desired.left_handed == Some(true),
+    );
+    set_flag(
+        document,
+        &["input", "trackpoint", "middle-emulation"],
+        desired.middle_emulation == Some(true),
+    );
+    if differs(desired.accel_speed, current.accel_speed) {
+        set_number(
+            document,
+            &["input", "trackpoint", "accel-speed"],
+            desired.accel_speed.expect("checked"),
+        );
+    }
+    if differs_ref(
+        desired.accel_profile.as_deref(),
+        current.accel_profile.as_deref(),
+    ) {
+        set_string(
+            document,
+            &["input", "trackpoint", "accel-profile"],
+            desired.accel_profile.as_deref().expect("checked"),
+        );
+    }
+    if differs_ref(
+        desired.scroll_method.as_deref(),
+        current.scroll_method.as_deref(),
+    ) {
+        set_string(
+            document,
+            &["input", "trackpoint", "scroll-method"],
+            desired.scroll_method.as_deref().expect("checked"),
+        );
+    }
+    if differs(desired.scroll_button, current.scroll_button) {
+        set_integer(
+            document,
+            &["input", "trackpoint", "scroll-button"],
+            desired.scroll_button.expect("checked"),
+        );
+    }
 }

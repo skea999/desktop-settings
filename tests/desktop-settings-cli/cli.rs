@@ -1256,3 +1256,26 @@ fn niri_input_extras_are_settable() {
     );
     assert!(rendered.contains("mod-key \"Super\""), "{rendered}");
 }
+
+#[test]
+fn niri_trackpoint_is_settable() {
+    let path = temp_config("niri-trackpoint", b"layout {\n    gaps 8\n}\n");
+    for (key, value) in [
+        ("input.trackpoint.natural-scroll", "true"),
+        ("input.trackpoint.accel-speed", "0.2"),
+        ("input.trackpoint.scroll-button", "2"),
+    ] {
+        let output = run(&[
+            "set",
+            "niri",
+            "--path",
+            key,
+            "--value",
+            value,
+            "--config",
+            path.to_str().unwrap(),
+        ]);
+        assert!(output.status.success(), "{}", stderr(&output));
+    }
+    assert!(fs::read_to_string(&path).unwrap().contains("trackpoint"));
+}

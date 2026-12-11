@@ -363,3 +363,18 @@ fn reads_and_writes_input_extras() {
     let reparsed = NiriConfig::parse(rendered).expect("reparse");
     assert_eq!(reparsed.values().input_mod_key.as_deref(), Some("Alt"));
 }
+
+#[test]
+fn reads_and_writes_trackpoint() {
+    let source = "input {\n    trackpoint {\n        natural-scroll\n        accel-speed 0.2\n        accel-profile \"adaptive\"\n        left-handed\n    }\n}\n";
+    let config = NiriConfig::parse(source).expect("parse niri");
+    assert_eq!(config.values().input_trackpoint.natural_scroll, Some(true));
+    assert_eq!(config.values().input_trackpoint.accel_speed, Some(0.2));
+
+    let mut desired = config.values().clone();
+    desired.input_trackpoint.scroll_button = Some(2);
+    desired.input_trackpoint.middle_emulation = Some(true);
+    let rendered = apply(&config, &desired).expect("apply niri");
+    let reparsed = NiriConfig::parse(rendered).expect("reparse");
+    assert_eq!(reparsed.values().input_trackpoint.scroll_button, Some(2));
+}

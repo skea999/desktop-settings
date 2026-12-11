@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.23.0] — 2026-12-10
+
+### Added
+
+- Niri trackpoint settings: off, natural scroll, acceleration, scroll method
+  and button, left-handed, middle emulation, with GUI, CLI, and tests.
+
 ## [0.22.0] — 2026-12-10
 
 ### Added

@@ -18,7 +18,7 @@ Missing groups (preserved untouched, not editable):
 | named workspaces | workspace declarations |
 | overview | **zoom done**; backdrop colour and workspace shadow missing |
 | xwayland | **off/path done**; remaining satellite settings missing |
-| input extras | **done:** power-key flag, back-and-forth, mod keys. **Missing:** tablet, touch, trackpoint, scroll methods |
+| input extras | **done:** power-key flag, back-and-forth, mod keys, trackpoint. **Missing:** trackball, tablet, touch |
 | hot corners | per-corner actions, beyond the managed boolean |
 | debug | render-drm-device and debug switches |
 

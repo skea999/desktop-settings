@@ -49,6 +49,22 @@ pub struct NiriValues {
     pub input_workspace_back_and_forth: Option<bool>,
     pub input_mod_key: Option<String>,
     pub input_mod_key_nested: Option<String>,
+    pub input_trackpoint: NiriTrackpoint,
+}
+
+/// Trackpoint settings.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NiriTrackpoint {
+    pub off: Option<bool>,
+    pub natural_scroll: Option<bool>,
+    pub accel_speed: Option<f64>,
+    pub accel_profile: Option<String>,
+    pub scroll_method: Option<String>,
+    pub scroll_button: Option<u32>,
+    pub scroll_button_lock: Option<bool>,
+    pub left_handed: Option<bool>,
+    pub middle_emulation: Option<bool>,
 }
 
 /// One Niri key binding.
