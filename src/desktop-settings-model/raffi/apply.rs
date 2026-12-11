@@ -125,6 +125,9 @@ pub fn apply(config: &RaffiConfig, values: &RaffiValues) -> Result<String, Error
     source = apply_theme_colors(&source, old, new)?;
     source = apply_preview(&source, old, new)?;
     source = apply_lists(&source, old, new)?;
+    if config.values.web_searches != values.web_searches {
+        source = super::websearch::replace(&source, &values.web_searches)?;
+    }
     Ok(source)
 }
 

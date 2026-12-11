@@ -49,9 +49,13 @@ impl RaffiConfig {
             fallbacks: yaml::get_list(&source, &["general", "fallbacks"]),
             terminal_classes: yaml::get_list(&source, &["general", "terminal_classes"]),
         };
+        let web_searches = super::websearch::parse(&source);
         Ok(Self {
             source,
-            values: RaffiValues { general },
+            values: RaffiValues {
+                general,
+                web_searches,
+            },
         })
     }
 

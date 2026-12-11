@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.20.0] — 2026-12-10
+
+### Added
+
+- Raffi web searches: add/update/delete/move entries with per-item CLI,
+  guided GUI rows, and lossless block replacement around the list.
+- Model, CLI, and GUI tests for web-search edits.
+
 ## [0.19.0] — 2026-12-10
 
 ### Added

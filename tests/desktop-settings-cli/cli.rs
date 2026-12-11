@@ -1153,3 +1153,52 @@ fn raffi_addon_toggle_via_set() {
     assert!(rendered.contains("enabled: false"));
     assert!(rendered.contains("max_items: 20"));
 }
+
+#[test]
+fn raffi_web_search_items() {
+    let path = temp_config(
+        "raffi-web",
+        b"general:\n  theme: dark\naddons:\n  web_searches:\n    - name: \"GitHub\"\n      keyword: \"gh\"\n      url: \"https://github.com/search?q={query}\"\n",
+    );
+    let add = run(&[
+        "item",
+        "raffi",
+        "web-search",
+        "add",
+        "--data",
+        "{\"name\":\"DDG\",\"keyword\":\"ddg\",\"url\":\"https://duckduckgo.com/?q={query}\"}",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+    assert!(add.status.success(), "{}", stderr(&add));
+    let rendered = fs::read_to_string(&path).unwrap();
+    assert!(rendered.contains("DDG"));
+
+    let update = run(&[
+        "item",
+        "raffi",
+        "web-search",
+        "update",
+        "--key",
+        "DDG",
+        "--data",
+        "{\"keyword\":\"duck\"}",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+    assert!(update.status.success(), "{}", stderr(&update));
+    assert!(fs::read_to_string(&path).unwrap().contains("keyword: duck"));
+
+    let delete = run(&[
+        "item",
+        "raffi",
+        "web-search",
+        "delete",
+        "--key",
+        "GitHub",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+    assert!(delete.status.success(), "{}", stderr(&delete));
+    assert!(!fs::read_to_string(&path).unwrap().contains("GitHub"));
+}

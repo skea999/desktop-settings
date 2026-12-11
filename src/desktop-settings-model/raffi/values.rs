@@ -10,7 +10,10 @@ use serde::{Deserialize, Serialize};
 #[serde(default)]
 pub struct RaffiValues {
     pub general: RaffiGeneral,
+    pub web_searches: Vec<WebSearch>,
 }
+
+pub use super::websearch::WebSearch;
 
 /// Scalar entries under `general:`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

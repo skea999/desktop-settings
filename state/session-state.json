@@ -1,6 +1,6 @@
 {
   "goal": "desktop-settings: a daemon-free Rust/iced GUI that edits ashell and Niri configuration with lossless writes, blocking validation, and explicit Apply.",
-  "status": "release-0.19.0",
+  "status": "release-0.20.0",
   "repository": "https://github.com/skea999/desktop-settings",
   "active_goals": [
     "Phases 1-8 complete.",
@@ -48,8 +48,7 @@
     "The upstream ashell validate command does not exist yet."
   ],
   "next_actions": [
-    "Raffi web searches list (next).",
-    "Raffi launchers are deferred backlog (docs/coverage/raffi.md).",
+    "Raffi launchers deferred backlog.",
     "Complete partial coverage (Niri, Veila, Stasis).",
     "Runtime validation for greetd, ReGreet, Veila stays open until upstream provides it."
   ],

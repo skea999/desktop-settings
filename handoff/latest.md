@@ -1,7 +1,7 @@
 # Handoff
 
 **Active state:** `state/session-state.json`
-**Release:** `v0.19.0`
+**Release:** `v0.20.0`
 **Changelog:** `CHANGELOG.md`
 
 ## Current position
@@ -38,7 +38,7 @@ Release tarball and sha256 are published per tag; Nix runs only on tags.
 ## Next work
 
 - Raffi launchers are explicitly deferred backlog.
-- Raffi web searches are next.
+- Raffi web searches are implemented; launchers remain deferred.
 - Complete partial integrations using `docs/coverage/`.
 - PII scan covers email and phone.
 - Duplicate audit: `docs/coverage/dependency-duplicates.md`; gate scoped to the shipped musl target.

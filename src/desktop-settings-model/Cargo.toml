@@ -38,6 +38,10 @@ name = "stasis"
 path = "../../tests/desktop-settings-model/stasis.rs"
 
 [[test]]
+name = "raffi_websearch"
+path = "../../tests/desktop-settings-model/raffi_websearch.rs"
+
+[[test]]
 name = "raffi_nested"
 path = "../../tests/desktop-settings-model/raffi_nested.rs"
 

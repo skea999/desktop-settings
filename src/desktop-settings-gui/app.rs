@@ -168,6 +168,28 @@ pub enum RaffiField {
     TerminalClasses,
 }
 
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WebSearchField {
+    Name,
+    Keyword,
+    Url,
+    Icon,
+    CloseOnAction,
+}
+
+impl WebSearchField {
+    fn placeholder(self) -> &'static str {
+        match self {
+            Self::Name => "e.g. GitHub",
+            Self::Keyword => "e.g. gh",
+            Self::Url => "https://example.com/search?q={query}",
+            Self::Icon => "icon name",
+            Self::CloseOnAction => "true, false, or empty",
+        }
+    }
+}
+
 impl RaffiField {
     fn placeholder(self) -> &'static str {
         match self {
@@ -963,6 +985,9 @@ pub enum Message {
     AppsSetRole(usize, String),
     AppsResetRole(usize),
     AppsSetType(String, String),
+    RaffiWebAdd,
+    RaffiWebDelete(usize),
+    RaffiWebText(usize, WebSearchField, String),
     AppsResetType(String),
     SetLanguage(String),
     OpenAbout,
@@ -1276,6 +1301,18 @@ impl App {
             }
             Message::RaffiAddon(name, enabled) => {
                 self.toggle_raffi_addon(&name, enabled);
+                Task::none()
+            }
+            Message::RaffiWebAdd => {
+                self.raffi_web_add();
+                Task::none()
+            }
+            Message::RaffiWebDelete(index) => {
+                self.raffi_web_delete(index);
+                Task::none()
+            }
+            Message::RaffiWebText(index, field, value) => {
+                self.raffi_web_text(index, field, &value);
                 Task::none()
             }
             Message::AwwwPath(value) => {
@@ -2943,6 +2980,46 @@ impl App {
             editor.notice = None;
         }
         let _ = self.apply_component(Component::Raffi, false);
+    }
+
+    fn raffi_web_add(&mut self) {
+        if let Some(form) = &mut self.raffi_form {
+            form.values
+                .web_searches
+                .push(desktop_settings_model::raffi::WebSearch::default());
+        }
+        self.render_raffi_draft();
+    }
+
+    fn raffi_web_delete(&mut self, index: usize) {
+        if let Some(form) = &mut self.raffi_form
+            && index < form.values.web_searches.len()
+        {
+            form.values.web_searches.remove(index);
+        }
+        self.render_raffi_draft();
+    }
+
+    fn raffi_web_text(&mut self, index: usize, field: WebSearchField, value: &str) {
+        if let Some(form) = &mut self.raffi_form
+            && let Some(search) = form.values.web_searches.get_mut(index)
+        {
+            let text = (!value.is_empty()).then(|| value.to_owned());
+            match field {
+                WebSearchField::Name => search.name = value.to_owned(),
+                WebSearchField::Keyword => search.keyword = value.to_owned(),
+                WebSearchField::Url => search.url = value.to_owned(),
+                WebSearchField::Icon => search.icon = text,
+                WebSearchField::CloseOnAction => {
+                    search.close_on_action = if value.is_empty() {
+                        None
+                    } else {
+                        value.parse::<bool>().ok()
+                    };
+                }
+            }
+        }
+        self.render_raffi_draft();
     }
 
     fn render_raffi_draft(&mut self) {
@@ -5240,6 +5317,48 @@ impl App {
         ] {
             items = items.push(self.raffi_text_field(label, value, field));
         }
+        items = items.push(text(self.tr("raffi-web-searches", &[])).size(20));
+        for (index, search) in form.values.web_searches.iter().enumerate() {
+            let fields = [
+                ("name", search.name.clone(), WebSearchField::Name),
+                ("keyword", search.keyword.clone(), WebSearchField::Keyword),
+                ("url", search.url.clone(), WebSearchField::Url),
+                (
+                    "icon",
+                    search.icon.clone().unwrap_or_default(),
+                    WebSearchField::Icon,
+                ),
+                (
+                    "close_on_action",
+                    search
+                        .close_on_action
+                        .map(|value| value.to_string())
+                        .unwrap_or_default(),
+                    WebSearchField::CloseOnAction,
+                ),
+            ];
+            for (label, value, field) in fields {
+                items = items.push(
+                    row![
+                        text(label),
+                        text_input(field.placeholder(), &value)
+                            .on_input(move |value| Message::RaffiWebText(index, field, value))
+                            .width(Fill),
+                    ]
+                    .spacing(8),
+                );
+            }
+            items = items.push(
+                button(text(self.tr("delete", &[])))
+                    .style(theme::danger_button)
+                    .on_press(Message::RaffiWebDelete(index)),
+            );
+        }
+        items = items.push(
+            button(text(self.tr("raffi-web-add", &[])))
+                .style(theme::primary_button)
+                .on_press(Message::RaffiWebAdd),
+        );
         items = items.push(text(self.tr("raffi-addons", &[])).size(20));
         for (name, enabled) in &form.addons {
             let name = name.clone();

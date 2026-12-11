@@ -5,7 +5,8 @@ use std::path::PathBuf;
 use desktop_settings_core::detect::{Component, Detection};
 use desktop_settings_gui::app::{
     AshellField, ButtonField, ConfirmKind, CustomModuleField, GreetdField, NiriEnvField, NiriField,
-    NiriOutputField, RaffiField, RegreetField, StasisField, VeilaField, WindowKind, page_bounds,
+    NiriOutputField, RaffiField, RegreetField, StasisField, VeilaField, WebSearchField, WindowKind,
+    page_bounds,
 };
 use desktop_settings_gui::{App, Args, Message, Section};
 use desktop_settings_model::ashell::AshellConfig;
@@ -1248,4 +1249,51 @@ fn raffi_list_fields_reach_the_file() {
         rendered.contains("fallbacks: [addons.terminal]"),
         "{rendered}"
     );
+}
+
+#[test]
+fn raffi_web_search_edits_reach_the_file() {
+    let path = temp_config(
+        "raffi-web-gui",
+        b"general:\n  theme: dark\naddons:\n  web_searches:\n    - name: \"GitHub\"\n      keyword: \"gh\"\n      url: \"https://github.com/search?q={query}\"\n",
+    );
+    let mut app = App::for_test(
+        Args {
+            ashell_config: None,
+            niri_config: None,
+            greetd_config: None,
+            regreet_config: None,
+            veila_config: None,
+            stasis_config: None,
+            raffi_config: Some(path.clone()),
+            mimeapps_config: None,
+            lang: None,
+        },
+        Detection {
+            raffi: Some(PathBuf::from("/bin/raffi")),
+            ..Detection::default()
+        },
+    );
+    let _ = app.update(Message::SelectComponent(Component::Raffi));
+    let _ = app.update(Message::RaffiWebAdd);
+    let _ = app.update(Message::RaffiWebText(
+        1,
+        WebSearchField::Name,
+        "DDG".to_owned(),
+    ));
+    let _ = app.update(Message::RaffiWebText(
+        1,
+        WebSearchField::Keyword,
+        "ddg".to_owned(),
+    ));
+    let _ = app.update(Message::RaffiWebText(
+        1,
+        WebSearchField::Url,
+        "https://duckduckgo.com/?q={query}".to_owned(),
+    ));
+    let _ = app.update(Message::Apply(Component::Raffi));
+
+    let rendered = std::fs::read_to_string(&path).unwrap();
+    assert!(rendered.contains("DDG"), "{rendered}");
+    assert!(rendered.contains("keyword: ddg"), "{rendered}");
 }

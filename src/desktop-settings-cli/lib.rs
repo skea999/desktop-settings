@@ -199,6 +199,7 @@ pub enum ItemKind {
     CustomModules,
     CustomButtons,
     Env,
+    WebSearch,
 }
 
 /// Applications subcommands.
@@ -1153,6 +1154,7 @@ fn item_identity(kind: ItemKind, item: &serde_json::Value) -> Option<String> {
     let field = match kind {
         ItemKind::Binds => "key",
         ItemKind::Spawn | ItemKind::Env => return None,
+        ItemKind::WebSearch => "name",
         ItemKind::Outputs
         | ItemKind::Environment
         | ItemKind::CustomModules
@@ -1181,6 +1183,7 @@ impl ItemKind {
             Self::CustomModules => "custom modules",
             Self::CustomButtons => "custom buttons",
             Self::Env => "environment variables",
+            Self::WebSearch => "web searches",
         }
     }
 
@@ -1193,6 +1196,7 @@ impl ItemKind {
                 matches!(component, ComponentArg::Ashell)
             }
             Self::Env => matches!(component, ComponentArg::Regreet),
+            Self::WebSearch => matches!(component, ComponentArg::Raffi),
         }
     }
 
@@ -1205,6 +1209,7 @@ impl ItemKind {
             Self::CustomModules => &["CustomModule"],
             Self::CustomButtons => &["settings", "CustomButton"],
             Self::Env => &["env"],
+            Self::WebSearch => &["web_searches"],
         }
     }
 }

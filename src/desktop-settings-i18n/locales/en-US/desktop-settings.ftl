@@ -481,3 +481,5 @@ raffi-main-view-entries = Main view sources
 raffi-main-view-exclude = Excluded sources
 raffi-fallbacks = Fallback rows
 raffi-terminal-classes = Terminal window classes
+raffi-web-searches = Web searches
+raffi-web-add = Add web search

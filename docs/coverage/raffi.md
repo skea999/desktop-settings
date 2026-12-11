@@ -11,7 +11,7 @@ Missing:
 | Area | Notes |
 |---|---|
 | `general` extras | **done:** preview.*, theme_colors, main_view, fallbacks, terminal_classes (GUI + CLI) |
-| `addons` | **done** enable-only checkboxes; per-addon fields deferred by ADR 0006. Web searches are a separate list to implement. |
+| `addons` | **done** enable-only checkboxes; per-addon fields deferred by ADR 0006. **done:** `web_searches` list. |
 | `launchers` | **deferred backlog:** `launchers.yaml` entries, arguments, conditions. Not implemented. |
 | `version` | top-level schema version |
 
