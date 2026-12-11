@@ -35,6 +35,8 @@ Release tarball and sha256 are published per tag; Nix runs only on tags.
   replaces. External changes open an overwrite confirmation.
 - Child windows share one `App`; no daemon or IPC.
 
+## Raffi launchers are explicitly deferred backlog.
+
 ## Next work
 
 - `/etc/greetd` writes use the pkexec helper when the directory is not writable.

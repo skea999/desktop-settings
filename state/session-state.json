@@ -48,8 +48,9 @@
     "The upstream ashell validate command does not exist yet."
   ],
   "next_actions": [
-    "Raffi: wire nested general GUI, then main_view/fallbacks/terminal_classes, launchers, web searches.",
-    "Complete partial coverage (Niri, Veila, Stasis, Raffi).",
+    "Raffi web searches list (next).",
+    "Raffi launchers are deferred backlog (docs/coverage/raffi.md).",
+    "Complete partial coverage (Niri, Veila, Stasis).",
     "Runtime validation for greetd, ReGreet, Veila stays open until upstream provides it."
   ],
   "upstream": {
