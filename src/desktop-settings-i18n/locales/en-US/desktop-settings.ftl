@@ -487,3 +487,7 @@ niri-overview-zoom = Overview zoom
 niri-xwayland-path = Xwayland satellite path
 niri-clipboard-disable-primary = Disable primary clipboard
 niri-xwayland-off = Disable Xwayland satellite
+niri-mod-key = Mod key
+niri-mod-key-nested = Nested mod key
+niri-disable-power-key = Disable power key handling
+niri-workspace-back-and-forth = Workspace back and forth

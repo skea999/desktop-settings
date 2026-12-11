@@ -113,6 +113,46 @@ fn apply_scalars(document: &mut KdlDocument, current: &NiriValues, desired: &Nir
             desired.clipboard_disable_primary == Some(true),
         );
     }
+    if differs(
+        desired.input_disable_power_key,
+        current.input_disable_power_key,
+    ) {
+        set_flag(
+            document,
+            &["input", "disable-power-key-handling"],
+            desired.input_disable_power_key == Some(true),
+        );
+    }
+    if differs(
+        desired.input_workspace_back_and_forth,
+        current.input_workspace_back_and_forth,
+    ) {
+        set_flag(
+            document,
+            &["input", "workspace-auto-back-and-forth"],
+            desired.input_workspace_back_and_forth == Some(true),
+        );
+    }
+    if differs_ref(
+        desired.input_mod_key.as_deref(),
+        current.input_mod_key.as_deref(),
+    ) {
+        set_string(
+            document,
+            &["input", "mod-key"],
+            desired.input_mod_key.as_deref().expect("checked"),
+        );
+    }
+    if differs_ref(
+        desired.input_mod_key_nested.as_deref(),
+        current.input_mod_key_nested.as_deref(),
+    ) {
+        set_string(
+            document,
+            &["input", "mod-key-nested"],
+            desired.input_mod_key_nested.as_deref().expect("checked"),
+        );
+    }
     if differs(desired.overview_zoom, current.overview_zoom) {
         set_number(
             document,

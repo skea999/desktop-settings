@@ -1228,3 +1228,31 @@ fn niri_misc_scalars_are_settable() {
     assert!(rendered.contains("xwayland-satellite"), "{rendered}");
     assert!(rendered.contains("disable-primary"), "{rendered}");
 }
+
+#[test]
+fn niri_input_extras_are_settable() {
+    let path = temp_config("niri-input", b"layout {\n    gaps 8\n}\n");
+    for (key, value) in [
+        ("input.disable-power-key-handling", "true"),
+        ("input.workspace-auto-back-and-forth", "true"),
+        ("input.mod-key", "\"Super\""),
+    ] {
+        let output = run(&[
+            "set",
+            "niri",
+            "--path",
+            key,
+            "--value",
+            value,
+            "--config",
+            path.to_str().unwrap(),
+        ]);
+        assert!(output.status.success(), "{}", stderr(&output));
+    }
+    let rendered = fs::read_to_string(&path).unwrap();
+    assert!(
+        rendered.contains("disable-power-key-handling"),
+        "{rendered}"
+    );
+    assert!(rendered.contains("mod-key \"Super\""), "{rendered}");
+}

@@ -792,6 +792,12 @@ fn set_niri_value(values: &mut NiriValues, path: &str, value: &str) -> Result<()
         "xwayland-satellite.off" => values.xwayland_satellite_off = Some(boolean()?),
         "xwayland-satellite.path" => values.xwayland_satellite_path = Some(string()),
         "clipboard.disable-primary" => values.clipboard_disable_primary = Some(boolean()?),
+        "input.disable-power-key-handling" => values.input_disable_power_key = Some(boolean()?),
+        "input.workspace-auto-back-and-forth" => {
+            values.input_workspace_back_and_forth = Some(boolean()?);
+        }
+        "input.mod-key" => values.input_mod_key = Some(string()),
+        "input.mod-key-nested" => values.input_mod_key_nested = Some(string()),
         "hotkey-overlay.skip-at-startup" => {
             values.hotkey_overlay_skip_at_startup = Some(boolean()?);
         }

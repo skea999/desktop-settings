@@ -45,6 +45,10 @@ pub struct NiriValues {
     pub overview_zoom: Option<f64>,
     pub xwayland_satellite_off: Option<bool>,
     pub xwayland_satellite_path: Option<String>,
+    pub input_disable_power_key: Option<bool>,
+    pub input_workspace_back_and_forth: Option<bool>,
+    pub input_mod_key: Option<String>,
+    pub input_mod_key_nested: Option<String>,
 }
 
 /// One Niri key binding.

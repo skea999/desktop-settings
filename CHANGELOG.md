@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.22.0] — 2026-12-10
+
+### Added
+
+- Niri input extras: `disable-power-key-handling`,
+  `workspace-auto-back-and-forth`, `mod-key`, and `mod-key-nested`, with GUI
+  controls, CLI paths, and tests.
+
 ## [0.21.0] — 2026-12-10
 
 ### Added

@@ -424,6 +424,10 @@ pub enum NiriField {
     OverviewZoom,
     XwaylandOff,
     XwaylandPath,
+    InputDisablePowerKey,
+    InputWorkspaceBackAndForth,
+    InputModKey,
+    InputModKeyNested,
 }
 
 impl NiriField {
@@ -2073,6 +2077,8 @@ impl App {
                 values.gestures.dnd_edge_workspace_switch.delay_ms = value.parse().ok();
             }
             NiriField::OverviewZoom => values.overview_zoom = value.parse().ok(),
+            NiriField::InputModKey => values.input_mod_key = string(),
+            NiriField::InputModKeyNested => values.input_mod_key_nested = string(),
             NiriField::XwaylandPath => values.xwayland_satellite_path = string(),
             NiriField::EdgeWorkspaceSpeed => {
                 values.gestures.dnd_edge_workspace_switch.max_speed = value.parse().ok();
@@ -2086,7 +2092,9 @@ impl App {
             | NiriField::HotkeySkip
             | NiriField::HotCornersOff
             | NiriField::ClipboardDisablePrimary
-            | NiriField::XwaylandOff => {}
+            | NiriField::XwaylandOff
+            | NiriField::InputDisablePowerKey
+            | NiriField::InputWorkspaceBackAndForth => {}
         }
         self.render_niri_draft();
     }
@@ -2109,6 +2117,10 @@ impl App {
                 values.clipboard_disable_primary = Some(value);
             }
             NiriField::XwaylandOff => values.xwayland_satellite_off = Some(value),
+            NiriField::InputDisablePowerKey => values.input_disable_power_key = Some(value),
+            NiriField::InputWorkspaceBackAndForth => {
+                values.input_workspace_back_and_forth = Some(value);
+            }
             _ => {}
         }
         self.render_niri_draft();
@@ -6760,6 +6772,16 @@ impl App {
             values.xwayland_satellite_path.clone().unwrap_or_default(),
             NiriField::XwaylandPath,
         ));
+        items = items.push(self.niri_text_field(
+            "niri-mod-key",
+            values.input_mod_key.clone().unwrap_or_default(),
+            NiriField::InputModKey,
+        ));
+        items = items.push(self.niri_text_field(
+            "niri-mod-key-nested",
+            values.input_mod_key_nested.clone().unwrap_or_default(),
+            NiriField::InputModKeyNested,
+        ));
         for (label, checked, field) in [
             (
                 "niri-clipboard-disable-primary",
@@ -6770,6 +6792,16 @@ impl App {
                 "niri-xwayland-off",
                 values.xwayland_satellite_off.unwrap_or(false),
                 NiriField::XwaylandOff,
+            ),
+            (
+                "niri-disable-power-key",
+                values.input_disable_power_key.unwrap_or(false),
+                NiriField::InputDisablePowerKey,
+            ),
+            (
+                "niri-workspace-back-and-forth",
+                values.input_workspace_back_and_forth.unwrap_or(false),
+                NiriField::InputWorkspaceBackAndForth,
             ),
         ] {
             items = items.push(

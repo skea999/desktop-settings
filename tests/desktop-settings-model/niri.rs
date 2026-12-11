@@ -347,3 +347,19 @@ fn reads_and_writes_misc_scalars() {
     let reparsed = NiriConfig::parse(rendered).expect("reparse niri");
     assert_eq!(reparsed.values().overview_zoom, Some(0.75));
 }
+
+#[test]
+fn reads_and_writes_input_extras() {
+    let source = "input {\n    disable-power-key-handling\n    workspace-auto-back-and-forth\n    mod-key \"Super\"\n    mod-key-nested \"Alt\"\n}\n";
+    let config = NiriConfig::parse(source).expect("parse niri");
+    let values = config.values();
+    assert_eq!(values.input_disable_power_key, Some(true));
+    assert_eq!(values.input_mod_key.as_deref(), Some("Super"));
+
+    let mut desired = values.clone();
+    desired.input_mod_key = Some("Alt".to_owned());
+    desired.input_workspace_back_and_forth = Some(false);
+    let rendered = apply(&config, &desired).expect("apply niri");
+    let reparsed = NiriConfig::parse(rendered).expect("reparse");
+    assert_eq!(reparsed.values().input_mod_key.as_deref(), Some("Alt"));
+}

@@ -487,3 +487,7 @@ niri-overview-zoom = Zoom panoramica
 niri-xwayland-path = Percorso satellite Xwayland
 niri-clipboard-disable-primary = Disattiva appunti primari
 niri-xwayland-off = Disattiva satellite Xwayland
+niri-mod-key = Tasto mod
+niri-mod-key-nested = Tasto mod annidato
+niri-disable-power-key = Disattiva gestione tasto accensione
+niri-workspace-back-and-forth = Va e vieni area di lavoro

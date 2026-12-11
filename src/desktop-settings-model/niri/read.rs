@@ -100,6 +100,10 @@ fn parse_values(doc: &KdlDocument) -> NiriValues {
         overview_zoom: number(child(doc, "overview", "zoom")),
         xwayland_satellite_off: flag(child(doc, "xwayland-satellite", "off")),
         xwayland_satellite_path: string(child(doc, "xwayland-satellite", "path")),
+        input_disable_power_key: flag(child(doc, "input", "disable-power-key-handling")),
+        input_workspace_back_and_forth: flag(child(doc, "input", "workspace-auto-back-and-forth")),
+        input_mod_key: string(child(doc, "input", "mod-key")),
+        input_mod_key_nested: string(child(doc, "input", "mod-key-nested")),
     }
 }
 
