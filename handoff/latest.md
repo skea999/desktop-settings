@@ -35,17 +35,14 @@ Release tarball and sha256 are published per tag; Nix runs only on tags.
   replaces. External changes open an overwrite confirmation.
 - Child windows share one `App`; no daemon or IPC.
 
-## Raffi launchers are explicitly deferred backlog.
-
 ## Next work
 
-- `/etc/greetd` writes use the pkexec helper when the directory is not writable.
+- Raffi launchers are explicitly deferred backlog.
+- Raffi web searches are next.
 - Complete partial integrations using `docs/coverage/`.
-- PII scan added (email + phone). Raffi addon toggles implemented (ADR 0006).
-Duplicate audit: `docs/coverage/dependency-duplicates.md`; gate scoped to the shipped musl target.
-- Runtime validation for greetd, ReGreet, and Veila stays open until upstream
-  provides a validator. Reset to defaults is Ashell-only by policy.
-- Upstream: propose `ashell config validate <path>`; pending maintainer reply.
+- PII scan covers email and phone.
+- Duplicate audit: `docs/coverage/dependency-duplicates.md`; gate scoped to the shipped musl target.
+- `/etc/greetd` writes use the pkexec helper when the directory is not writable.
 
 ## Read next
 
