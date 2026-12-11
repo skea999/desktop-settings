@@ -802,6 +802,20 @@ fn set_niri_value(values: &mut NiriValues, path: &str, value: &str) -> Result<()
         "input.trackball.middle-emulation" => {
             values.input_trackball.middle_emulation = Some(boolean()?);
         }
+        "input.tablet.off" => values.input_tablet.off = Some(boolean()?),
+        "input.tablet.map-to-output" => values.input_tablet.map_to_output = Some(string()),
+        "input.tablet.left-handed" => values.input_tablet.left_handed = Some(boolean()?),
+        "input.touch.off" => values.input_touch.off = Some(boolean()?),
+        "input.touch.tap" => values.input_touch.tap = Some(boolean()?),
+        "input.touch.dwt" => values.input_touch.dwt = Some(boolean()?),
+        "input.touch.dwtp" => values.input_touch.dwtp = Some(boolean()?),
+        "input.touch.drag-lock" => values.input_touch.drag_lock = Some(boolean()?),
+        "input.touch.natural-scroll" => values.input_touch.natural_scroll = Some(boolean()?),
+        "input.touch.left-handed" => values.input_touch.left_handed = Some(boolean()?),
+        "input.touch.disabled-on-external-mouse" => {
+            values.input_touch.disabled_on_external_mouse = Some(boolean()?);
+        }
+        "input.touch.middle-emulation" => values.input_touch.middle_emulation = Some(boolean()?),
         "cursor.xcursor-size" => values.cursor_size = Some(integer()?),
         "cursor.xcursor-theme" => values.cursor_theme = Some(string()),
         "screenshot-path" => values.screenshot_path = Some(string()),

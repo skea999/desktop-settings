@@ -393,3 +393,18 @@ fn reads_and_writes_trackball() {
         Some(true)
     );
 }
+
+#[test]
+fn reads_and_writes_tablet_and_touch() {
+    let source = "input {\n    tablet {\n        map-to-output \"eDP-1\"\n        left-handed\n    }\n    touch {\n        tap\n        dwt\n    }\n}\n";
+    let config = NiriConfig::parse(source).expect("parse niri");
+    assert_eq!(config.values().input_tablet.left_handed, Some(true));
+    assert_eq!(config.values().input_touch.tap, Some(true));
+
+    let mut desired = config.values().clone();
+    desired.input_touch.middle_emulation = Some(true);
+    desired.input_tablet.off = Some(true);
+    let rendered = apply(&config, &desired).expect("apply niri");
+    let reparsed = NiriConfig::parse(rendered).expect("reparse");
+    assert_eq!(reparsed.values().input_touch.middle_emulation, Some(true));
+}

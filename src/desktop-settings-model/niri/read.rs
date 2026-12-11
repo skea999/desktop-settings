@@ -4,7 +4,8 @@ use kdl::{KdlDocument, KdlNode, KdlValue};
 
 use super::values::{
     NiriBindAction, NiriEdgeGesture, NiriEnvVar, NiriGestures, NiriKeybind, NiriOutput,
-    NiriPosition, NiriSpawn, NiriStruts, NiriTrackpoint, NiriValues, NiriVrr,
+    NiriPosition, NiriSpawn, NiriStruts, NiriTablet, NiriTouch, NiriTrackpoint, NiriValues,
+    NiriVrr,
 };
 use crate::error::Error;
 
@@ -106,6 +107,32 @@ fn parse_values(doc: &KdlDocument) -> NiriValues {
         input_mod_key_nested: string(child(doc, "input", "mod-key-nested")),
         input_trackpoint: pointer(doc, "trackpoint"),
         input_trackball: pointer(doc, "trackball"),
+        input_tablet: tablet(doc),
+        input_touch: touch(doc),
+    }
+}
+
+fn tablet(doc: &KdlDocument) -> NiriTablet {
+    let get = |key: &str| child(doc, "input", "tablet").and_then(|node| node.children()?.get(key));
+    NiriTablet {
+        off: flag(get("off")),
+        map_to_output: string(get("map-to-output")),
+        left_handed: flag(get("left-handed")),
+    }
+}
+
+fn touch(doc: &KdlDocument) -> NiriTouch {
+    let get = |key: &str| child(doc, "input", "touch").and_then(|node| node.children()?.get(key));
+    NiriTouch {
+        off: flag(get("off")),
+        tap: flag(get("tap")),
+        dwt: flag(get("dwt")),
+        dwtp: flag(get("dwtp")),
+        drag_lock: flag(get("drag-lock")),
+        natural_scroll: flag(get("natural-scroll")),
+        left_handed: flag(get("left-handed")),
+        disabled_on_external_mouse: flag(get("disabled-on-external-mouse")),
+        middle_emulation: flag(get("middle-emulation")),
     }
 }
 

@@ -1296,3 +1296,25 @@ fn niri_trackball_is_settable() {
     assert!(output.status.success(), "{}", stderr(&output));
     assert!(fs::read_to_string(&path).unwrap().contains("trackball"));
 }
+
+#[test]
+fn niri_tablet_and_touch_are_settable() {
+    let path = temp_config("niri-tablet", b"layout {\n    gaps 8\n}\n");
+    for (key, value) in [
+        ("input.tablet.map-to-output", "\"eDP-1\""),
+        ("input.touch.tap", "true"),
+    ] {
+        let output = run(&[
+            "set",
+            "niri",
+            "--path",
+            key,
+            "--value",
+            value,
+            "--config",
+            path.to_str().unwrap(),
+        ]);
+        assert!(output.status.success(), "{}", stderr(&output));
+    }
+    assert!(fs::read_to_string(&path).unwrap().contains("tablet"));
+}

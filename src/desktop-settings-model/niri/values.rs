@@ -51,6 +51,32 @@ pub struct NiriValues {
     pub input_mod_key_nested: Option<String>,
     pub input_trackpoint: NiriTrackpoint,
     pub input_trackball: NiriTrackpoint,
+    pub input_tablet: NiriTablet,
+    pub input_touch: NiriTouch,
+}
+
+/// Tablet settings.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NiriTablet {
+    pub off: Option<bool>,
+    pub map_to_output: Option<String>,
+    pub left_handed: Option<bool>,
+}
+
+/// Touchscreen settings.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NiriTouch {
+    pub off: Option<bool>,
+    pub tap: Option<bool>,
+    pub dwt: Option<bool>,
+    pub dwtp: Option<bool>,
+    pub drag_lock: Option<bool>,
+    pub natural_scroll: Option<bool>,
+    pub left_handed: Option<bool>,
+    pub disabled_on_external_mouse: Option<bool>,
+    pub middle_emulation: Option<bool>,
 }
 
 /// Trackpoint settings.

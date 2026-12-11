@@ -5,7 +5,8 @@ use kdl::{KdlDocument, KdlEntry, KdlEntryFormat, KdlNode, KdlNodeFormat, KdlValu
 use super::read::NiriConfig;
 use super::values::{
     NiriBindAction, NiriEdgeGesture, NiriEnvVar, NiriGestures, NiriKeybind, NiriOutput,
-    NiriPosition, NiriSpawn, NiriStruts, NiriTrackpoint, NiriValues, NiriVrr,
+    NiriPosition, NiriSpawn, NiriStruts, NiriTablet, NiriTouch, NiriTrackpoint, NiriValues,
+    NiriVrr,
 };
 use crate::error::Error;
 
@@ -168,6 +169,12 @@ fn apply_scalars(document: &mut KdlDocument, current: &NiriValues, desired: &Nir
             &current.input_trackball,
             &desired.input_trackball,
         );
+    }
+    if desired.input_tablet != current.input_tablet {
+        apply_tablet(document, &current.input_tablet, &desired.input_tablet);
+    }
+    if desired.input_touch != current.input_touch {
+        apply_touch(document, &current.input_touch, &desired.input_touch);
     }
     if differs(desired.overview_zoom, current.overview_zoom) {
         set_number(
@@ -1034,5 +1041,62 @@ fn apply_pointer(
             &["input", device, "scroll-button"],
             desired.scroll_button.expect("checked"),
         );
+    }
+}
+
+fn apply_tablet(document: &mut KdlDocument, current: &NiriTablet, desired: &NiriTablet) {
+    if differs(desired.off, current.off) {
+        set_flag(
+            document,
+            &["input", "tablet", "off"],
+            desired.off == Some(true),
+        );
+    }
+    if differs_ref(
+        desired.map_to_output.as_deref(),
+        current.map_to_output.as_deref(),
+    ) {
+        set_string(
+            document,
+            &["input", "tablet", "map-to-output"],
+            desired.map_to_output.as_deref().expect("checked"),
+        );
+    }
+    if differs(desired.left_handed, current.left_handed) {
+        set_flag(
+            document,
+            &["input", "tablet", "left-handed"],
+            desired.left_handed == Some(true),
+        );
+    }
+}
+
+fn apply_touch(document: &mut KdlDocument, current: &NiriTouch, desired: &NiriTouch) {
+    for (desired, current, key) in [
+        (desired.off, current.off, "off"),
+        (desired.tap, current.tap, "tap"),
+        (desired.dwt, current.dwt, "dwt"),
+        (desired.dwtp, current.dwtp, "dwtp"),
+        (desired.drag_lock, current.drag_lock, "drag-lock"),
+        (
+            desired.natural_scroll,
+            current.natural_scroll,
+            "natural-scroll",
+        ),
+        (desired.left_handed, current.left_handed, "left-handed"),
+        (
+            desired.disabled_on_external_mouse,
+            current.disabled_on_external_mouse,
+            "disabled-on-external-mouse",
+        ),
+        (
+            desired.middle_emulation,
+            current.middle_emulation,
+            "middle-emulation",
+        ),
+    ] {
+        if differs(desired, current) {
+            set_flag(document, &["input", "touch", key], desired == Some(true));
+        }
     }
 }

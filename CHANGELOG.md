@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.26.0] — 2026-12-10
+
+### Added
+
+- Niri tablet and touch models with KDL read/apply and CLI paths, plus tests.
+
 ## [0.25.0] — 2026-12-10
 
 ### Added
