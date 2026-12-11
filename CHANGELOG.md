@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.25.0] — 2026-12-10
+
+### Added
+
+- Niri trackball GUI controls, completing the trackpoint/trackball device
+  group.
+
 ## [0.24.0] — 2026-12-10
 
 ### Added

@@ -437,6 +437,15 @@ pub enum NiriField {
     TrackpointScrollButtonLock,
     TrackpointLeftHanded,
     TrackpointMiddleEmulation,
+    TrackballOff,
+    TrackballNaturalScroll,
+    TrackballAccelSpeed,
+    TrackballAccelProfile,
+    TrackballScrollMethod,
+    TrackballScrollButton,
+    TrackballScrollButtonLock,
+    TrackballLeftHanded,
+    TrackballMiddleEmulation,
 }
 
 impl NiriField {
@@ -2096,6 +2105,14 @@ impl App {
             NiriField::TrackpointScrollButton => {
                 values.input_trackpoint.scroll_button = value.parse().ok();
             }
+            NiriField::TrackballAccelSpeed => {
+                values.input_trackball.accel_speed = value.parse().ok();
+            }
+            NiriField::TrackballAccelProfile => values.input_trackball.accel_profile = string(),
+            NiriField::TrackballScrollMethod => values.input_trackball.scroll_method = string(),
+            NiriField::TrackballScrollButton => {
+                values.input_trackball.scroll_button = value.parse().ok();
+            }
             NiriField::XwaylandPath => values.xwayland_satellite_path = string(),
             NiriField::EdgeWorkspaceSpeed => {
                 values.gestures.dnd_edge_workspace_switch.max_speed = value.parse().ok();
@@ -2116,7 +2133,12 @@ impl App {
             | NiriField::TrackpointNaturalScroll
             | NiriField::TrackpointScrollButtonLock
             | NiriField::TrackpointLeftHanded
-            | NiriField::TrackpointMiddleEmulation => {}
+            | NiriField::TrackpointMiddleEmulation
+            | NiriField::TrackballOff
+            | NiriField::TrackballNaturalScroll
+            | NiriField::TrackballScrollButtonLock
+            | NiriField::TrackballLeftHanded
+            | NiriField::TrackballMiddleEmulation => {}
         }
         self.render_niri_draft();
     }
@@ -2155,6 +2177,19 @@ impl App {
             }
             NiriField::TrackpointMiddleEmulation => {
                 values.input_trackpoint.middle_emulation = Some(value);
+            }
+            NiriField::TrackballOff => values.input_trackball.off = Some(value),
+            NiriField::TrackballNaturalScroll => {
+                values.input_trackball.natural_scroll = Some(value);
+            }
+            NiriField::TrackballScrollButtonLock => {
+                values.input_trackball.scroll_button_lock = Some(value);
+            }
+            NiriField::TrackballLeftHanded => {
+                values.input_trackball.left_handed = Some(value);
+            }
+            NiriField::TrackballMiddleEmulation => {
+                values.input_trackball.middle_emulation = Some(value);
             }
             _ => {}
         }
@@ -6875,6 +6910,102 @@ impl App {
                 "niri-trackpoint-middle-emulation",
                 values.input_trackpoint.middle_emulation.unwrap_or(false),
                 NiriField::TrackpointMiddleEmulation,
+            ),
+        ] {
+            items = items.push(
+                checkbox(checked)
+                    .label(self.tr(label, &[]))
+                    .on_toggle(move |value| Message::NiriBool(field, value)),
+            );
+        }
+
+        for (label, checked, field) in [
+            (
+                "niri-clipboard-disable-primary",
+                values.clipboard_disable_primary.unwrap_or(false),
+                NiriField::ClipboardDisablePrimary,
+            ),
+            (
+                "niri-xwayland-off",
+                values.xwayland_satellite_off.unwrap_or(false),
+                NiriField::XwaylandOff,
+            ),
+            (
+                "niri-disable-power-key",
+                values.input_disable_power_key.unwrap_or(false),
+                NiriField::InputDisablePowerKey,
+            ),
+            (
+                "niri-workspace-back-and-forth",
+                values.input_workspace_back_and_forth.unwrap_or(false),
+                NiriField::InputWorkspaceBackAndForth,
+            ),
+        ] {
+            items = items.push(
+                checkbox(checked)
+                    .label(self.tr(label, &[]))
+                    .on_toggle(move |value| Message::NiriBool(field, value)),
+            );
+        }
+
+        items = items.push(text(self.tr("niri-trackball", &[])).size(20));
+        for (label, value, field) in [
+            (
+                "niri-trackball-accel-speed",
+                number_text(values.input_trackball.accel_speed),
+                NiriField::TrackballAccelSpeed,
+            ),
+            (
+                "niri-trackball-accel-profile",
+                values
+                    .input_trackball
+                    .accel_profile
+                    .clone()
+                    .unwrap_or_default(),
+                NiriField::TrackballAccelProfile,
+            ),
+            (
+                "niri-trackball-scroll-method",
+                values
+                    .input_trackball
+                    .scroll_method
+                    .clone()
+                    .unwrap_or_default(),
+                NiriField::TrackballScrollMethod,
+            ),
+            (
+                "niri-trackball-scroll-button",
+                number_text(values.input_trackball.scroll_button),
+                NiriField::TrackballScrollButton,
+            ),
+        ] {
+            items = items.push(self.niri_text_field(label, value, field));
+        }
+        for (label, checked, field) in [
+            (
+                "niri-trackball-off",
+                values.input_trackball.off.unwrap_or(false),
+                NiriField::TrackballOff,
+            ),
+            (
+                "niri-trackball-natural-scroll",
+                values.input_trackball.natural_scroll.unwrap_or(false),
+                NiriField::TrackballNaturalScroll,
+            ),
+            (
+                "niri-trackball-scroll-button-lock",
+                values.input_trackball.scroll_button_lock.unwrap_or(false),
+                NiriField::TrackballScrollButtonLock,
+            ),
+            (
+                "niri-trackball-left-handed",
+                values.input_trackball.left_handed.unwrap_or(false),
+                NiriField::TrackballLeftHanded,
+            ),
+            (
+                "niri-trackball-middle-emulation",
+                values.input_trackball.middle_emulation.unwrap_or(false),
+                NiriField::TrackballMiddleEmulation,
             ),
         ] {
             items = items.push(

@@ -148,7 +148,7 @@ dependencies = [
 
 [[package]]
 name = "ashell-validate"
-version = "0.24.0"
+version = "0.25.0"
 dependencies = [
  "hex_color",
  "regex",
@@ -550,7 +550,7 @@ checksum = "f27ae1dd37df86211c42e150270f82743308803d90a6f6e6651cd730d5e1732f"
 
 [[package]]
 name = "desktop-settings-cli"
-version = "0.24.0"
+version = "0.25.0"
 dependencies = [
  "clap",
  "desktop-settings-core",
@@ -564,7 +564,7 @@ dependencies = [
 
 [[package]]
 name = "desktop-settings-core"
-version = "0.24.0"
+version = "0.25.0"
 dependencies = [
  "desktop-settings-model",
  "serde",
@@ -574,7 +574,7 @@ dependencies = [
 
 [[package]]
 name = "desktop-settings-gui"
-version = "0.24.0"
+version = "0.25.0"
 dependencies = [
  "clap",
  "desktop-settings-core",
@@ -587,7 +587,7 @@ dependencies = [
 
 [[package]]
 name = "desktop-settings-i18n"
-version = "0.24.0"
+version = "0.25.0"
 dependencies = [
  "fluent-bundle",
  "thiserror 2.0.21",
@@ -596,7 +596,7 @@ dependencies = [
 
 [[package]]
 name = "desktop-settings-model"
-version = "0.24.0"
+version = "0.25.0"
 dependencies = [
  "kdl 6.5.0",
  "serde",
