@@ -1207,3 +1207,45 @@ fn raffi_nested_general_fields_reach_the_file() {
     assert!(rendered.contains("accent: \"#ff0000\""), "{rendered}");
     assert!(rendered.contains("font_size: 16"), "{rendered}");
 }
+
+#[test]
+fn raffi_list_fields_reach_the_file() {
+    let path = temp_config("raffi-lists", b"general:\n  theme: dark\n");
+    let mut app = App::for_test(
+        Args {
+            ashell_config: None,
+            niri_config: None,
+            greetd_config: None,
+            regreet_config: None,
+            veila_config: None,
+            stasis_config: None,
+            raffi_config: Some(path.clone()),
+            mimeapps_config: None,
+            lang: None,
+        },
+        Detection {
+            raffi: Some(PathBuf::from("/bin/raffi")),
+            ..Detection::default()
+        },
+    );
+    let _ = app.update(Message::SelectComponent(Component::Raffi));
+    let _ = app.update(Message::RaffiText(
+        RaffiField::MainViewEntries,
+        "launchers, windows".to_owned(),
+    ));
+    let _ = app.update(Message::RaffiText(
+        RaffiField::Fallbacks,
+        "addons.terminal".to_owned(),
+    ));
+    let _ = app.update(Message::Apply(Component::Raffi));
+
+    let rendered = std::fs::read_to_string(&path).unwrap();
+    assert!(
+        rendered.contains("entries: [launchers, windows]"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("fallbacks: [addons.terminal]"),
+        "{rendered}"
+    );
+}

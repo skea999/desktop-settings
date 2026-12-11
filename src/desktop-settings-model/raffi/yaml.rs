@@ -114,6 +114,90 @@ fn set_in_block(
     }
 }
 
+fn find_path(lines_list: &[String], path: &[&str]) -> Option<usize> {
+    let mut start = 0;
+    let mut end = lines_list.len();
+    let mut found = None;
+    for (depth, segment) in path.iter().enumerate() {
+        let index = find_key(lines_list, start, end, depth, segment)?;
+        found = Some(index);
+        start = index + 1;
+        end = lines::block_end(lines_list, index);
+    }
+    found
+}
+
+fn parse_flow(value: &str) -> Vec<String> {
+    let trimmed = value.trim();
+    let inner = trimmed
+        .strip_prefix('[')
+        .and_then(|value| value.strip_suffix(']'))
+        .unwrap_or(trimmed);
+    inner
+        .split(',')
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+        .map(lines::unquote)
+        .collect()
+}
+
+fn render_flow(values: &[String]) -> String {
+    let items: Vec<String> = values
+        .iter()
+        .map(|value| lines::render_string(value))
+        .collect();
+    format!("[{}]", items.join(", "))
+}
+
+/// Read a scalar list, accepting flow lists and block lists.
+#[must_use]
+pub fn get_list(source: &str, path: &[&str]) -> Vec<String> {
+    let (lines_list, _) = lines::split(source);
+    let Some(index) = find_path(&lines_list, path) else {
+        return Vec::new();
+    };
+    let inline = value_text(&lines_list[index]);
+    if !inline.is_empty() {
+        return parse_flow(&inline);
+    }
+    let base = lines::indent_of(&lines_list[index]);
+    let mut items = Vec::new();
+    for line in lines_list.iter().skip(index + 1) {
+        if lines::is_ignorable(line) {
+            continue;
+        }
+        if lines::indent_of(line) <= base {
+            break;
+        }
+        let trimmed = line.trim_start();
+        if let Some(item) = trimmed.strip_prefix("- ") {
+            items.push(lines::unquote(item.trim()));
+        }
+    }
+    items
+}
+
+/// Write a scalar list as a flow list, replacing a block list when present.
+pub fn set_list(source: &str, path: &[&str], values: &[String]) -> Result<String, Error> {
+    let rendered = render_flow(values);
+    let (mut lines_list, trailing) = lines::split(source);
+    if let Some(index) = find_path(&lines_list, path) {
+        let base = lines::indent_of(&lines_list[index]);
+        let mut end = index + 1;
+        while end < lines_list.len() {
+            let line = &lines_list[end];
+            if !lines::is_ignorable(line) && lines::indent_of(line) <= base {
+                break;
+            }
+            end += 1;
+        }
+        lines_list.drain(index + 1..end);
+        lines_list[index] = replace_value(&lines_list[index], &rendered);
+        return Ok(lines::join(&lines_list, trailing));
+    }
+    set(source, path, Some(&rendered))
+}
+
 /// Read a scalar by path, for example `["general", "theme_colors", "accent"]`.
 #[must_use]
 pub fn get(source: &str, path: &[&str]) -> Option<String> {

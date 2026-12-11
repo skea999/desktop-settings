@@ -631,6 +631,7 @@ fn set_component(
                     || value == "true"
                     || value == "false"
                     || value.parse::<f64>().is_ok()
+                    || value.starts_with('[')
                 {
                     value.to_owned()
                 } else {

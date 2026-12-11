@@ -124,6 +124,7 @@ pub fn apply(config: &RaffiConfig, values: &RaffiValues) -> Result<String, Error
     };
     source = apply_theme_colors(&source, old, new)?;
     source = apply_preview(&source, old, new)?;
+    source = apply_lists(&source, old, new)?;
     Ok(source)
 }
 
@@ -297,6 +298,53 @@ fn apply_preview(
         ),
     ] {
         source = apply_text(&source, &["general", "preview", "colors", key], old, new)?;
+    }
+    Ok(source)
+}
+
+fn apply_lists(
+    source: &str,
+    old: &super::values::RaffiGeneral,
+    new: &super::values::RaffiGeneral,
+) -> Result<String, Error> {
+    let mut source = source.to_owned();
+    if old.fallbacks != new.fallbacks {
+        source = yaml::set_list(&source, &["general", "fallbacks"], &new.fallbacks)?;
+    }
+    if old.terminal_classes != new.terminal_classes {
+        source = yaml::set_list(
+            &source,
+            &["general", "terminal_classes"],
+            &new.terminal_classes,
+        )?;
+    }
+    let old_view = old.main_view.as_ref();
+    let new_view = new.main_view.as_ref();
+    let old_entries = old_view
+        .map(|view| view.entries.as_slice())
+        .unwrap_or_default();
+    let new_entries = new_view
+        .map(|view| view.entries.as_slice())
+        .unwrap_or_default();
+    let old_exclude = old_view
+        .map(|view| view.exclude.as_slice())
+        .unwrap_or_default();
+    let new_exclude = new_view
+        .map(|view| view.exclude.as_slice())
+        .unwrap_or_default();
+    if old_entries != new_entries {
+        if new_entries.is_empty() {
+            source = yaml::set(&source, &["general", "main_view", "entries"], None)?;
+        } else {
+            source = yaml::set_list(&source, &["general", "main_view", "entries"], new_entries)?;
+        }
+    }
+    if old_exclude != new_exclude {
+        if new_exclude.is_empty() {
+            source = yaml::set(&source, &["general", "main_view", "exclude"], None)?;
+        } else {
+            source = yaml::set_list(&source, &["general", "main_view", "exclude"], new_exclude)?;
+        }
     }
     Ok(source)
 }

@@ -162,6 +162,10 @@ pub enum RaffiField {
     PreviewMonoFont,
     PreviewWidth,
     PreviewColor(usize),
+    MainViewEntries,
+    MainViewExclude,
+    Fallbacks,
+    TerminalClasses,
 }
 
 impl RaffiField {
@@ -2865,6 +2869,20 @@ impl App {
                     option,
                 );
             }
+            RaffiField::MainViewEntries => {
+                general
+                    .main_view
+                    .get_or_insert_with(Default::default)
+                    .entries = split_list(value);
+            }
+            RaffiField::MainViewExclude => {
+                general
+                    .main_view
+                    .get_or_insert_with(Default::default)
+                    .exclude = split_list(value);
+            }
+            RaffiField::Fallbacks => general.fallbacks = split_list(value),
+            RaffiField::TerminalClasses => general.terminal_classes = split_list(value),
             RaffiField::PreviewColor(index) => {
                 let preview = general.preview.get_or_insert_with(Default::default);
                 set_preview_color(
@@ -5188,6 +5206,39 @@ impl App {
                 .and_then(|colors| preview_color(colors, index))
                 .unwrap_or_default();
             items = items.push(self.raffi_text_field(key, value, RaffiField::PreviewColor(index)));
+        }
+        items = items.push(text(self.tr("raffi-lists", &[])).size(20));
+        for (label, value, field) in [
+            (
+                "raffi-main-view-entries",
+                general
+                    .main_view
+                    .as_ref()
+                    .map(|view| view.entries.join(", "))
+                    .unwrap_or_default(),
+                RaffiField::MainViewEntries,
+            ),
+            (
+                "raffi-main-view-exclude",
+                general
+                    .main_view
+                    .as_ref()
+                    .map(|view| view.exclude.join(", "))
+                    .unwrap_or_default(),
+                RaffiField::MainViewExclude,
+            ),
+            (
+                "raffi-fallbacks",
+                general.fallbacks.join(", "),
+                RaffiField::Fallbacks,
+            ),
+            (
+                "raffi-terminal-classes",
+                general.terminal_classes.join(", "),
+                RaffiField::TerminalClasses,
+            ),
+        ] {
+            items = items.push(self.raffi_text_field(label, value, field));
         }
         items = items.push(text(self.tr("raffi-addons", &[])).size(20));
         for (name, enabled) in &form.addons {
@@ -8987,6 +9038,15 @@ fn set_preview_color(
         4 => colors.accent = value,
         _ => colors.border = value,
     }
+}
+
+fn split_list(value: &str) -> Vec<String> {
+    value
+        .split(',')
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 fn is_image_path(path: &std::path::Path) -> bool {

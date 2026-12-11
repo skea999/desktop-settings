@@ -1,6 +1,6 @@
 //! Lossless Raffi YAML reader for the managed scalar subset.
 
-use super::values::{Preview, PreviewColors, RaffiGeneral, RaffiValues, ThemeColors};
+use super::values::{MainView, Preview, PreviewColors, RaffiGeneral, RaffiValues, ThemeColors};
 use super::yaml;
 use crate::error::Error;
 use crate::lines;
@@ -45,6 +45,9 @@ impl RaffiConfig {
             vim_mode: lines::bool_value(raw("vim_mode"))?,
             theme_colors: theme_colors(&source),
             preview: preview(&source),
+            main_view: main_view(&source),
+            fallbacks: yaml::get_list(&source, &["general", "fallbacks"]),
+            terminal_classes: yaml::get_list(&source, &["general", "terminal_classes"]),
         };
         Ok(Self {
             source,
@@ -111,4 +114,10 @@ fn preview(source: &str) -> Option<Preview> {
         },
     };
     (preview != Preview::default()).then_some(preview)
+}
+
+fn main_view(source: &str) -> Option<MainView> {
+    let entries = yaml::get_list(source, &["general", "main_view", "entries"]);
+    let exclude = yaml::get_list(source, &["general", "main_view", "exclude"]);
+    (!entries.is_empty() || !exclude.is_empty()).then_some(MainView { entries, exclude })
 }

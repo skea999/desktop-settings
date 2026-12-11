@@ -44,3 +44,27 @@ fn apply_updates_nested_values_and_comments() {
     assert!(rendered.contains("font_size: 16"), "{rendered}");
     assert!(rendered.contains("bg: \"#222222\""), "{rendered}");
 }
+
+#[test]
+fn reads_and_writes_lists() {
+    let source = "general:\n  fallbacks: []\n  terminal_classes:\n    - Alacritty\n  main_view:\n    entries:\n      - launchers\n      - windows\n    exclude: []\n";
+    let config = RaffiConfig::parse(source).expect("parse raffi");
+    let general = &config.values().general;
+    assert_eq!(general.fallbacks, Vec::<String>::new());
+    assert_eq!(general.terminal_classes, vec!["Alacritty"]);
+    assert_eq!(
+        general.main_view.as_ref().unwrap().entries,
+        vec!["launchers", "windows"]
+    );
+
+    let mut values = config.values().clone();
+    values.general.fallbacks = vec!["addons.terminal".to_owned()];
+    values.general.main_view.as_mut().unwrap().exclude = vec!["clipboard".to_owned()];
+    let rendered = apply(&config, &values).unwrap();
+    assert!(
+        rendered.contains("fallbacks: [addons.terminal]"),
+        "{rendered}"
+    );
+    assert!(rendered.contains("exclude: [clipboard]"), "{rendered}");
+    assert!(rendered.contains("entries:"), "{rendered}");
+}

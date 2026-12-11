@@ -47,6 +47,17 @@ pub struct RaffiGeneral {
     pub vim_mode: Option<bool>,
     pub theme_colors: Option<ThemeColors>,
     pub preview: Option<Preview>,
+    pub main_view: Option<MainView>,
+    pub fallbacks: Vec<String>,
+    pub terminal_classes: Vec<String>,
+}
+
+/// Main view source lists.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MainView {
+    pub entries: Vec<String>,
+    pub exclude: Vec<String>,
 }
 
 /// Per-colour overrides under `general.theme_colors`.

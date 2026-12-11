@@ -10,7 +10,7 @@ Missing:
 
 | Area | Notes |
 |---|---|
-| `general` extras | **done:** preview.*, theme_colors (GUI + CLI). **Missing:** main_view, fallbacks, terminal_classes |
+| `general` extras | **done:** preview.*, theme_colors, main_view, fallbacks, terminal_classes (GUI + CLI) |
 | `addons` | **done** enable-only checkboxes; per-addon fields deferred by ADR 0006 |
 | `launchers` | `launchers.yaml` entries, arguments, conditions |
 | `version` | top-level schema version |
