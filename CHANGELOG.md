@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.21.0] — 2026-12-10
+
+### Added
+
+- Niri `clipboard.disable-primary`, `overview.zoom`, and
+  `xwayland-satellite.off`/`path`, with guided GUI controls, CLI paths, and
+  model/CLI tests.
+
 ## [0.20.0] — 2026-12-10
 
 ### Added

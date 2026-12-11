@@ -329,3 +329,21 @@ fn malformed_keybind_is_rejected() {
 
     assert!(matches!(error, Error::Invalid(_)));
 }
+
+#[test]
+fn reads_and_writes_misc_scalars() {
+    let source = "clipboard {\n    disable-primary\n}\noverview {\n    zoom 0.5\n}\nxwayland-satellite {\n    off\n    path \"/usr/bin/xwayland-satellite\"\n}\n";
+    let config = NiriConfig::parse(source).expect("parse niri");
+    let values = config.values();
+    assert_eq!(values.clipboard_disable_primary, Some(true));
+    assert_eq!(values.overview_zoom, Some(0.5));
+    assert_eq!(values.xwayland_satellite_off, Some(true));
+
+    let mut desired = values.clone();
+    desired.clipboard_disable_primary = Some(false);
+    desired.overview_zoom = Some(0.75);
+    desired.xwayland_satellite_path = Some("/opt/xwayland".to_owned());
+    let rendered = apply(&config, &desired).expect("apply niri");
+    let reparsed = NiriConfig::parse(rendered).expect("reparse niri");
+    assert_eq!(reparsed.values().overview_zoom, Some(0.75));
+}

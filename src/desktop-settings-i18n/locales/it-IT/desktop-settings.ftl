@@ -483,3 +483,7 @@ raffi-fallbacks = Righe di fallback
 raffi-terminal-classes = Classi finestra terminale
 raffi-web-searches = Ricerche web
 raffi-web-add = Aggiungi ricerca web
+niri-overview-zoom = Zoom panoramica
+niri-xwayland-path = Percorso satellite Xwayland
+niri-clipboard-disable-primary = Disattiva appunti primari
+niri-xwayland-off = Disattiva satellite Xwayland

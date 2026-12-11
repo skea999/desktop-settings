@@ -103,6 +103,43 @@ fn apply_scalars(document: &mut KdlDocument, current: &NiriValues, desired: &Nir
                 .expect("checked"),
         );
     }
+    if differs(
+        desired.clipboard_disable_primary,
+        current.clipboard_disable_primary,
+    ) {
+        set_flag(
+            document,
+            &["clipboard", "disable-primary"],
+            desired.clipboard_disable_primary == Some(true),
+        );
+    }
+    if differs(desired.overview_zoom, current.overview_zoom) {
+        set_number(
+            document,
+            &["overview", "zoom"],
+            desired.overview_zoom.expect("checked"),
+        );
+    }
+    if differs(
+        desired.xwayland_satellite_off,
+        current.xwayland_satellite_off,
+    ) {
+        set_flag(
+            document,
+            &["xwayland-satellite", "off"],
+            desired.xwayland_satellite_off == Some(true),
+        );
+    }
+    if differs_ref(
+        desired.xwayland_satellite_path.as_deref(),
+        current.xwayland_satellite_path.as_deref(),
+    ) {
+        set_string(
+            document,
+            &["xwayland-satellite", "path"],
+            desired.xwayland_satellite_path.as_deref().expect("checked"),
+        );
+    }
     for (desired, current, path) in [
         (
             desired.touchpad_tap,

@@ -96,6 +96,10 @@ fn parse_values(doc: &KdlDocument) -> NiriValues {
         spawn_at_startup: spawn_at_startup(doc),
         keybinds: keybinds(doc),
         gestures: gestures(doc),
+        clipboard_disable_primary: flag(child(doc, "clipboard", "disable-primary")),
+        overview_zoom: number(child(doc, "overview", "zoom")),
+        xwayland_satellite_off: flag(child(doc, "xwayland-satellite", "off")),
+        xwayland_satellite_path: string(child(doc, "xwayland-satellite", "path")),
     }
 }
 

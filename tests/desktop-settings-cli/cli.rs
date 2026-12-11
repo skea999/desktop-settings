@@ -1202,3 +1202,29 @@ fn raffi_web_search_items() {
     assert!(delete.status.success(), "{}", stderr(&delete));
     assert!(!fs::read_to_string(&path).unwrap().contains("GitHub"));
 }
+
+#[test]
+fn niri_misc_scalars_are_settable() {
+    let path = temp_config("niri-misc-cli", b"layout {\n    gaps 8\n}\n");
+    for (key, value) in [
+        ("overview.zoom", "0.5"),
+        ("xwayland-satellite.off", "true"),
+        ("clipboard.disable-primary", "true"),
+    ] {
+        let output = run(&[
+            "set",
+            "niri",
+            "--path",
+            key,
+            "--value",
+            value,
+            "--config",
+            path.to_str().unwrap(),
+        ]);
+        assert!(output.status.success(), "{}", stderr(&output));
+    }
+    let rendered = fs::read_to_string(&path).unwrap();
+    assert!(rendered.contains("zoom 0.5"), "{rendered}");
+    assert!(rendered.contains("xwayland-satellite"), "{rendered}");
+    assert!(rendered.contains("disable-primary"), "{rendered}");
+}

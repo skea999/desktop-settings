@@ -420,6 +420,10 @@ pub enum NiriField {
     EdgeWorkspaceHeight,
     EdgeWorkspaceDelay,
     EdgeWorkspaceSpeed,
+    ClipboardDisablePrimary,
+    OverviewZoom,
+    XwaylandOff,
+    XwaylandPath,
 }
 
 impl NiriField {
@@ -2068,6 +2072,8 @@ impl App {
             NiriField::EdgeWorkspaceDelay => {
                 values.gestures.dnd_edge_workspace_switch.delay_ms = value.parse().ok();
             }
+            NiriField::OverviewZoom => values.overview_zoom = value.parse().ok(),
+            NiriField::XwaylandPath => values.xwayland_satellite_path = string(),
             NiriField::EdgeWorkspaceSpeed => {
                 values.gestures.dnd_edge_workspace_switch.max_speed = value.parse().ok();
             }
@@ -2078,7 +2084,9 @@ impl App {
             | NiriField::TouchpadDwt
             | NiriField::MouseNaturalScroll
             | NiriField::HotkeySkip
-            | NiriField::HotCornersOff => {}
+            | NiriField::HotCornersOff
+            | NiriField::ClipboardDisablePrimary
+            | NiriField::XwaylandOff => {}
         }
         self.render_niri_draft();
     }
@@ -2097,6 +2105,10 @@ impl App {
             NiriField::MouseNaturalScroll => values.mouse_natural_scroll = Some(value),
             NiriField::HotkeySkip => values.hotkey_overlay_skip_at_startup = Some(value),
             NiriField::HotCornersOff => values.gestures.hot_corners_off = value,
+            NiriField::ClipboardDisablePrimary => {
+                values.clipboard_disable_primary = Some(value);
+            }
+            NiriField::XwaylandOff => values.xwayland_satellite_off = Some(value),
             _ => {}
         }
         self.render_niri_draft();
@@ -6738,6 +6750,34 @@ impl App {
             values.screenshot_path.clone().unwrap_or_default(),
             NiriField::ScreenshotPath,
         ));
+        items = items.push(self.niri_text_field(
+            "niri-overview-zoom",
+            number_text(values.overview_zoom),
+            NiriField::OverviewZoom,
+        ));
+        items = items.push(self.niri_text_field(
+            "niri-xwayland-path",
+            values.xwayland_satellite_path.clone().unwrap_or_default(),
+            NiriField::XwaylandPath,
+        ));
+        for (label, checked, field) in [
+            (
+                "niri-clipboard-disable-primary",
+                values.clipboard_disable_primary.unwrap_or(false),
+                NiriField::ClipboardDisablePrimary,
+            ),
+            (
+                "niri-xwayland-off",
+                values.xwayland_satellite_off.unwrap_or(false),
+                NiriField::XwaylandOff,
+            ),
+        ] {
+            items = items.push(
+                checkbox(checked)
+                    .label(self.tr(label, &[]))
+                    .on_toggle(move |value| Message::NiriBool(field, value)),
+            );
+        }
 
         items = items.push(
             button(text(self.tr("niri-outputs", &[])))

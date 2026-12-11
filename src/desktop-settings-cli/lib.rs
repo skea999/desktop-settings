@@ -788,6 +788,10 @@ fn set_niri_value(values: &mut NiriValues, path: &str, value: &str) -> Result<()
         "cursor.xcursor-size" => values.cursor_size = Some(integer()?),
         "cursor.xcursor-theme" => values.cursor_theme = Some(string()),
         "screenshot-path" => values.screenshot_path = Some(string()),
+        "overview.zoom" => values.overview_zoom = Some(number()?),
+        "xwayland-satellite.off" => values.xwayland_satellite_off = Some(boolean()?),
+        "xwayland-satellite.path" => values.xwayland_satellite_path = Some(string()),
+        "clipboard.disable-primary" => values.clipboard_disable_primary = Some(boolean()?),
         "hotkey-overlay.skip-at-startup" => {
             values.hotkey_overlay_skip_at_startup = Some(boolean()?);
         }

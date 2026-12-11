@@ -41,6 +41,10 @@ pub struct NiriValues {
     pub spawn_at_startup: Vec<NiriSpawn>,
     pub keybinds: Vec<NiriKeybind>,
     pub gestures: NiriGestures,
+    pub clipboard_disable_primary: Option<bool>,
+    pub overview_zoom: Option<f64>,
+    pub xwayland_satellite_off: Option<bool>,
+    pub xwayland_satellite_path: Option<String>,
 }
 
 /// One Niri key binding.

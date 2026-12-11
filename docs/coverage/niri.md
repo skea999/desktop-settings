@@ -5,7 +5,8 @@ Upstream: `25.11`. Status: **partial**.
 Implemented groups: layout gaps, border and focus-ring, struts, animations,
 keyboard, touchpad and mouse basics, cursor, screenshot path, hotkey overlay,
 gestures hot-corners and drag-and-drop, outputs, environment, spawn-at-startup,
-key bindings, and version warnings.
+key bindings, clipboard `disable-primary`, overview zoom, Xwayland satellite
+`off`/`path`, and version warnings.
 
 Missing groups (preserved untouched, not editable):
 
@@ -14,9 +15,8 @@ Missing groups (preserved untouched, not editable):
 | window rules | match rules, open/close actions, opacity, size, position |
 | layer rules | layer-shell rules |
 | named workspaces | workspace declarations |
-| overview | zoom, backdrop, shadow settings |
-| xwayland | satellite and xwayland settings |
-| clipboard | disable-primary and related switches |
+| overview | **zoom done**; backdrop colour and workspace shadow missing |
+| xwayland | **off/path done**; remaining satellite settings missing |
 | input extras | tablet, touch, trackpoint, scroll methods |
 | hot corners | per-corner actions, beyond the managed boolean |
 | debug | render-drm-device and debug switches |
