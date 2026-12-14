@@ -525,3 +525,7 @@ niri-touch-natural-scroll = Scorrimento naturale
 niri-touch-left-handed = Per mancini
 niri-touch-disabled-external = Disattiva con mouse esterno
 niri-touch-middle-emulation = Emulazione tasto centrale
+niri-workspaces = Aree di lavoro nominate
+niri-workspace-name = Nome
+niri-workspace-output = Apri su uscita
+niri-workspace-add = Aggiungi area di lavoro

@@ -525,3 +525,7 @@ niri-touch-natural-scroll = Natural scroll
 niri-touch-left-handed = Left-handed
 niri-touch-disabled-external = Disable with external mouse
 niri-touch-middle-emulation = Middle emulation
+niri-workspaces = Named workspaces
+niri-workspace-name = Name
+niri-workspace-output = Open on output
+niri-workspace-add = Add workspace

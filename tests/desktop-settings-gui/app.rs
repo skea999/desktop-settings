@@ -5,8 +5,8 @@ use std::path::PathBuf;
 use desktop_settings_core::detect::{Component, Detection};
 use desktop_settings_gui::app::{
     AshellField, ButtonField, ConfirmKind, CustomModuleField, GreetdField, NiriEnvField, NiriField,
-    NiriOutputField, RaffiField, RegreetField, StasisField, VeilaField, WebSearchField, WindowKind,
-    page_bounds,
+    NiriOutputField, NiriWorkspaceField, RaffiField, RegreetField, StasisField, VeilaField,
+    WebSearchField, WindowKind, page_bounds,
 };
 use desktop_settings_gui::{App, Args, Message, Section};
 use desktop_settings_model::ashell::AshellConfig;
@@ -1296,4 +1296,41 @@ fn raffi_web_search_edits_reach_the_file() {
     let rendered = std::fs::read_to_string(&path).unwrap();
     assert!(rendered.contains("DDG"), "{rendered}");
     assert!(rendered.contains("keyword: ddg"), "{rendered}");
+}
+
+#[test]
+fn niri_workspace_edits_reach_the_file() {
+    let path = temp_config("niri-workspace-gui", b"layout {\n    gaps 8\n}\n");
+    let mut app = App::for_test(
+        Args {
+            ashell_config: None,
+            niri_config: Some(path.clone()),
+            greetd_config: None,
+            regreet_config: None,
+            veila_config: None,
+            stasis_config: None,
+            raffi_config: None,
+            mimeapps_config: None,
+            lang: None,
+        },
+        Detection {
+            niri: Some(
+                PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("../..")
+                    .join("tests/desktop-settings-cli/fixtures/fake-bin/niri"),
+            ),
+            ..Detection::default()
+        },
+    );
+    let _ = app.update(Message::SelectComponent(Component::Niri));
+    let _ = app.update(Message::NiriWorkspaceAdd);
+    let _ = app.update(Message::NiriWorkspaceText(
+        0,
+        NiriWorkspaceField::Name,
+        "web".to_owned(),
+    ));
+    let _ = app.update(Message::Apply(Component::Niri));
+
+    let rendered = std::fs::read_to_string(&path).unwrap();
+    assert!(rendered.contains("workspace web"), "{rendered}");
 }

@@ -24,7 +24,7 @@ use desktop_settings_model::greetd::{self, GreetdConfig, GreetdValues};
 use desktop_settings_model::mimeapps::{self, MimeappsConfig, MimeappsValues, ROLES};
 use desktop_settings_model::niri::{
     self, NiriBindAction, NiriConfig, NiriEnvVar, NiriKeybind, NiriOutput, NiriPosition, NiriSpawn,
-    NiriValues, NiriVrr,
+    NiriValues, NiriVrr, NiriWorkspace,
 };
 use desktop_settings_model::raffi::{self, RaffiConfig, RaffiValues};
 use desktop_settings_model::regreet::{self, RegreetConfig, RegreetValues};
@@ -522,6 +522,22 @@ impl NiriOutputField {
             Self::Scale => "e.g. 1.5",
             Self::X | Self::Y => "pixels, e.g. 0",
             _ => "",
+        }
+    }
+}
+
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NiriWorkspaceField {
+    Name,
+    OpenOnOutput,
+}
+
+impl NiriWorkspaceField {
+    fn placeholder(self) -> &'static str {
+        match self {
+            Self::Name => "e.g. web",
+            Self::OpenOnOutput => "e.g. eDP-1 (optional)",
         }
     }
 }
@@ -1053,6 +1069,9 @@ pub enum Message {
     NiriOutputAdd,
     NiriOutputDelete(usize),
     NiriOutputText(usize, NiriOutputField, String),
+    NiriWorkspaceAdd,
+    NiriWorkspaceDelete(usize),
+    NiriWorkspaceText(usize, NiriWorkspaceField, String),
     CustomModuleAdd,
     CustomModuleText(usize, CustomModuleField, String),
     CustomModuleDelete(usize),
@@ -1471,6 +1490,18 @@ impl App {
             }
             Message::NiriOutputText(index, field, value) => {
                 self.update_niri_output(index, field, &value);
+                Task::none()
+            }
+            Message::NiriWorkspaceAdd => {
+                self.add_niri_workspace();
+                Task::none()
+            }
+            Message::NiriWorkspaceDelete(index) => {
+                self.delete_niri_workspace(index);
+                Task::none()
+            }
+            Message::NiriWorkspaceText(index, field, value) => {
+                self.update_niri_workspace(index, field, &value);
                 Task::none()
             }
             Message::OpenAshellButtons => {
@@ -4747,6 +4778,39 @@ impl App {
         actions.into()
     }
 
+    fn add_niri_workspace(&mut self) {
+        if let Some(form) = &mut self.niri_form {
+            form.values.workspaces.push(NiriWorkspace {
+                name: String::new(),
+                open_on_output: None,
+            });
+        }
+        self.render_niri_draft();
+    }
+
+    fn delete_niri_workspace(&mut self, index: usize) {
+        if let Some(form) = &mut self.niri_form
+            && index < form.values.workspaces.len()
+        {
+            form.values.workspaces.remove(index);
+        }
+        self.render_niri_draft();
+    }
+
+    fn update_niri_workspace(&mut self, index: usize, field: NiriWorkspaceField, value: &str) {
+        if let Some(form) = &mut self.niri_form
+            && let Some(workspace) = form.values.workspaces.get_mut(index)
+        {
+            match field {
+                NiriWorkspaceField::Name => workspace.name = value.to_owned(),
+                NiriWorkspaceField::OpenOnOutput => {
+                    workspace.open_on_output = (!value.is_empty()).then(|| value.to_owned());
+                }
+            }
+        }
+        self.render_niri_draft();
+    }
+
     fn add_niri_output(&mut self) {
         if let Some(form) = &mut self.niri_form {
             form.values.outputs.push(NiriOutput {
@@ -7170,6 +7234,41 @@ impl App {
                     .on_toggle(move |value| Message::NiriBool(field, value)),
             );
         }
+        items = items.push(text(self.tr("niri-workspaces", &[])).size(20));
+        for (index, workspace) in values.workspaces.iter().enumerate() {
+            for (label, value, field) in [
+                (
+                    "niri-workspace-name",
+                    workspace.name.clone(),
+                    NiriWorkspaceField::Name,
+                ),
+                (
+                    "niri-workspace-output",
+                    workspace.open_on_output.clone().unwrap_or_default(),
+                    NiriWorkspaceField::OpenOnOutput,
+                ),
+            ] {
+                items = items.push(
+                    row![
+                        text(self.tr(label, &[])),
+                        text_input(field.placeholder(), &value)
+                            .on_input(move |value| Message::NiriWorkspaceText(index, field, value))
+                            .width(Fill),
+                    ]
+                    .spacing(8),
+                );
+            }
+            items = items.push(
+                button(text(self.tr("delete", &[])))
+                    .style(theme::danger_button)
+                    .on_press(Message::NiriWorkspaceDelete(index)),
+            );
+        }
+        items = items.push(
+            button(text(self.tr("niri-workspace-add", &[])))
+                .style(theme::primary_button)
+                .on_press(Message::NiriWorkspaceAdd),
+        );
         items = items.push(
             button(text(self.tr("niri-outputs", &[])))
                 .style(theme::sidebar_button)

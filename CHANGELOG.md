@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.29.0] — 2026-12-10
+
+### Added
+
+- Niri named-workspace GUI rows with add/delete and name/output fields, plus
+  a GUI write test.
+
 ## [0.28.0] — 2026-12-10
 
 ### Added
