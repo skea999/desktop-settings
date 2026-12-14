@@ -758,10 +758,24 @@ fn set_niri_value(values: &mut NiriValues, path: &str, value: &str) -> Result<()
             .map_err(|_| failure(format!("{path} needs true or false")))
     };
     if let Some(flag) = path.strip_prefix("debug.") {
-        if values.debug.set(flag, boolean()?) {
-            return Ok(());
+        match flag {
+            "preview-render" => values.debug.preview_render = Some(string()),
+            "render-drm-device" => values.debug.render_drm_device = Some(string()),
+            "ignore-drm-device" => {
+                values.debug.ignored_drm_devices = value
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|item| !item.is_empty())
+                    .map(str::to_owned)
+                    .collect();
+            }
+            _ => {
+                if !values.debug.set(flag, boolean()?) {
+                    return Err(failure(format!("unsupported niri path: {path}")));
+                }
+            }
         }
-        return Err(failure(format!("unsupported niri path: {path}")));
+        return Ok(());
     }
     match path {
         "layout.gaps" => values.layout_gaps = Some(number()?),
@@ -814,6 +828,19 @@ fn set_niri_value(values: &mut NiriValues, path: &str, value: &str) -> Result<()
         "input.tablet.off" => values.input_tablet.off = Some(boolean()?),
         "input.tablet.map-to-output" => values.input_tablet.map_to_output = Some(string()),
         "input.tablet.left-handed" => values.input_tablet.left_handed = Some(boolean()?),
+        "input.tablet.calibration-matrix" => {
+            let matrix: Vec<f64> = value
+                .split(',')
+                .map(str::trim)
+                .filter(|item| !item.is_empty())
+                .map(|item| item.parse::<f64>())
+                .collect::<Result<_, _>>()
+                .map_err(|_| failure("calibration-matrix needs 6 numbers"))?;
+            if matrix.len() != 6 {
+                return Err(failure("calibration-matrix needs 6 numbers"));
+            }
+            values.input_tablet.calibration_matrix = Some(matrix);
+        }
         "input.touch.off" => values.input_touch.off = Some(boolean()?),
         "input.touch.tap" => values.input_touch.tap = Some(boolean()?),
         "input.touch.dwt" => values.input_touch.dwt = Some(boolean()?),
@@ -825,6 +852,17 @@ fn set_niri_value(values: &mut NiriValues, path: &str, value: &str) -> Result<()
             values.input_touch.disabled_on_external_mouse = Some(boolean()?);
         }
         "input.touch.middle-emulation" => values.input_touch.middle_emulation = Some(boolean()?),
+        "input.touch.drag" => values.input_touch.drag = Some(boolean()?),
+        "input.touch.click-method" => values.input_touch.click_method = Some(string()),
+        "input.touch.accel-speed" => values.input_touch.accel_speed = Some(number()?),
+        "input.touch.accel-profile" => values.input_touch.accel_profile = Some(string()),
+        "input.touch.scroll-method" => values.input_touch.scroll_method = Some(string()),
+        "input.touch.scroll-button" => values.input_touch.scroll_button = Some(integer()?),
+        "input.touch.scroll-button-lock" => {
+            values.input_touch.scroll_button_lock = Some(boolean()?);
+        }
+        "input.touch.tap-button-map" => values.input_touch.tap_button_map = Some(string()),
+        "input.touch.scroll-factor" => values.input_touch.scroll_factor = Some(number()?),
         "cursor.xcursor-size" => values.cursor_size = Some(integer()?),
         "cursor.xcursor-theme" => values.cursor_theme = Some(string()),
         "screenshot-path" => values.screenshot_path = Some(string()),

@@ -467,6 +467,16 @@ pub enum NiriField {
     TouchLeftHanded,
     TouchDisabledOnExternalMouse,
     TouchMiddleEmulation,
+    TabletCalibration,
+    TouchDrag,
+    TouchClickMethod,
+    TouchAccelSpeed,
+    TouchAccelProfile,
+    TouchScrollMethod,
+    TouchScrollButton,
+    TouchScrollButtonLock,
+    TouchTapButtonMap,
+    TouchScrollFactor,
 }
 
 impl NiriField {
@@ -569,6 +579,13 @@ pub enum NiriWindowRuleField {
     ShadowSoftness,
     ShadowSpread,
     ShadowColor,
+    IsActive,
+    IsFocused,
+    IsActiveInColumn,
+    IsFloating,
+    IsWindowCastTarget,
+    IsUrgent,
+    MatchAtStartup,
 }
 
 #[doc(hidden)]
@@ -584,6 +601,7 @@ pub enum NiriLayerRuleField {
     ShadowSoftness,
     ShadowSpread,
     ShadowColor,
+    AtStartup,
 }
 
 impl NiriLayerRuleField {
@@ -1168,6 +1186,7 @@ pub enum Message {
     NiriLayerRuleText(usize, NiriLayerRuleField, String),
     NiriLayerRuleBool(usize, NiriLayerRuleField, bool),
     NiriDebugFlag(String, bool),
+    NiriDebugText(String, String),
     CustomModuleAdd,
     CustomModuleText(usize, CustomModuleField, String),
     CustomModuleDelete(usize),
@@ -1634,6 +1653,10 @@ impl App {
             }
             Message::NiriDebugFlag(key, value) => {
                 self.update_niri_debug(&key, value);
+                Task::none()
+            }
+            Message::NiriDebugText(key, value) => {
+                self.update_niri_debug_text(&key, &value);
                 Task::none()
             }
             Message::OpenAshellButtons => {
@@ -2308,6 +2331,22 @@ impl App {
                 values.input_trackball.scroll_button = value.parse().ok();
             }
             NiriField::TabletMapOutput => values.input_tablet.map_to_output = string(),
+            NiriField::TabletCalibration => {
+                let matrix: Vec<f64> = value
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|item| !item.is_empty())
+                    .filter_map(|item| item.parse::<f64>().ok())
+                    .collect();
+                values.input_tablet.calibration_matrix = (matrix.len() == 6).then_some(matrix);
+            }
+            NiriField::TouchClickMethod => values.input_touch.click_method = string(),
+            NiriField::TouchAccelSpeed => values.input_touch.accel_speed = value.parse().ok(),
+            NiriField::TouchAccelProfile => values.input_touch.accel_profile = string(),
+            NiriField::TouchScrollMethod => values.input_touch.scroll_method = string(),
+            NiriField::TouchScrollButton => values.input_touch.scroll_button = value.parse().ok(),
+            NiriField::TouchTapButtonMap => values.input_touch.tap_button_map = string(),
+            NiriField::TouchScrollFactor => values.input_touch.scroll_factor = value.parse().ok(),
             NiriField::XwaylandPath => values.xwayland_satellite_path = string(),
             NiriField::EdgeWorkspaceSpeed => {
                 values.gestures.dnd_edge_workspace_switch.max_speed = value.parse().ok();
@@ -2349,7 +2388,9 @@ impl App {
             | NiriField::TouchNaturalScroll
             | NiriField::TouchLeftHanded
             | NiriField::TouchDisabledOnExternalMouse
-            | NiriField::TouchMiddleEmulation => {}
+            | NiriField::TouchMiddleEmulation
+            | NiriField::TouchDrag
+            | NiriField::TouchScrollButtonLock => {}
         }
         self.render_niri_draft();
     }
@@ -2427,6 +2468,8 @@ impl App {
             NiriField::TouchMiddleEmulation => {
                 values.input_touch.middle_emulation = Some(value);
             }
+            NiriField::TouchDrag => values.input_touch.drag = Some(value),
+            NiriField::TouchScrollButtonLock => values.input_touch.scroll_button_lock = Some(value),
             _ => {}
         }
         self.render_niri_draft();
@@ -5032,7 +5075,14 @@ impl App {
                 NiriWindowRuleField::ShadowColor => {
                     rule.shadow.get_or_insert_with(Default::default).color = text;
                 }
-                NiriWindowRuleField::ShadowOff => {}
+                NiriWindowRuleField::ShadowOff
+                | NiriWindowRuleField::IsActive
+                | NiriWindowRuleField::IsFocused
+                | NiriWindowRuleField::IsActiveInColumn
+                | NiriWindowRuleField::IsFloating
+                | NiriWindowRuleField::IsWindowCastTarget
+                | NiriWindowRuleField::IsUrgent
+                | NiriWindowRuleField::MatchAtStartup => {}
                 _ => {}
             }
         }
@@ -5059,6 +5109,17 @@ impl App {
                 NiriWindowRuleField::ShadowOff => {
                     rule.shadow.get_or_insert_with(Default::default).off = Some(value);
                 }
+                NiriWindowRuleField::IsActive => rule.is_active = Some(value),
+                NiriWindowRuleField::IsFocused => rule.is_focused = Some(value),
+                NiriWindowRuleField::IsActiveInColumn => {
+                    rule.is_active_in_column = Some(value);
+                }
+                NiriWindowRuleField::IsFloating => rule.is_floating = Some(value),
+                NiriWindowRuleField::IsWindowCastTarget => {
+                    rule.is_window_cast_target = Some(value);
+                }
+                NiriWindowRuleField::IsUrgent => rule.is_urgent = Some(value),
+                NiriWindowRuleField::MatchAtStartup => rule.at_startup = Some(value),
                 _ => {}
             }
         }
@@ -5127,6 +5188,27 @@ impl App {
                 NiriLayerRuleField::BabaIsFloat => rule.baba_is_float = Some(value),
                 NiriLayerRuleField::ShadowOff => {
                     rule.shadow.get_or_insert_with(Default::default).off = Some(value);
+                }
+                NiriLayerRuleField::AtStartup => rule.at_startup = Some(value),
+                _ => {}
+            }
+        }
+        self.render_niri_draft();
+    }
+
+    fn update_niri_debug_text(&mut self, key: &str, value: &str) {
+        if let Some(form) = &mut self.niri_form {
+            let text = (!value.is_empty()).then(|| value.to_owned());
+            match key {
+                "preview-render" => form.values.debug.preview_render = text,
+                "render-drm-device" => form.values.debug.render_drm_device = text,
+                "ignore-drm-device" => {
+                    form.values.debug.ignored_drm_devices = value
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|item| !item.is_empty())
+                        .map(str::to_owned)
+                        .collect();
                 }
                 _ => {}
             }
@@ -7553,6 +7635,24 @@ impl App {
                 NiriField::TabletMapOutput,
             ),
         );
+        items = items.push(
+            self.niri_text_field(
+                "niri-tablet-calibration",
+                values
+                    .input_tablet
+                    .calibration_matrix
+                    .as_ref()
+                    .map(|matrix| {
+                        matrix
+                            .iter()
+                            .map(ToString::to_string)
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    })
+                    .unwrap_or_default(),
+                NiriField::TabletCalibration,
+            ),
+        );
         for (label, checked, field) in [
             (
                 "niri-tablet-off",
@@ -7784,6 +7884,41 @@ impl App {
             );
             for (label, checked, field) in [
                 (
+                    "niri-rule-is-active",
+                    rule.is_active.unwrap_or(false),
+                    NiriWindowRuleField::IsActive,
+                ),
+                (
+                    "niri-rule-is-focused",
+                    rule.is_focused.unwrap_or(false),
+                    NiriWindowRuleField::IsFocused,
+                ),
+                (
+                    "niri-rule-is-active-column",
+                    rule.is_active_in_column.unwrap_or(false),
+                    NiriWindowRuleField::IsActiveInColumn,
+                ),
+                (
+                    "niri-rule-is-floating",
+                    rule.is_floating.unwrap_or(false),
+                    NiriWindowRuleField::IsFloating,
+                ),
+                (
+                    "niri-rule-cast-target",
+                    rule.is_window_cast_target.unwrap_or(false),
+                    NiriWindowRuleField::IsWindowCastTarget,
+                ),
+                (
+                    "niri-rule-is-urgent",
+                    rule.is_urgent.unwrap_or(false),
+                    NiriWindowRuleField::IsUrgent,
+                ),
+                (
+                    "niri-rule-at-startup",
+                    rule.at_startup.unwrap_or(false),
+                    NiriWindowRuleField::MatchAtStartup,
+                ),
+                (
                     "niri-rule-maximized",
                     rule.open_maximized.unwrap_or(false),
                     NiriWindowRuleField::OpenMaximized,
@@ -7890,6 +8025,11 @@ impl App {
                     NiriLayerRuleField::BabaIsFloat,
                 ),
                 (
+                    "niri-layer-at-startup",
+                    rule.at_startup.unwrap_or(false),
+                    NiriLayerRuleField::AtStartup,
+                ),
+                (
                     "niri-layer-shadow-off",
                     rule.shadow
                         .as_ref()
@@ -7941,6 +8081,95 @@ impl App {
                 checkbox(values.debug.get(key).unwrap_or(false))
                     .label(label)
                     .on_toggle(move |value| Message::NiriDebugFlag(flag.clone(), value)),
+            );
+        }
+        for (label, value, key) in [
+            (
+                "niri-debug-preview-render",
+                values.debug.preview_render.clone().unwrap_or_default(),
+                "preview-render",
+            ),
+            (
+                "niri-debug-render-device",
+                values.debug.render_drm_device.clone().unwrap_or_default(),
+                "render-drm-device",
+            ),
+            (
+                "niri-debug-ignore-devices",
+                values.debug.ignored_drm_devices.join(", "),
+                "ignore-drm-device",
+            ),
+        ] {
+            let key = key.to_owned();
+            items = items.push(
+                row![
+                    text(self.tr(label, &[])),
+                    text_input("", &value)
+                        .on_input(move |value| Message::NiriDebugText(key.clone(), value))
+                        .width(Fill),
+                ]
+                .spacing(8),
+            );
+        }
+        for (label, value, field) in [
+            (
+                "niri-touch-click-method",
+                values.input_touch.click_method.clone().unwrap_or_default(),
+                NiriField::TouchClickMethod,
+            ),
+            (
+                "niri-touch-accel-speed",
+                number_text(values.input_touch.accel_speed),
+                NiriField::TouchAccelSpeed,
+            ),
+            (
+                "niri-touch-accel-profile",
+                values.input_touch.accel_profile.clone().unwrap_or_default(),
+                NiriField::TouchAccelProfile,
+            ),
+            (
+                "niri-touch-scroll-method",
+                values.input_touch.scroll_method.clone().unwrap_or_default(),
+                NiriField::TouchScrollMethod,
+            ),
+            (
+                "niri-touch-scroll-button",
+                number_text(values.input_touch.scroll_button),
+                NiriField::TouchScrollButton,
+            ),
+            (
+                "niri-touch-tap-map",
+                values
+                    .input_touch
+                    .tap_button_map
+                    .clone()
+                    .unwrap_or_default(),
+                NiriField::TouchTapButtonMap,
+            ),
+            (
+                "niri-touch-scroll-factor",
+                number_text(values.input_touch.scroll_factor),
+                NiriField::TouchScrollFactor,
+            ),
+        ] {
+            items = items.push(self.niri_text_field(label, value, field));
+        }
+        for (label, checked, field) in [
+            (
+                "niri-touch-drag",
+                values.input_touch.drag.unwrap_or(false),
+                NiriField::TouchDrag,
+            ),
+            (
+                "niri-touch-scroll-lock",
+                values.input_touch.scroll_button_lock.unwrap_or(false),
+                NiriField::TouchScrollButtonLock,
+            ),
+        ] {
+            items = items.push(
+                checkbox(checked)
+                    .label(self.tr(label, &[]))
+                    .on_toggle(move |value| Message::NiriBool(field, value)),
             );
         }
         items = items.push(

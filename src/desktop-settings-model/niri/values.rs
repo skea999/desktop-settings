@@ -94,6 +94,13 @@ pub struct NiriWindowRule {
     pub default_window_height: Option<NiriRuleSize>,
     pub opacity: Option<f64>,
     pub shadow: Option<NiriRuleShadow>,
+    pub is_active: Option<bool>,
+    pub is_focused: Option<bool>,
+    pub is_active_in_column: Option<bool>,
+    pub is_floating: Option<bool>,
+    pub is_window_cast_target: Option<bool>,
+    pub is_urgent: Option<bool>,
+    pub at_startup: Option<bool>,
 }
 
 /// Window-rule shadow overrides.
@@ -127,6 +134,9 @@ pub struct NiriDebug {
     pub honor_xdg_activation_with_invalid_serial: Option<bool>,
     pub deactivate_unfocused_windows: Option<bool>,
     pub skip_cursor_only_updates_during_vrr: Option<bool>,
+    pub preview_render: Option<String>,
+    pub render_drm_device: Option<String>,
+    pub ignored_drm_devices: Vec<String>,
 }
 
 impl NiriDebug {
@@ -212,6 +222,7 @@ pub struct NiriLayerRule {
     pub geometry_corner_radius: Option<f64>,
     pub place_within_backdrop: Option<bool>,
     pub baba_is_float: Option<bool>,
+    pub at_startup: Option<bool>,
     pub shadow: Option<NiriRuleShadow>,
 }
 
@@ -230,6 +241,7 @@ pub struct NiriTablet {
     pub off: Option<bool>,
     pub map_to_output: Option<String>,
     pub left_handed: Option<bool>,
+    pub calibration_matrix: Option<Vec<f64>>,
 }
 
 /// Touchscreen settings.
@@ -245,6 +257,15 @@ pub struct NiriTouch {
     pub left_handed: Option<bool>,
     pub disabled_on_external_mouse: Option<bool>,
     pub middle_emulation: Option<bool>,
+    pub drag: Option<bool>,
+    pub click_method: Option<String>,
+    pub accel_speed: Option<f64>,
+    pub accel_profile: Option<String>,
+    pub scroll_method: Option<String>,
+    pub scroll_button: Option<u32>,
+    pub scroll_button_lock: Option<bool>,
+    pub tap_button_map: Option<String>,
+    pub scroll_factor: Option<f64>,
 }
 
 /// Trackpoint settings.

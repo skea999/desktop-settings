@@ -144,11 +144,12 @@ fn layer_rules(doc: &KdlDocument) -> Vec<NiriLayerRule> {
         .filter_map(|node| {
             let match_node = node.children()?.get("match")?;
             let mut namespace = None;
+            let mut at_startup = None;
             for entry in match_node.entries() {
-                if entry.name()?.value() == "namespace" {
-                    namespace = entry.value().as_string().map(str::to_owned);
-                } else {
-                    return None;
+                match entry.name()?.value() {
+                    "namespace" => namespace = entry.value().as_string().map(str::to_owned),
+                    "at-startup" => at_startup = entry.value().as_bool(),
+                    _ => return None,
                 }
             }
             let namespace = namespace?;
@@ -175,6 +176,7 @@ fn layer_rules(doc: &KdlDocument) -> Vec<NiriLayerRule> {
                 geometry_corner_radius: number("geometry-corner-radius"),
                 place_within_backdrop: flag("place-within-backdrop"),
                 baba_is_float: flag("baba-is-float"),
+                at_startup,
                 shadow: rule_shadow(node),
             })
         })
@@ -189,16 +191,27 @@ fn window_rules(doc: &KdlDocument) -> Vec<NiriWindowRule> {
             let match_node = node.children()?.get("match")?;
             let mut app_id = None;
             let mut title = None;
+            let mut flags = std::collections::BTreeMap::new();
             for entry in match_node.entries() {
                 match entry.name()?.value() {
                     "app-id" => app_id = entry.value().as_string().map(str::to_owned),
                     "title" => title = entry.value().as_string().map(str::to_owned),
+                    name @ ("is-active"
+                    | "is-focused"
+                    | "is-active-in-column"
+                    | "is-floating"
+                    | "is-window-cast-target"
+                    | "is-urgent"
+                    | "at-startup") => {
+                        flags.insert(name.to_owned(), entry.value().as_bool());
+                    }
                     _ => return None,
                 }
             }
             if app_id.is_none() && title.is_none() {
                 return None;
             }
+            let flag_value = |key: &str| flags.get(key).copied().flatten();
             let flag = |name: &str| {
                 node.children()
                     .and_then(|children| children.get(name))
@@ -254,6 +267,13 @@ fn window_rules(doc: &KdlDocument) -> Vec<NiriWindowRule> {
                     .and_then(|opacity| opacity.entries().first())
                     .and_then(|entry| entry.value().as_float()),
                 shadow: rule_shadow(node),
+                is_active: flag_value("is-active"),
+                is_focused: flag_value("is-focused"),
+                is_active_in_column: flag_value("is-active-in-column"),
+                is_floating: flag_value("is-floating"),
+                is_window_cast_target: flag_value("is-window-cast-target"),
+                is_urgent: flag_value("is-urgent"),
+                at_startup: flag_value("at-startup"),
             })
         })
         .collect()
@@ -287,6 +307,31 @@ fn debug(doc: &KdlDocument) -> NiriDebug {
         honor_xdg_activation_with_invalid_serial: get("honor-xdg-activation-with-invalid-serial"),
         deactivate_unfocused_windows: get("deactivate-unfocused-windows"),
         skip_cursor_only_updates_during_vrr: get("skip-cursor-only-updates-during-vrr"),
+        preview_render: child(doc, "debug", "preview-render")
+            .and_then(|node| node.entries().first())
+            .and_then(|entry| entry.value().as_string())
+            .map(str::to_owned),
+        render_drm_device: child(doc, "debug", "render-drm-device")
+            .and_then(|node| node.entries().first())
+            .and_then(|entry| entry.value().as_string())
+            .map(str::to_owned),
+        ignored_drm_devices: doc
+            .get("debug")
+            .and_then(|debug| debug.children())
+            .map(|children| {
+                children
+                    .nodes()
+                    .iter()
+                    .filter(|node| node.name().value() == "ignore-drm-device")
+                    .filter_map(|node| {
+                        node.entries()
+                            .first()
+                            .and_then(|entry| entry.value().as_string())
+                            .map(str::to_owned)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
     }
 }
 
@@ -382,21 +427,44 @@ fn tablet(doc: &KdlDocument) -> NiriTablet {
         off: flag(get("off")),
         map_to_output: string(get("map-to-output")),
         left_handed: flag(get("left-handed")),
+        calibration_matrix: get("calibration-matrix").and_then(|node| {
+            let values: Vec<f64> = node
+                .entries()
+                .iter()
+                .filter_map(|entry| {
+                    entry
+                        .value()
+                        .as_float()
+                        .or_else(|| entry.value().as_integer().map(|v| v as f64))
+                })
+                .collect();
+            (values.len() == 6).then_some(values)
+        }),
     }
 }
 
 fn touch(doc: &KdlDocument) -> NiriTouch {
     let get = |key: &str| child(doc, "input", "touch").and_then(|node| node.children()?.get(key));
+    let common = pointer(doc, "touch");
     NiriTouch {
-        off: flag(get("off")),
+        off: common.off,
         tap: flag(get("tap")),
         dwt: flag(get("dwt")),
         dwtp: flag(get("dwtp")),
         drag_lock: flag(get("drag-lock")),
-        natural_scroll: flag(get("natural-scroll")),
-        left_handed: flag(get("left-handed")),
+        natural_scroll: common.natural_scroll,
+        left_handed: common.left_handed,
         disabled_on_external_mouse: flag(get("disabled-on-external-mouse")),
-        middle_emulation: flag(get("middle-emulation")),
+        middle_emulation: common.middle_emulation,
+        drag: flag(get("drag")),
+        click_method: string(get("click-method")),
+        accel_speed: common.accel_speed,
+        accel_profile: common.accel_profile,
+        scroll_method: common.scroll_method,
+        scroll_button: common.scroll_button,
+        scroll_button_lock: common.scroll_button_lock,
+        tap_button_map: string(get("tap-button-map")),
+        scroll_factor: number(get("scroll-factor")),
     }
 }
 

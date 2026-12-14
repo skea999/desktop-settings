@@ -599,3 +599,58 @@ fn reads_and_writes_debug_flags() {
     let reparsed = NiriConfig::parse(rendered).expect("reparse");
     assert_eq!(reparsed.values().debug.disable_transactions, Some(true));
 }
+
+#[test]
+fn reads_and_writes_debug_paths() {
+    let source = "debug {\n    preview-render \"screencast\"\n    render-drm-device \"/dev/dri/renderD129\"\n    ignore-drm-device \"/dev/dri/card1\"\n}\n";
+    let config = NiriConfig::parse(source).expect("parse niri");
+    assert_eq!(
+        config.values().debug.preview_render.as_deref(),
+        Some("screencast")
+    );
+    let mut desired = config.values().clone();
+    desired
+        .debug
+        .ignored_drm_devices
+        .push("/dev/dri/card2".to_owned());
+    let rendered = apply(&config, &desired).expect("apply");
+    let reparsed = NiriConfig::parse(rendered).expect("reparse");
+    assert_eq!(reparsed.values().debug.ignored_drm_devices.len(), 2);
+}
+
+#[test]
+fn reads_and_writes_window_rule_match_flags() {
+    let source = "window-rule {\n    match app-id=\"firefox\" is-active=true is-urgent=true\n    opacity 0.9\n}\n";
+    let config = NiriConfig::parse(source).expect("parse niri");
+    assert_eq!(config.values().window_rules[0].is_active, Some(true));
+    let mut desired = config.values().clone();
+    desired.window_rules[0].is_focused = Some(false);
+    let rendered = apply(&config, &desired).expect("apply");
+    let reparsed = NiriConfig::parse(rendered).expect("reparse");
+    assert!(reparsed.values().window_rules[0].is_focused.is_none());
+}
+
+#[test]
+fn reads_and_writes_tablet_calibration_and_touch_extras() {
+    let source = "input {\n    tablet {\n        calibration-matrix 1 0 0 0 1 0\n    }\n    touch {\n        click-method \"button-areas\"\n        accel-speed 0.2\n        scroll-method \"edge\"\n        drag\n    }\n}\n";
+    let config = NiriConfig::parse(source).expect("parse niri");
+    assert_eq!(
+        config
+            .values()
+            .input_tablet
+            .calibration_matrix
+            .as_ref()
+            .unwrap()
+            .len(),
+        6
+    );
+    assert_eq!(
+        config.values().input_touch.click_method.as_deref(),
+        Some("button-areas")
+    );
+    let mut desired = config.values().clone();
+    desired.input_touch.scroll_factor = Some(1.5);
+    let rendered = apply(&config, &desired).expect("apply");
+    let reparsed = NiriConfig::parse(rendered).expect("reparse");
+    assert_eq!(reparsed.values().input_touch.scroll_factor, Some(1.5));
+}

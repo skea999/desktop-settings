@@ -1108,6 +1108,18 @@ fn apply_tablet(document: &mut KdlDocument, current: &NiriTablet, desired: &Niri
             desired.left_handed == Some(true),
         );
     }
+    if desired.calibration_matrix != current.calibration_matrix {
+        match &desired.calibration_matrix {
+            Some(matrix) => {
+                let node = ensure_path(document, &["input", "tablet", "calibration-matrix"]);
+                node.entries_mut().clear();
+                for value in matrix {
+                    node.push(KdlEntry::new(KdlValue::Float(*value)));
+                }
+            }
+            None => remove_path(document, &["input", "tablet", "calibration-matrix"]),
+        }
+    }
 }
 
 fn apply_touch(document: &mut KdlDocument, current: &NiriTouch, desired: &NiriTouch) {
@@ -1136,6 +1148,45 @@ fn apply_touch(document: &mut KdlDocument, current: &NiriTouch, desired: &NiriTo
     ] {
         if differs(desired, current) {
             set_flag(document, &["input", "touch", key], desired == Some(true));
+        }
+    }
+    for (value, key) in [
+        (desired.click_method.as_deref(), "click-method"),
+        (desired.accel_profile.as_deref(), "accel-profile"),
+        (desired.scroll_method.as_deref(), "scroll-method"),
+        (desired.tap_button_map.as_deref(), "tap-button-map"),
+    ] {
+        match value {
+            Some(value) => set_string(document, &["input", "touch", key], value),
+            None => remove_path(document, &["input", "touch", key]),
+        }
+    }
+    for (value, key) in [
+        (desired.accel_speed, "accel-speed"),
+        (desired.scroll_factor, "scroll-factor"),
+    ] {
+        match value {
+            Some(value) => set_number(document, &["input", "touch", key], value),
+            None => remove_path(document, &["input", "touch", key]),
+        }
+    }
+    match desired.scroll_button {
+        Some(value) => set_integer(document, &["input", "touch", "scroll-button"], value),
+        None => remove_path(document, &["input", "touch", "scroll-button"]),
+    }
+    for (value, key) in [
+        (desired.drag, "drag"),
+        (desired.scroll_button_lock, "scroll-button-lock"),
+    ] {
+        if differs(
+            value,
+            if key == "drag" {
+                current.drag
+            } else {
+                current.scroll_button_lock
+            },
+        ) {
+            set_flag(document, &["input", "touch", key], value == Some(true));
         }
     }
 }
@@ -1467,6 +1518,15 @@ fn apply_layer_rules(
         });
         let node = &mut document.nodes_mut()[index];
         let children = node.ensure_children();
+        let match_node = ensure_child(children, "match");
+        match_node
+            .entries_mut()
+            .retain(|entry| entry.name().is_none_or(|name| name.value() != "at-startup"));
+        if let Some(value) = rule.at_startup {
+            match_node
+                .entries_mut()
+                .push(bool_prop("at-startup", value));
+        }
         for (value, key) in [
             (rule.opacity, "opacity"),
             (rule.geometry_corner_radius, "geometry-corner-radius"),
@@ -1509,6 +1569,37 @@ fn apply_layer_rules(
 }
 
 fn apply_debug(document: &mut KdlDocument, current: &NiriDebug, desired: &NiriDebug) {
+    for (old, new, path) in [
+        (
+            current.preview_render.as_deref(),
+            desired.preview_render.as_deref(),
+            ["debug", "preview-render"],
+        ),
+        (
+            current.render_drm_device.as_deref(),
+            desired.render_drm_device.as_deref(),
+            ["debug", "render-drm-device"],
+        ),
+    ] {
+        if old != new {
+            match new {
+                Some(value) => set_string(document, &path, value),
+                None => remove_path(document, &path),
+            }
+        }
+    }
+    if current.ignored_drm_devices != desired.ignored_drm_devices {
+        let debug = ensure_node(document, "debug");
+        let children = debug.ensure_children();
+        children
+            .nodes_mut()
+            .retain(|node| node.name().value() != "ignore-drm-device");
+        for path in &desired.ignored_drm_devices {
+            let mut node = new_node("ignore-drm-device");
+            node.push(KdlEntry::new(KdlValue::String(path.clone())));
+            children.nodes_mut().push(node);
+        }
+    }
     for (key, old, new) in [
         (
             "dbus-interfaces-in-non-session-instances",
@@ -1600,4 +1691,15 @@ fn apply_debug(document: &mut KdlDocument, current: &NiriDebug, desired: &NiriDe
             set_flag(document, &["debug", key], new == Some(true));
         }
     }
+}
+
+fn bool_prop(name: &str, value: bool) -> KdlEntry {
+    let mut entry = KdlEntry::new_prop(name, KdlValue::Bool(value));
+    entry.set_format(KdlEntryFormat {
+        value_repr: if value { "true" } else { "false" }.to_owned(),
+        leading: " ".to_owned(),
+        autoformat_keep: true,
+        ..KdlEntryFormat::default()
+    });
+    entry
 }

@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.38.0] — 2026-12-10
+
+### Added
+
+- Niri residual fields: boolean rule match properties, debug preview-render,
+  render/ignored DRM device paths, tablet calibration matrix, and touch
+  click/acceleration/scroll/drag options.
+
 ## [0.37.0] — 2026-12-10
 
 ### Added

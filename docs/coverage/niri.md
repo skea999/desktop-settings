@@ -13,13 +13,13 @@ Missing groups (preserved untouched, not editable):
 
 | Group | Notes |
 |---|---|
-| window rules | **done (GUI + CLI):** matches, open behavior, sizes, border, focus-ring, defaults, opacity, shadow |
+| window rules | **done (GUI + CLI):** app-id/title and boolean match props, open behavior, sizes, border, focus-ring, defaults, opacity, shadow |
 | layer rules | **done:** namespace match, opacity, block-out, radius, backdrop, float, shadow |
 | named workspaces | **done:** name + open-on-output (GUI + CLI) |
 | overview | **done:** zoom, backdrop colour, workspace shadow |
 | xwayland | **off/path done**; remaining satellite settings missing |
-| input extras | **done:** power-key flag, back-and-forth, mod keys, trackpoint, trackball (GUI + CLI), tablet/touch (GUI + CLI). **Missing:** device groups complete |
+| input extras | **done:** power-key, back-and-forth, mod keys, trackpoint, trackball, tablet calibration, touch extras |
 | hot corners | **done:** per-corner toggles + off |
-| debug | **done:** 17 debug flags. **Missing:** preview-render, DRM device paths |
+| debug | **done:** 17 flags, preview-render, DRM device paths and ignore list |
 
 Each group needs a typed model, guided fields, CLI parity, and tests.
