@@ -5,4 +5,7 @@ pub mod read;
 pub mod values;
 
 pub use read::VeilaConfig;
-pub use values::{Battery, Fingerprint, Idle, Lock, VeilaValues, Weather};
+pub use values::{
+    Background, BackgroundOutput, Battery, Fingerprint, Gradient, Idle, Lock, NowPlaying, Radial,
+    Slideshow, VeilaValues, Weather,
+};

@@ -16,6 +16,77 @@ pub struct VeilaValues {
     pub battery: Option<Battery>,
     pub fingerprint: Option<Fingerprint>,
     pub weather: Option<Weather>,
+    pub background: Option<Background>,
+    pub now_playing: Option<NowPlaying>,
+}
+
+/// Screen background.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Background {
+    /// `image`, `video`, `color`, `gradient`, `layered`, or `radial`.
+    pub mode: Option<String>,
+    pub path: Option<String>,
+    pub video_path: Option<String>,
+    pub outputs: Vec<BackgroundOutput>,
+    pub slideshow: Option<Slideshow>,
+    pub color: Option<String>,
+    /// `fill`, `fit`, `stretch`, `center`, or `tile`.
+    pub scaling: Option<String>,
+    pub gradient: Option<Gradient>,
+    pub radial: Option<Radial>,
+    pub blur_strength: Option<u64>,
+    pub dim_strength: Option<u64>,
+    pub tint: Option<String>,
+}
+
+/// Per-output background override.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BackgroundOutput {
+    pub name: String,
+    pub path: String,
+}
+
+/// Slideshow settings.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Slideshow {
+    pub enabled: Option<bool>,
+    pub directory: Option<String>,
+    pub files: Vec<String>,
+    pub order: Option<String>,
+    pub mode: Option<String>,
+    pub change_every_seconds: Option<u64>,
+}
+
+/// Four-corner gradient.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Gradient {
+    pub top_left: Option<String>,
+    pub top_right: Option<String>,
+    pub bottom_left: Option<String>,
+    pub bottom_right: Option<String>,
+}
+
+/// Radial background.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Radial {
+    pub center: Option<String>,
+    pub edge: Option<String>,
+    pub center_x: Option<u64>,
+    pub center_y: Option<u64>,
+    pub radius: Option<u64>,
+}
+
+/// Now-playing player filters.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NowPlaying {
+    pub include_players: Vec<String>,
+    pub exclude_players: Vec<String>,
 }
 
 /// Lock behavior.

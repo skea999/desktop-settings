@@ -65,3 +65,29 @@ fn invalid_toml_is_an_error() {
 
     assert!(matches!(error, Error::Invalid(_)));
 }
+
+#[test]
+fn reads_and_writes_background_and_now_playing() {
+    let source = "[background]\nmode = \"gradient\"\nscaling = \"fill\"\nblur_strength = 5\n[background.gradient]\ntop_left = \"#112233\"\nbottom_right = \"#445566\"\n[[background.outputs]]\nname = \"eDP-1\"\npath = \"/wall.png\"\n[now_playing]\ninclude_players = [\"spotify\"]\n";
+    let config = VeilaConfig::parse(source).expect("parse veila");
+    let values = config.values();
+    assert_eq!(
+        values.background.as_ref().unwrap().mode.as_deref(),
+        Some("gradient")
+    );
+    assert_eq!(values.background.as_ref().unwrap().outputs.len(), 1);
+    assert_eq!(
+        values.now_playing.as_ref().unwrap().include_players,
+        vec!["spotify"]
+    );
+
+    let mut desired = values.clone();
+    desired.background.as_mut().unwrap().blur_strength = Some(9);
+    let rendered =
+        desktop_settings_model::veila::apply::apply(&config, &desired).expect("apply veila");
+    let reparsed = VeilaConfig::parse(rendered).expect("reparse");
+    assert_eq!(
+        reparsed.values().background.as_ref().unwrap().blur_strength,
+        Some(9)
+    );
+}

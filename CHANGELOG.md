@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.39.0] — 2026-12-10
+
+### Added
+
+- Veila background model: mode/path/video, per-output entries, slideshow,
+  colour/scaling, gradient, radial, blur/dim/tint; now-playing player filters.
+  Model and CLI paths; GUI is next.
+
 ## [0.38.0] — 2026-12-10
 
 ### Added
