@@ -1354,3 +1354,20 @@ fn niri_window_rule_items() {
     assert!(rendered.contains("window-rule"), "{rendered}");
     assert!(rendered.contains("app-id"), "{rendered}");
 }
+
+#[test]
+fn niri_layer_rule_items() {
+    let path = temp_config("niri-layer-rules", b"layout {\n    gaps 8\n}\n");
+    let add = run(&[
+        "item",
+        "niri",
+        "layer-rules",
+        "add",
+        "--data",
+        "{\"namespace\":\"notifications\",\"opacity\":0.8}",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+    assert!(add.status.success(), "{}", stderr(&add));
+    assert!(fs::read_to_string(&path).unwrap().contains("layer-rule"));
+}

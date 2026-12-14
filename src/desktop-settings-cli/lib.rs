@@ -198,6 +198,7 @@ pub enum ItemKind {
     Binds,
     Workspaces,
     WindowRules,
+    LayerRules,
     CustomModules,
     CustomButtons,
     Env,
@@ -1215,6 +1216,7 @@ fn item_identity(kind: ItemKind, item: &serde_json::Value) -> Option<String> {
         ItemKind::Binds => "key",
         ItemKind::Workspaces => "name",
         ItemKind::WindowRules => "app_id",
+        ItemKind::LayerRules => "namespace",
         ItemKind::Spawn | ItemKind::Env => return None,
         ItemKind::WebSearch => "name",
         ItemKind::Outputs
@@ -1244,6 +1246,7 @@ impl ItemKind {
             Self::Binds => "binds",
             Self::Workspaces => "workspaces",
             Self::WindowRules => "window rules",
+            Self::LayerRules => "layer rules",
             Self::CustomModules => "custom modules",
             Self::CustomButtons => "custom buttons",
             Self::Env => "environment variables",
@@ -1258,7 +1261,8 @@ impl ItemKind {
             | Self::Spawn
             | Self::Binds
             | Self::Workspaces
-            | Self::WindowRules => {
+            | Self::WindowRules
+            | Self::LayerRules => {
                 matches!(component, ComponentArg::Niri)
             }
             Self::CustomModules | Self::CustomButtons => {
@@ -1277,6 +1281,7 @@ impl ItemKind {
             Self::Binds => &["keybinds"],
             Self::Workspaces => &["workspaces"],
             Self::WindowRules => &["window_rules"],
+            Self::LayerRules => &["layer_rules"],
             Self::CustomModules => &["CustomModule"],
             Self::CustomButtons => &["settings", "CustomButton"],
             Self::Env => &["env"],

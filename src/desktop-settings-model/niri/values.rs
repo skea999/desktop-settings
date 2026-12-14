@@ -55,6 +55,7 @@ pub struct NiriValues {
     pub input_touch: NiriTouch,
     pub workspaces: Vec<NiriWorkspace>,
     pub window_rules: Vec<NiriWindowRule>,
+    pub layer_rules: Vec<NiriLayerRule>,
 }
 
 /// One named workspace declaration.
@@ -100,6 +101,19 @@ pub struct NiriRuleShadow {
     pub softness: Option<f64>,
     pub spread: Option<f64>,
     pub color: Option<String>,
+}
+
+/// Managed layer-rule subset: namespace match plus visual overrides.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NiriLayerRule {
+    pub namespace: Option<String>,
+    pub opacity: Option<f64>,
+    pub block_out_from: Option<String>,
+    pub geometry_corner_radius: Option<f64>,
+    pub place_within_backdrop: Option<bool>,
+    pub baba_is_float: Option<bool>,
+    pub shadow: Option<NiriRuleShadow>,
 }
 
 /// Fixed pixel or proportional window-rule size.

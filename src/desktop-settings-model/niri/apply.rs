@@ -4,9 +4,9 @@ use kdl::{KdlDocument, KdlEntry, KdlEntryFormat, KdlNode, KdlNodeFormat, KdlValu
 
 use super::read::NiriConfig;
 use super::values::{
-    NiriBindAction, NiriEdgeGesture, NiriEnvVar, NiriGestures, NiriKeybind, NiriOutput,
-    NiriPosition, NiriSpawn, NiriStruts, NiriTablet, NiriTouch, NiriTrackpoint, NiriValues,
-    NiriVrr, NiriWindowRule, NiriWorkspace,
+    NiriBindAction, NiriEdgeGesture, NiriEnvVar, NiriGestures, NiriKeybind, NiriLayerRule,
+    NiriOutput, NiriPosition, NiriRuleShadow, NiriSpawn, NiriStruts, NiriTablet, NiriTouch,
+    NiriTrackpoint, NiriValues, NiriVrr, NiriWindowRule, NiriWorkspace,
 };
 use crate::error::Error;
 
@@ -21,6 +21,13 @@ pub fn apply(config: &NiriConfig, values: &NiriValues) -> Result<String, Error> 
     apply_scalars(&mut document, &config.values, values);
     if values.workspaces != config.values.workspaces {
         apply_workspaces(&mut document, &values.workspaces);
+    }
+    if values.layer_rules != config.values.layer_rules {
+        apply_layer_rules(
+            &mut document,
+            &config.values.layer_rules,
+            &values.layer_rules,
+        );
     }
     if values.window_rules != config.values.window_rules {
         apply_window_rules(
@@ -1250,41 +1257,7 @@ fn apply_window_rules(
                     .retain(|node| node.name().value() != key),
             }
         }
-        match &rule.shadow {
-            Some(shadow) => {
-                let node = ensure_child(children, "shadow");
-                let inner = node.ensure_children();
-                if shadow.off == Some(true) {
-                    let child = ensure_child(inner, "off");
-                    child.entries_mut().clear();
-                } else {
-                    inner
-                        .nodes_mut()
-                        .retain(|node| node.name().value() != "off");
-                }
-                for (value, key) in [(shadow.softness, "softness"), (shadow.spread, "spread")] {
-                    match value {
-                        Some(value) => {
-                            let child = ensure_child(inner, key);
-                            set_arg(child, KdlValue::Float(value));
-                        }
-                        None => inner.nodes_mut().retain(|node| node.name().value() != key),
-                    }
-                }
-                match shadow.color.as_deref() {
-                    Some(color) => {
-                        let child = ensure_child(inner, "color");
-                        set_arg(child, KdlValue::String(color.to_owned()));
-                    }
-                    None => inner
-                        .nodes_mut()
-                        .retain(|node| node.name().value() != "color"),
-                }
-            }
-            None => children
-                .nodes_mut()
-                .retain(|node| node.name().value() != "shadow"),
-        }
+        apply_rule_shadow(children, rule.shadow.as_ref());
         match rule.opacity {
             Some(opacity) => {
                 let child = ensure_child(children, "opacity");
@@ -1377,4 +1350,130 @@ fn quoted_prop(name: &str, value: &str) -> KdlEntry {
         ..KdlEntryFormat::default()
     });
     entry
+}
+
+fn apply_rule_shadow(children: &mut KdlDocument, shadow: Option<&NiriRuleShadow>) {
+    match shadow {
+        Some(shadow) => {
+            let node = ensure_child(children, "shadow");
+            let inner = node.ensure_children();
+            if shadow.off == Some(true) {
+                let child = ensure_child(inner, "off");
+                child.entries_mut().clear();
+            } else {
+                inner
+                    .nodes_mut()
+                    .retain(|node| node.name().value() != "off");
+            }
+            for (value, key) in [(shadow.softness, "softness"), (shadow.spread, "spread")] {
+                match value {
+                    Some(value) => {
+                        let child = ensure_child(inner, key);
+                        set_arg(child, KdlValue::Float(value));
+                    }
+                    None => inner.nodes_mut().retain(|node| node.name().value() != key),
+                }
+            }
+            match shadow.color.as_deref() {
+                Some(color) => {
+                    let child = ensure_child(inner, "color");
+                    set_arg(child, KdlValue::String(color.to_owned()));
+                }
+                None => inner
+                    .nodes_mut()
+                    .retain(|node| node.name().value() != "color"),
+            }
+        }
+        None => children
+            .nodes_mut()
+            .retain(|node| node.name().value() != "shadow"),
+    }
+}
+
+fn layer_identity(node: &KdlNode) -> Option<String> {
+    let match_node = node.children()?.get("match")?;
+    let mut namespace = None;
+    for entry in match_node.entries() {
+        if entry.name()?.value() == "namespace" {
+            namespace = entry.value().as_string().map(str::to_owned);
+        } else {
+            return None;
+        }
+    }
+    namespace
+}
+
+fn layer_rule_index(document: &KdlDocument, rule: &NiriLayerRule) -> Option<usize> {
+    document.nodes().iter().position(|node| {
+        node.name().value() == "layer-rule" && layer_identity(node) == rule.namespace.clone()
+    })
+}
+
+fn apply_layer_rules(
+    document: &mut KdlDocument,
+    current: &[NiriLayerRule],
+    desired: &[NiriLayerRule],
+) {
+    for removed in current.iter().filter(|rule| !desired.contains(rule)) {
+        if let Some(index) = layer_rule_index(document, removed) {
+            document.nodes_mut().remove(index);
+        }
+    }
+    for rule in desired {
+        let index = layer_rule_index(document, rule).unwrap_or_else(|| {
+            let mut node = new_node("layer-rule");
+            let mut match_node = new_node("match");
+            if let Some(namespace) = &rule.namespace {
+                match_node
+                    .entries_mut()
+                    .push(quoted_prop("namespace", namespace));
+            }
+            node.children_mut()
+                .get_or_insert_with(KdlDocument::new)
+                .nodes_mut()
+                .push(match_node);
+            document.nodes_mut().push(node);
+            document.nodes().len() - 1
+        });
+        let node = &mut document.nodes_mut()[index];
+        let children = node.ensure_children();
+        for (value, key) in [
+            (rule.opacity, "opacity"),
+            (rule.geometry_corner_radius, "geometry-corner-radius"),
+        ] {
+            match value {
+                Some(value) => {
+                    let child = ensure_child(children, key);
+                    set_arg(child, KdlValue::Float(value));
+                }
+                None => children
+                    .nodes_mut()
+                    .retain(|node| node.name().value() != key),
+            }
+        }
+        match rule.block_out_from.as_deref() {
+            Some(value) => {
+                let child = ensure_child(children, "block-out-from");
+                set_arg(child, KdlValue::String(value.to_owned()));
+            }
+            None => children
+                .nodes_mut()
+                .retain(|node| node.name().value() != "block-out-from"),
+        }
+        for (value, key) in [
+            (rule.place_within_backdrop, "place-within-backdrop"),
+            (rule.baba_is_float, "baba-is-float"),
+        ] {
+            match value {
+                Some(true) => {
+                    let child = ensure_child(children, key);
+                    child.entries_mut().clear();
+                }
+                Some(false) | None => children
+                    .nodes_mut()
+                    .retain(|node| node.name().value() != key),
+            }
+        }
+        apply_rule_shadow(children, rule.shadow.as_ref());
+    }
 }

@@ -1,11 +1,11 @@
 //! Lossless Niri KDL reader.
 
-use kdl::{KdlDocument, KdlNode, KdlValue};
+use kdl::{KdlDocument, KdlEntry, KdlNode, KdlValue};
 
 use super::values::{
-    NiriBindAction, NiriEdgeGesture, NiriEnvVar, NiriGestures, NiriKeybind, NiriOutput,
-    NiriPosition, NiriRuleShadow, NiriRuleSize, NiriSpawn, NiriStruts, NiriTablet, NiriTouch,
-    NiriTrackpoint, NiriValues, NiriVrr, NiriWindowRule, NiriWorkspace,
+    NiriBindAction, NiriEdgeGesture, NiriEnvVar, NiriGestures, NiriKeybind, NiriLayerRule,
+    NiriOutput, NiriPosition, NiriRuleShadow, NiriRuleSize, NiriSpawn, NiriStruts, NiriTablet,
+    NiriTouch, NiriTrackpoint, NiriValues, NiriVrr, NiriWindowRule, NiriWorkspace,
 };
 use crate::error::Error;
 
@@ -111,7 +111,67 @@ fn parse_values(doc: &KdlDocument) -> NiriValues {
         input_touch: touch(doc),
         workspaces: workspaces(doc),
         window_rules: window_rules(doc),
+        layer_rules: layer_rules(doc),
     }
+}
+
+fn entry_number(entry: &KdlEntry) -> Option<f64> {
+    entry
+        .value()
+        .as_float()
+        .or_else(|| entry.value().as_integer().map(|value| value as f64))
+}
+
+fn rule_text(node: &KdlNode, key: &str) -> Option<String> {
+    node.children()
+        .and_then(|children| children.get(key))
+        .and_then(|child| child.entries().first())
+        .and_then(|entry| entry.value().as_string())
+        .map(str::to_owned)
+}
+
+fn layer_rules(doc: &KdlDocument) -> Vec<NiriLayerRule> {
+    doc.nodes()
+        .iter()
+        .filter(|node| node.name().value() == "layer-rule")
+        .filter_map(|node| {
+            let match_node = node.children()?.get("match")?;
+            let mut namespace = None;
+            for entry in match_node.entries() {
+                if entry.name()?.value() == "namespace" {
+                    namespace = entry.value().as_string().map(str::to_owned);
+                } else {
+                    return None;
+                }
+            }
+            let namespace = namespace?;
+            let number = |key: &str| {
+                node.children()
+                    .and_then(|children| children.get(key))
+                    .and_then(|child| child.entries().first())
+                    .and_then(entry_number)
+            };
+            let flag = |key: &str| {
+                node.children()
+                    .and_then(|children| children.get(key))
+                    .map(|child| {
+                        child
+                            .entries()
+                            .first()
+                            .is_none_or(|entry| entry.value().as_bool().unwrap_or(true))
+                    })
+            };
+            Some(NiriLayerRule {
+                namespace: Some(namespace),
+                opacity: number("opacity"),
+                block_out_from: rule_text(node, "block-out-from"),
+                geometry_corner_radius: number("geometry-corner-radius"),
+                place_within_backdrop: flag("place-within-backdrop"),
+                baba_is_float: flag("baba-is-float"),
+                shadow: rule_shadow(node),
+            })
+        })
+        .collect()
 }
 
 fn window_rules(doc: &KdlDocument) -> Vec<NiriWindowRule> {
@@ -206,12 +266,7 @@ fn rule_shadow(node: &KdlNode) -> Option<NiriRuleShadow> {
         shadow
             .get(key)
             .and_then(|child| child.entries().first())
-            .and_then(|entry| {
-                entry
-                    .value()
-                    .as_float()
-                    .or_else(|| entry.value().as_integer().map(|value| value as f64))
-            })
+            .and_then(entry_number)
     };
     let color = shadow
         .get("color")

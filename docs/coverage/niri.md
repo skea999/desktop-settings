@@ -14,7 +14,7 @@ Missing groups (preserved untouched, not editable):
 | Group | Notes |
 |---|---|
 | window rules | **done (GUI + CLI):** matches, open behavior, sizes, border, focus-ring, defaults, opacity, shadow |
-| layer rules | layer-shell rules |
+| layer rules | **done:** namespace, opacity, block-out, radius, backdrop, float, shadow |
 | named workspaces | **done:** name + open-on-output (GUI + CLI) |
 | overview | **zoom done**; backdrop colour and workspace shadow missing |
 | xwayland | **off/path done**; remaining satellite settings missing |

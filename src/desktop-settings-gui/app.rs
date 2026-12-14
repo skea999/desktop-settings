@@ -23,8 +23,8 @@ use desktop_settings_model::ashell::{
 use desktop_settings_model::greetd::{self, GreetdConfig, GreetdValues};
 use desktop_settings_model::mimeapps::{self, MimeappsConfig, MimeappsValues, ROLES};
 use desktop_settings_model::niri::{
-    self, NiriBindAction, NiriConfig, NiriEnvVar, NiriKeybind, NiriOutput, NiriPosition,
-    NiriRuleSize, NiriSpawn, NiriValues, NiriVrr, NiriWindowRule, NiriWorkspace,
+    self, NiriBindAction, NiriConfig, NiriEnvVar, NiriKeybind, NiriLayerRule, NiriOutput,
+    NiriPosition, NiriRuleSize, NiriSpawn, NiriValues, NiriVrr, NiriWindowRule, NiriWorkspace,
 };
 use desktop_settings_model::raffi::{self, RaffiConfig, RaffiValues};
 use desktop_settings_model::regreet::{self, RegreetConfig, RegreetValues};
@@ -560,6 +560,35 @@ pub enum NiriWindowRuleField {
     ShadowSoftness,
     ShadowSpread,
     ShadowColor,
+}
+
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NiriLayerRuleField {
+    Namespace,
+    Opacity,
+    BlockOutFrom,
+    Radius,
+    PlaceWithinBackdrop,
+    BabaIsFloat,
+    ShadowOff,
+    ShadowSoftness,
+    ShadowSpread,
+    ShadowColor,
+}
+
+impl NiriLayerRuleField {
+    fn placeholder(self) -> &'static str {
+        match self {
+            Self::Namespace => "e.g. notifications",
+            Self::Opacity => "0.0 to 1.0",
+            Self::BlockOutFrom => "e.g. screen-capture",
+            Self::Radius => "e.g. 12",
+            Self::ShadowSoftness | Self::ShadowSpread => "e.g. 10",
+            Self::ShadowColor => "e.g. #000000",
+            _ => "",
+        }
+    }
 }
 
 impl NiriWindowRuleField {
@@ -1125,6 +1154,10 @@ pub enum Message {
     NiriWindowRuleDelete(usize),
     NiriWindowRuleText(usize, NiriWindowRuleField, String),
     NiriWindowRuleBool(usize, NiriWindowRuleField, bool),
+    NiriLayerRuleAdd,
+    NiriLayerRuleDelete(usize),
+    NiriLayerRuleText(usize, NiriLayerRuleField, String),
+    NiriLayerRuleBool(usize, NiriLayerRuleField, bool),
     CustomModuleAdd,
     CustomModuleText(usize, CustomModuleField, String),
     CustomModuleDelete(usize),
@@ -1571,6 +1604,22 @@ impl App {
             }
             Message::NiriWindowRuleBool(index, field, value) => {
                 self.update_niri_window_rule_bool(index, field, value);
+                Task::none()
+            }
+            Message::NiriLayerRuleAdd => {
+                self.add_niri_layer_rule();
+                Task::none()
+            }
+            Message::NiriLayerRuleDelete(index) => {
+                self.delete_niri_layer_rule(index);
+                Task::none()
+            }
+            Message::NiriLayerRuleText(index, field, value) => {
+                self.update_niri_layer_rule_text(index, field, &value);
+                Task::none()
+            }
+            Message::NiriLayerRuleBool(index, field, value) => {
+                self.update_niri_layer_rule_bool(index, field, value);
                 Task::none()
             }
             Message::OpenAshellButtons => {
@@ -4968,6 +5017,75 @@ impl App {
         self.render_niri_draft();
     }
 
+    fn add_niri_layer_rule(&mut self) {
+        if let Some(form) = &mut self.niri_form {
+            form.values.layer_rules.push(NiriLayerRule::default());
+        }
+        self.render_niri_draft();
+    }
+
+    fn delete_niri_layer_rule(&mut self, index: usize) {
+        if let Some(form) = &mut self.niri_form
+            && index < form.values.layer_rules.len()
+        {
+            form.values.layer_rules.remove(index);
+        }
+        self.render_niri_draft();
+    }
+
+    fn update_niri_layer_rule_text(
+        &mut self,
+        index: usize,
+        field: NiriLayerRuleField,
+        value: &str,
+    ) {
+        if let Some(form) = &mut self.niri_form
+            && let Some(rule) = form.values.layer_rules.get_mut(index)
+        {
+            let text = (!value.is_empty()).then(|| value.to_owned());
+            match field {
+                NiriLayerRuleField::Namespace => rule.namespace = text,
+                NiriLayerRuleField::Opacity => rule.opacity = value.parse().ok(),
+                NiriLayerRuleField::BlockOutFrom => rule.block_out_from = text,
+                NiriLayerRuleField::Radius => rule.geometry_corner_radius = value.parse().ok(),
+                NiriLayerRuleField::ShadowSoftness => {
+                    rule.shadow.get_or_insert_with(Default::default).softness = value.parse().ok();
+                }
+                NiriLayerRuleField::ShadowSpread => {
+                    rule.shadow.get_or_insert_with(Default::default).spread = value.parse().ok();
+                }
+                NiriLayerRuleField::ShadowColor => {
+                    rule.shadow.get_or_insert_with(Default::default).color = text;
+                }
+                _ => {}
+            }
+        }
+        self.render_niri_draft();
+    }
+
+    fn update_niri_layer_rule_bool(
+        &mut self,
+        index: usize,
+        field: NiriLayerRuleField,
+        value: bool,
+    ) {
+        if let Some(form) = &mut self.niri_form
+            && let Some(rule) = form.values.layer_rules.get_mut(index)
+        {
+            match field {
+                NiriLayerRuleField::PlaceWithinBackdrop => {
+                    rule.place_within_backdrop = Some(value);
+                }
+                NiriLayerRuleField::BabaIsFloat => rule.baba_is_float = Some(value),
+                NiriLayerRuleField::ShadowOff => {
+                    rule.shadow.get_or_insert_with(Default::default).off = Some(value);
+                }
+                _ => {}
+            }
+        }
+        self.render_niri_draft();
+    }
+
     fn add_niri_output(&mut self) {
         if let Some(form) = &mut self.niri_form {
             form.values.outputs.push(NiriOutput {
@@ -7588,6 +7706,95 @@ impl App {
             button(text(self.tr("niri-window-rule-add", &[])))
                 .style(theme::primary_button)
                 .on_press(Message::NiriWindowRuleAdd),
+        );
+        items = items.push(text(self.tr("niri-layer-rules", &[])).size(20));
+        for (index, rule) in values.layer_rules.iter().enumerate() {
+            for (label, value, field) in [
+                (
+                    "niri-layer-namespace",
+                    rule.namespace.clone().unwrap_or_default(),
+                    NiriLayerRuleField::Namespace,
+                ),
+                (
+                    "niri-layer-opacity",
+                    number_text(rule.opacity),
+                    NiriLayerRuleField::Opacity,
+                ),
+                (
+                    "niri-layer-block-out",
+                    rule.block_out_from.clone().unwrap_or_default(),
+                    NiriLayerRuleField::BlockOutFrom,
+                ),
+                (
+                    "niri-layer-radius",
+                    number_text(rule.geometry_corner_radius),
+                    NiriLayerRuleField::Radius,
+                ),
+                (
+                    "niri-layer-shadow-softness",
+                    number_text(rule.shadow.as_ref().and_then(|shadow| shadow.softness)),
+                    NiriLayerRuleField::ShadowSoftness,
+                ),
+                (
+                    "niri-layer-shadow-spread",
+                    number_text(rule.shadow.as_ref().and_then(|shadow| shadow.spread)),
+                    NiriLayerRuleField::ShadowSpread,
+                ),
+                (
+                    "niri-layer-shadow-color",
+                    rule.shadow
+                        .as_ref()
+                        .and_then(|shadow| shadow.color.clone())
+                        .unwrap_or_default(),
+                    NiriLayerRuleField::ShadowColor,
+                ),
+            ] {
+                items = items.push(
+                    row![
+                        text(self.tr(label, &[])),
+                        text_input(field.placeholder(), &value)
+                            .on_input(move |value| Message::NiriLayerRuleText(index, field, value))
+                            .width(Fill),
+                    ]
+                    .spacing(8),
+                );
+            }
+            for (label, checked, field) in [
+                (
+                    "niri-layer-place-backdrop",
+                    rule.place_within_backdrop.unwrap_or(false),
+                    NiriLayerRuleField::PlaceWithinBackdrop,
+                ),
+                (
+                    "niri-layer-float",
+                    rule.baba_is_float.unwrap_or(false),
+                    NiriLayerRuleField::BabaIsFloat,
+                ),
+                (
+                    "niri-layer-shadow-off",
+                    rule.shadow
+                        .as_ref()
+                        .and_then(|shadow| shadow.off)
+                        .unwrap_or(false),
+                    NiriLayerRuleField::ShadowOff,
+                ),
+            ] {
+                items = items.push(
+                    checkbox(checked)
+                        .label(self.tr(label, &[]))
+                        .on_toggle(move |value| Message::NiriLayerRuleBool(index, field, value)),
+                );
+            }
+            items = items.push(
+                button(text(self.tr("delete", &[])))
+                    .style(theme::danger_button)
+                    .on_press(Message::NiriLayerRuleDelete(index)),
+            );
+        }
+        items = items.push(
+            button(text(self.tr("niri-layer-rule-add", &[])))
+                .style(theme::primary_button)
+                .on_press(Message::NiriLayerRuleAdd),
         );
         items = items.push(
             button(text(self.tr("niri-outputs", &[])))

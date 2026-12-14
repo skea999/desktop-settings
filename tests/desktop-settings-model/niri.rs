@@ -2,8 +2,8 @@
 
 use desktop_settings_model::Error;
 use desktop_settings_model::niri::{
-    NiriBindAction, NiriConfig, NiriEnvVar, NiriKeybind, NiriOutput, NiriPosition, NiriRuleSize,
-    NiriSpawn, NiriValues, NiriVrr, NiriWindowRule, NiriWorkspace, apply::apply,
+    NiriBindAction, NiriConfig, NiriEnvVar, NiriKeybind, NiriLayerRule, NiriOutput, NiriPosition,
+    NiriRuleSize, NiriSpawn, NiriValues, NiriVrr, NiriWindowRule, NiriWorkspace, apply::apply,
 };
 
 const FULL: &str = include_str!("fixtures/niri-full.kdl");
@@ -544,4 +544,23 @@ fn reads_and_writes_window_rule_shadow() {
             .off,
         Some(true)
     );
+}
+
+#[test]
+fn reads_and_writes_layer_rules() {
+    let source = "layer-rule {\n    match namespace=\"notifications\"\n    opacity 0.8\n    block-out-from \"screen-capture\"\n    shadow {\n        softness 5\n    }\n}\nlayer-rule {\n    match layer-shell=true\n    opacity 1.0\n}\n";
+    let config = NiriConfig::parse(source).expect("parse niri");
+    assert_eq!(config.values().layer_rules.len(), 1);
+    assert_eq!(config.values().layer_rules[0].opacity, Some(0.8));
+    let mut desired = config.values().clone();
+    desired.layer_rules[0].geometry_corner_radius = Some(12.0);
+    desired.layer_rules.push(NiriLayerRule {
+        namespace: Some("bar".to_owned()),
+        opacity: Some(0.5),
+        ..NiriLayerRule::default()
+    });
+    let rendered = apply(&config, &desired).expect("apply");
+    assert!(rendered.contains("layer-shell=true"));
+    let reparsed = NiriConfig::parse(rendered).expect("reparse");
+    assert_eq!(reparsed.values().layer_rules.len(), 2);
 }

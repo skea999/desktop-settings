@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.36.0] — 2026-12-10
+
+### Added
+
+- Niri layer rules: namespace match, opacity, block-out, corner radius,
+  backdrop placement, float flag, and shadow, with per-item CLI and GUI.
+
 ## [0.35.0] — 2026-12-10
 
 ### Added
