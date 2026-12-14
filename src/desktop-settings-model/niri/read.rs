@@ -5,7 +5,7 @@ use kdl::{KdlDocument, KdlNode, KdlValue};
 use super::values::{
     NiriBindAction, NiriEdgeGesture, NiriEnvVar, NiriGestures, NiriKeybind, NiriOutput,
     NiriPosition, NiriSpawn, NiriStruts, NiriTablet, NiriTouch, NiriTrackpoint, NiriValues,
-    NiriVrr, NiriWorkspace,
+    NiriVrr, NiriWindowRule, NiriWorkspace,
 };
 use crate::error::Error;
 
@@ -110,7 +110,58 @@ fn parse_values(doc: &KdlDocument) -> NiriValues {
         input_tablet: tablet(doc),
         input_touch: touch(doc),
         workspaces: workspaces(doc),
+        window_rules: window_rules(doc),
     }
+}
+
+fn window_rules(doc: &KdlDocument) -> Vec<NiriWindowRule> {
+    doc.nodes()
+        .iter()
+        .filter(|node| node.name().value() == "window-rule")
+        .filter_map(|node| {
+            let match_node = node.children()?.get("match")?;
+            let mut app_id = None;
+            let mut title = None;
+            for entry in match_node.entries() {
+                match entry.name()?.value() {
+                    "app-id" => app_id = entry.value().as_string().map(str::to_owned),
+                    "title" => title = entry.value().as_string().map(str::to_owned),
+                    _ => return None,
+                }
+            }
+            if app_id.is_none() && title.is_none() {
+                return None;
+            }
+            let flag = |name: &str| {
+                node.children()
+                    .and_then(|children| children.get(name))
+                    .map(|child| {
+                        child
+                            .entries()
+                            .first()
+                            .is_none_or(|entry| entry.value().as_bool().unwrap_or(true))
+                    })
+            };
+            let text = |name: &str| {
+                node.children()
+                    .and_then(|children| children.get(name))
+                    .and_then(|child| child.entries().first())
+                    .and_then(|entry| entry.value().as_string())
+                    .map(str::to_owned)
+            };
+            Some(NiriWindowRule {
+                app_id,
+                title,
+                open_on_output: text("open-on-output"),
+                open_on_workspace: text("open-on-workspace"),
+                open_maximized: flag("open-maximized"),
+                open_maximized_to_edges: flag("open-maximized-to-edges"),
+                open_fullscreen: flag("open-fullscreen"),
+                open_floating: flag("open-floating"),
+                open_focused: flag("open-focused"),
+            })
+        })
+        .collect()
 }
 
 fn workspaces(doc: &KdlDocument) -> Vec<NiriWorkspace> {

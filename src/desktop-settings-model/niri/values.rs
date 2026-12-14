@@ -54,6 +54,7 @@ pub struct NiriValues {
     pub input_tablet: NiriTablet,
     pub input_touch: NiriTouch,
     pub workspaces: Vec<NiriWorkspace>,
+    pub window_rules: Vec<NiriWindowRule>,
 }
 
 /// One named workspace declaration.
@@ -62,6 +63,21 @@ pub struct NiriValues {
 pub struct NiriWorkspace {
     pub name: String,
     pub open_on_output: Option<String>,
+}
+
+/// Managed window-rule subset: app-id/title matches and open behavior.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NiriWindowRule {
+    pub app_id: Option<String>,
+    pub title: Option<String>,
+    pub open_on_output: Option<String>,
+    pub open_on_workspace: Option<String>,
+    pub open_maximized: Option<bool>,
+    pub open_maximized_to_edges: Option<bool>,
+    pub open_fullscreen: Option<bool>,
+    pub open_floating: Option<bool>,
+    pub open_focused: Option<bool>,
 }
 
 /// Tablet settings.

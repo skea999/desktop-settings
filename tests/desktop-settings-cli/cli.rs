@@ -1335,3 +1335,22 @@ fn niri_workspace_items() {
     assert!(add.status.success(), "{}", stderr(&add));
     assert!(fs::read_to_string(&path).unwrap().contains("workspace web"));
 }
+
+#[test]
+fn niri_window_rule_items() {
+    let path = temp_config("niri-window-rules", b"layout {\n    gaps 8\n}\n");
+    let add = run(&[
+        "item",
+        "niri",
+        "window-rules",
+        "add",
+        "--data",
+        "{\"app_id\":\"firefox\",\"open_floating\":true}",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+    assert!(add.status.success(), "{}", stderr(&add));
+    let rendered = fs::read_to_string(&path).unwrap();
+    assert!(rendered.contains("window-rule"), "{rendered}");
+    assert!(rendered.contains("app-id"), "{rendered}");
+}

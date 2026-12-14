@@ -3,7 +3,7 @@
 use desktop_settings_model::Error;
 use desktop_settings_model::niri::{
     NiriBindAction, NiriConfig, NiriEnvVar, NiriKeybind, NiriOutput, NiriPosition, NiriSpawn,
-    NiriValues, NiriVrr, NiriWorkspace, apply::apply,
+    NiriValues, NiriVrr, NiriWindowRule, NiriWorkspace, apply::apply,
 };
 
 const FULL: &str = include_str!("fixtures/niri-full.kdl");
@@ -427,4 +427,37 @@ fn reads_and_writes_named_workspaces() {
     let rendered = apply(&config, &desired).expect("apply niri");
     let reparsed = NiriConfig::parse(rendered).expect("reparse");
     assert_eq!(reparsed.values().workspaces.len(), 3);
+}
+
+#[test]
+fn reads_and_writes_window_rules_and_preserves_unsupported() {
+    let source = "window-rule {\n    match app-id=\"firefox\"\n    open-floating true\n}\nwindow-rule {\n    match is-active=true\n    open-maximized true\n}\n";
+    let config = NiriConfig::parse(source).expect("parse niri");
+    assert_eq!(config.values().window_rules.len(), 1);
+    assert_eq!(config.values().window_rules[0].open_floating, Some(true));
+
+    let mut desired = config.values().clone();
+    desired.window_rules[0].open_floating = Some(false);
+    desired.window_rules.push(NiriWindowRule {
+        app_id: Some("Alacritty".to_owned()),
+        title: None,
+        open_on_workspace: Some("web".to_owned()),
+        ..NiriWindowRule::default()
+    });
+    let rendered = apply(&config, &desired).expect("apply niri");
+    let reparsed = NiriConfig::parse(rendered.clone()).expect("reparse");
+    assert!(rendered.contains("match is-active=true"), "{rendered}");
+    assert_eq!(reparsed.values().window_rules.len(), 2);
+}
+
+#[test]
+fn parses_rendered_window_rules() {
+    let source = "window-rule {\n    match is-active=true\n    open-maximized true\n}\n\n    window-rule {\n\n    match app-id=\"firefox\"\n}\n\n    window-rule {\n\n    match app-id=\"Alacritty\"\n\n    open-on-workspace \"web\"\n}\n";
+    NiriConfig::parse(source).expect("rendered rules");
+}
+
+#[test]
+fn parses_minimal_window_rule() {
+    let source = "    window-rule {\n\n    match app-id=\"firefox\"\n}\n";
+    NiriConfig::parse(source).expect("minimal rule");
 }

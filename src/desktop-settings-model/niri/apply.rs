@@ -6,7 +6,7 @@ use super::read::NiriConfig;
 use super::values::{
     NiriBindAction, NiriEdgeGesture, NiriEnvVar, NiriGestures, NiriKeybind, NiriOutput,
     NiriPosition, NiriSpawn, NiriStruts, NiriTablet, NiriTouch, NiriTrackpoint, NiriValues,
-    NiriVrr, NiriWorkspace,
+    NiriVrr, NiriWindowRule, NiriWorkspace,
 };
 use crate::error::Error;
 
@@ -21,6 +21,13 @@ pub fn apply(config: &NiriConfig, values: &NiriValues) -> Result<String, Error> 
     apply_scalars(&mut document, &config.values, values);
     if values.workspaces != config.values.workspaces {
         apply_workspaces(&mut document, &values.workspaces);
+    }
+    if values.window_rules != config.values.window_rules {
+        apply_window_rules(
+            &mut document,
+            &config.values.window_rules,
+            &values.window_rules,
+        );
     }
     if values.outputs != config.values.outputs {
         apply_outputs(&mut document, &config.values.outputs, &values.outputs);
@@ -1142,4 +1149,114 @@ fn ensure_workspace<'a>(document: &'a mut KdlDocument, name: &str) -> &'a mut Kd
     document.nodes_mut().push(node);
     let index = document.nodes().len() - 1;
     &mut document.nodes_mut()[index]
+}
+
+fn match_identity(node: &KdlNode) -> Option<(Option<String>, Option<String>)> {
+    let match_node = node.children()?.get("match")?;
+    let mut app_id = None;
+    let mut title = None;
+    for entry in match_node.entries() {
+        match entry.name()?.value() {
+            "app-id" => app_id = entry.value().as_string().map(str::to_owned),
+            "title" => title = entry.value().as_string().map(str::to_owned),
+            _ => return None,
+        }
+    }
+    (app_id.is_some() || title.is_some()).then_some((app_id, title))
+}
+
+fn window_rule_index(document: &KdlDocument, rule: &NiriWindowRule) -> Option<usize> {
+    document.nodes().iter().position(|node| {
+        node.name().value() == "window-rule"
+            && match_identity(node) == Some((rule.app_id.clone(), rule.title.clone()))
+    })
+}
+
+fn apply_window_rules(
+    document: &mut KdlDocument,
+    current: &[NiriWindowRule],
+    desired: &[NiriWindowRule],
+) {
+    for removed in current.iter().filter(|rule| !desired.contains(rule)) {
+        if let Some(index) = window_rule_index(document, removed) {
+            document.nodes_mut().remove(index);
+        }
+    }
+    for rule in desired {
+        let index = window_rule_index(document, rule).unwrap_or_else(|| {
+            let mut node = new_node("window-rule");
+            let mut match_node = new_node("match");
+            if let Some(app_id) = &rule.app_id {
+                match_node.entries_mut().push(quoted_prop("app-id", app_id));
+            }
+            if let Some(title) = &rule.title {
+                match_node.entries_mut().push(quoted_prop("title", title));
+            }
+            node.children_mut()
+                .get_or_insert_with(KdlDocument::new)
+                .nodes_mut()
+                .push(match_node);
+            document.nodes_mut().push(node);
+            document.nodes().len() - 1
+        });
+        let node = &mut document.nodes_mut()[index];
+        let children = node.ensure_children();
+        let match_node = ensure_child(children, "match");
+        match_node.entries_mut().retain(|entry| {
+            entry
+                .name()
+                .is_none_or(|name| !matches!(name.value(), "app-id" | "title"))
+        });
+        if let Some(app_id) = &rule.app_id {
+            match_node.entries_mut().push(quoted_prop("app-id", app_id));
+        }
+        if let Some(title) = &rule.title {
+            match_node.entries_mut().push(quoted_prop("title", title));
+        }
+        for (value, key) in [
+            (rule.open_on_output.as_deref(), "open-on-output"),
+            (rule.open_on_workspace.as_deref(), "open-on-workspace"),
+        ] {
+            match value {
+                Some(value) => {
+                    let child = ensure_child(children, key);
+                    set_arg(child, KdlValue::String(value.to_owned()));
+                }
+                None => children
+                    .nodes_mut()
+                    .retain(|node| node.name().value() != key),
+            }
+        }
+        for (value, key) in [
+            (rule.open_maximized, "open-maximized"),
+            (rule.open_maximized_to_edges, "open-maximized-to-edges"),
+            (rule.open_fullscreen, "open-fullscreen"),
+            (rule.open_floating, "open-floating"),
+            (rule.open_focused, "open-focused"),
+        ] {
+            match value {
+                Some(true) => {
+                    let child = ensure_child(children, key);
+                    child.entries_mut().clear();
+                }
+                Some(false) | None => {
+                    children
+                        .nodes_mut()
+                        .retain(|node| node.name().value() != key);
+                }
+            }
+        }
+    }
+}
+
+fn quoted_prop(name: &str, value: &str) -> KdlEntry {
+    let mut entry = KdlEntry::new_prop(name, KdlValue::String(value.to_owned()));
+    let escaped = value.replace('\\', "\\\\").replace('"', "\\\"");
+    entry.set_format(KdlEntryFormat {
+        value_repr: format!("\"{escaped}\""),
+        leading: " ".to_owned(),
+        autoformat_keep: true,
+        ..KdlEntryFormat::default()
+    });
+    entry
 }

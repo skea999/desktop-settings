@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.30.0] — 2026-12-10
+
+### Added
+
+- Niri window-rule model and per-item CLI for app-id/title matches plus open
+  output/workspace/maximized/fullscreen/floating/focused. Unsupported match
+  expressions are preserved byte-for-byte; tests cover this.
+
 ## [0.29.0] — 2026-12-10
 
 ### Added
