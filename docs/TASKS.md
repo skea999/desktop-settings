@@ -279,11 +279,9 @@ remain unmanaged. Move one partial integration to complete per release.
 
 ## Known gaps (open)
 
-- Niri rule identity includes only app-id/title (window) or namespace (layer);
-  duplicate identities and rule move ordering need a stable index.
-- Niri layout styles (shadow, tab-indicator, presets), animation groups,
-  mouse/touchpad full fields, output extras, cursor extras, switch-events,
-  recent-windows remain preserved-only.
+- Niri deferred items: gradients, spring parameters, per-output/workspace
+  layout overrides, recent-windows binds, and touch map/calibration fields
+  remain preserved-only (see `docs/coverage/niri.md`).
 - Raffi raw YAML `set` needs full parser validation; ashell list editors and
   Stasis/Veila partial groups still lack per-item CLI parity.
 - Privilege helper still resolves the pkexec helper from the current executable

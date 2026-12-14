@@ -23,9 +23,9 @@ use desktop_settings_model::ashell::{
 use desktop_settings_model::greetd::{self, GreetdConfig, GreetdValues};
 use desktop_settings_model::mimeapps::{self, MimeappsConfig, MimeappsValues, ROLES};
 use desktop_settings_model::niri::{
-    self, NiriBindAction, NiriConfig, NiriEnvVar, NiriKeybind, NiriLayerRule, NiriOutput,
-    NiriPosition, NiriRuleMatch, NiriRuleSize, NiriSpawn, NiriValues, NiriVrr, NiriWindowRule,
-    NiriWorkspace,
+    self, NiriAnimation, NiriBindAction, NiriConfig, NiriEnvVar, NiriHotCorners, NiriKeybind,
+    NiriLayerRule, NiriOutput, NiriPosition, NiriRuleMatch, NiriRuleSize, NiriSpawn, NiriValues,
+    NiriVrr, NiriWindowRule, NiriWorkspace,
 };
 use desktop_settings_model::raffi::{self, RaffiConfig, RaffiValues};
 use desktop_settings_model::regreet::{self, RegreetConfig, RegreetValues};
@@ -378,6 +378,34 @@ pub enum NiriOutputField {
     Y,
     Transform,
     VariableRefreshRate,
+    Off,
+    FocusAtStartup,
+    BackgroundColor,
+    BackdropColor,
+    HotCorners,
+    Modeline,
+}
+
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NiriAnimationKind {
+    WorkspaceSwitch,
+    HorizontalViewMovement,
+    WindowMovement,
+    WindowResize,
+    ConfigNotification,
+    ExitConfirmation,
+    ScreenshotUi,
+    OverviewOpenClose,
+    RecentWindowsClose,
+}
+
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NiriAnimationField {
+    Off,
+    DurationMs,
+    Curve,
 }
 
 #[doc(hidden)]
@@ -390,13 +418,62 @@ pub enum NiriField {
     StrutRight,
     StrutTop,
     StrutBottom,
+    LayoutBorderOff,
+    LayoutBorderOn,
+    LayoutBorderActiveColor,
+    LayoutBorderInactiveColor,
+    LayoutBorderUrgentColor,
+    LayoutFocusRingOff,
+    LayoutFocusRingOn,
+    LayoutFocusRingActiveColor,
+    LayoutFocusRingInactiveColor,
+    LayoutFocusRingUrgentColor,
+    LayoutShadowOff,
+    LayoutShadowOn,
+    LayoutShadowOffsetX,
+    LayoutShadowOffsetY,
+    LayoutShadowSoftness,
+    LayoutShadowSpread,
+    LayoutShadowDrawBehind,
+    LayoutShadowColor,
+    LayoutShadowInactiveColor,
+    LayoutTabIndicatorOff,
+    LayoutTabIndicatorOn,
+    LayoutTabIndicatorHideSingle,
+    LayoutTabIndicatorPlaceWithinColumn,
+    LayoutTabIndicatorGap,
+    LayoutTabIndicatorWidth,
+    LayoutTabIndicatorLength,
+    LayoutTabIndicatorPosition,
+    LayoutTabIndicatorGapsBetween,
+    LayoutTabIndicatorCornerRadius,
+    LayoutTabIndicatorActiveColor,
+    LayoutTabIndicatorInactiveColor,
+    LayoutTabIndicatorUrgentColor,
+    LayoutInsertHintOff,
+    LayoutInsertHintOn,
+    LayoutInsertHintColor,
+    LayoutPresetColumnWidths,
+    LayoutDefaultColumnWidth,
+    LayoutPresetWindowHeights,
+    LayoutCenterFocusedColumn,
+    LayoutAlwaysCenterSingleColumn,
+    LayoutEmptyWorkspaceAboveFirst,
+    LayoutDefaultColumnDisplay,
+    LayoutBackgroundColor,
     AnimationsOff,
     AnimationsSlowdown,
     WindowOpenMs,
     WindowOpenCurve,
     WindowCloseMs,
     WindowCloseCurve,
+    Animation(NiriAnimationKind, NiriAnimationField),
     KeyboardLayout,
+    KeyboardXkbRules,
+    KeyboardXkbModel,
+    KeyboardXkbVariant,
+    KeyboardXkbOptions,
+    KeyboardXkbFile,
     KeyboardRepeatDelay,
     KeyboardRepeatRate,
     KeyboardTrackLayout,
@@ -404,15 +481,60 @@ pub enum NiriField {
     TouchpadTap,
     TouchpadNaturalScroll,
     TouchpadDwt,
+    TouchpadOff,
+    TouchpadDrag,
+    TouchpadDragLock,
+    TouchpadDwtp,
+    TouchpadClickMethod,
+    TouchpadScrollMethod,
+    TouchpadScrollButton,
+    TouchpadScrollButtonLock,
+    TouchpadTapButtonMap,
+    TouchpadLeftHanded,
+    TouchpadDisabledOnExternalMouse,
+    TouchpadMiddleEmulation,
+    TouchpadScrollFactor,
     TouchpadAccelSpeed,
     TouchpadAccelProfile,
     MouseAccelSpeed,
     MouseAccelProfile,
     MouseNaturalScroll,
+    MouseOff,
+    MouseScrollMethod,
+    MouseScrollButton,
+    MouseScrollButtonLock,
+    MouseLeftHanded,
+    MouseMiddleEmulation,
+    MouseScrollFactor,
+    FocusFollowsMouse,
+    FocusFollowsMouseMaxScroll,
+    WarpMouseToFocus,
+    WarpMouseToFocusMode,
     CursorSize,
     CursorTheme,
+    CursorHideWhenTyping,
+    CursorHideAfterInactiveMs,
     ScreenshotPath,
     HotkeySkip,
+    HotkeyHideNotBound,
+    XwaylandOn,
+    OverviewShadowOn,
+    OverviewShadowOffsetX,
+    OverviewShadowOffsetY,
+    SwitchLidOpen,
+    SwitchLidClose,
+    SwitchTabletModeOn,
+    SwitchTabletModeOff,
+    RecentWindowsOff,
+    RecentWindowsOn,
+    RecentWindowsDebounceMs,
+    RecentWindowsOpenDelayMs,
+    RecentWindowsHighlightActiveColor,
+    RecentWindowsHighlightUrgentColor,
+    RecentWindowsHighlightPadding,
+    RecentWindowsHighlightCornerRadius,
+    RecentWindowsPreviewsMaxHeight,
+    RecentWindowsPreviewsMaxScale,
     HotCorners,
     HotCornersOff,
     HotCornerTopLeft,
@@ -483,11 +605,22 @@ pub enum NiriField {
 impl NiriField {
     fn options(self) -> Option<&'static [&'static str]> {
         match self {
-            Self::WindowOpenCurve | Self::WindowCloseCurve => {
+            Self::WindowOpenCurve
+            | Self::WindowCloseCurve
+            | Self::Animation(_, NiriAnimationField::Curve) => {
                 Some(&["ease-out-quad", "ease-out-cubic", "ease-out-expo", "linear"])
             }
             Self::KeyboardTrackLayout => Some(&["global", "window"]),
             Self::TouchpadAccelProfile | Self::MouseAccelProfile => Some(&["adaptive", "flat"]),
+            Self::LayoutCenterFocusedColumn => Some(&["never", "always", "on-overflow"]),
+            Self::LayoutDefaultColumnDisplay => Some(&["normal", "tabbed"]),
+            Self::LayoutTabIndicatorPosition => Some(&["left", "right", "top", "bottom"]),
+            Self::TouchpadClickMethod => Some(&["button-areas", "clickfinger"]),
+            Self::TouchpadScrollMethod | Self::MouseScrollMethod => {
+                Some(&["no-scroll", "two-finger", "edge", "on-button-down"])
+            }
+            Self::TouchpadTapButtonMap => Some(&["left-right-middle", "left-middle-right"]),
+            Self::WarpMouseToFocusMode => Some(&["center-xy", "center-xy-always"]),
             _ => None,
         }
     }
@@ -512,6 +645,61 @@ impl NiriField {
             Self::EdgeViewWidth | Self::EdgeWorkspaceHeight => "pixels, e.g. 30",
             Self::EdgeViewDelay | Self::EdgeWorkspaceDelay => "milliseconds, e.g. 100",
             Self::EdgeViewSpeed | Self::EdgeWorkspaceSpeed => "pixels/sec, e.g. 1500",
+            Self::LayoutBorderActiveColor
+            | Self::LayoutBorderInactiveColor
+            | Self::LayoutBorderUrgentColor
+            | Self::LayoutFocusRingActiveColor
+            | Self::LayoutFocusRingInactiveColor
+            | Self::LayoutFocusRingUrgentColor
+            | Self::LayoutShadowColor
+            | Self::LayoutShadowInactiveColor
+            | Self::LayoutTabIndicatorActiveColor
+            | Self::LayoutTabIndicatorInactiveColor
+            | Self::LayoutTabIndicatorUrgentColor
+            | Self::LayoutInsertHintColor
+            | Self::LayoutBackgroundColor => "e.g. #7fc8ff",
+            Self::LayoutShadowOffsetX
+            | Self::LayoutShadowOffsetY
+            | Self::OverviewShadowOffsetX
+            | Self::OverviewShadowOffsetY => "pixels, e.g. 0",
+            Self::LayoutShadowSoftness
+            | Self::LayoutShadowSpread
+            | Self::LayoutTabIndicatorGap
+            | Self::LayoutTabIndicatorWidth
+            | Self::LayoutTabIndicatorCornerRadius
+            | Self::LayoutTabIndicatorGapsBetween
+            | Self::OverviewShadowSoftness
+            | Self::OverviewShadowSpread => "pixels, e.g. 5",
+            Self::LayoutTabIndicatorLength => "0.0 to 1.0, e.g. 0.5",
+            Self::LayoutPresetColumnWidths | Self::LayoutPresetWindowHeights => {
+                "comma separated, e.g. proportion 0.5, fixed 1200"
+            }
+            Self::LayoutDefaultColumnWidth => "fixed:1200 or proportion:0.5",
+            Self::KeyboardXkbRules | Self::KeyboardXkbModel | Self::KeyboardXkbVariant => {
+                "e.g. evdev"
+            }
+            Self::KeyboardXkbOptions => "e.g. compose:ralt,ctrl:nocaps",
+            Self::KeyboardXkbFile => "e.g. ~/.config/keymap.xkb",
+            Self::TouchpadScrollButton | Self::MouseScrollButton => "button code, e.g. 273",
+            Self::TouchpadScrollFactor | Self::MouseScrollFactor => "e.g. 1.0",
+            Self::CursorHideAfterInactiveMs => "milliseconds, e.g. 1000",
+            Self::SwitchLidOpen
+            | Self::SwitchLidClose
+            | Self::SwitchTabletModeOn
+            | Self::SwitchTabletModeOff => "command and arguments",
+            Self::RecentWindowsDebounceMs | Self::RecentWindowsOpenDelayMs => {
+                "milliseconds, e.g. 750"
+            }
+            Self::RecentWindowsHighlightActiveColor | Self::RecentWindowsHighlightUrgentColor => {
+                "e.g. #999999ff"
+            }
+            Self::RecentWindowsHighlightPadding | Self::RecentWindowsHighlightCornerRadius => {
+                "pixels, e.g. 10"
+            }
+            Self::RecentWindowsPreviewsMaxHeight => "pixels, e.g. 480",
+            Self::RecentWindowsPreviewsMaxScale => "0.0 to 1.0, e.g. 0.5",
+            Self::Animation(_, NiriAnimationField::DurationMs) => "milliseconds, e.g. 150",
+            Self::Animation(_, NiriAnimationField::Curve) => "e.g. ease-out-quad",
             _ => "",
         }
     }
@@ -541,6 +729,11 @@ impl NiriOutputField {
             Self::Mode => "e.g. 1920x1080@60",
             Self::Scale => "e.g. 1.5",
             Self::X | Self::Y => "pixels, e.g. 0",
+            Self::BackgroundColor | Self::BackdropColor => "e.g. #001100",
+            Self::HotCorners => "comma separated corners, or off",
+            Self::Modeline => {
+                "clock hdisplay hsync_start hsync_end htotal vdisplay vsync_start vsync_end vtotal hsync vsync"
+            }
             _ => "",
         }
     }
@@ -1231,6 +1424,7 @@ pub enum Message {
     NiriOutputAdd,
     NiriOutputDelete(usize),
     NiriOutputText(usize, NiriOutputField, String),
+    NiriOutputBool(usize, NiriOutputField, bool),
     NiriWorkspaceAdd,
     NiriWorkspaceDelete(usize),
     NiriWorkspaceText(usize, NiriWorkspaceField, String),
@@ -1670,6 +1864,10 @@ impl App {
             }
             Message::NiriOutputText(index, field, value) => {
                 self.update_niri_output(index, field, &value);
+                Task::none()
+            }
+            Message::NiriOutputBool(index, field, value) => {
+                self.update_niri_output_bool(index, field, value);
                 Task::none()
             }
             Message::NiriWorkspaceAdd => {
@@ -2448,6 +2646,163 @@ impl App {
             NiriField::EdgeWorkspaceSpeed => {
                 values.gestures.dnd_edge_workspace_switch.max_speed = value.parse().ok();
             }
+            NiriField::LayoutBorderActiveColor => values.layout_border_active_color = string(),
+            NiriField::LayoutBorderInactiveColor => values.layout_border_inactive_color = string(),
+            NiriField::LayoutBorderUrgentColor => values.layout_border_urgent_color = string(),
+            NiriField::LayoutFocusRingActiveColor => {
+                values.layout_focus_ring_active_color = string();
+            }
+            NiriField::LayoutFocusRingInactiveColor => {
+                values.layout_focus_ring_inactive_color = string();
+            }
+            NiriField::LayoutFocusRingUrgentColor => {
+                values.layout_focus_ring_urgent_color = string();
+            }
+            NiriField::LayoutShadowOffsetX => values.layout_shadow_offset_x = value.parse().ok(),
+            NiriField::LayoutShadowOffsetY => values.layout_shadow_offset_y = value.parse().ok(),
+            NiriField::LayoutShadowSoftness => values.layout_shadow_softness = value.parse().ok(),
+            NiriField::LayoutShadowSpread => values.layout_shadow_spread = value.parse().ok(),
+            NiriField::LayoutShadowColor => values.layout_shadow_color = string(),
+            NiriField::LayoutShadowInactiveColor => {
+                values.layout_shadow_inactive_color = string();
+            }
+            NiriField::LayoutTabIndicatorGap => {
+                values.layout_tab_indicator_gap = value.parse().ok()
+            }
+            NiriField::LayoutTabIndicatorWidth => {
+                values.layout_tab_indicator_width = value.parse().ok();
+            }
+            NiriField::LayoutTabIndicatorLength => {
+                values.layout_tab_indicator_length_total_proportion = value.parse().ok();
+            }
+            NiriField::LayoutTabIndicatorPosition => {
+                values.layout_tab_indicator_position = string();
+            }
+            NiriField::LayoutTabIndicatorGapsBetween => {
+                values.layout_tab_indicator_gaps_between_tabs = value.parse().ok();
+            }
+            NiriField::LayoutTabIndicatorCornerRadius => {
+                values.layout_tab_indicator_corner_radius = value.parse().ok();
+            }
+            NiriField::LayoutTabIndicatorActiveColor => {
+                values.layout_tab_indicator_active_color = string();
+            }
+            NiriField::LayoutTabIndicatorInactiveColor => {
+                values.layout_tab_indicator_inactive_color = string();
+            }
+            NiriField::LayoutTabIndicatorUrgentColor => {
+                values.layout_tab_indicator_urgent_color = string();
+            }
+            NiriField::LayoutInsertHintColor => values.layout_insert_hint_color = string(),
+            NiriField::LayoutPresetColumnWidths => {
+                let sizes = split_list(value);
+                values.layout_preset_column_widths = (!sizes.is_empty()).then_some(sizes);
+            }
+            NiriField::LayoutDefaultColumnWidth => {
+                values.layout_default_column_width = parse_rule_size(value);
+            }
+            NiriField::LayoutPresetWindowHeights => {
+                let sizes = split_list(value);
+                values.layout_preset_window_heights = (!sizes.is_empty()).then_some(sizes);
+            }
+            NiriField::LayoutCenterFocusedColumn => {
+                values.layout_center_focused_column = string();
+            }
+            NiriField::LayoutDefaultColumnDisplay => {
+                values.layout_default_column_display = string();
+            }
+            NiriField::LayoutBackgroundColor => values.layout_background_color = string(),
+            NiriField::Animation(kind, field) => {
+                if let Some(animation) = niri_animation_mut(values, kind) {
+                    match field {
+                        NiriAnimationField::DurationMs => {
+                            animation.duration_ms = value.parse().ok();
+                        }
+                        NiriAnimationField::Curve => {
+                            animation.curve = string();
+                        }
+                        NiriAnimationField::Off => {}
+                    }
+                }
+            }
+            NiriField::KeyboardXkbRules => values.keyboard_xkb_rules = string(),
+            NiriField::KeyboardXkbModel => values.keyboard_xkb_model = string(),
+            NiriField::KeyboardXkbVariant => values.keyboard_xkb_variant = string(),
+            NiriField::KeyboardXkbOptions => values.keyboard_xkb_options = string(),
+            NiriField::KeyboardXkbFile => values.keyboard_xkb_file = string(),
+            NiriField::TouchpadClickMethod => values.touchpad_click_method = string(),
+            NiriField::TouchpadScrollMethod => values.touchpad_scroll_method = string(),
+            NiriField::TouchpadScrollButton => values.touchpad_scroll_button = value.parse().ok(),
+            NiriField::TouchpadTapButtonMap => values.touchpad_tap_button_map = string(),
+            NiriField::TouchpadScrollFactor => values.touchpad_scroll_factor = value.parse().ok(),
+            NiriField::MouseScrollMethod => values.mouse_scroll_method = string(),
+            NiriField::MouseScrollButton => values.mouse_scroll_button = value.parse().ok(),
+            NiriField::MouseScrollFactor => values.mouse_scroll_factor = value.parse().ok(),
+            NiriField::FocusFollowsMouseMaxScroll => {
+                values.input_focus_follows_mouse_max_scroll_amount = string();
+            }
+            NiriField::WarpMouseToFocusMode => {
+                values.input_warp_mouse_to_focus_mode = string();
+            }
+            NiriField::CursorHideAfterInactiveMs => {
+                values.cursor_hide_after_inactive_ms = value.parse().ok();
+            }
+            NiriField::OverviewShadowOffsetX => {
+                values
+                    .overview_workspace_shadow
+                    .get_or_insert_with(Default::default)
+                    .offset
+                    .get_or_insert_with(Default::default)
+                    .x = value.parse().ok();
+            }
+            NiriField::OverviewShadowOffsetY => {
+                values
+                    .overview_workspace_shadow
+                    .get_or_insert_with(Default::default)
+                    .offset
+                    .get_or_insert_with(Default::default)
+                    .y = value.parse().ok();
+            }
+            NiriField::SwitchLidOpen => {
+                let command = split_quoted(value);
+                values.switch_events.lid_open = (!command.is_empty()).then_some(command);
+            }
+            NiriField::SwitchLidClose => {
+                let command = split_quoted(value);
+                values.switch_events.lid_close = (!command.is_empty()).then_some(command);
+            }
+            NiriField::SwitchTabletModeOn => {
+                let command = split_quoted(value);
+                values.switch_events.tablet_mode_on = (!command.is_empty()).then_some(command);
+            }
+            NiriField::SwitchTabletModeOff => {
+                let command = split_quoted(value);
+                values.switch_events.tablet_mode_off = (!command.is_empty()).then_some(command);
+            }
+            NiriField::RecentWindowsDebounceMs => {
+                values.recent_windows_debounce_ms = value.parse().ok();
+            }
+            NiriField::RecentWindowsOpenDelayMs => {
+                values.recent_windows_open_delay_ms = value.parse().ok();
+            }
+            NiriField::RecentWindowsHighlightActiveColor => {
+                values.recent_windows_highlight_active_color = string();
+            }
+            NiriField::RecentWindowsHighlightUrgentColor => {
+                values.recent_windows_highlight_urgent_color = string();
+            }
+            NiriField::RecentWindowsHighlightPadding => {
+                values.recent_windows_highlight_padding = value.parse().ok();
+            }
+            NiriField::RecentWindowsHighlightCornerRadius => {
+                values.recent_windows_highlight_corner_radius = value.parse().ok();
+            }
+            NiriField::RecentWindowsPreviewsMaxHeight => {
+                values.recent_windows_previews_max_height = value.parse().ok();
+            }
+            NiriField::RecentWindowsPreviewsMaxScale => {
+                values.recent_windows_previews_max_scale = value.parse().ok();
+            }
             NiriField::AnimationsOff
             | NiriField::KeyboardNumlock
             | NiriField::TouchpadTap
@@ -2488,6 +2843,7 @@ impl App {
             | NiriField::TouchMiddleEmulation
             | NiriField::TouchDrag
             | NiriField::TouchScrollButtonLock => {}
+            _ => {}
         }
         self.render_niri_draft();
     }
@@ -2567,6 +2923,68 @@ impl App {
             }
             NiriField::TouchDrag => values.input_touch.drag = Some(value),
             NiriField::TouchScrollButtonLock => values.input_touch.scroll_button_lock = Some(value),
+            NiriField::LayoutBorderOff => values.layout_border_off = Some(value),
+            NiriField::LayoutBorderOn => values.layout_border_on = Some(value),
+            NiriField::LayoutFocusRingOff => values.layout_focus_ring_off = Some(value),
+            NiriField::LayoutFocusRingOn => values.layout_focus_ring_on = Some(value),
+            NiriField::LayoutShadowOff => values.layout_shadow_off = Some(value),
+            NiriField::LayoutShadowOn => values.layout_shadow_on = Some(value),
+            NiriField::LayoutShadowDrawBehind => {
+                values.layout_shadow_draw_behind_window = Some(value);
+            }
+            NiriField::LayoutTabIndicatorOff => values.layout_tab_indicator_off = Some(value),
+            NiriField::LayoutTabIndicatorOn => values.layout_tab_indicator_on = Some(value),
+            NiriField::LayoutTabIndicatorHideSingle => {
+                values.layout_tab_indicator_hide_when_single_tab = Some(value);
+            }
+            NiriField::LayoutTabIndicatorPlaceWithinColumn => {
+                values.layout_tab_indicator_place_within_column = Some(value);
+            }
+            NiriField::LayoutInsertHintOff => values.layout_insert_hint_off = Some(value),
+            NiriField::LayoutInsertHintOn => values.layout_insert_hint_on = Some(value),
+            NiriField::LayoutAlwaysCenterSingleColumn => {
+                values.layout_always_center_single_column = Some(value);
+            }
+            NiriField::LayoutEmptyWorkspaceAboveFirst => {
+                values.layout_empty_workspace_above_first = Some(value);
+            }
+            NiriField::Animation(kind, NiriAnimationField::Off) => {
+                if let Some(animation) = niri_animation_mut(values, kind) {
+                    animation.off = Some(value);
+                }
+            }
+            NiriField::Animation(_, _) => {}
+            NiriField::TouchpadOff => values.touchpad_off = Some(value),
+            NiriField::TouchpadDrag => values.touchpad_drag = Some(value),
+            NiriField::TouchpadDragLock => values.touchpad_drag_lock = Some(value),
+            NiriField::TouchpadDwtp => values.touchpad_dwtp = Some(value),
+            NiriField::TouchpadScrollButtonLock => {
+                values.touchpad_scroll_button_lock = Some(value);
+            }
+            NiriField::TouchpadLeftHanded => values.touchpad_left_handed = Some(value),
+            NiriField::TouchpadDisabledOnExternalMouse => {
+                values.touchpad_disabled_on_external_mouse = Some(value);
+            }
+            NiriField::TouchpadMiddleEmulation => {
+                values.touchpad_middle_emulation = Some(value);
+            }
+            NiriField::MouseOff => values.mouse_off = Some(value),
+            NiriField::MouseScrollButtonLock => values.mouse_scroll_button_lock = Some(value),
+            NiriField::MouseLeftHanded => values.mouse_left_handed = Some(value),
+            NiriField::MouseMiddleEmulation => values.mouse_middle_emulation = Some(value),
+            NiriField::FocusFollowsMouse => values.input_focus_follows_mouse = Some(value),
+            NiriField::WarpMouseToFocus => values.input_warp_mouse_to_focus = Some(value),
+            NiriField::CursorHideWhenTyping => values.cursor_hide_when_typing = Some(value),
+            NiriField::HotkeyHideNotBound => values.hotkey_overlay_hide_not_bound = Some(value),
+            NiriField::XwaylandOn => values.xwayland_satellite_on = Some(value),
+            NiriField::OverviewShadowOn => {
+                values
+                    .overview_workspace_shadow
+                    .get_or_insert_with(Default::default)
+                    .on = Some(value);
+            }
+            NiriField::RecentWindowsOff => values.recent_windows_off = Some(value),
+            NiriField::RecentWindowsOn => values.recent_windows_on = Some(value),
             _ => {}
         }
         self.render_niri_draft();
@@ -5534,11 +5952,7 @@ impl App {
         if let Some(form) = &mut self.niri_form {
             form.values.outputs.push(NiriOutput {
                 name: "eDP-1".to_owned(),
-                mode: None,
-                scale: None,
-                position: None,
-                transform: None,
-                variable_refresh_rate: None,
+                ..NiriOutput::default()
             });
         }
         self.render_niri_draft();
@@ -5584,6 +5998,50 @@ impl App {
                     _ => output.variable_refresh_rate,
                 };
             }
+            NiriOutputField::BackgroundColor => output.background_color = string(),
+            NiriOutputField::BackdropColor => output.backdrop_color = string(),
+            NiriOutputField::HotCorners => {
+                let value = value.trim();
+                output.hot_corners = if value.is_empty() {
+                    None
+                } else if value == "off" {
+                    Some(NiriHotCorners {
+                        off: true,
+                        corners: Vec::new(),
+                    })
+                } else {
+                    Some(NiriHotCorners {
+                        off: false,
+                        corners: split_list(value),
+                    })
+                };
+            }
+            NiriOutputField::Modeline => {
+                let tokens: Vec<String> = value
+                    .split_whitespace()
+                    .map(str::trim)
+                    .filter(|token| !token.is_empty())
+                    .map(str::to_owned)
+                    .collect();
+                output.modeline = (!tokens.is_empty()).then_some(tokens);
+            }
+            NiriOutputField::Off => output.off = value.parse().ok(),
+            NiriOutputField::FocusAtStartup => output.focus_at_startup = value.parse().ok(),
+        }
+        self.render_niri_draft();
+    }
+
+    fn update_niri_output_bool(&mut self, index: usize, field: NiriOutputField, value: bool) {
+        let Some(form) = &mut self.niri_form else {
+            return;
+        };
+        let Some(output) = form.values.outputs.get_mut(index) else {
+            return;
+        };
+        match field {
+            NiriOutputField::Off => output.off = Some(value),
+            NiriOutputField::FocusAtStartup => output.focus_at_startup = Some(value),
+            _ => {}
         }
         self.render_niri_draft();
     }
@@ -5970,6 +6428,58 @@ impl App {
                 index,
                 NiriOutputField::VariableRefreshRate,
             ));
+            for (label, checked, field) in [
+                (
+                    "niri-output-off",
+                    output.off.unwrap_or(false),
+                    NiriOutputField::Off,
+                ),
+                (
+                    "niri-output-focus-at-startup",
+                    output.focus_at_startup.unwrap_or(false),
+                    NiriOutputField::FocusAtStartup,
+                ),
+            ] {
+                items = items.push(
+                    checkbox(checked)
+                        .label(self.tr(label, &[]))
+                        .on_toggle(move |value| Message::NiriOutputBool(index, field, value)),
+                );
+            }
+            for (label, value, field) in [
+                (
+                    "niri-output-background",
+                    output.background_color.clone().unwrap_or_default(),
+                    NiriOutputField::BackgroundColor,
+                ),
+                (
+                    "niri-output-backdrop",
+                    output.backdrop_color.clone().unwrap_or_default(),
+                    NiriOutputField::BackdropColor,
+                ),
+                (
+                    "niri-output-hot-corners",
+                    output
+                        .hot_corners
+                        .as_ref()
+                        .map(|hot| {
+                            if hot.off {
+                                "off".to_owned()
+                            } else {
+                                hot.corners.join(", ")
+                            }
+                        })
+                        .unwrap_or_default(),
+                    NiriOutputField::HotCorners,
+                ),
+                (
+                    "niri-output-modeline",
+                    output.modeline.clone().unwrap_or_default().join(" "),
+                    NiriOutputField::Modeline,
+                ),
+            ] {
+                items = items.push(self.niri_output_field(label, value, index, field));
+            }
             items = items.push(
                 button(text(self.tr("delete", &[])))
                     .style(theme::danger_button)
@@ -7956,6 +8466,692 @@ impl App {
             );
         }
 
+        items = items.push(text(self.tr("niri-layout-style", &[])).size(20));
+        for (label, value, field) in [
+            (
+                "niri-layout-border-active-color",
+                values
+                    .layout_border_active_color
+                    .clone()
+                    .unwrap_or_default(),
+                NiriField::LayoutBorderActiveColor,
+            ),
+            (
+                "niri-layout-border-inactive-color",
+                values
+                    .layout_border_inactive_color
+                    .clone()
+                    .unwrap_or_default(),
+                NiriField::LayoutBorderInactiveColor,
+            ),
+            (
+                "niri-layout-border-urgent-color",
+                values
+                    .layout_border_urgent_color
+                    .clone()
+                    .unwrap_or_default(),
+                NiriField::LayoutBorderUrgentColor,
+            ),
+            (
+                "niri-layout-focus-ring-active-color",
+                values
+                    .layout_focus_ring_active_color
+                    .clone()
+                    .unwrap_or_default(),
+                NiriField::LayoutFocusRingActiveColor,
+            ),
+            (
+                "niri-layout-focus-ring-inactive-color",
+                values
+                    .layout_focus_ring_inactive_color
+                    .clone()
+                    .unwrap_or_default(),
+                NiriField::LayoutFocusRingInactiveColor,
+            ),
+            (
+                "niri-layout-focus-ring-urgent-color",
+                values
+                    .layout_focus_ring_urgent_color
+                    .clone()
+                    .unwrap_or_default(),
+                NiriField::LayoutFocusRingUrgentColor,
+            ),
+            (
+                "niri-layout-shadow-offset-x",
+                number_text(values.layout_shadow_offset_x),
+                NiriField::LayoutShadowOffsetX,
+            ),
+            (
+                "niri-layout-shadow-offset-y",
+                number_text(values.layout_shadow_offset_y),
+                NiriField::LayoutShadowOffsetY,
+            ),
+            (
+                "niri-layout-shadow-softness",
+                number_text(values.layout_shadow_softness),
+                NiriField::LayoutShadowSoftness,
+            ),
+            (
+                "niri-layout-shadow-spread",
+                number_text(values.layout_shadow_spread),
+                NiriField::LayoutShadowSpread,
+            ),
+            (
+                "niri-layout-shadow-color",
+                values.layout_shadow_color.clone().unwrap_or_default(),
+                NiriField::LayoutShadowColor,
+            ),
+            (
+                "niri-layout-shadow-inactive-color",
+                values
+                    .layout_shadow_inactive_color
+                    .clone()
+                    .unwrap_or_default(),
+                NiriField::LayoutShadowInactiveColor,
+            ),
+            (
+                "niri-layout-tab-gap",
+                number_text(values.layout_tab_indicator_gap),
+                NiriField::LayoutTabIndicatorGap,
+            ),
+            (
+                "niri-layout-tab-width",
+                number_text(values.layout_tab_indicator_width),
+                NiriField::LayoutTabIndicatorWidth,
+            ),
+            (
+                "niri-layout-tab-length",
+                number_text(values.layout_tab_indicator_length_total_proportion),
+                NiriField::LayoutTabIndicatorLength,
+            ),
+            (
+                "niri-layout-tab-position",
+                values
+                    .layout_tab_indicator_position
+                    .clone()
+                    .unwrap_or_default(),
+                NiriField::LayoutTabIndicatorPosition,
+            ),
+            (
+                "niri-layout-tab-gaps-between",
+                number_text(values.layout_tab_indicator_gaps_between_tabs),
+                NiriField::LayoutTabIndicatorGapsBetween,
+            ),
+            (
+                "niri-layout-tab-corner-radius",
+                number_text(values.layout_tab_indicator_corner_radius),
+                NiriField::LayoutTabIndicatorCornerRadius,
+            ),
+            (
+                "niri-layout-tab-active-color",
+                values
+                    .layout_tab_indicator_active_color
+                    .clone()
+                    .unwrap_or_default(),
+                NiriField::LayoutTabIndicatorActiveColor,
+            ),
+            (
+                "niri-layout-tab-inactive-color",
+                values
+                    .layout_tab_indicator_inactive_color
+                    .clone()
+                    .unwrap_or_default(),
+                NiriField::LayoutTabIndicatorInactiveColor,
+            ),
+            (
+                "niri-layout-tab-urgent-color",
+                values
+                    .layout_tab_indicator_urgent_color
+                    .clone()
+                    .unwrap_or_default(),
+                NiriField::LayoutTabIndicatorUrgentColor,
+            ),
+            (
+                "niri-layout-insert-hint-color",
+                values.layout_insert_hint_color.clone().unwrap_or_default(),
+                NiriField::LayoutInsertHintColor,
+            ),
+            (
+                "niri-layout-preset-column-widths",
+                values
+                    .layout_preset_column_widths
+                    .as_ref()
+                    .map(|items| items.join(", "))
+                    .unwrap_or_default(),
+                NiriField::LayoutPresetColumnWidths,
+            ),
+            (
+                "niri-layout-default-column-width",
+                rule_size_text(values.layout_default_column_width.as_ref()),
+                NiriField::LayoutDefaultColumnWidth,
+            ),
+            (
+                "niri-layout-preset-window-heights",
+                values
+                    .layout_preset_window_heights
+                    .as_ref()
+                    .map(|items| items.join(", "))
+                    .unwrap_or_default(),
+                NiriField::LayoutPresetWindowHeights,
+            ),
+            (
+                "niri-layout-center-focused-column",
+                values
+                    .layout_center_focused_column
+                    .clone()
+                    .unwrap_or_default(),
+                NiriField::LayoutCenterFocusedColumn,
+            ),
+            (
+                "niri-layout-default-column-display",
+                values
+                    .layout_default_column_display
+                    .clone()
+                    .unwrap_or_default(),
+                NiriField::LayoutDefaultColumnDisplay,
+            ),
+            (
+                "niri-layout-background-color",
+                values.layout_background_color.clone().unwrap_or_default(),
+                NiriField::LayoutBackgroundColor,
+            ),
+        ] {
+            items = items.push(self.niri_text_field(label, value, field));
+        }
+        for (label, checked, field) in [
+            (
+                "niri-layout-border-off",
+                values.layout_border_off.unwrap_or(false),
+                NiriField::LayoutBorderOff,
+            ),
+            (
+                "niri-layout-border-on",
+                values.layout_border_on.unwrap_or(false),
+                NiriField::LayoutBorderOn,
+            ),
+            (
+                "niri-layout-focus-ring-off",
+                values.layout_focus_ring_off.unwrap_or(false),
+                NiriField::LayoutFocusRingOff,
+            ),
+            (
+                "niri-layout-focus-ring-on",
+                values.layout_focus_ring_on.unwrap_or(false),
+                NiriField::LayoutFocusRingOn,
+            ),
+            (
+                "niri-layout-shadow-off",
+                values.layout_shadow_off.unwrap_or(false),
+                NiriField::LayoutShadowOff,
+            ),
+            (
+                "niri-layout-shadow-on",
+                values.layout_shadow_on.unwrap_or(false),
+                NiriField::LayoutShadowOn,
+            ),
+            (
+                "niri-layout-shadow-draw-behind",
+                values.layout_shadow_draw_behind_window.unwrap_or(false),
+                NiriField::LayoutShadowDrawBehind,
+            ),
+            (
+                "niri-layout-tab-off",
+                values.layout_tab_indicator_off.unwrap_or(false),
+                NiriField::LayoutTabIndicatorOff,
+            ),
+            (
+                "niri-layout-tab-on",
+                values.layout_tab_indicator_on.unwrap_or(false),
+                NiriField::LayoutTabIndicatorOn,
+            ),
+            (
+                "niri-layout-tab-hide-single",
+                values
+                    .layout_tab_indicator_hide_when_single_tab
+                    .unwrap_or(false),
+                NiriField::LayoutTabIndicatorHideSingle,
+            ),
+            (
+                "niri-layout-tab-place-within-column",
+                values
+                    .layout_tab_indicator_place_within_column
+                    .unwrap_or(false),
+                NiriField::LayoutTabIndicatorPlaceWithinColumn,
+            ),
+            (
+                "niri-layout-insert-hint-off",
+                values.layout_insert_hint_off.unwrap_or(false),
+                NiriField::LayoutInsertHintOff,
+            ),
+            (
+                "niri-layout-insert-hint-on",
+                values.layout_insert_hint_on.unwrap_or(false),
+                NiriField::LayoutInsertHintOn,
+            ),
+            (
+                "niri-layout-always-center-single-column",
+                values.layout_always_center_single_column.unwrap_or(false),
+                NiriField::LayoutAlwaysCenterSingleColumn,
+            ),
+            (
+                "niri-layout-empty-workspace-above-first",
+                values.layout_empty_workspace_above_first.unwrap_or(false),
+                NiriField::LayoutEmptyWorkspaceAboveFirst,
+            ),
+        ] {
+            items = items.push(
+                checkbox(checked)
+                    .label(self.tr(label, &[]))
+                    .on_toggle(move |value| Message::NiriBool(field, value)),
+            );
+        }
+        items = items.push(text(self.tr("niri-animations-extra", &[])).size(20));
+        for (name, kind, animation) in [
+            (
+                "workspace-switch",
+                NiriAnimationKind::WorkspaceSwitch,
+                &values.animations_workspace_switch,
+            ),
+            (
+                "horizontal-view-movement",
+                NiriAnimationKind::HorizontalViewMovement,
+                &values.animations_horizontal_view_movement,
+            ),
+            (
+                "window-movement",
+                NiriAnimationKind::WindowMovement,
+                &values.animations_window_movement,
+            ),
+            (
+                "window-resize",
+                NiriAnimationKind::WindowResize,
+                &values.animations_window_resize,
+            ),
+            (
+                "config-notification-open-close",
+                NiriAnimationKind::ConfigNotification,
+                &values.animations_config_notification_open_close,
+            ),
+            (
+                "exit-confirmation-open-close",
+                NiriAnimationKind::ExitConfirmation,
+                &values.animations_exit_confirmation_open_close,
+            ),
+            (
+                "screenshot-ui-open",
+                NiriAnimationKind::ScreenshotUi,
+                &values.animations_screenshot_ui_open,
+            ),
+            (
+                "overview-open-close",
+                NiriAnimationKind::OverviewOpenClose,
+                &values.animations_overview_open_close,
+            ),
+            (
+                "recent-windows-close",
+                NiriAnimationKind::RecentWindowsClose,
+                &values.animations_recent_windows_close,
+            ),
+        ] {
+            items = items.push(text(name).size(18));
+            items = items.push(
+                checkbox(animation.off.unwrap_or(false))
+                    .label(self.tr("niri-animation-off", &[]))
+                    .on_toggle(move |value| {
+                        Message::NiriBool(
+                            NiriField::Animation(kind, NiriAnimationField::Off),
+                            value,
+                        )
+                    }),
+            );
+            for (label, value, field) in [
+                (
+                    "niri-animation-duration-ms",
+                    number_text(animation.duration_ms),
+                    NiriAnimationField::DurationMs,
+                ),
+                (
+                    "niri-animation-curve",
+                    animation.curve.clone().unwrap_or_default(),
+                    NiriAnimationField::Curve,
+                ),
+            ] {
+                items = items.push(self.niri_text_field(
+                    label,
+                    value,
+                    NiriField::Animation(kind, field),
+                ));
+            }
+        }
+        items = items.push(text(self.tr("niri-input-extra", &[])).size(20));
+        for (label, value, field) in [
+            (
+                "niri-keyboard-xkb-rules",
+                values.keyboard_xkb_rules.clone().unwrap_or_default(),
+                NiriField::KeyboardXkbRules,
+            ),
+            (
+                "niri-keyboard-xkb-model",
+                values.keyboard_xkb_model.clone().unwrap_or_default(),
+                NiriField::KeyboardXkbModel,
+            ),
+            (
+                "niri-keyboard-xkb-variant",
+                values.keyboard_xkb_variant.clone().unwrap_or_default(),
+                NiriField::KeyboardXkbVariant,
+            ),
+            (
+                "niri-keyboard-xkb-options",
+                values.keyboard_xkb_options.clone().unwrap_or_default(),
+                NiriField::KeyboardXkbOptions,
+            ),
+            (
+                "niri-keyboard-xkb-file",
+                values.keyboard_xkb_file.clone().unwrap_or_default(),
+                NiriField::KeyboardXkbFile,
+            ),
+            (
+                "niri-touchpad-click-method",
+                values.touchpad_click_method.clone().unwrap_or_default(),
+                NiriField::TouchpadClickMethod,
+            ),
+            (
+                "niri-touchpad-scroll-method",
+                values.touchpad_scroll_method.clone().unwrap_or_default(),
+                NiriField::TouchpadScrollMethod,
+            ),
+            (
+                "niri-touchpad-scroll-button",
+                number_text(values.touchpad_scroll_button),
+                NiriField::TouchpadScrollButton,
+            ),
+            (
+                "niri-touchpad-tap-button-map",
+                values.touchpad_tap_button_map.clone().unwrap_or_default(),
+                NiriField::TouchpadTapButtonMap,
+            ),
+            (
+                "niri-touchpad-scroll-factor",
+                number_text(values.touchpad_scroll_factor),
+                NiriField::TouchpadScrollFactor,
+            ),
+            (
+                "niri-mouse-scroll-method",
+                values.mouse_scroll_method.clone().unwrap_or_default(),
+                NiriField::MouseScrollMethod,
+            ),
+            (
+                "niri-mouse-scroll-button",
+                number_text(values.mouse_scroll_button),
+                NiriField::MouseScrollButton,
+            ),
+            (
+                "niri-mouse-scroll-factor",
+                number_text(values.mouse_scroll_factor),
+                NiriField::MouseScrollFactor,
+            ),
+            (
+                "niri-focus-follows-mouse-max-scroll",
+                values
+                    .input_focus_follows_mouse_max_scroll_amount
+                    .clone()
+                    .unwrap_or_default(),
+                NiriField::FocusFollowsMouseMaxScroll,
+            ),
+            (
+                "niri-warp-mouse-to-focus-mode",
+                values
+                    .input_warp_mouse_to_focus_mode
+                    .clone()
+                    .unwrap_or_default(),
+                NiriField::WarpMouseToFocusMode,
+            ),
+            (
+                "niri-cursor-hide-after-inactive-ms",
+                number_text(values.cursor_hide_after_inactive_ms),
+                NiriField::CursorHideAfterInactiveMs,
+            ),
+            (
+                "niri-overview-shadow-offset-x",
+                number_text(
+                    values
+                        .overview_workspace_shadow
+                        .as_ref()
+                        .and_then(|shadow| shadow.offset.as_ref())
+                        .and_then(|offset| offset.x),
+                ),
+                NiriField::OverviewShadowOffsetX,
+            ),
+            (
+                "niri-overview-shadow-offset-y",
+                number_text(
+                    values
+                        .overview_workspace_shadow
+                        .as_ref()
+                        .and_then(|shadow| shadow.offset.as_ref())
+                        .and_then(|offset| offset.y),
+                ),
+                NiriField::OverviewShadowOffsetY,
+            ),
+        ] {
+            items = items.push(self.niri_text_field(label, value, field));
+        }
+        for (label, checked, field) in [
+            (
+                "niri-touchpad-off",
+                values.touchpad_off.unwrap_or(false),
+                NiriField::TouchpadOff,
+            ),
+            (
+                "niri-touchpad-drag",
+                values.touchpad_drag.unwrap_or(false),
+                NiriField::TouchpadDrag,
+            ),
+            (
+                "niri-touchpad-drag-lock",
+                values.touchpad_drag_lock.unwrap_or(false),
+                NiriField::TouchpadDragLock,
+            ),
+            (
+                "niri-touchpad-dwtp",
+                values.touchpad_dwtp.unwrap_or(false),
+                NiriField::TouchpadDwtp,
+            ),
+            (
+                "niri-touchpad-scroll-button-lock",
+                values.touchpad_scroll_button_lock.unwrap_or(false),
+                NiriField::TouchpadScrollButtonLock,
+            ),
+            (
+                "niri-touchpad-left-handed",
+                values.touchpad_left_handed.unwrap_or(false),
+                NiriField::TouchpadLeftHanded,
+            ),
+            (
+                "niri-touchpad-disabled-on-external-mouse",
+                values.touchpad_disabled_on_external_mouse.unwrap_or(false),
+                NiriField::TouchpadDisabledOnExternalMouse,
+            ),
+            (
+                "niri-touchpad-middle-emulation",
+                values.touchpad_middle_emulation.unwrap_or(false),
+                NiriField::TouchpadMiddleEmulation,
+            ),
+            (
+                "niri-mouse-off",
+                values.mouse_off.unwrap_or(false),
+                NiriField::MouseOff,
+            ),
+            (
+                "niri-mouse-scroll-button-lock",
+                values.mouse_scroll_button_lock.unwrap_or(false),
+                NiriField::MouseScrollButtonLock,
+            ),
+            (
+                "niri-mouse-left-handed",
+                values.mouse_left_handed.unwrap_or(false),
+                NiriField::MouseLeftHanded,
+            ),
+            (
+                "niri-mouse-middle-emulation",
+                values.mouse_middle_emulation.unwrap_or(false),
+                NiriField::MouseMiddleEmulation,
+            ),
+            (
+                "niri-focus-follows-mouse",
+                values.input_focus_follows_mouse.unwrap_or(false),
+                NiriField::FocusFollowsMouse,
+            ),
+            (
+                "niri-warp-mouse-to-focus",
+                values.input_warp_mouse_to_focus.unwrap_or(false),
+                NiriField::WarpMouseToFocus,
+            ),
+            (
+                "niri-cursor-hide-when-typing",
+                values.cursor_hide_when_typing.unwrap_or(false),
+                NiriField::CursorHideWhenTyping,
+            ),
+            (
+                "niri-hotkey-hide-not-bound",
+                values.hotkey_overlay_hide_not_bound.unwrap_or(false),
+                NiriField::HotkeyHideNotBound,
+            ),
+            (
+                "niri-xwayland-on",
+                values.xwayland_satellite_on.unwrap_or(false),
+                NiriField::XwaylandOn,
+            ),
+            (
+                "niri-overview-shadow-on",
+                values
+                    .overview_workspace_shadow
+                    .as_ref()
+                    .and_then(|shadow| shadow.on)
+                    .unwrap_or(false),
+                NiriField::OverviewShadowOn,
+            ),
+        ] {
+            items = items.push(
+                checkbox(checked)
+                    .label(self.tr(label, &[]))
+                    .on_toggle(move |value| Message::NiriBool(field, value)),
+            );
+        }
+        items = items.push(text(self.tr("niri-switch-events", &[])).size(20));
+        for (label, value, field) in [
+            (
+                "niri-switch-lid-open",
+                values
+                    .switch_events
+                    .lid_open
+                    .as_ref()
+                    .map(|command| command.join(" "))
+                    .unwrap_or_default(),
+                NiriField::SwitchLidOpen,
+            ),
+            (
+                "niri-switch-lid-close",
+                values
+                    .switch_events
+                    .lid_close
+                    .as_ref()
+                    .map(|command| command.join(" "))
+                    .unwrap_or_default(),
+                NiriField::SwitchLidClose,
+            ),
+            (
+                "niri-switch-tablet-mode-on",
+                values
+                    .switch_events
+                    .tablet_mode_on
+                    .as_ref()
+                    .map(|command| command.join(" "))
+                    .unwrap_or_default(),
+                NiriField::SwitchTabletModeOn,
+            ),
+            (
+                "niri-switch-tablet-mode-off",
+                values
+                    .switch_events
+                    .tablet_mode_off
+                    .as_ref()
+                    .map(|command| command.join(" "))
+                    .unwrap_or_default(),
+                NiriField::SwitchTabletModeOff,
+            ),
+        ] {
+            items = items.push(self.niri_text_field(label, value, field));
+        }
+        items = items.push(text(self.tr("niri-recent-windows", &[])).size(20));
+        for (label, value, field) in [
+            (
+                "niri-recent-debounce-ms",
+                number_text(values.recent_windows_debounce_ms),
+                NiriField::RecentWindowsDebounceMs,
+            ),
+            (
+                "niri-recent-open-delay-ms",
+                number_text(values.recent_windows_open_delay_ms),
+                NiriField::RecentWindowsOpenDelayMs,
+            ),
+            (
+                "niri-recent-highlight-active-color",
+                values
+                    .recent_windows_highlight_active_color
+                    .clone()
+                    .unwrap_or_default(),
+                NiriField::RecentWindowsHighlightActiveColor,
+            ),
+            (
+                "niri-recent-highlight-urgent-color",
+                values
+                    .recent_windows_highlight_urgent_color
+                    .clone()
+                    .unwrap_or_default(),
+                NiriField::RecentWindowsHighlightUrgentColor,
+            ),
+            (
+                "niri-recent-highlight-padding",
+                number_text(values.recent_windows_highlight_padding),
+                NiriField::RecentWindowsHighlightPadding,
+            ),
+            (
+                "niri-recent-highlight-corner-radius",
+                number_text(values.recent_windows_highlight_corner_radius),
+                NiriField::RecentWindowsHighlightCornerRadius,
+            ),
+            (
+                "niri-recent-previews-max-height",
+                number_text(values.recent_windows_previews_max_height),
+                NiriField::RecentWindowsPreviewsMaxHeight,
+            ),
+            (
+                "niri-recent-previews-max-scale",
+                number_text(values.recent_windows_previews_max_scale),
+                NiriField::RecentWindowsPreviewsMaxScale,
+            ),
+        ] {
+            items = items.push(self.niri_text_field(label, value, field));
+        }
+        for (label, checked, field) in [
+            (
+                "niri-recent-off",
+                values.recent_windows_off.unwrap_or(false),
+                NiriField::RecentWindowsOff,
+            ),
+            (
+                "niri-recent-on",
+                values.recent_windows_on.unwrap_or(false),
+                NiriField::RecentWindowsOn,
+            ),
+        ] {
+            items = items.push(
+                checkbox(checked)
+                    .label(self.tr(label, &[]))
+                    .on_toggle(move |value| Message::NiriBool(field, value)),
+            );
+        }
         items = items.push(text(self.tr("niri-trackball", &[])).size(20));
         for (label, value, field) in [
             (
@@ -11259,6 +12455,29 @@ fn split_list(value: &str) -> Vec<String> {
         .filter(|item| !item.is_empty())
         .map(str::to_owned)
         .collect()
+}
+
+fn niri_animation_mut(
+    values: &mut NiriValues,
+    kind: NiriAnimationKind,
+) -> Option<&mut NiriAnimation> {
+    match kind {
+        NiriAnimationKind::WorkspaceSwitch => Some(&mut values.animations_workspace_switch),
+        NiriAnimationKind::HorizontalViewMovement => {
+            Some(&mut values.animations_horizontal_view_movement)
+        }
+        NiriAnimationKind::WindowMovement => Some(&mut values.animations_window_movement),
+        NiriAnimationKind::WindowResize => Some(&mut values.animations_window_resize),
+        NiriAnimationKind::ConfigNotification => {
+            Some(&mut values.animations_config_notification_open_close)
+        }
+        NiriAnimationKind::ExitConfirmation => {
+            Some(&mut values.animations_exit_confirmation_open_close)
+        }
+        NiriAnimationKind::ScreenshotUi => Some(&mut values.animations_screenshot_ui_open),
+        NiriAnimationKind::OverviewOpenClose => Some(&mut values.animations_overview_open_close),
+        NiriAnimationKind::RecentWindowsClose => Some(&mut values.animations_recent_windows_close),
+    }
 }
 
 fn is_image_path(path: &std::path::Path) -> bool {

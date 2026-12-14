@@ -4,10 +4,10 @@ use std::path::PathBuf;
 
 use desktop_settings_core::detect::{Component, Detection};
 use desktop_settings_gui::app::{
-    AshellField, ButtonField, ConfirmKind, CustomModuleField, GreetdField, NiriEnvField, NiriField,
-    NiriLayerRuleField, NiriOutputField, NiriRuleMatchField, NiriWindowRuleField,
-    NiriWorkspaceField, RaffiField, RegreetField, StasisField, VeilaField, WebSearchField,
-    WindowKind, page_bounds,
+    AshellField, ButtonField, ConfirmKind, CustomModuleField, GreetdField, NiriAnimationField,
+    NiriAnimationKind, NiriEnvField, NiriField, NiriLayerRuleField, NiriOutputField,
+    NiriRuleMatchField, NiriWindowRuleField, NiriWorkspaceField, RaffiField, RegreetField,
+    StasisField, VeilaField, WebSearchField, WindowKind, page_bounds,
 };
 use desktop_settings_gui::{App, Args, Message, Section};
 use desktop_settings_model::ashell::AshellConfig;
@@ -1597,4 +1597,370 @@ fn niri_all_gui_groups_reach_the_file() {
     ] {
         assert!(rendered.contains(marker), "missing {marker}: {rendered}");
     }
+}
+
+#[test]
+fn niri_layout_style_gui_reaches_the_file() {
+    let path = temp_niri("niri-layout-style-gui", b"layout {\n    gaps 8\n}\n");
+    let mut app = niri_app(path.clone());
+    let _ = app.update(Message::SelectComponent(Component::Niri));
+    for (field, value) in [
+        (NiriField::LayoutBorderActiveColor, "#ff0000"),
+        (NiriField::LayoutBorderInactiveColor, "#00ff00"),
+        (NiriField::LayoutBorderUrgentColor, "#0000ff"),
+        (NiriField::LayoutFocusRingActiveColor, "#ff0001"),
+        (NiriField::LayoutFocusRingInactiveColor, "#00ff01"),
+        (NiriField::LayoutFocusRingUrgentColor, "#0000ff01"),
+        (NiriField::LayoutShadowOffsetX, "3"),
+        (NiriField::LayoutShadowOffsetY, "-4"),
+        (NiriField::LayoutShadowSoftness, "12"),
+        (NiriField::LayoutShadowSpread, "2"),
+        (NiriField::LayoutShadowColor, "#00000080"),
+        (NiriField::LayoutShadowInactiveColor, "#00000040"),
+        (NiriField::LayoutTabIndicatorGap, "6"),
+        (NiriField::LayoutTabIndicatorWidth, "4"),
+        (NiriField::LayoutTabIndicatorLength, "0.75"),
+        (NiriField::LayoutTabIndicatorPosition, "right"),
+        (NiriField::LayoutTabIndicatorGapsBetween, "3"),
+        (NiriField::LayoutTabIndicatorCornerRadius, "8"),
+        (NiriField::LayoutTabIndicatorActiveColor, "#aa0000"),
+        (NiriField::LayoutTabIndicatorInactiveColor, "#00aa00"),
+        (NiriField::LayoutTabIndicatorUrgentColor, "#0000aa"),
+        (NiriField::LayoutInsertHintColor, "#ffcc0080"),
+        (
+            NiriField::LayoutPresetColumnWidths,
+            "proportion 0.5, fixed 1920",
+        ),
+        (NiriField::LayoutDefaultColumnWidth, "fixed:1200"),
+        (NiriField::LayoutPresetWindowHeights, "proportion 0.25"),
+        (NiriField::LayoutCenterFocusedColumn, "on-overflow"),
+        (NiriField::LayoutDefaultColumnDisplay, "tabbed"),
+        (NiriField::LayoutBackgroundColor, "#003300"),
+    ] {
+        let _ = app.update(Message::NiriText(field, value.to_owned()));
+    }
+    for field in [
+        NiriField::LayoutBorderOff,
+        NiriField::LayoutBorderOn,
+        NiriField::LayoutFocusRingOff,
+        NiriField::LayoutFocusRingOn,
+        NiriField::LayoutShadowOff,
+        NiriField::LayoutShadowOn,
+        NiriField::LayoutShadowDrawBehind,
+        NiriField::LayoutTabIndicatorOff,
+        NiriField::LayoutTabIndicatorOn,
+        NiriField::LayoutTabIndicatorHideSingle,
+        NiriField::LayoutTabIndicatorPlaceWithinColumn,
+        NiriField::LayoutInsertHintOff,
+        NiriField::LayoutInsertHintOn,
+        NiriField::LayoutAlwaysCenterSingleColumn,
+        NiriField::LayoutEmptyWorkspaceAboveFirst,
+    ] {
+        let _ = app.update(Message::NiriBool(field, true));
+    }
+    let _ = app.update(Message::Apply(Component::Niri));
+
+    let rendered = std::fs::read_to_string(&path).unwrap();
+    let parsed = NiriConfig::parse(rendered).expect("parse layout style GUI output");
+    let values = parsed.values();
+    assert_eq!(
+        values.layout_border_active_color.as_deref(),
+        Some("#ff0000")
+    );
+    assert_eq!(
+        values.layout_focus_ring_urgent_color.as_deref(),
+        Some("#0000ff01")
+    );
+    assert_eq!(values.layout_shadow_offset_x, Some(3.0));
+    assert_eq!(values.layout_shadow_offset_y, Some(-4.0));
+    assert_eq!(values.layout_shadow_softness, Some(12.0));
+    assert_eq!(values.layout_shadow_draw_behind_window, Some(true));
+    assert_eq!(values.layout_tab_indicator_gap, Some(6.0));
+    assert_eq!(
+        values.layout_tab_indicator_length_total_proportion,
+        Some(0.75)
+    );
+    assert_eq!(
+        values.layout_tab_indicator_position.as_deref(),
+        Some("right")
+    );
+    assert_eq!(values.layout_tab_indicator_corner_radius, Some(8.0));
+    assert_eq!(
+        values.layout_insert_hint_color.as_deref(),
+        Some("#ffcc0080")
+    );
+    assert_eq!(
+        values.layout_preset_column_widths,
+        Some(vec!["proportion 0.5".to_owned(), "fixed 1920".to_owned()])
+    );
+    assert_eq!(
+        values.layout_default_column_width.as_ref().unwrap().fixed,
+        Some(1200)
+    );
+    assert_eq!(
+        values.layout_preset_window_heights,
+        Some(vec!["proportion 0.25".to_owned()])
+    );
+    assert_eq!(
+        values.layout_center_focused_column.as_deref(),
+        Some("on-overflow")
+    );
+    assert_eq!(values.layout_always_center_single_column, Some(true));
+    assert_eq!(values.layout_empty_workspace_above_first, Some(true));
+    assert_eq!(
+        values.layout_default_column_display.as_deref(),
+        Some("tabbed")
+    );
+    assert_eq!(values.layout_background_color.as_deref(), Some("#003300"));
+    assert_eq!(values.layout_border_on, Some(true));
+    assert_eq!(values.layout_tab_indicator_hide_when_single_tab, Some(true));
+}
+
+#[test]
+fn niri_animation_groups_gui_reach_the_file() {
+    let path = temp_niri("niri-animation-groups-gui", b"layout {\n    gaps 8\n}\n");
+    let mut app = niri_app(path.clone());
+    let _ = app.update(Message::SelectComponent(Component::Niri));
+    let kinds = [
+        NiriAnimationKind::WorkspaceSwitch,
+        NiriAnimationKind::HorizontalViewMovement,
+        NiriAnimationKind::WindowMovement,
+        NiriAnimationKind::WindowResize,
+        NiriAnimationKind::ConfigNotification,
+        NiriAnimationKind::ExitConfirmation,
+        NiriAnimationKind::ScreenshotUi,
+        NiriAnimationKind::OverviewOpenClose,
+        NiriAnimationKind::RecentWindowsClose,
+    ];
+    for (index, kind) in kinds.into_iter().enumerate() {
+        let _ = app.update(Message::NiriBool(
+            NiriField::Animation(kind, NiriAnimationField::Off),
+            true,
+        ));
+        let _ = app.update(Message::NiriText(
+            NiriField::Animation(kind, NiriAnimationField::DurationMs),
+            (100 + index).to_string(),
+        ));
+        let _ = app.update(Message::NiriText(
+            NiriField::Animation(kind, NiriAnimationField::Curve),
+            "linear".to_owned(),
+        ));
+    }
+    let _ = app.update(Message::Apply(Component::Niri));
+
+    let rendered = std::fs::read_to_string(&path).unwrap();
+    let parsed = NiriConfig::parse(rendered).expect("parse animation GUI output");
+    let values = parsed.values();
+    assert_eq!(values.animations_workspace_switch.duration_ms, Some(100));
+    assert_eq!(
+        values.animations_horizontal_view_movement.duration_ms,
+        Some(101)
+    );
+    assert_eq!(values.animations_window_movement.duration_ms, Some(102));
+    assert_eq!(values.animations_window_resize.duration_ms, Some(103));
+    assert_eq!(
+        values.animations_config_notification_open_close.duration_ms,
+        Some(104)
+    );
+    assert_eq!(
+        values.animations_exit_confirmation_open_close.duration_ms,
+        Some(105)
+    );
+    assert_eq!(values.animations_screenshot_ui_open.duration_ms, Some(106));
+    assert_eq!(values.animations_overview_open_close.duration_ms, Some(107));
+    assert_eq!(
+        values.animations_recent_windows_close.duration_ms,
+        Some(108)
+    );
+    assert_eq!(values.animations_recent_windows_close.off, Some(true));
+    assert_eq!(
+        values
+            .animations_config_notification_open_close
+            .curve
+            .as_deref(),
+        Some("linear")
+    );
+}
+
+#[test]
+fn niri_input_extras_and_misc_gui_reach_the_file() {
+    let path = temp_niri("niri-input-extras-gui", b"layout {\n    gaps 8\n}\n");
+    let mut app = niri_app(path.clone());
+    let _ = app.update(Message::SelectComponent(Component::Niri));
+    for (field, value) in [
+        (NiriField::TouchpadClickMethod, "clickfinger"),
+        (NiriField::TouchpadScrollMethod, "edge"),
+        (NiriField::TouchpadScrollButton, "273"),
+        (NiriField::TouchpadTapButtonMap, "left-middle-right"),
+        (NiriField::TouchpadScrollFactor, "1.25"),
+        (NiriField::MouseScrollMethod, "on-button-down"),
+        (NiriField::MouseScrollButton, "274"),
+        (NiriField::MouseScrollFactor, "0.75"),
+        (NiriField::FocusFollowsMouseMaxScroll, "0%"),
+        (NiriField::WarpMouseToFocusMode, "center-xy"),
+        (NiriField::KeyboardXkbRules, "evdev"),
+        (NiriField::KeyboardXkbModel, "pc105"),
+        (NiriField::KeyboardXkbVariant, "colemak"),
+        (NiriField::KeyboardXkbOptions, "compose:ralt"),
+        (NiriField::KeyboardXkbFile, "~/.config/keymap.xkb"),
+        (NiriField::CursorHideAfterInactiveMs, "1500"),
+        (NiriField::OverviewShadowOffsetX, "2"),
+        (NiriField::OverviewShadowOffsetY, "4"),
+    ] {
+        let _ = app.update(Message::NiriText(field, value.to_owned()));
+    }
+    for field in [
+        NiriField::TouchpadOff,
+        NiriField::TouchpadDrag,
+        NiriField::TouchpadDragLock,
+        NiriField::TouchpadDwtp,
+        NiriField::TouchpadScrollButtonLock,
+        NiriField::TouchpadLeftHanded,
+        NiriField::TouchpadDisabledOnExternalMouse,
+        NiriField::TouchpadMiddleEmulation,
+        NiriField::MouseOff,
+        NiriField::MouseScrollButtonLock,
+        NiriField::MouseLeftHanded,
+        NiriField::MouseMiddleEmulation,
+        NiriField::FocusFollowsMouse,
+        NiriField::WarpMouseToFocus,
+        NiriField::CursorHideWhenTyping,
+        NiriField::HotkeyHideNotBound,
+        NiriField::XwaylandOn,
+        NiriField::OverviewShadowOn,
+    ] {
+        let _ = app.update(Message::NiriBool(field, true));
+    }
+    let _ = app.update(Message::Apply(Component::Niri));
+
+    let rendered = std::fs::read_to_string(&path).unwrap();
+    let parsed = NiriConfig::parse(rendered).expect("parse input extras GUI output");
+    let values = parsed.values();
+    assert_eq!(values.touchpad_click_method.as_deref(), Some("clickfinger"));
+    assert_eq!(values.touchpad_scroll_button, Some(273));
+    assert_eq!(
+        values.touchpad_tap_button_map.as_deref(),
+        Some("left-middle-right")
+    );
+    assert_eq!(values.touchpad_scroll_factor, Some(1.25));
+    assert_eq!(values.touchpad_dwtp, Some(true));
+    assert_eq!(values.touchpad_disabled_on_external_mouse, Some(true));
+    assert_eq!(values.mouse_scroll_button, Some(274));
+    assert_eq!(values.mouse_scroll_factor, Some(0.75));
+    assert_eq!(values.mouse_middle_emulation, Some(true));
+    assert_eq!(values.input_focus_follows_mouse, Some(true));
+    assert_eq!(
+        values
+            .input_focus_follows_mouse_max_scroll_amount
+            .as_deref(),
+        Some("0%")
+    );
+    assert_eq!(values.input_warp_mouse_to_focus, Some(true));
+    assert_eq!(
+        values.input_warp_mouse_to_focus_mode.as_deref(),
+        Some("center-xy")
+    );
+    assert_eq!(values.keyboard_xkb_rules.as_deref(), Some("evdev"));
+    assert_eq!(values.keyboard_xkb_model.as_deref(), Some("pc105"));
+    assert_eq!(values.keyboard_xkb_variant.as_deref(), Some("colemak"));
+    assert_eq!(values.keyboard_xkb_options.as_deref(), Some("compose:ralt"));
+    assert_eq!(
+        values.keyboard_xkb_file.as_deref(),
+        Some("~/.config/keymap.xkb")
+    );
+    assert_eq!(values.cursor_hide_when_typing, Some(true));
+    assert_eq!(values.cursor_hide_after_inactive_ms, Some(1500));
+    assert_eq!(values.hotkey_overlay_hide_not_bound, Some(true));
+    assert_eq!(values.xwayland_satellite_on, Some(true));
+    let shadow = values
+        .overview_workspace_shadow
+        .as_ref()
+        .expect("overview shadow");
+    assert_eq!(shadow.on, Some(true));
+    assert_eq!(
+        shadow.offset.as_ref().and_then(|offset| offset.x),
+        Some(2.0)
+    );
+    assert_eq!(
+        shadow.offset.as_ref().and_then(|offset| offset.y),
+        Some(4.0)
+    );
+}
+
+#[test]
+fn niri_output_extras_switch_and_recent_gui_reach_the_file() {
+    let path = temp_niri("niri-output-extras-gui", b"layout {\n    gaps 8\n}\n");
+    let mut app = niri_app(path.clone());
+    let _ = app.update(Message::SelectComponent(Component::Niri));
+    let _ = app.update(Message::NiriOutputAdd);
+    let _ = app.update(Message::NiriOutputBool(0, NiriOutputField::Off, true));
+    let _ = app.update(Message::NiriOutputBool(
+        0,
+        NiriOutputField::FocusAtStartup,
+        true,
+    ));
+    let _ = app.update(Message::NiriOutputText(
+        0,
+        NiriOutputField::BackgroundColor,
+        "#003300".to_owned(),
+    ));
+    let _ = app.update(Message::NiriOutputText(
+        0,
+        NiriOutputField::BackdropColor,
+        "#001100".to_owned(),
+    ));
+    let _ = app.update(Message::NiriOutputText(
+        0,
+        NiriOutputField::HotCorners,
+        "bottom-left, bottom-right".to_owned(),
+    ));
+    let _ = app.update(Message::NiriOutputText(
+        0,
+        NiriOutputField::Modeline,
+        "173 1920 2048 2248 2576 1080 1083 1088 1120 -hsync +vsync".to_owned(),
+    ));
+    for (field, value) in [
+        (NiriField::SwitchLidOpen, "notify-send open"),
+        (NiriField::SwitchLidClose, "notify-send close"),
+        (NiriField::SwitchTabletModeOn, "true"),
+        (NiriField::SwitchTabletModeOff, "false"),
+        (NiriField::RecentWindowsDebounceMs, "500"),
+        (NiriField::RecentWindowsOpenDelayMs, "100"),
+        (NiriField::RecentWindowsHighlightActiveColor, "#999999ff"),
+        (NiriField::RecentWindowsHighlightUrgentColor, "#ff9999ff"),
+        (NiriField::RecentWindowsHighlightPadding, "20"),
+        (NiriField::RecentWindowsHighlightCornerRadius, "8"),
+        (NiriField::RecentWindowsPreviewsMaxHeight, "360"),
+        (NiriField::RecentWindowsPreviewsMaxScale, "0.4"),
+    ] {
+        let _ = app.update(Message::NiriText(field, value.to_owned()));
+    }
+    for field in [NiriField::RecentWindowsOff, NiriField::RecentWindowsOn] {
+        let _ = app.update(Message::NiriBool(field, true));
+    }
+    let _ = app.update(Message::Apply(Component::Niri));
+
+    let rendered = std::fs::read_to_string(&path).unwrap();
+    let parsed = NiriConfig::parse(rendered).expect("parse output extras GUI output");
+    let values = parsed.values();
+    let output = &values.outputs[0];
+    assert_eq!(output.off, Some(true));
+    assert_eq!(output.focus_at_startup, Some(true));
+    assert_eq!(output.background_color.as_deref(), Some("#003300"));
+    assert_eq!(output.backdrop_color.as_deref(), Some("#001100"));
+    let hot = output.hot_corners.as_ref().expect("hot corners");
+    assert_eq!(hot.corners, ["bottom-left", "bottom-right"]);
+    assert_eq!(output.modeline.as_ref().unwrap().len(), 11);
+    assert_eq!(
+        values.switch_events.lid_open,
+        Some(vec!["notify-send".to_owned(), "open".to_owned()])
+    );
+    assert_eq!(
+        values.switch_events.tablet_mode_off,
+        Some(vec!["false".to_owned()])
+    );
+    assert_eq!(values.recent_windows_off, Some(true));
+    assert_eq!(values.recent_windows_debounce_ms, Some(500));
+    assert_eq!(values.recent_windows_highlight_padding, Some(20.0));
+    assert_eq!(values.recent_windows_previews_max_scale, Some(0.4));
 }

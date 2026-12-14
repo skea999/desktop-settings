@@ -10,32 +10,116 @@ use serde::{Deserialize, Serialize};
 #[serde(default)]
 pub struct NiriValues {
     pub layout_gaps: Option<f64>,
+    pub layout_border_width: Option<f64>,
+    pub layout_border_off: Option<bool>,
+    pub layout_border_on: Option<bool>,
+    pub layout_border_active_color: Option<String>,
+    pub layout_border_inactive_color: Option<String>,
+    pub layout_border_urgent_color: Option<String>,
+    pub layout_focus_ring_width: Option<f64>,
+    pub layout_focus_ring_off: Option<bool>,
+    pub layout_focus_ring_on: Option<bool>,
+    pub layout_focus_ring_active_color: Option<String>,
+    pub layout_focus_ring_inactive_color: Option<String>,
+    pub layout_focus_ring_urgent_color: Option<String>,
+    pub layout_shadow_off: Option<bool>,
+    pub layout_shadow_on: Option<bool>,
+    pub layout_shadow_offset_x: Option<f64>,
+    pub layout_shadow_offset_y: Option<f64>,
+    pub layout_shadow_softness: Option<f64>,
+    pub layout_shadow_spread: Option<f64>,
+    pub layout_shadow_draw_behind_window: Option<bool>,
+    pub layout_shadow_color: Option<String>,
+    pub layout_shadow_inactive_color: Option<String>,
+    pub layout_tab_indicator_off: Option<bool>,
+    pub layout_tab_indicator_on: Option<bool>,
+    pub layout_tab_indicator_hide_when_single_tab: Option<bool>,
+    pub layout_tab_indicator_place_within_column: Option<bool>,
+    pub layout_tab_indicator_gap: Option<f64>,
+    pub layout_tab_indicator_width: Option<f64>,
+    pub layout_tab_indicator_length_total_proportion: Option<f64>,
+    pub layout_tab_indicator_position: Option<String>,
+    pub layout_tab_indicator_gaps_between_tabs: Option<f64>,
+    pub layout_tab_indicator_corner_radius: Option<f64>,
+    pub layout_tab_indicator_active_color: Option<String>,
+    pub layout_tab_indicator_inactive_color: Option<String>,
+    pub layout_tab_indicator_urgent_color: Option<String>,
+    pub layout_insert_hint_off: Option<bool>,
+    pub layout_insert_hint_on: Option<bool>,
+    pub layout_insert_hint_color: Option<String>,
+    pub layout_preset_column_widths: Option<Vec<String>>,
+    pub layout_default_column_width: Option<NiriRuleSize>,
+    pub layout_preset_window_heights: Option<Vec<String>>,
+    pub layout_center_focused_column: Option<String>,
+    pub layout_always_center_single_column: Option<bool>,
+    pub layout_empty_workspace_above_first: Option<bool>,
+    pub layout_default_column_display: Option<String>,
+    pub layout_background_color: Option<String>,
     pub animations_off: Option<bool>,
     pub animations_slowdown: Option<f64>,
     pub animations_window_open_ms: Option<u32>,
     pub animations_window_open_curve: Option<String>,
     pub animations_window_close_ms: Option<u32>,
     pub animations_window_close_curve: Option<String>,
+    pub animations_workspace_switch: NiriAnimation,
+    pub animations_horizontal_view_movement: NiriAnimation,
+    pub animations_window_movement: NiriAnimation,
+    pub animations_window_resize: NiriAnimation,
+    pub animations_config_notification_open_close: NiriAnimation,
+    pub animations_exit_confirmation_open_close: NiriAnimation,
+    pub animations_screenshot_ui_open: NiriAnimation,
+    pub animations_overview_open_close: NiriAnimation,
+    pub animations_recent_windows_close: NiriAnimation,
     pub touchpad_tap: Option<bool>,
     pub touchpad_natural_scroll: Option<bool>,
     pub touchpad_dwt: Option<bool>,
+    pub touchpad_off: Option<bool>,
+    pub touchpad_drag: Option<bool>,
+    pub touchpad_drag_lock: Option<bool>,
+    pub touchpad_dwtp: Option<bool>,
+    pub touchpad_click_method: Option<String>,
+    pub touchpad_scroll_method: Option<String>,
+    pub touchpad_scroll_button: Option<u32>,
+    pub touchpad_scroll_button_lock: Option<bool>,
+    pub touchpad_tap_button_map: Option<String>,
+    pub touchpad_left_handed: Option<bool>,
+    pub touchpad_disabled_on_external_mouse: Option<bool>,
+    pub touchpad_middle_emulation: Option<bool>,
+    pub touchpad_scroll_factor: Option<f64>,
     pub touchpad_accel_speed: Option<f64>,
     pub touchpad_accel_profile: Option<String>,
     pub mouse_accel_speed: Option<f64>,
     pub mouse_accel_profile: Option<String>,
     pub mouse_natural_scroll: Option<bool>,
+    pub mouse_off: Option<bool>,
+    pub mouse_scroll_method: Option<String>,
+    pub mouse_scroll_button: Option<u32>,
+    pub mouse_scroll_button_lock: Option<bool>,
+    pub mouse_left_handed: Option<bool>,
+    pub mouse_middle_emulation: Option<bool>,
+    pub mouse_scroll_factor: Option<f64>,
+    pub input_focus_follows_mouse: Option<bool>,
+    pub input_focus_follows_mouse_max_scroll_amount: Option<String>,
+    pub input_warp_mouse_to_focus: Option<bool>,
+    pub input_warp_mouse_to_focus_mode: Option<String>,
     pub cursor_size: Option<u32>,
     pub cursor_theme: Option<String>,
+    pub cursor_hide_when_typing: Option<bool>,
+    pub cursor_hide_after_inactive_ms: Option<u32>,
     pub keyboard_layout: Option<String>,
+    pub keyboard_xkb_rules: Option<String>,
+    pub keyboard_xkb_model: Option<String>,
+    pub keyboard_xkb_variant: Option<String>,
+    pub keyboard_xkb_options: Option<String>,
+    pub keyboard_xkb_file: Option<String>,
     pub keyboard_repeat_delay: Option<u32>,
     pub keyboard_repeat_rate: Option<u32>,
     pub keyboard_track_layout: Option<String>,
     pub keyboard_numlock: Option<bool>,
-    pub layout_border_width: Option<f64>,
-    pub layout_focus_ring_width: Option<f64>,
     pub layout_struts: NiriStruts,
     pub screenshot_path: Option<String>,
     pub hotkey_overlay_skip_at_startup: Option<bool>,
+    pub hotkey_overlay_hide_not_bound: Option<bool>,
     pub outputs: Vec<NiriOutput>,
     pub environment: Vec<NiriEnvVar>,
     pub spawn_at_startup: Vec<NiriSpawn>,
@@ -44,7 +128,19 @@ pub struct NiriValues {
     pub clipboard_disable_primary: Option<bool>,
     pub overview_zoom: Option<f64>,
     pub xwayland_satellite_off: Option<bool>,
+    pub xwayland_satellite_on: Option<bool>,
     pub xwayland_satellite_path: Option<String>,
+    pub switch_events: NiriSwitchEvents,
+    pub recent_windows_off: Option<bool>,
+    pub recent_windows_on: Option<bool>,
+    pub recent_windows_debounce_ms: Option<u32>,
+    pub recent_windows_open_delay_ms: Option<u32>,
+    pub recent_windows_highlight_active_color: Option<String>,
+    pub recent_windows_highlight_urgent_color: Option<String>,
+    pub recent_windows_highlight_padding: Option<f64>,
+    pub recent_windows_highlight_corner_radius: Option<f64>,
+    pub recent_windows_previews_max_height: Option<f64>,
+    pub recent_windows_previews_max_scale: Option<f64>,
     pub input_disable_power_key: Option<bool>,
     pub input_workspace_back_and_forth: Option<bool>,
     pub input_mod_key: Option<String>,
@@ -154,10 +250,38 @@ pub struct NiriFloatingPosition {
 #[serde(default)]
 pub struct NiriRuleShadow {
     pub off: Option<bool>,
+    pub on: Option<bool>,
     pub offset: Option<NiriRuleShadowOffset>,
     pub softness: Option<f64>,
     pub spread: Option<f64>,
     pub color: Option<String>,
+}
+
+/// One named animation group.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NiriAnimation {
+    pub off: Option<bool>,
+    pub duration_ms: Option<u32>,
+    pub curve: Option<String>,
+}
+
+/// Switch-event spawn bindings.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NiriSwitchEvents {
+    pub lid_open: Option<Vec<String>>,
+    pub lid_close: Option<Vec<String>>,
+    pub tablet_mode_on: Option<Vec<String>>,
+    pub tablet_mode_off: Option<Vec<String>>,
+}
+
+/// Per-output hot-corner overrides.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NiriHotCorners {
+    pub off: bool,
+    pub corners: Vec<String>,
 }
 
 /// Shadow offset in logical pixels.
@@ -388,7 +512,8 @@ pub struct NiriEnvVar {
 }
 
 /// One managed Niri output.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct NiriOutput {
     pub name: String,
     pub mode: Option<String>,
@@ -396,6 +521,12 @@ pub struct NiriOutput {
     pub position: Option<NiriPosition>,
     pub transform: Option<String>,
     pub variable_refresh_rate: Option<NiriVrr>,
+    pub off: Option<bool>,
+    pub focus_at_startup: Option<bool>,
+    pub background_color: Option<String>,
+    pub backdrop_color: Option<String>,
+    pub hot_corners: Option<NiriHotCorners>,
+    pub modeline: Option<Vec<String>>,
 }
 
 /// Physical position of an output in the layout.

@@ -3,10 +3,11 @@
 use kdl::{KdlDocument, KdlEntry, KdlNode, KdlValue};
 
 use super::values::{
-    NiriBindAction, NiriDebug, NiriEdgeGesture, NiriEnvVar, NiriFloatingPosition, NiriGestures,
-    NiriKeybind, NiriLayerRule, NiriOutput, NiriPosition, NiriRuleMatch, NiriRuleShadow,
-    NiriRuleShadowOffset, NiriRuleSize, NiriSpawn, NiriStruts, NiriTabIndicatorRule, NiriTablet,
-    NiriTouch, NiriTrackpoint, NiriValues, NiriVrr, NiriWindowRule, NiriWorkspace,
+    NiriAnimation, NiriBindAction, NiriDebug, NiriEdgeGesture, NiriEnvVar, NiriFloatingPosition,
+    NiriGestures, NiriHotCorners, NiriKeybind, NiriLayerRule, NiriOutput, NiriPosition,
+    NiriRuleMatch, NiriRuleShadow, NiriRuleShadowOffset, NiriRuleSize, NiriSpawn, NiriStruts,
+    NiriSwitchEvents, NiriTabIndicatorRule, NiriTablet, NiriTouch, NiriTrackpoint, NiriValues,
+    NiriVrr, NiriWindowRule, NiriWorkspace,
 };
 use crate::error::Error;
 
@@ -54,6 +55,108 @@ impl NiriConfig {
 fn parse_values(doc: &KdlDocument) -> NiriValues {
     NiriValues {
         layout_gaps: number(child(doc, "layout", "gaps")),
+        layout_border_width: number(nested(doc, "layout", "border", "width")),
+        layout_border_off: flag(nested(doc, "layout", "border", "off")),
+        layout_border_on: flag(nested(doc, "layout", "border", "on")),
+        layout_border_active_color: string(nested(doc, "layout", "border", "active-color")),
+        layout_border_inactive_color: string(nested(doc, "layout", "border", "inactive-color")),
+        layout_border_urgent_color: string(nested(doc, "layout", "border", "urgent-color")),
+        layout_focus_ring_width: number(nested(doc, "layout", "focus-ring", "width")),
+        layout_focus_ring_off: flag(nested(doc, "layout", "focus-ring", "off")),
+        layout_focus_ring_on: flag(nested(doc, "layout", "focus-ring", "on")),
+        layout_focus_ring_active_color: string(nested(doc, "layout", "focus-ring", "active-color")),
+        layout_focus_ring_inactive_color: string(nested(
+            doc,
+            "layout",
+            "focus-ring",
+            "inactive-color",
+        )),
+        layout_focus_ring_urgent_color: string(nested(doc, "layout", "focus-ring", "urgent-color")),
+        layout_shadow_off: flag(nested(doc, "layout", "shadow", "off")),
+        layout_shadow_on: flag(nested(doc, "layout", "shadow", "on")),
+        layout_shadow_offset_x: property_number(nested(doc, "layout", "shadow", "offset"), "x"),
+        layout_shadow_offset_y: property_number(nested(doc, "layout", "shadow", "offset"), "y"),
+        layout_shadow_softness: number(nested(doc, "layout", "shadow", "softness")),
+        layout_shadow_spread: number(nested(doc, "layout", "shadow", "spread")),
+        layout_shadow_draw_behind_window: flag(nested(
+            doc,
+            "layout",
+            "shadow",
+            "draw-behind-window",
+        )),
+        layout_shadow_color: string(nested(doc, "layout", "shadow", "color")),
+        layout_shadow_inactive_color: string(nested(doc, "layout", "shadow", "inactive-color")),
+        layout_tab_indicator_off: flag(nested(doc, "layout", "tab-indicator", "off")),
+        layout_tab_indicator_on: flag(nested(doc, "layout", "tab-indicator", "on")),
+        layout_tab_indicator_hide_when_single_tab: flag(nested(
+            doc,
+            "layout",
+            "tab-indicator",
+            "hide-when-single-tab",
+        )),
+        layout_tab_indicator_place_within_column: flag(nested(
+            doc,
+            "layout",
+            "tab-indicator",
+            "place-within-column",
+        )),
+        layout_tab_indicator_gap: number(nested(doc, "layout", "tab-indicator", "gap")),
+        layout_tab_indicator_width: number(nested(doc, "layout", "tab-indicator", "width")),
+        layout_tab_indicator_length_total_proportion: property_number(
+            nested(doc, "layout", "tab-indicator", "length"),
+            "total-proportion",
+        ),
+        layout_tab_indicator_position: string(nested(doc, "layout", "tab-indicator", "position")),
+        layout_tab_indicator_gaps_between_tabs: number(nested(
+            doc,
+            "layout",
+            "tab-indicator",
+            "gaps-between-tabs",
+        )),
+        layout_tab_indicator_corner_radius: number(nested(
+            doc,
+            "layout",
+            "tab-indicator",
+            "corner-radius",
+        )),
+        layout_tab_indicator_active_color: string(nested(
+            doc,
+            "layout",
+            "tab-indicator",
+            "active-color",
+        )),
+        layout_tab_indicator_inactive_color: string(nested(
+            doc,
+            "layout",
+            "tab-indicator",
+            "inactive-color",
+        )),
+        layout_tab_indicator_urgent_color: string(nested(
+            doc,
+            "layout",
+            "tab-indicator",
+            "urgent-color",
+        )),
+        layout_insert_hint_off: flag(nested(doc, "layout", "insert-hint", "off")),
+        layout_insert_hint_on: flag(nested(doc, "layout", "insert-hint", "on")),
+        layout_insert_hint_color: string(nested(doc, "layout", "insert-hint", "color")),
+        layout_preset_column_widths: preset_sizes(doc, "preset-column-widths"),
+        layout_default_column_width: child(doc, "layout", "default-column-width")
+            .map(rule_size_node),
+        layout_preset_window_heights: preset_sizes(doc, "preset-window-heights"),
+        layout_center_focused_column: string(child(doc, "layout", "center-focused-column")),
+        layout_always_center_single_column: flag(child(
+            doc,
+            "layout",
+            "always-center-single-column",
+        )),
+        layout_empty_workspace_above_first: flag(child(
+            doc,
+            "layout",
+            "empty-workspace-above-first",
+        )),
+        layout_default_column_display: string(child(doc, "layout", "default-column-display")),
+        layout_background_color: string(child(doc, "layout", "background-color")),
         animations_off: flag(child(doc, "animations", "off")),
         animations_slowdown: number(child(doc, "animations", "slowdown")),
         animations_window_open_ms: u32_value(nested(
@@ -70,29 +173,79 @@ fn parse_values(doc: &KdlDocument) -> NiriValues {
             "duration-ms",
         )),
         animations_window_close_curve: string(nested(doc, "animations", "window-close", "curve")),
+        animations_workspace_switch: animation(doc, "workspace-switch"),
+        animations_horizontal_view_movement: animation(doc, "horizontal-view-movement"),
+        animations_window_movement: animation(doc, "window-movement"),
+        animations_window_resize: animation(doc, "window-resize"),
+        animations_config_notification_open_close: animation(doc, "config-notification-open-close"),
+        animations_exit_confirmation_open_close: animation(doc, "exit-confirmation-open-close"),
+        animations_screenshot_ui_open: animation(doc, "screenshot-ui-open"),
+        animations_overview_open_close: animation(doc, "overview-open-close"),
+        animations_recent_windows_close: animation(doc, "recent-windows-close"),
         touchpad_tap: flag(nested(doc, "input", "touchpad", "tap")),
         touchpad_natural_scroll: flag(nested(doc, "input", "touchpad", "natural-scroll")),
         touchpad_dwt: flag(nested(doc, "input", "touchpad", "dwt")),
+        touchpad_off: flag(nested(doc, "input", "touchpad", "off")),
+        touchpad_drag: flag(nested(doc, "input", "touchpad", "drag")),
+        touchpad_drag_lock: flag(nested(doc, "input", "touchpad", "drag-lock")),
+        touchpad_dwtp: flag(nested(doc, "input", "touchpad", "dwtp")),
+        touchpad_click_method: string(nested(doc, "input", "touchpad", "click-method")),
+        touchpad_scroll_method: string(nested(doc, "input", "touchpad", "scroll-method")),
+        touchpad_scroll_button: u32_value(nested(doc, "input", "touchpad", "scroll-button")),
+        touchpad_scroll_button_lock: flag(nested(doc, "input", "touchpad", "scroll-button-lock")),
+        touchpad_tap_button_map: string(nested(doc, "input", "touchpad", "tap-button-map")),
+        touchpad_left_handed: flag(nested(doc, "input", "touchpad", "left-handed")),
+        touchpad_disabled_on_external_mouse: flag(nested(
+            doc,
+            "input",
+            "touchpad",
+            "disabled-on-external-mouse",
+        )),
+        touchpad_middle_emulation: flag(nested(doc, "input", "touchpad", "middle-emulation")),
+        touchpad_scroll_factor: number(nested(doc, "input", "touchpad", "scroll-factor")),
         touchpad_accel_speed: number(nested(doc, "input", "touchpad", "accel-speed")),
         touchpad_accel_profile: string(nested(doc, "input", "touchpad", "accel-profile")),
         mouse_accel_speed: number(nested(doc, "input", "mouse", "accel-speed")),
         mouse_accel_profile: string(nested(doc, "input", "mouse", "accel-profile")),
         mouse_natural_scroll: flag(nested(doc, "input", "mouse", "natural-scroll")),
+        mouse_off: flag(nested(doc, "input", "mouse", "off")),
+        mouse_scroll_method: string(nested(doc, "input", "mouse", "scroll-method")),
+        mouse_scroll_button: u32_value(nested(doc, "input", "mouse", "scroll-button")),
+        mouse_scroll_button_lock: flag(nested(doc, "input", "mouse", "scroll-button-lock")),
+        mouse_left_handed: flag(nested(doc, "input", "mouse", "left-handed")),
+        mouse_middle_emulation: flag(nested(doc, "input", "mouse", "middle-emulation")),
+        mouse_scroll_factor: number(nested(doc, "input", "mouse", "scroll-factor")),
+        input_focus_follows_mouse: flag(child(doc, "input", "focus-follows-mouse")),
+        input_focus_follows_mouse_max_scroll_amount: property_string(
+            child(doc, "input", "focus-follows-mouse"),
+            "max-scroll-amount",
+        ),
+        input_warp_mouse_to_focus: flag(child(doc, "input", "warp-mouse-to-focus")),
+        input_warp_mouse_to_focus_mode: property_string(
+            child(doc, "input", "warp-mouse-to-focus"),
+            "mode",
+        ),
         cursor_size: u32_value(child(doc, "cursor", "xcursor-size")),
         cursor_theme: string(child(doc, "cursor", "xcursor-theme")),
+        cursor_hide_when_typing: flag(child(doc, "cursor", "hide-when-typing")),
+        cursor_hide_after_inactive_ms: u32_value(child(doc, "cursor", "hide-after-inactive-ms")),
         keyboard_layout: string(
             nested(doc, "input", "keyboard", "xkb")
                 .and_then(|xkb| xkb.children().and_then(|children| children.get("layout"))),
         ),
+        keyboard_xkb_rules: xkb_string(doc, "rules"),
+        keyboard_xkb_model: xkb_string(doc, "model"),
+        keyboard_xkb_variant: xkb_string(doc, "variant"),
+        keyboard_xkb_options: xkb_string(doc, "options"),
+        keyboard_xkb_file: xkb_string(doc, "file"),
         keyboard_repeat_delay: u32_value(nested(doc, "input", "keyboard", "repeat-delay")),
         keyboard_repeat_rate: u32_value(nested(doc, "input", "keyboard", "repeat-rate")),
         keyboard_track_layout: string(nested(doc, "input", "keyboard", "track-layout")),
         keyboard_numlock: flag(nested(doc, "input", "keyboard", "numlock")),
-        layout_border_width: number(nested(doc, "layout", "border", "width")),
-        layout_focus_ring_width: number(nested(doc, "layout", "focus-ring", "width")),
         layout_struts: struts(doc),
         screenshot_path: string(node(doc, "screenshot-path")),
         hotkey_overlay_skip_at_startup: flag(child(doc, "hotkey-overlay", "skip-at-startup")),
+        hotkey_overlay_hide_not_bound: flag(child(doc, "hotkey-overlay", "hide-not-bound")),
         outputs: outputs(doc),
         environment: environment(doc),
         spawn_at_startup: spawn_at_startup(doc),
@@ -101,7 +254,49 @@ fn parse_values(doc: &KdlDocument) -> NiriValues {
         clipboard_disable_primary: flag(child(doc, "clipboard", "disable-primary")),
         overview_zoom: number(child(doc, "overview", "zoom")),
         xwayland_satellite_off: flag(child(doc, "xwayland-satellite", "off")),
+        xwayland_satellite_on: flag(child(doc, "xwayland-satellite", "on")),
         xwayland_satellite_path: string(child(doc, "xwayland-satellite", "path")),
+        switch_events: switch_events(doc),
+        recent_windows_off: flag(child(doc, "recent-windows", "off")),
+        recent_windows_on: flag(child(doc, "recent-windows", "on")),
+        recent_windows_debounce_ms: u32_value(child(doc, "recent-windows", "debounce-ms")),
+        recent_windows_open_delay_ms: u32_value(child(doc, "recent-windows", "open-delay-ms")),
+        recent_windows_highlight_active_color: string(nested(
+            doc,
+            "recent-windows",
+            "highlight",
+            "active-color",
+        )),
+        recent_windows_highlight_urgent_color: string(nested(
+            doc,
+            "recent-windows",
+            "highlight",
+            "urgent-color",
+        )),
+        recent_windows_highlight_padding: number(nested(
+            doc,
+            "recent-windows",
+            "highlight",
+            "padding",
+        )),
+        recent_windows_highlight_corner_radius: number(nested(
+            doc,
+            "recent-windows",
+            "highlight",
+            "corner-radius",
+        )),
+        recent_windows_previews_max_height: number(nested(
+            doc,
+            "recent-windows",
+            "previews",
+            "max-height",
+        )),
+        recent_windows_previews_max_scale: number(nested(
+            doc,
+            "recent-windows",
+            "previews",
+            "max-scale",
+        )),
         input_disable_power_key: flag(child(doc, "input", "disable-power-key-handling")),
         input_workspace_back_and_forth: flag(child(doc, "input", "workspace-auto-back-and-forth")),
         input_mod_key: string(child(doc, "input", "mod-key")),
@@ -128,6 +323,82 @@ fn single_number(node: Option<&KdlNode>) -> Option<f64> {
         return None;
     }
     number(Some(node))
+}
+
+fn property_number(node: Option<&KdlNode>, name: &str) -> Option<f64> {
+    let node = node?;
+    node.entries().iter().find_map(|entry| {
+        (entry.name().is_some_and(|key| key.value() == name))
+            .then(|| entry_number(entry))
+            .flatten()
+    })
+}
+
+fn property_string(node: Option<&KdlNode>, name: &str) -> Option<String> {
+    let node = node?;
+    node.entries().iter().find_map(|entry| {
+        (entry.name().is_some_and(|key| key.value() == name))
+            .then(|| entry.value().as_string().map(str::to_owned))
+            .flatten()
+    })
+}
+
+fn xkb_string(doc: &KdlDocument, key: &str) -> Option<String> {
+    string(
+        nested(doc, "input", "keyboard", "xkb")
+            .and_then(|xkb| xkb.children().and_then(|children| children.get(key))),
+    )
+}
+
+fn animation(doc: &KdlDocument, name: &str) -> NiriAnimation {
+    NiriAnimation {
+        off: flag(
+            child(doc, "animations", name)
+                .and_then(|node| node.children().and_then(|children| children.get("off"))),
+        ),
+        duration_ms: u32_value(nested(doc, "animations", name, "duration-ms")),
+        curve: string(nested(doc, "animations", name, "curve")),
+    }
+}
+
+fn preset_sizes(doc: &KdlDocument, name: &str) -> Option<Vec<String>> {
+    let node = child(doc, "layout", name)?;
+    let mut sizes = Vec::new();
+    if let Some(children) = node.children() {
+        for child in children.nodes() {
+            let value = child.entries().first().map(|entry| match entry.value() {
+                KdlValue::Float(value) => value.to_string(),
+                KdlValue::Integer(value) => value.to_string(),
+                KdlValue::String(value) => value.clone(),
+                KdlValue::Bool(value) => value.to_string(),
+                KdlValue::Null => "null".to_owned(),
+            });
+            if let Some(value) = value {
+                sizes.push(format!("{} {value}", child.name().value()));
+            }
+        }
+    }
+    Some(sizes)
+}
+
+fn rule_size_node(node: &KdlNode) -> NiriRuleSize {
+    let fixed = node
+        .children()
+        .and_then(|children| children.get("fixed"))
+        .and_then(|child| child.entries().first())
+        .and_then(|entry| entry.value().as_integer())
+        .and_then(|value| u32::try_from(value).ok());
+    let proportion = node
+        .children()
+        .and_then(|children| children.get("proportion"))
+        .and_then(|child| child.entries().first())
+        .and_then(|entry| {
+            entry
+                .value()
+                .as_float()
+                .or_else(|| entry.value().as_integer().map(|value| value as f64))
+        });
+    NiriRuleSize { fixed, proportion }
 }
 
 fn entry_number(entry: &KdlEntry) -> Option<f64> {
@@ -221,7 +492,7 @@ fn layer_rules(doc: &KdlDocument) -> Vec<NiriLayerRule> {
         .filter(|node| node.name().value() == "layer-rule")
         .filter_map(|node| {
             let matched = parse_rule_match(node.children()?.get("match")?, true)?;
-            let namespace = matched.namespace?;
+            let namespace = matched.namespace.clone()?;
             let excludes = rule_excludes(node, true)?;
             let number_value = |key: &str| {
                 node.children()
@@ -275,8 +546,8 @@ fn window_rules(doc: &KdlDocument) -> Vec<NiriWindowRule> {
             };
             let text = |name: &str| rule_text(node, name);
             Some(NiriWindowRule {
-                app_id: matched.app_id,
-                title: matched.title,
+                app_id: matched.app_id.clone(),
+                title: matched.title.clone(),
                 excludes,
                 open_on_output: text("open-on-output"),
                 open_on_workspace: text("open-on-workspace"),
@@ -428,6 +699,7 @@ fn shadow_from_children(shadow: &KdlDocument) -> Option<NiriRuleShadow> {
         .map(str::to_owned);
     Some(NiriRuleShadow {
         off: flag("off"),
+        on: flag("on"),
         offset: shadow.get("offset").map(shadow_offset),
         softness: number("softness"),
         spread: number("spread"),
@@ -449,24 +721,8 @@ fn rule_shadow(node: &KdlNode) -> Option<NiriRuleShadow> {
 }
 
 fn rule_size(node: &KdlNode, group: &str) -> Option<NiriRuleSize> {
-    let group = node.children()?.get(group)?.children()?;
-    let fixed = group
-        .get("fixed")
-        .and_then(|child| child.entries().first())
-        .and_then(|entry| entry.value().as_integer())
-        .and_then(|value| u32::try_from(value).ok());
-    let proportion = group
-        .get("proportion")
-        .and_then(|child| child.entries().first())
-        .and_then(|entry| entry.value().as_float())
-        .or_else(|| {
-            group
-                .get("proportion")
-                .and_then(|child| child.entries().first())
-                .and_then(|entry| entry.value().as_integer())
-                .map(|value| value as f64)
-        });
-    Some(NiriRuleSize { fixed, proportion })
+    let node = node.children()?.get(group)?;
+    Some(rule_size_node(node))
 }
 
 fn group_node<'a>(node: &'a KdlNode, group: &str, key: &str) -> Option<&'a KdlNode> {
@@ -643,6 +899,24 @@ fn outputs(doc: &KdlDocument) -> Vec<NiriOutput> {
             let position = children
                 .and_then(|children| children.get("position"))
                 .map(position);
+            let hot_corners = children
+                .and_then(|children| children.get("hot-corners"))
+                .map(|node| {
+                    let mut hot = NiriHotCorners::default();
+                    if let Some(children) = node.children() {
+                        for corner in children.nodes() {
+                            if corner.name().value() == "off" {
+                                hot.off = true;
+                            } else {
+                                hot.corners.push(corner.name().value().to_owned());
+                            }
+                        }
+                    }
+                    hot
+                });
+            let modeline = children
+                .and_then(|children| children.get("modeline"))
+                .map(modeline_tokens);
             Some(NiriOutput {
                 name,
                 mode: string(children.and_then(|children| children.get("mode"))),
@@ -652,9 +926,60 @@ fn outputs(doc: &KdlDocument) -> Vec<NiriOutput> {
                 variable_refresh_rate: children
                     .and_then(|children| children.get("variable-refresh-rate"))
                     .map(vrr),
+                off: output_flag(children, "off"),
+                focus_at_startup: output_flag(children, "focus-at-startup"),
+                background_color: string(
+                    children.and_then(|children| children.get("background-color")),
+                ),
+                backdrop_color: string(
+                    children.and_then(|children| children.get("backdrop-color")),
+                ),
+                hot_corners,
+                modeline,
             })
         })
         .collect()
+}
+
+fn output_flag(children: Option<&KdlDocument>, key: &str) -> Option<bool> {
+    let node = children?.get(key)?;
+    Some(
+        node.entries()
+            .first()
+            .is_none_or(|entry| entry.value().as_bool().unwrap_or(true)),
+    )
+}
+
+fn modeline_tokens(node: &KdlNode) -> Vec<String> {
+    node.entries()
+        .iter()
+        .map(|entry| match entry.value() {
+            KdlValue::Float(value) => value.to_string(),
+            KdlValue::Integer(value) => value.to_string(),
+            KdlValue::String(value) => value.clone(),
+            KdlValue::Bool(value) => value.to_string(),
+            KdlValue::Null => "null".to_owned(),
+        })
+        .collect()
+}
+
+fn switch_events(doc: &KdlDocument) -> NiriSwitchEvents {
+    let read = |name: &str| -> Option<Vec<String>> {
+        let node = child(doc, "switch-events", name)?;
+        let spawn = node.children()?.get("spawn")?;
+        let command: Vec<String> = spawn
+            .entries()
+            .iter()
+            .filter_map(|entry| entry.value().as_string().map(str::to_owned))
+            .collect();
+        (!command.is_empty()).then_some(command)
+    };
+    NiriSwitchEvents {
+        lid_open: read("lid-open"),
+        lid_close: read("lid-close"),
+        tablet_mode_on: read("tablet-mode-on"),
+        tablet_mode_off: read("tablet-mode-off"),
+    }
 }
 
 fn vrr(node: &KdlNode) -> NiriVrr {

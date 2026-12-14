@@ -1781,6 +1781,372 @@ fn niri_rule_exclude_items_are_per_item() {
 }
 
 #[test]
+fn niri_new_scalar_paths_set_parsed_values() {
+    use desktop_settings_model::niri::NiriConfig;
+
+    let path = temp_config("niri-new-paths", b"layout {\n    gaps 8\n}\n");
+    let cases = [
+        ("layout.border.off", "true"),
+        ("layout.border.on", "true"),
+        ("layout.border.active-color", "\"#ff0000\""),
+        ("layout.border.inactive-color", "\"#00ff00\""),
+        ("layout.border.urgent-color", "\"#0000ff\""),
+        ("layout.focus-ring.off", "true"),
+        ("layout.focus-ring.on", "true"),
+        ("layout.focus-ring.active-color", "\"#ff0001\""),
+        ("layout.focus-ring.inactive-color", "\"#00ff01\""),
+        ("layout.focus-ring.urgent-color", "\"#0000ff01\""),
+        ("layout.shadow.off", "true"),
+        ("layout.shadow.on", "true"),
+        ("layout.shadow.offset.x", "3"),
+        ("layout.shadow.offset.y", "4"),
+        ("layout.shadow.softness", "12"),
+        ("layout.shadow.spread", "2"),
+        ("layout.shadow.draw-behind-window", "true"),
+        ("layout.shadow.color", "\"#00000080\""),
+        ("layout.shadow.inactive-color", "\"#00000040\""),
+        ("layout.tab-indicator.off", "true"),
+        ("layout.tab-indicator.on", "true"),
+        ("layout.tab-indicator.hide-when-single-tab", "true"),
+        ("layout.tab-indicator.place-within-column", "true"),
+        ("layout.tab-indicator.gap", "6"),
+        ("layout.tab-indicator.width", "4"),
+        ("layout.tab-indicator.length.total-proportion", "0.75"),
+        ("layout.tab-indicator.position", "\"right\""),
+        ("layout.tab-indicator.gaps-between-tabs", "3"),
+        ("layout.tab-indicator.corner-radius", "8"),
+        ("layout.tab-indicator.active-color", "\"#aa0000\""),
+        ("layout.tab-indicator.inactive-color", "\"#00aa00\""),
+        ("layout.tab-indicator.urgent-color", "\"#0000aa\""),
+        ("layout.insert-hint.off", "true"),
+        ("layout.insert-hint.on", "true"),
+        ("layout.insert-hint.color", "\"#ffcc0080\""),
+        ("layout.preset-column-widths", "proportion 0.5, fixed 1920"),
+        ("layout.default-column-width", "fixed:1200"),
+        ("layout.preset-window-heights", "proportion 0.25"),
+        ("layout.center-focused-column", "\"on-overflow\""),
+        ("layout.always-center-single-column", "true"),
+        ("layout.empty-workspace-above-first", "true"),
+        ("layout.default-column-display", "\"tabbed\""),
+        ("layout.background-color", "\"#003300\""),
+        ("animations.workspace-switch.off", "true"),
+        ("animations.workspace-switch.duration-ms", "120"),
+        ("animations.workspace-switch.curve", "\"linear\""),
+        ("animations.horizontal-view-movement.off", "true"),
+        ("animations.horizontal-view-movement.duration-ms", "121"),
+        ("animations.horizontal-view-movement.curve", "\"linear\""),
+        ("animations.window-movement.off", "true"),
+        ("animations.window-movement.duration-ms", "122"),
+        ("animations.window-movement.curve", "\"linear\""),
+        ("animations.window-resize.off", "true"),
+        ("animations.window-resize.duration-ms", "123"),
+        ("animations.window-resize.curve", "\"linear\""),
+        ("animations.config-notification-open-close.off", "true"),
+        (
+            "animations.config-notification-open-close.duration-ms",
+            "124",
+        ),
+        (
+            "animations.config-notification-open-close.curve",
+            "\"linear\"",
+        ),
+        ("animations.exit-confirmation-open-close.off", "true"),
+        ("animations.exit-confirmation-open-close.duration-ms", "125"),
+        (
+            "animations.exit-confirmation-open-close.curve",
+            "\"linear\"",
+        ),
+        ("animations.screenshot-ui-open.off", "true"),
+        ("animations.screenshot-ui-open.duration-ms", "126"),
+        ("animations.screenshot-ui-open.curve", "\"linear\""),
+        ("animations.overview-open-close.off", "true"),
+        ("animations.overview-open-close.duration-ms", "127"),
+        ("animations.overview-open-close.curve", "\"linear\""),
+        ("animations.recent-windows-close.off", "true"),
+        ("animations.recent-windows-close.duration-ms", "128"),
+        ("animations.recent-windows-close.curve", "\"linear\""),
+        ("input.touchpad.off", "true"),
+        ("input.touchpad.drag", "true"),
+        ("input.touchpad.drag-lock", "true"),
+        ("input.touchpad.dwtp", "true"),
+        ("input.touchpad.click-method", "\"clickfinger\""),
+        ("input.touchpad.scroll-method", "\"edge\""),
+        ("input.touchpad.scroll-button", "273"),
+        ("input.touchpad.scroll-button-lock", "true"),
+        ("input.touchpad.tap-button-map", "\"left-middle-right\""),
+        ("input.touchpad.left-handed", "true"),
+        ("input.touchpad.disabled-on-external-mouse", "true"),
+        ("input.touchpad.middle-emulation", "true"),
+        ("input.touchpad.scroll-factor", "1.25"),
+        ("input.mouse.off", "true"),
+        ("input.mouse.scroll-method", "\"on-button-down\""),
+        ("input.mouse.scroll-button", "274"),
+        ("input.mouse.scroll-button-lock", "true"),
+        ("input.mouse.left-handed", "true"),
+        ("input.mouse.middle-emulation", "true"),
+        ("input.mouse.scroll-factor", "0.75"),
+        ("input.focus-follows-mouse", "true"),
+        ("input.focus-follows-mouse.max-scroll-amount", "\"0%\""),
+        ("input.warp-mouse-to-focus", "true"),
+        ("input.warp-mouse-to-focus.mode", "\"center-xy\""),
+        ("input.keyboard.xkb.rules", "\"evdev\""),
+        ("input.keyboard.xkb.model", "\"pc105\""),
+        ("input.keyboard.xkb.variant", "\"colemak\""),
+        ("input.keyboard.xkb.options", "\"compose:ralt\""),
+        ("input.keyboard.xkb.file", "\"~/.config/keymap.xkb\""),
+        ("cursor.hide-when-typing", "true"),
+        ("cursor.hide-after-inactive-ms", "1500"),
+        ("hotkey-overlay.hide-not-bound", "true"),
+        ("xwayland-satellite.on", "true"),
+        ("overview.workspace-shadow.on", "true"),
+        ("switch-events.lid-open", "notify-send open"),
+        ("switch-events.lid-close", "notify-send close"),
+        ("switch-events.tablet-mode-on", "true"),
+        ("switch-events.tablet-mode-off", "false"),
+        ("recent-windows.off", "true"),
+        ("recent-windows.on", "true"),
+        ("recent-windows.debounce-ms", "500"),
+        ("recent-windows.open-delay-ms", "100"),
+        ("recent-windows.highlight.active-color", "\"#999999ff\""),
+        ("recent-windows.highlight.urgent-color", "\"#ff9999ff\""),
+        ("recent-windows.highlight.padding", "20"),
+        ("recent-windows.highlight.corner-radius", "8"),
+        ("recent-windows.previews.max-height", "360"),
+        ("recent-windows.previews.max-scale", "0.4"),
+    ];
+    for (key, value) in cases {
+        let output = run(&[
+            "set",
+            "niri",
+            "--path",
+            key,
+            "--value",
+            value,
+            "--config",
+            path.to_str().unwrap(),
+        ]);
+        assert!(output.status.success(), "path {key}: {}", stderr(&output));
+    }
+    let rendered = fs::read_to_string(&path).expect("read niri new paths");
+    let config = NiriConfig::parse(rendered).expect("parse niri new paths");
+    let values = config.values();
+    assert_eq!(
+        values.layout_border_active_color.as_deref(),
+        Some("#ff0000")
+    );
+    assert_eq!(values.layout_shadow_offset_x, Some(3.0));
+    assert_eq!(values.layout_shadow_offset_y, Some(4.0));
+    assert_eq!(
+        values.layout_tab_indicator_position.as_deref(),
+        Some("right")
+    );
+    assert_eq!(
+        values.layout_preset_column_widths,
+        Some(vec!["proportion 0.5".to_owned(), "fixed 1920".to_owned()])
+    );
+    assert_eq!(
+        values.layout_default_column_width.as_ref().unwrap().fixed,
+        Some(1200)
+    );
+    assert_eq!(
+        values.layout_center_focused_column.as_deref(),
+        Some("on-overflow")
+    );
+    assert_eq!(values.animations_workspace_switch.duration_ms, Some(120));
+    assert_eq!(
+        values.animations_recent_windows_close.curve.as_deref(),
+        Some("linear")
+    );
+    assert_eq!(values.touchpad_click_method.as_deref(), Some("clickfinger"));
+    assert_eq!(values.mouse_scroll_button, Some(274));
+    assert_eq!(values.input_focus_follows_mouse, Some(true));
+    assert_eq!(
+        values
+            .input_focus_follows_mouse_max_scroll_amount
+            .as_deref(),
+        Some("0%")
+    );
+    assert_eq!(
+        values.input_warp_mouse_to_focus_mode.as_deref(),
+        Some("center-xy")
+    );
+    assert_eq!(values.keyboard_xkb_options.as_deref(), Some("compose:ralt"));
+    assert_eq!(values.cursor_hide_when_typing, Some(true));
+    assert_eq!(values.cursor_hide_after_inactive_ms, Some(1500));
+    assert_eq!(values.hotkey_overlay_hide_not_bound, Some(true));
+    assert_eq!(values.xwayland_satellite_on, Some(true));
+    assert_eq!(
+        values
+            .overview_workspace_shadow
+            .as_ref()
+            .and_then(|shadow| shadow.on),
+        Some(true)
+    );
+    assert_eq!(
+        values.switch_events.lid_open,
+        Some(vec!["notify-send".to_owned(), "open".to_owned()])
+    );
+    assert_eq!(values.recent_windows_debounce_ms, Some(500));
+    assert_eq!(values.recent_windows_previews_max_scale, Some(0.4));
+}
+
+#[test]
+fn niri_rule_move_reorders_and_duplicate_flag_variants_use_index() {
+    use desktop_settings_model::niri::NiriConfig;
+
+    let path = temp_config("niri-rule-move", b"layout {\n    gaps 8\n}\n");
+    for data in [
+        "{\"app_id\":\"firefox\",\"title\":\"Gmail\",\"is_floating\":true,\"opacity\":0.9}",
+        "{\"app_id\":\"firefox\",\"title\":\"Gmail\",\"is_floating\":false,\"opacity\":0.5}",
+    ] {
+        let add = run_item("niri", "window-rules", "add", &["--data", data], &path);
+        assert!(add.status.success(), "{}", stderr(&add));
+    }
+    let ambiguous = run_item(
+        "niri",
+        "window-rules",
+        "update",
+        &["--key", "firefox", "--data", "{\"opacity\":0.1}"],
+        &path,
+    );
+    assert!(!ambiguous.status.success());
+    let update = run_item(
+        "niri",
+        "window-rules",
+        "update",
+        &["--index", "1", "--data", "{\"opacity\":0.4}"],
+        &path,
+    );
+    assert!(update.status.success(), "{}", stderr(&update));
+    let config = NiriConfig::parse(fs::read_to_string(&path).unwrap()).expect("parse rules");
+    assert_eq!(config.values().window_rules.len(), 2);
+    assert_eq!(config.values().window_rules[0].opacity, Some(0.9));
+    assert_eq!(config.values().window_rules[1].opacity, Some(0.4));
+
+    let delete = run_item("niri", "window-rules", "delete", &["--index", "0"], &path);
+    assert!(delete.status.success(), "{}", stderr(&delete));
+    let config = NiriConfig::parse(fs::read_to_string(&path).unwrap()).expect("parse deleted");
+    assert_eq!(config.values().window_rules.len(), 1);
+    assert_eq!(config.values().window_rules[0].is_floating, Some(false));
+    assert_eq!(config.values().window_rules[0].opacity, Some(0.4));
+
+    for data in [
+        "{\"namespace\":\"notifications\",\"at_startup\":true,\"opacity\":0.8}",
+        "{\"namespace\":\"notifications\",\"at_startup\":false,\"opacity\":0.4}",
+    ] {
+        let add = run_item("niri", "layer-rules", "add", &["--data", data], &path);
+        assert!(add.status.success(), "{}", stderr(&add));
+    }
+    let update = run_item(
+        "niri",
+        "layer-rules",
+        "update",
+        &["--index", "1", "--data", "{\"opacity\":0.3}"],
+        &path,
+    );
+    assert!(update.status.success(), "{}", stderr(&update));
+    let delete = run_item("niri", "layer-rules", "delete", &["--index", "0"], &path);
+    assert!(delete.status.success(), "{}", stderr(&delete));
+    let config = NiriConfig::parse(fs::read_to_string(&path).unwrap()).expect("parse layer");
+    assert_eq!(config.values().layer_rules.len(), 1);
+    assert_eq!(config.values().layer_rules[0].at_startup, Some(false));
+    assert_eq!(config.values().layer_rules[0].opacity, Some(0.3));
+
+    let source = r#"window-rule {
+    match app-id="alpha"
+    opacity 0.9
+}
+window-rule {
+    match app-id="beta"
+    opacity 0.8
+}
+layer-rule {
+    match namespace="bar"
+    opacity 0.7
+}
+layer-rule {
+    match namespace="notifications"
+    opacity 0.6
+}
+"#;
+    let path = temp_config("niri-rule-move-order", source.as_bytes());
+    let moved = run_item(
+        "niri",
+        "window-rules",
+        "move",
+        &["--key", "alpha", "--to", "1"],
+        &path,
+    );
+    assert!(moved.status.success(), "{}", stderr(&moved));
+    let moved = run_item(
+        "niri",
+        "layer-rules",
+        "move",
+        &["--key", "notifications", "--to", "0"],
+        &path,
+    );
+    assert!(moved.status.success(), "{}", stderr(&moved));
+    let rendered = fs::read_to_string(&path).unwrap();
+    let config = NiriConfig::parse(&rendered[..]).expect("parse moved rules");
+    assert_eq!(
+        config
+            .values()
+            .window_rules
+            .iter()
+            .map(|rule| rule.app_id.as_deref())
+            .collect::<Vec<_>>(),
+        [Some("beta"), Some("alpha")]
+    );
+    assert_eq!(
+        config
+            .values()
+            .layer_rules
+            .iter()
+            .map(|rule| rule.namespace.as_deref())
+            .collect::<Vec<_>>(),
+        [Some("notifications"), Some("bar")]
+    );
+    assert!(
+        rendered.find("app-id=\"beta\"").unwrap() < rendered.find("app-id=\"alpha\"").unwrap(),
+        "{rendered}"
+    );
+    assert!(
+        rendered.find("namespace=\"notifications\"").unwrap()
+            < rendered.find("namespace=\"bar\"").unwrap(),
+        "{rendered}"
+    );
+}
+
+#[test]
+fn niri_output_extra_item_json_round_trips() {
+    use desktop_settings_model::niri::NiriConfig;
+
+    let path = temp_config("niri-output-extra", b"layout {\n    gaps 8\n}\n");
+    let add = run_item(
+        "niri",
+        "outputs",
+        "add",
+        &[
+            "--data",
+            "{\"name\":\"eDP-1\",\"off\":true,\"focus_at_startup\":true,\"background_color\":\"#003300\",\"backdrop_color\":\"#001100\",\"hot_corners\":{\"off\":false,\"corners\":[\"bottom-left\"]},\"modeline\":[\"173\",\"1920\",\"2048\",\"2248\",\"2576\",\"1080\",\"1083\",\"1088\",\"1120\",\"-hsync\",\"+vsync\"]}",
+        ],
+        &path,
+    );
+    assert!(add.status.success(), "{}", stderr(&add));
+    let config = NiriConfig::parse(fs::read_to_string(&path).unwrap()).expect("parse output");
+    let output = &config.values().outputs[0];
+    assert_eq!(output.off, Some(true));
+    assert_eq!(output.focus_at_startup, Some(true));
+    assert_eq!(output.background_color.as_deref(), Some("#003300"));
+    assert_eq!(output.backdrop_color.as_deref(), Some("#001100"));
+    assert_eq!(
+        output.hot_corners.as_ref().unwrap().corners,
+        ["bottom-left"]
+    );
+    assert_eq!(output.modeline.as_ref().unwrap().len(), 11);
+}
+
+#[test]
 fn apps_rejects_invalid_mime_type() {
     let home = prefs_home("apps-mime-validation");
     let apps = home.join(".local/share/applications");

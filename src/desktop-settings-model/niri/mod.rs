@@ -7,8 +7,9 @@ pub mod wallpaper;
 
 pub use read::NiriConfig;
 pub use values::{
-    NiriBindAction, NiriEdgeGesture, NiriEnvVar, NiriFloatingPosition, NiriGestures, NiriKeybind,
-    NiriLayerRule, NiriOutput, NiriPosition, NiriRuleMatch, NiriRuleShadow, NiriRuleShadowOffset,
-    NiriRuleSize, NiriSpawn, NiriStruts, NiriTabIndicatorRule, NiriValues, NiriVrr, NiriWindowRule,
-    NiriWorkspace,
+    NiriAnimation, NiriBindAction, NiriDebug, NiriEdgeGesture, NiriEnvVar, NiriFloatingPosition,
+    NiriGestures, NiriHotCorners, NiriKeybind, NiriLayerRule, NiriOutput, NiriPosition,
+    NiriRuleMatch, NiriRuleShadow, NiriRuleShadowOffset, NiriRuleSize, NiriSpawn, NiriStruts,
+    NiriSwitchEvents, NiriTabIndicatorRule, NiriTablet, NiriTouch, NiriTrackpoint, NiriValues,
+    NiriVrr, NiriWindowRule, NiriWorkspace,
 };

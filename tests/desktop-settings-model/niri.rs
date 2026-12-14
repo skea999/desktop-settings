@@ -2,10 +2,10 @@
 
 use desktop_settings_model::Error;
 use desktop_settings_model::niri::{
-    NiriBindAction, NiriConfig, NiriEnvVar, NiriFloatingPosition, NiriKeybind, NiriLayerRule,
-    NiriOutput, NiriPosition, NiriRuleMatch, NiriRuleShadow, NiriRuleShadowOffset, NiriRuleSize,
-    NiriSpawn, NiriTabIndicatorRule, NiriValues, NiriVrr, NiriWindowRule, NiriWorkspace,
-    apply::apply,
+    NiriBindAction, NiriConfig, NiriEnvVar, NiriFloatingPosition, NiriHotCorners, NiriKeybind,
+    NiriLayerRule, NiriOutput, NiriPosition, NiriRuleMatch, NiriRuleShadow, NiriRuleShadowOffset,
+    NiriRuleSize, NiriSpawn, NiriTabIndicatorRule, NiriValues, NiriVrr, NiriWindowRule,
+    NiriWorkspace, apply::apply,
 };
 
 const FULL: &str = include_str!("fixtures/niri-full.kdl");
@@ -262,6 +262,7 @@ fn outputs_environment_spawn_and_binds_round_trip() {
         position: Some(NiriPosition { x: 1920, y: 0 }),
         transform: Some("normal".to_owned()),
         variable_refresh_rate: Some(NiriVrr::OnDemand),
+        ..NiriOutput::default()
     });
     values.environment.push(NiriEnvVar {
         name: "MOZ_ENABLE_WAYLAND".to_owned(),
@@ -857,6 +858,300 @@ layer-rule {
     assert!(rendered.contains("exclude layer-shell=true"), "{rendered}");
     assert!(rendered.contains("default-column-width"), "{rendered}");
     assert!(rendered.contains("opacity 0.5"), "{rendered}");
+}
+
+#[test]
+fn layout_style_and_preset_fields_round_trip() {
+    let config = parsed();
+    let mut values = config.values().clone();
+    values.layout_border_off = Some(true);
+    values.layout_border_on = Some(true);
+    values.layout_border_active_color = Some("#112233".to_owned());
+    values.layout_border_inactive_color = Some("#223344".to_owned());
+    values.layout_border_urgent_color = Some("#334455".to_owned());
+    values.layout_focus_ring_off = Some(true);
+    values.layout_focus_ring_on = Some(true);
+    values.layout_focus_ring_active_color = Some("#445566".to_owned());
+    values.layout_focus_ring_inactive_color = Some("#556677".to_owned());
+    values.layout_focus_ring_urgent_color = Some("#667788".to_owned());
+    values.layout_shadow_off = Some(true);
+    values.layout_shadow_on = Some(true);
+    values.layout_shadow_offset_x = Some(3.0);
+    values.layout_shadow_offset_y = Some(-4.0);
+    values.layout_shadow_softness = Some(12.0);
+    values.layout_shadow_spread = Some(2.0);
+    values.layout_shadow_draw_behind_window = Some(true);
+    values.layout_shadow_color = Some("#00000080".to_owned());
+    values.layout_shadow_inactive_color = Some("#00000040".to_owned());
+    values.layout_tab_indicator_off = Some(true);
+    values.layout_tab_indicator_on = Some(true);
+    values.layout_tab_indicator_hide_when_single_tab = Some(true);
+    values.layout_tab_indicator_place_within_column = Some(true);
+    values.layout_tab_indicator_gap = Some(6.0);
+    values.layout_tab_indicator_width = Some(4.0);
+    values.layout_tab_indicator_length_total_proportion = Some(0.75);
+    values.layout_tab_indicator_position = Some("right".to_owned());
+    values.layout_tab_indicator_gaps_between_tabs = Some(3.0);
+    values.layout_tab_indicator_corner_radius = Some(8.0);
+    values.layout_tab_indicator_active_color = Some("#aa0000".to_owned());
+    values.layout_tab_indicator_inactive_color = Some("#00aa00".to_owned());
+    values.layout_tab_indicator_urgent_color = Some("#0000aa".to_owned());
+    values.layout_insert_hint_off = Some(true);
+    values.layout_insert_hint_on = Some(true);
+    values.layout_insert_hint_color = Some("#ffcc0080".to_owned());
+    values.layout_preset_column_widths =
+        Some(vec!["proportion 0.5".to_owned(), "fixed 1920".to_owned()]);
+    values.layout_default_column_width = Some(NiriRuleSize {
+        fixed: Some(1200),
+        proportion: None,
+    });
+    values.layout_preset_window_heights = Some(vec!["proportion 0.25".to_owned()]);
+    values.layout_center_focused_column = Some("on-overflow".to_owned());
+    values.layout_always_center_single_column = Some(true);
+    values.layout_empty_workspace_above_first = Some(true);
+    values.layout_default_column_display = Some("tabbed".to_owned());
+    values.layout_background_color = Some("#003300".to_owned());
+
+    let rendered = apply(&config, &values).expect("apply layout extras");
+    let reparsed = NiriConfig::parse(&rendered).expect("reparse layout extras");
+    assert_eq!(reparsed.values(), &values);
+    assert!(rendered.contains("preset-column-widths"));
+    assert!(rendered.contains("fixed 1920"));
+    assert!(rendered.contains("on-overflow"));
+}
+
+#[test]
+fn animation_groups_round_trip() {
+    let config = parsed();
+    let mut values = config.values().clone();
+    let groups = [
+        &mut values.animations_workspace_switch,
+        &mut values.animations_horizontal_view_movement,
+        &mut values.animations_window_movement,
+        &mut values.animations_window_resize,
+        &mut values.animations_config_notification_open_close,
+        &mut values.animations_exit_confirmation_open_close,
+        &mut values.animations_screenshot_ui_open,
+        &mut values.animations_overview_open_close,
+        &mut values.animations_recent_windows_close,
+    ];
+    for (index, group) in groups.into_iter().enumerate() {
+        group.off = Some(true);
+        group.duration_ms = Some(100 + index as u32);
+        group.curve = Some("linear".to_owned());
+    }
+
+    let rendered = apply(&config, &values).expect("apply animation groups");
+    let reparsed = NiriConfig::parse(&rendered).expect("reparse animation groups");
+    assert_eq!(reparsed.values(), &values);
+    assert!(rendered.contains("config-notification-open-close"));
+    assert!(rendered.contains("recent-windows-close"));
+}
+
+#[test]
+fn input_extras_round_trip() {
+    let config = parsed();
+    let mut values = config.values().clone();
+    values.touchpad_off = Some(true);
+    values.touchpad_drag = Some(true);
+    values.touchpad_drag_lock = Some(true);
+    values.touchpad_dwtp = Some(true);
+    values.touchpad_click_method = Some("clickfinger".to_owned());
+    values.touchpad_scroll_method = Some("edge".to_owned());
+    values.touchpad_scroll_button = Some(273);
+    values.touchpad_scroll_button_lock = Some(true);
+    values.touchpad_tap_button_map = Some("left-middle-right".to_owned());
+    values.touchpad_left_handed = Some(true);
+    values.touchpad_disabled_on_external_mouse = Some(true);
+    values.touchpad_middle_emulation = Some(true);
+    values.touchpad_scroll_factor = Some(1.25);
+    values.mouse_off = Some(true);
+    values.mouse_scroll_method = Some("on-button-down".to_owned());
+    values.mouse_scroll_button = Some(274);
+    values.mouse_scroll_button_lock = Some(true);
+    values.mouse_left_handed = Some(true);
+    values.mouse_middle_emulation = Some(true);
+    values.mouse_scroll_factor = Some(0.75);
+    values.input_focus_follows_mouse = Some(true);
+    values.input_focus_follows_mouse_max_scroll_amount = Some("0%".to_owned());
+    values.input_warp_mouse_to_focus = Some(true);
+    values.input_warp_mouse_to_focus_mode = Some("center-xy".to_owned());
+    values.keyboard_xkb_rules = Some("evdev".to_owned());
+    values.keyboard_xkb_model = Some("pc105".to_owned());
+    values.keyboard_xkb_variant = Some("colemak".to_owned());
+    values.keyboard_xkb_options = Some("compose:ralt".to_owned());
+    values.keyboard_xkb_file = Some("~/.config/keymap.xkb".to_owned());
+
+    let rendered = apply(&config, &values).expect("apply input extras");
+    let reparsed = NiriConfig::parse(&rendered)
+        .unwrap_or_else(|error| panic!("reparse input extras: {error}\n{rendered}"));
+    assert_eq!(reparsed.values(), &values);
+    assert!(rendered.contains("focus-follows-mouse max-scroll-amount=\"0%\""));
+    assert!(rendered.contains("warp-mouse-to-focus mode=\"center-xy\""));
+}
+
+#[test]
+fn output_misc_switch_events_and_recent_windows_round_trip() {
+    let config = parsed();
+    let mut values = config.values().clone();
+    values.cursor_hide_when_typing = Some(true);
+    values.cursor_hide_after_inactive_ms = Some(1500);
+    values.hotkey_overlay_hide_not_bound = Some(true);
+    values.xwayland_satellite_on = Some(true);
+    values.overview_workspace_shadow = Some(NiriRuleShadow {
+        on: Some(true),
+        offset: Some(NiriRuleShadowOffset {
+            x: Some(2.0),
+            y: Some(4.0),
+        }),
+        softness: Some(5.0),
+        spread: Some(1.0),
+        color: Some("#00000050".to_owned()),
+        ..NiriRuleShadow::default()
+    });
+    values.switch_events.lid_open = Some(vec!["notify-send".to_owned(), "open".to_owned()]);
+    values.switch_events.lid_close = Some(vec!["notify-send".to_owned(), "close".to_owned()]);
+    values.switch_events.tablet_mode_on = Some(vec!["true".to_owned()]);
+    values.switch_events.tablet_mode_off = Some(vec!["false".to_owned()]);
+    values.recent_windows_off = Some(true);
+    values.recent_windows_on = Some(true);
+    values.recent_windows_debounce_ms = Some(500);
+    values.recent_windows_open_delay_ms = Some(100);
+    values.recent_windows_highlight_active_color = Some("#999999ff".to_owned());
+    values.recent_windows_highlight_urgent_color = Some("#ff9999ff".to_owned());
+    values.recent_windows_highlight_padding = Some(20.0);
+    values.recent_windows_highlight_corner_radius = Some(8.0);
+    values.recent_windows_previews_max_height = Some(360.0);
+    values.recent_windows_previews_max_scale = Some(0.4);
+    values.outputs[0].off = Some(true);
+    values.outputs[0].focus_at_startup = Some(true);
+    values.outputs[0].background_color = Some("#003300".to_owned());
+    values.outputs[0].backdrop_color = Some("#001100".to_owned());
+    values.outputs[0].hot_corners = Some(NiriHotCorners {
+        off: false,
+        corners: vec!["bottom-left".to_owned(), "bottom-right".to_owned()],
+    });
+    values.outputs[0].modeline = Some(vec![
+        "173".to_owned(),
+        "1920".to_owned(),
+        "2048".to_owned(),
+        "2248".to_owned(),
+        "2576".to_owned(),
+        "1080".to_owned(),
+        "1083".to_owned(),
+        "1088".to_owned(),
+        "1120".to_owned(),
+        "-hsync".to_owned(),
+        "+vsync".to_owned(),
+    ]);
+
+    let rendered = apply(&config, &values).expect("apply misc extras");
+    let reparsed = NiriConfig::parse(&rendered).expect("reparse misc extras");
+    assert_eq!(reparsed.values(), &values);
+    assert!(rendered.contains("hot-corners"));
+    assert!(rendered.contains("modeline"));
+    assert!(rendered.contains("switch-events"));
+    assert!(rendered.contains("recent-windows"));
+}
+
+#[test]
+fn duplicate_rule_identities_and_same_app_id_flag_variants() {
+    let source = r#"window-rule {
+    match app-id="firefox" title="Gmail" is-floating=true
+    opacity 0.9
+}
+window-rule {
+    match app-id="firefox" title="Gmail" is-floating=false
+    opacity 0.5
+}
+layer-rule {
+    match namespace="notifications" at-startup=true
+    opacity 0.8
+}
+layer-rule {
+    match namespace="notifications" at-startup=false
+    opacity 0.4
+}
+"#;
+    let config = NiriConfig::parse(source).expect("parse same-name rules");
+    assert_eq!(config.values().window_rules.len(), 2);
+    assert_eq!(config.values().layer_rules.len(), 2);
+    assert_eq!(config.values().window_rules[0].is_floating, Some(true));
+    assert_eq!(config.values().window_rules[1].is_floating, Some(false));
+
+    let mut values = config.values().clone();
+    values.window_rules[1].opacity = Some(0.7);
+    values.layer_rules[1].opacity = Some(0.3);
+    let rendered = apply(&config, &values).expect("update matching flag variant");
+    let reparsed = NiriConfig::parse(&rendered).expect("reparse flag variants");
+    assert_eq!(reparsed.values(), &values);
+
+    let mut duplicate = config.values().clone();
+    duplicate
+        .window_rules
+        .push(duplicate.window_rules[0].clone());
+    let error = apply(&config, &duplicate).expect_err("duplicate window identity");
+    assert!(matches!(error, Error::Invalid(_)));
+    let mut duplicate = config.values().clone();
+    duplicate.layer_rules.push(duplicate.layer_rules[0].clone());
+    let error = apply(&config, &duplicate).expect_err("duplicate layer identity");
+    assert!(matches!(error, Error::Invalid(_)));
+}
+
+#[test]
+fn reordering_rules_reorders_kdl_nodes_and_keeps_unmanaged_rules() {
+    let source = r#"window-rule {
+    match app-id="alpha"
+    opacity 0.9
+}
+window-rule {
+    match app-id="preserved" unknown-match=true
+    opacity 0.1
+}
+window-rule {
+    match app-id="beta"
+    opacity 0.8
+}
+layer-rule {
+    match namespace="bar"
+    opacity 0.7
+}
+layer-rule {
+    match namespace="notifications"
+    opacity 0.6
+}
+"#;
+    let config = NiriConfig::parse(source).expect("parse ordered rules");
+    let mut values = config.values().clone();
+    values.window_rules.reverse();
+    values.layer_rules.reverse();
+    let rendered = apply(&config, &values).expect("reorder rules");
+    let reparsed = NiriConfig::parse(&rendered).expect("reparse ordered rules");
+    assert_eq!(
+        reparsed
+            .values()
+            .window_rules
+            .iter()
+            .map(|rule| rule.app_id.as_deref())
+            .collect::<Vec<_>>(),
+        [Some("beta"), Some("alpha")]
+    );
+    assert_eq!(
+        reparsed
+            .values()
+            .layer_rules
+            .iter()
+            .map(|rule| rule.namespace.as_deref())
+            .collect::<Vec<_>>(),
+        [Some("notifications"), Some("bar")]
+    );
+    let alpha = rendered.find("app-id=\"alpha\"").expect("alpha");
+    let beta = rendered.find("app-id=\"beta\"").expect("beta");
+    assert!(
+        beta < alpha,
+        "window-rule nodes were not reordered:\n{rendered}"
+    );
+    assert!(rendered.contains("unknown-match=true"), "{rendered}");
 }
 
 #[test]

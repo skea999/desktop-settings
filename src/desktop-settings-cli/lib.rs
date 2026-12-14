@@ -820,10 +820,99 @@ fn set_niri_value(values: &mut NiriValues, path: &str, value: &str) -> Result<()
         }
         return Ok(());
     }
+    if let Some(rest) = path.strip_prefix("animations.")
+        && let Some((group, field)) = rest.split_once('.')
+        && let Some(animation) = niri_animation_mut(values, group)
+    {
+        match field {
+            "off" => animation.off = Some(boolean()?),
+            "duration-ms" => animation.duration_ms = Some(integer()?),
+            "curve" => animation.curve = Some(string()),
+            _ => return Err(failure(format!("unsupported niri path: {path}"))),
+        }
+        return Ok(());
+    }
+    let list = || {
+        value
+            .split(',')
+            .map(str::trim)
+            .filter(|item| !item.is_empty())
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
     match path {
         "layout.gaps" => values.layout_gaps = Some(number()?),
         "layout.border.width" => values.layout_border_width = Some(number()?),
+        "layout.border.off" => values.layout_border_off = Some(boolean()?),
+        "layout.border.on" => values.layout_border_on = Some(boolean()?),
+        "layout.border.active-color" => values.layout_border_active_color = Some(string()),
+        "layout.border.inactive-color" => values.layout_border_inactive_color = Some(string()),
+        "layout.border.urgent-color" => values.layout_border_urgent_color = Some(string()),
         "layout.focus-ring.width" => values.layout_focus_ring_width = Some(number()?),
+        "layout.focus-ring.off" => values.layout_focus_ring_off = Some(boolean()?),
+        "layout.focus-ring.on" => values.layout_focus_ring_on = Some(boolean()?),
+        "layout.focus-ring.active-color" => values.layout_focus_ring_active_color = Some(string()),
+        "layout.focus-ring.inactive-color" => {
+            values.layout_focus_ring_inactive_color = Some(string());
+        }
+        "layout.focus-ring.urgent-color" => values.layout_focus_ring_urgent_color = Some(string()),
+        "layout.shadow.off" => values.layout_shadow_off = Some(boolean()?),
+        "layout.shadow.on" => values.layout_shadow_on = Some(boolean()?),
+        "layout.shadow.offset.x" => values.layout_shadow_offset_x = Some(number()?),
+        "layout.shadow.offset.y" => values.layout_shadow_offset_y = Some(number()?),
+        "layout.shadow.softness" => values.layout_shadow_softness = Some(number()?),
+        "layout.shadow.spread" => values.layout_shadow_spread = Some(number()?),
+        "layout.shadow.draw-behind-window" => {
+            values.layout_shadow_draw_behind_window = Some(boolean()?);
+        }
+        "layout.shadow.color" => values.layout_shadow_color = Some(string()),
+        "layout.shadow.inactive-color" => values.layout_shadow_inactive_color = Some(string()),
+        "layout.tab-indicator.off" => values.layout_tab_indicator_off = Some(boolean()?),
+        "layout.tab-indicator.on" => values.layout_tab_indicator_on = Some(boolean()?),
+        "layout.tab-indicator.hide-when-single-tab" => {
+            values.layout_tab_indicator_hide_when_single_tab = Some(boolean()?);
+        }
+        "layout.tab-indicator.place-within-column" => {
+            values.layout_tab_indicator_place_within_column = Some(boolean()?);
+        }
+        "layout.tab-indicator.gap" => values.layout_tab_indicator_gap = Some(number()?),
+        "layout.tab-indicator.width" => values.layout_tab_indicator_width = Some(number()?),
+        "layout.tab-indicator.length.total-proportion" => {
+            values.layout_tab_indicator_length_total_proportion = Some(number()?);
+        }
+        "layout.tab-indicator.position" => values.layout_tab_indicator_position = Some(string()),
+        "layout.tab-indicator.gaps-between-tabs" => {
+            values.layout_tab_indicator_gaps_between_tabs = Some(number()?);
+        }
+        "layout.tab-indicator.corner-radius" => {
+            values.layout_tab_indicator_corner_radius = Some(number()?);
+        }
+        "layout.tab-indicator.active-color" => {
+            values.layout_tab_indicator_active_color = Some(string());
+        }
+        "layout.tab-indicator.inactive-color" => {
+            values.layout_tab_indicator_inactive_color = Some(string());
+        }
+        "layout.tab-indicator.urgent-color" => {
+            values.layout_tab_indicator_urgent_color = Some(string());
+        }
+        "layout.insert-hint.off" => values.layout_insert_hint_off = Some(boolean()?),
+        "layout.insert-hint.on" => values.layout_insert_hint_on = Some(boolean()?),
+        "layout.insert-hint.color" => values.layout_insert_hint_color = Some(string()),
+        "layout.preset-column-widths" => values.layout_preset_column_widths = Some(list()),
+        "layout.default-column-width" => {
+            values.layout_default_column_width = parse_rule_size_value(value, path)?;
+        }
+        "layout.preset-window-heights" => values.layout_preset_window_heights = Some(list()),
+        "layout.center-focused-column" => values.layout_center_focused_column = Some(string()),
+        "layout.always-center-single-column" => {
+            values.layout_always_center_single_column = Some(boolean()?);
+        }
+        "layout.empty-workspace-above-first" => {
+            values.layout_empty_workspace_above_first = Some(boolean()?);
+        }
+        "layout.default-column-display" => values.layout_default_column_display = Some(string()),
+        "layout.background-color" => values.layout_background_color = Some(string()),
         "layout.struts.left" => values.layout_struts.left = Some(number()?),
         "layout.struts.right" => values.layout_struts.right = Some(number()?),
         "layout.struts.top" => values.layout_struts.top = Some(number()?),
@@ -839,6 +928,11 @@ fn set_niri_value(values: &mut NiriValues, path: &str, value: &str) -> Result<()
         }
         "animations.window-close.curve" => values.animations_window_close_curve = Some(string()),
         "input.keyboard.xkb.layout" => values.keyboard_layout = Some(string()),
+        "input.keyboard.xkb.rules" => values.keyboard_xkb_rules = Some(string()),
+        "input.keyboard.xkb.model" => values.keyboard_xkb_model = Some(string()),
+        "input.keyboard.xkb.variant" => values.keyboard_xkb_variant = Some(string()),
+        "input.keyboard.xkb.options" => values.keyboard_xkb_options = Some(string()),
+        "input.keyboard.xkb.file" => values.keyboard_xkb_file = Some(string()),
         "input.keyboard.repeat-delay" => values.keyboard_repeat_delay = Some(integer()?),
         "input.keyboard.repeat-rate" => values.keyboard_repeat_rate = Some(integer()?),
         "input.keyboard.track-layout" => values.keyboard_track_layout = Some(string()),
@@ -846,11 +940,43 @@ fn set_niri_value(values: &mut NiriValues, path: &str, value: &str) -> Result<()
         "input.touchpad.tap" => values.touchpad_tap = Some(boolean()?),
         "input.touchpad.natural-scroll" => values.touchpad_natural_scroll = Some(boolean()?),
         "input.touchpad.dwt" => values.touchpad_dwt = Some(boolean()?),
+        "input.touchpad.off" => values.touchpad_off = Some(boolean()?),
+        "input.touchpad.drag" => values.touchpad_drag = Some(boolean()?),
+        "input.touchpad.drag-lock" => values.touchpad_drag_lock = Some(boolean()?),
+        "input.touchpad.dwtp" => values.touchpad_dwtp = Some(boolean()?),
+        "input.touchpad.click-method" => values.touchpad_click_method = Some(string()),
+        "input.touchpad.scroll-method" => values.touchpad_scroll_method = Some(string()),
+        "input.touchpad.scroll-button" => values.touchpad_scroll_button = Some(integer()?),
+        "input.touchpad.scroll-button-lock" => {
+            values.touchpad_scroll_button_lock = Some(boolean()?);
+        }
+        "input.touchpad.tap-button-map" => values.touchpad_tap_button_map = Some(string()),
+        "input.touchpad.left-handed" => values.touchpad_left_handed = Some(boolean()?),
+        "input.touchpad.disabled-on-external-mouse" => {
+            values.touchpad_disabled_on_external_mouse = Some(boolean()?);
+        }
+        "input.touchpad.middle-emulation" => values.touchpad_middle_emulation = Some(boolean()?),
+        "input.touchpad.scroll-factor" => values.touchpad_scroll_factor = Some(number()?),
         "input.touchpad.accel-speed" => values.touchpad_accel_speed = Some(number()?),
         "input.touchpad.accel-profile" => values.touchpad_accel_profile = Some(string()),
         "input.mouse.accel-speed" => values.mouse_accel_speed = Some(number()?),
         "input.mouse.accel-profile" => values.mouse_accel_profile = Some(string()),
         "input.mouse.natural-scroll" => values.mouse_natural_scroll = Some(boolean()?),
+        "input.mouse.off" => values.mouse_off = Some(boolean()?),
+        "input.mouse.scroll-method" => values.mouse_scroll_method = Some(string()),
+        "input.mouse.scroll-button" => values.mouse_scroll_button = Some(integer()?),
+        "input.mouse.scroll-button-lock" => values.mouse_scroll_button_lock = Some(boolean()?),
+        "input.mouse.left-handed" => values.mouse_left_handed = Some(boolean()?),
+        "input.mouse.middle-emulation" => values.mouse_middle_emulation = Some(boolean()?),
+        "input.mouse.scroll-factor" => values.mouse_scroll_factor = Some(number()?),
+        "input.focus-follows-mouse" => values.input_focus_follows_mouse = Some(boolean()?),
+        "input.focus-follows-mouse.max-scroll-amount" => {
+            values.input_focus_follows_mouse_max_scroll_amount = Some(string());
+        }
+        "input.warp-mouse-to-focus" => values.input_warp_mouse_to_focus = Some(boolean()?),
+        "input.warp-mouse-to-focus.mode" => {
+            values.input_warp_mouse_to_focus_mode = Some(string());
+        }
         "input.trackball.off" => values.input_trackball.off = Some(boolean()?),
         "input.trackball.natural-scroll" => {
             values.input_trackball.natural_scroll = Some(boolean()?);
@@ -908,6 +1034,10 @@ fn set_niri_value(values: &mut NiriValues, path: &str, value: &str) -> Result<()
         "input.touch.scroll-factor" => values.input_touch.scroll_factor = Some(number()?),
         "cursor.xcursor-size" => values.cursor_size = Some(integer()?),
         "cursor.xcursor-theme" => values.cursor_theme = Some(string()),
+        "cursor.hide-when-typing" => values.cursor_hide_when_typing = Some(boolean()?),
+        "cursor.hide-after-inactive-ms" => {
+            values.cursor_hide_after_inactive_ms = Some(integer()?);
+        }
         "screenshot-path" => values.screenshot_path = Some(string()),
         "overview.zoom" => values.overview_zoom = Some(number()?),
         "overview.backdrop-color" => values.overview_backdrop_color = Some(string()),
@@ -916,6 +1046,12 @@ fn set_niri_value(values: &mut NiriValues, path: &str, value: &str) -> Result<()
                 .overview_workspace_shadow
                 .get_or_insert_with(Default::default)
                 .off = Some(boolean()?);
+        }
+        "overview.workspace-shadow.on" => {
+            values
+                .overview_workspace_shadow
+                .get_or_insert_with(Default::default)
+                .on = Some(boolean()?);
         }
         "overview.workspace-shadow.offset.x" => {
             values
@@ -952,7 +1088,46 @@ fn set_niri_value(values: &mut NiriValues, path: &str, value: &str) -> Result<()
                 .color = Some(string());
         }
         "xwayland-satellite.off" => values.xwayland_satellite_off = Some(boolean()?),
+        "xwayland-satellite.on" => values.xwayland_satellite_on = Some(boolean()?),
         "xwayland-satellite.path" => values.xwayland_satellite_path = Some(string()),
+        "switch-events.lid-open" => {
+            values.switch_events.lid_open =
+                Some(value.split_whitespace().map(str::to_owned).collect());
+        }
+        "switch-events.lid-close" => {
+            values.switch_events.lid_close =
+                Some(value.split_whitespace().map(str::to_owned).collect());
+        }
+        "switch-events.tablet-mode-on" => {
+            values.switch_events.tablet_mode_on =
+                Some(value.split_whitespace().map(str::to_owned).collect());
+        }
+        "switch-events.tablet-mode-off" => {
+            values.switch_events.tablet_mode_off =
+                Some(value.split_whitespace().map(str::to_owned).collect());
+        }
+        "recent-windows.off" => values.recent_windows_off = Some(boolean()?),
+        "recent-windows.on" => values.recent_windows_on = Some(boolean()?),
+        "recent-windows.debounce-ms" => values.recent_windows_debounce_ms = Some(integer()?),
+        "recent-windows.open-delay-ms" => values.recent_windows_open_delay_ms = Some(integer()?),
+        "recent-windows.highlight.active-color" => {
+            values.recent_windows_highlight_active_color = Some(string());
+        }
+        "recent-windows.highlight.urgent-color" => {
+            values.recent_windows_highlight_urgent_color = Some(string());
+        }
+        "recent-windows.highlight.padding" => {
+            values.recent_windows_highlight_padding = Some(number()?);
+        }
+        "recent-windows.highlight.corner-radius" => {
+            values.recent_windows_highlight_corner_radius = Some(number()?);
+        }
+        "recent-windows.previews.max-height" => {
+            values.recent_windows_previews_max_height = Some(number()?);
+        }
+        "recent-windows.previews.max-scale" => {
+            values.recent_windows_previews_max_scale = Some(number()?);
+        }
         "clipboard.disable-primary" => values.clipboard_disable_primary = Some(boolean()?),
         "input.disable-power-key-handling" => values.input_disable_power_key = Some(boolean()?),
         "input.workspace-auto-back-and-forth" => {
@@ -979,6 +1154,9 @@ fn set_niri_value(values: &mut NiriValues, path: &str, value: &str) -> Result<()
         }
         "hotkey-overlay.skip-at-startup" => {
             values.hotkey_overlay_skip_at_startup = Some(boolean()?);
+        }
+        "hotkey-overlay.hide-not-bound" => {
+            values.hotkey_overlay_hide_not_bound = Some(boolean()?);
         }
         "gestures.hot-corners" => {
             values.gestures.hot_corners = value
@@ -1010,6 +1188,59 @@ fn set_niri_value(values: &mut NiriValues, path: &str, value: &str) -> Result<()
         _ => return Err(failure(format!("unsupported niri path: {path}"))),
     }
     Ok(())
+}
+
+fn niri_animation_mut<'a>(
+    values: &'a mut NiriValues,
+    group: &str,
+) -> Option<&'a mut desktop_settings_model::niri::NiriAnimation> {
+    match group {
+        "workspace-switch" => Some(&mut values.animations_workspace_switch),
+        "horizontal-view-movement" => Some(&mut values.animations_horizontal_view_movement),
+        "window-movement" => Some(&mut values.animations_window_movement),
+        "window-resize" => Some(&mut values.animations_window_resize),
+        "config-notification-open-close" => {
+            Some(&mut values.animations_config_notification_open_close)
+        }
+        "exit-confirmation-open-close" => Some(&mut values.animations_exit_confirmation_open_close),
+        "screenshot-ui-open" => Some(&mut values.animations_screenshot_ui_open),
+        "overview-open-close" => Some(&mut values.animations_overview_open_close),
+        "recent-windows-close" => Some(&mut values.animations_recent_windows_close),
+        _ => None,
+    }
+}
+
+fn parse_rule_size_value(
+    value: &str,
+    path: &str,
+) -> Result<Option<desktop_settings_model::niri::NiriRuleSize>, CliError> {
+    let value = value.trim_matches('"');
+    if value.is_empty() {
+        return Ok(None);
+    }
+    if let Some(fixed) = value.strip_prefix("fixed:") {
+        return Ok(Some(desktop_settings_model::niri::NiriRuleSize {
+            fixed: Some(
+                fixed
+                    .trim()
+                    .parse()
+                    .map_err(|_| failure(format!("{path} needs a positive integer")))?,
+            ),
+            proportion: None,
+        }));
+    }
+    if let Some(proportion) = value.strip_prefix("proportion:") {
+        return Ok(Some(desktop_settings_model::niri::NiriRuleSize {
+            fixed: None,
+            proportion: Some(
+                proportion
+                    .trim()
+                    .parse()
+                    .map_err(|_| failure(format!("{path} needs a number")))?,
+            ),
+        }));
+    }
+    Err(failure(format!("{path} needs fixed:N or proportion:N")))
 }
 
 fn set_path(table: &mut Table, parts: &[&str], value: Value) -> Result<(), CliError> {
@@ -1308,7 +1539,7 @@ fn mutate_item(
             {
                 return Err(failure(format!("{} already exists", identity)));
             }
-            if kind != ItemKind::Spawn && item_identity(kind, &item).is_none() {
+            if kind != ItemKind::Spawn && item_key(kind, &item).is_none() {
                 return Err(failure(format!("{} needs a name/key", kind.label())));
             }
             items.push(item);
@@ -1433,13 +1664,22 @@ fn item_position(
         return Ok(index);
     }
     let key = key.ok_or_else(|| failure("this item needs --key"))?;
-    items
+    let matches: Vec<usize> = items
         .iter()
-        .position(|item| item_identity(kind, item).as_deref() == Some(key))
-        .ok_or_else(|| failure(format!("{key} not found")))
+        .enumerate()
+        .filter(|(_, item)| item_key(kind, item).as_deref() == Some(key))
+        .map(|(index, _)| index)
+        .collect();
+    match matches.as_slice() {
+        [] => Err(failure(format!("{key} not found"))),
+        [index] => Ok(*index),
+        _ => Err(failure(format!(
+            "{key} is ambiguous; use --index to select a rule"
+        ))),
+    }
 }
 
-fn item_identity(kind: ItemKind, item: &serde_json::Value) -> Option<String> {
+fn item_key(kind: ItemKind, item: &serde_json::Value) -> Option<String> {
     if kind == ItemKind::WindowRules {
         return item
             .get("app_id")
@@ -1450,18 +1690,74 @@ fn item_identity(kind: ItemKind, item: &serde_json::Value) -> Option<String> {
     let field = match kind {
         ItemKind::Binds => "key",
         ItemKind::Workspaces => "name",
-        ItemKind::WindowRules => "app_id",
         ItemKind::LayerRules => "namespace",
         ItemKind::Spawn | ItemKind::Env | ItemKind::WindowExcludes | ItemKind::LayerExcludes => {
             return None;
         }
-        ItemKind::WebSearch => "name",
-        ItemKind::Outputs
+        ItemKind::WebSearch
+        | ItemKind::Outputs
         | ItemKind::Environment
         | ItemKind::CustomModules
         | ItemKind::CustomButtons => "name",
+        ItemKind::WindowRules => unreachable!("handled above"),
     };
     item.get(field)?.as_str().map(str::to_owned)
+}
+
+fn item_identity(kind: ItemKind, item: &serde_json::Value) -> Option<String> {
+    fn part(out: &mut String, name: &str, value: Option<String>) {
+        out.push_str(name);
+        out.push('=');
+        match value {
+            Some(value) => {
+                out.push_str(&value.len().to_string());
+                out.push(':');
+                out.push_str(&value);
+            }
+            None => out.push('-'),
+        }
+        out.push(';');
+    }
+    let field_text = |field: &str| {
+        item.get(field)
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned)
+    };
+    let field_bool = |field: &str| {
+        item.get(field)
+            .and_then(serde_json::Value::as_bool)
+            .map(|value| value.to_string())
+    };
+    if kind == ItemKind::WindowRules {
+        let app_id = field_text("app_id");
+        let title = field_text("title");
+        if app_id.is_none() && title.is_none() {
+            return None;
+        }
+        let mut key = String::new();
+        part(&mut key, "app-id", app_id);
+        part(&mut key, "title", title);
+        for field in [
+            "is_active",
+            "is_focused",
+            "is_active_in_column",
+            "is_window_cast_target",
+            "is_floating",
+            "is_urgent",
+            "at_startup",
+        ] {
+            part(&mut key, field, field_bool(field));
+        }
+        return Some(key);
+    }
+    if kind == ItemKind::LayerRules {
+        let namespace = field_text("namespace")?;
+        let mut key = String::new();
+        part(&mut key, "namespace", Some(namespace));
+        part(&mut key, "at-startup", field_bool("at_startup"));
+        return Some(key);
+    }
+    item_key(kind, item)
 }
 
 fn parse_item(data: Option<&str>) -> Result<serde_json::Value, CliError> {

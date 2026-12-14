@@ -2,6 +2,28 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.42.0] — 2026-12-15
+
+### Added
+
+- Niri layout styles: border/focus-ring flags and colours, shadow, tab-indicator,
+  insert-hint, preset/default sizes, centering/display flags and background
+  colour.
+- Niri animation groups with off/duration/curve, full touchpad/mouse fields,
+  focus-follows-mouse, warp-mouse-to-focus, XKB rules/model/variant/options/file,
+  cursor hiding, hotkey hide-not-bound, xwayland on, output off/
+  focus-at-startup/colours/hot-corners/modeline, overview shadow on/offset,
+  switch-events and recent-windows scalars.
+- GUI controls, CLI `set` paths and per-item JSON coverage for all new fields,
+  with parsed-value model, CLI and GUI tests.
+
+### Fixed
+
+- Niri rule identity includes every match predicate; duplicate identical match
+  identities are rejected, `--index` addresses same-name flag variants, and
+  `item niri window-rules|layer-rules move` reorders KDL nodes while keeping
+  unmanaged rules untouched.
+
 ## [0.41.1] — 2026-12-10
 
 ### Fixed
