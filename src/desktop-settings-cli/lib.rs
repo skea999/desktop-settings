@@ -131,6 +131,9 @@ pub enum Command {
         /// Item position for spawn entries or explicit index operations.
         #[arg(long, value_name = "INDEX")]
         index: Option<usize>,
+        /// Parent rule identity for rule exclude operations.
+        #[arg(long, value_name = "NAME")]
+        rule: Option<String>,
         /// JSON object for add/update.
         #[arg(long, value_name = "JSON")]
         data: Option<String>,
@@ -199,6 +202,8 @@ pub enum ItemKind {
     Workspaces,
     WindowRules,
     LayerRules,
+    WindowExcludes,
+    LayerExcludes,
     CustomModules,
     CustomButtons,
     Env,
@@ -368,6 +373,7 @@ fn execute(cli: Cli) -> Result<ExitCode, CliError> {
             action,
             key,
             index,
+            rule,
             data,
             to,
             config,
@@ -378,6 +384,7 @@ fn execute(cli: Cli) -> Result<ExitCode, CliError> {
             action,
             key.as_deref(),
             index,
+            rule.as_deref(),
             data.as_deref(),
             to,
             config.as_deref(),
@@ -627,8 +634,15 @@ fn set_component(
                     .map_err(failure)?
                     .into_bytes()
             } else if path.starts_with("general.")
-                && (path.contains("theme_colors.") || path.contains("preview."))
+                && (path.contains("theme_colors.")
+                    || path.contains("preview.")
+                    || path.contains("main_view.")
+                    || path == "general.fallbacks"
+                    || path == "general.terminal_classes")
             {
+                if value.chars().any(char::is_control) {
+                    return Err(failure("raffi value cannot contain control characters"));
+                }
                 let parts: Vec<&str> = path.split('.').collect();
                 let rendered = if value.starts_with('"')
                     || value.starts_with('\'')
@@ -639,7 +653,8 @@ fn set_component(
                 {
                     value.to_owned()
                 } else {
-                    format!("\"{}\"", value.trim_matches('"'))
+                    let inner = value.trim_matches('"');
+                    format!("\"{}\"", inner.replace('\\', "\\\\").replace('"', "\\\""))
                 };
                 raffi::yaml::set(&source, &parts, Some(&rendered))
                     .map_err(failure)?
@@ -693,6 +708,15 @@ fn set_raffi_value(values: &mut RaffiValues, path: &str, value: &str) -> Result<
         "raise_running" => general.raise_running = Some(boolean()?),
         "max_history" => general.max_history = Some(integer()?),
         "sort_mode" => general.sort_mode = text(),
+        "ui_type" => general.ui_type = text(),
+        "default_script_shell" => general.default_script_shell = text(),
+        "no_icons" => general.no_icons = Some(boolean()?),
+        "blur" => general.blur = Some(boolean()?),
+        "renderer" => general.renderer = text(),
+        "main_view_chips" => general.main_view_chips = text(),
+        "clipboard_history" => general.clipboard_history = text(),
+        "show_tips" => general.show_tips = Some(boolean()?),
+        "vim_mode" => general.vim_mode = Some(boolean()?),
         _ => return Err(failure(format!("unsupported raffi path: {path}"))),
     }
     Ok(())
@@ -874,6 +898,22 @@ fn set_niri_value(values: &mut NiriValues, path: &str, value: &str) -> Result<()
                 .get_or_insert_with(Default::default)
                 .off = Some(boolean()?);
         }
+        "overview.workspace-shadow.offset.x" => {
+            values
+                .overview_workspace_shadow
+                .get_or_insert_with(Default::default)
+                .offset
+                .get_or_insert_with(Default::default)
+                .x = Some(number()?);
+        }
+        "overview.workspace-shadow.offset.y" => {
+            values
+                .overview_workspace_shadow
+                .get_or_insert_with(Default::default)
+                .offset
+                .get_or_insert_with(Default::default)
+                .y = Some(number()?);
+        }
         "overview.workspace-shadow.softness" => {
             values
                 .overview_workspace_shadow
@@ -1012,6 +1052,7 @@ fn item_command(
     action: ItemAction,
     key: Option<&str>,
     index: Option<usize>,
+    rule: Option<&str>,
     data: Option<&str>,
     to: Option<usize>,
     config: Option<&Path>,
@@ -1055,7 +1096,11 @@ fn item_command(
                 .map_err(|error| failure(format!("cannot serialize Raffi values: {error}")))?
         }
     };
-    mutate_item(&mut root, component, kind, action, key, index, data, to)?;
+    if matches!(kind, ItemKind::WindowExcludes | ItemKind::LayerExcludes) {
+        mutate_rule_excludes(&mut root, component, kind, rule, action, index, data, to)?;
+    } else {
+        mutate_item(&mut root, component, kind, action, key, index, data, to)?;
+    }
     let proposed = match component {
         ComponentArg::Ashell => {
             let values: AshellValues = serde_json::from_value(root)
@@ -1115,6 +1160,90 @@ fn item_command(
         }
     };
     apply_proposed(component, &config_path, &original, &proposed, overwrite)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn mutate_rule_excludes(
+    root: &mut serde_json::Value,
+    component: ComponentArg,
+    kind: ItemKind,
+    rule: Option<&str>,
+    action: ItemAction,
+    index: Option<usize>,
+    data: Option<&str>,
+    to: Option<usize>,
+) -> Result<(), CliError> {
+    if component != ComponentArg::Niri {
+        return Err(failure(format!(
+            "{} is not available for {}",
+            kind.label(),
+            component.label()
+        )));
+    }
+    let rule = rule.ok_or_else(|| failure("this operation needs --rule"))?;
+    let rules_key = if kind == ItemKind::WindowExcludes {
+        "window_rules"
+    } else {
+        "layer_rules"
+    };
+    let rules = root
+        .get_mut(rules_key)
+        .and_then(serde_json::Value::as_array_mut)
+        .ok_or_else(|| failure(format!("no {rules_key} list")))?;
+    let target = rules
+        .iter_mut()
+        .find(|item| {
+            item.get("app_id").and_then(serde_json::Value::as_str) == Some(rule)
+                || item.get("title").and_then(serde_json::Value::as_str) == Some(rule)
+                || item.get("namespace").and_then(serde_json::Value::as_str) == Some(rule)
+        })
+        .ok_or_else(|| failure(format!("rule {rule} not found")))?;
+    let object = target
+        .as_object_mut()
+        .ok_or_else(|| failure("rule is not an object"))?;
+    let excludes = object
+        .entry("excludes")
+        .or_insert_with(|| serde_json::Value::Array(Vec::new()));
+    if excludes.is_null() {
+        *excludes = serde_json::Value::Array(Vec::new());
+    }
+    let excludes = excludes
+        .as_array_mut()
+        .ok_or_else(|| failure("rule excludes is not a list"))?;
+    match action {
+        ItemAction::Add => {
+            excludes.push(parse_item(data)?);
+        }
+        ItemAction::Update => {
+            let position = index.ok_or_else(|| failure("this item needs --index"))?;
+            let slot = excludes
+                .get_mut(position)
+                .ok_or_else(|| failure(format!("index {position} is out of range")))?;
+            merge_json(slot, &parse_item(data)?);
+        }
+        ItemAction::Delete => {
+            let position = index.ok_or_else(|| failure("this item needs --index"))?;
+            if position >= excludes.len() {
+                return Err(failure(format!("index {position} is out of range")));
+            }
+            excludes.remove(position);
+        }
+        ItemAction::Move => {
+            let position = index.ok_or_else(|| failure("this item needs --index"))?;
+            let destination = to.ok_or_else(|| failure("move needs --to"))?;
+            if position >= excludes.len() {
+                return Err(failure(format!("index {position} is out of range")));
+            }
+            if destination >= excludes.len() {
+                return Err(failure(format!(
+                    "destination index {destination} is out of range"
+                )));
+            }
+            let item = excludes.remove(position);
+            excludes.insert(destination, item);
+        }
+    }
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1293,7 +1422,9 @@ fn item_identity(kind: ItemKind, item: &serde_json::Value) -> Option<String> {
         ItemKind::Workspaces => "name",
         ItemKind::WindowRules => "app_id",
         ItemKind::LayerRules => "namespace",
-        ItemKind::Spawn | ItemKind::Env => return None,
+        ItemKind::Spawn | ItemKind::Env | ItemKind::WindowExcludes | ItemKind::LayerExcludes => {
+            return None;
+        }
         ItemKind::WebSearch => "name",
         ItemKind::Outputs
         | ItemKind::Environment
@@ -1323,6 +1454,8 @@ impl ItemKind {
             Self::Workspaces => "workspaces",
             Self::WindowRules => "window rules",
             Self::LayerRules => "layer rules",
+            Self::WindowExcludes => "window rule excludes",
+            Self::LayerExcludes => "layer rule excludes",
             Self::CustomModules => "custom modules",
             Self::CustomButtons => "custom buttons",
             Self::Env => "environment variables",
@@ -1338,7 +1471,9 @@ impl ItemKind {
             | Self::Binds
             | Self::Workspaces
             | Self::WindowRules
-            | Self::LayerRules => {
+            | Self::LayerRules
+            | Self::WindowExcludes
+            | Self::LayerExcludes => {
                 matches!(component, ComponentArg::Niri)
             }
             Self::CustomModules | Self::CustomButtons => {
@@ -1358,6 +1493,8 @@ impl ItemKind {
             Self::Workspaces => &["workspaces"],
             Self::WindowRules => &["window_rules"],
             Self::LayerRules => &["layer_rules"],
+            Self::WindowExcludes => &["window_rules"],
+            Self::LayerExcludes => &["layer_rules"],
             Self::CustomModules => &["CustomModule"],
             Self::CustomButtons => &["settings", "CustomButton"],
             Self::Env => &["env"],
@@ -1815,6 +1952,9 @@ fn apps_set(
     let Some(app) = apps.iter().find(|app| app.id == desktop) else {
         return Err(failure(format!("{desktop} is not installed")));
     };
+    if let Some(mime_type) = mime_type {
+        mimeapps::validate_mime_type(mime_type).map_err(failure)?;
+    }
     if let Some(mime_type) = mime_type
         && !app.mime_types.iter().any(|declared| declared == mime_type)
     {

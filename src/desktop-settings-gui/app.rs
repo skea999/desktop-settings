@@ -24,7 +24,8 @@ use desktop_settings_model::greetd::{self, GreetdConfig, GreetdValues};
 use desktop_settings_model::mimeapps::{self, MimeappsConfig, MimeappsValues, ROLES};
 use desktop_settings_model::niri::{
     self, NiriBindAction, NiriConfig, NiriEnvVar, NiriKeybind, NiriLayerRule, NiriOutput,
-    NiriPosition, NiriRuleSize, NiriSpawn, NiriValues, NiriVrr, NiriWindowRule, NiriWorkspace,
+    NiriPosition, NiriRuleMatch, NiriRuleSize, NiriSpawn, NiriValues, NiriVrr, NiriWindowRule,
+    NiriWorkspace,
 };
 use desktop_settings_model::raffi::{self, RaffiConfig, RaffiValues};
 use desktop_settings_model::regreet::{self, RegreetConfig, RegreetValues};
@@ -554,6 +555,21 @@ pub enum NiriWorkspaceField {
 
 #[doc(hidden)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NiriRuleMatchField {
+    AppId,
+    Title,
+    Namespace,
+    IsActive,
+    IsFocused,
+    IsActiveInColumn,
+    IsFloating,
+    IsWindowCastTarget,
+    IsUrgent,
+    AtStartup,
+}
+
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NiriWindowRuleField {
     AppId,
     Title,
@@ -572,10 +588,27 @@ pub enum NiriWindowRuleField {
     BorderColor,
     FocusRingWidth,
     FocusRingColor,
+    TabIndicatorActiveColor,
+    TabIndicatorInactiveColor,
+    TabIndicatorUrgentColor,
+    DrawBorderWithBackground,
     DefaultColumnWidth,
     DefaultWindowHeight,
+    DefaultColumnDisplay,
+    FloatingX,
+    FloatingY,
+    FloatingRelativeTo,
+    GeometryCornerRadius,
+    ClipToGeometry,
+    BabaIsFloat,
+    BlockOutFrom,
+    VariableRefreshRate,
+    ScrollFactor,
+    TiledState,
     RuleOpacity,
     ShadowOff,
+    ShadowOffsetX,
+    ShadowOffsetY,
     ShadowSoftness,
     ShadowSpread,
     ShadowColor,
@@ -598,6 +631,8 @@ pub enum NiriLayerRuleField {
     PlaceWithinBackdrop,
     BabaIsFloat,
     ShadowOff,
+    ShadowOffsetX,
+    ShadowOffsetY,
     ShadowSoftness,
     ShadowSpread,
     ShadowColor,
@@ -611,6 +646,7 @@ impl NiriLayerRuleField {
             Self::Opacity => "0.0 to 1.0",
             Self::BlockOutFrom => "e.g. screen-capture",
             Self::Radius => "e.g. 12",
+            Self::ShadowOffsetX | Self::ShadowOffsetY => "pixels, e.g. 0",
             Self::ShadowSoftness | Self::ShadowSpread => "e.g. 10",
             Self::ShadowColor => "e.g. #000000",
             _ => "",
@@ -628,11 +664,32 @@ impl NiriWindowRuleField {
             Self::MinWidth | Self::MinHeight | Self::MaxWidth | Self::MaxHeight => "e.g. 800",
             Self::BorderWidth | Self::FocusRingWidth => "e.g. 2",
             Self::BorderColor | Self::FocusRingColor => "e.g. #ff0000",
+            Self::TabIndicatorActiveColor
+            | Self::TabIndicatorInactiveColor
+            | Self::TabIndicatorUrgentColor => "e.g. #ff0000",
             Self::DefaultColumnWidth | Self::DefaultWindowHeight => "fixed:1200 or proportion:0.75",
+            Self::DefaultColumnDisplay => "normal or tabbed",
+            Self::FloatingX | Self::FloatingY => "pixels, e.g. 100",
+            Self::FloatingRelativeTo => "e.g. top-left",
+            Self::GeometryCornerRadius => "e.g. 12",
+            Self::BlockOutFrom => "e.g. screen-capture",
             Self::RuleOpacity => "0.0 to 1.0",
+            Self::ScrollFactor => "e.g. 1.0",
+            Self::ShadowOffsetX | Self::ShadowOffsetY => "pixels, e.g. 0",
             Self::ShadowSoftness | Self::ShadowSpread => "e.g. 10",
             Self::ShadowColor => "e.g. #000000",
             Self::ShadowOff => "",
+            _ => "",
+        }
+    }
+}
+
+impl NiriRuleMatchField {
+    fn placeholder(self) -> &'static str {
+        match self {
+            Self::AppId => "e.g. firefox",
+            Self::Title => "e.g. Gmail",
+            Self::Namespace => "e.g. notifications",
             _ => "",
         }
     }
@@ -1181,10 +1238,18 @@ pub enum Message {
     NiriWindowRuleDelete(usize),
     NiriWindowRuleText(usize, NiriWindowRuleField, String),
     NiriWindowRuleBool(usize, NiriWindowRuleField, bool),
+    NiriWindowRuleExcludeAdd(usize),
+    NiriWindowRuleExcludeDelete(usize, usize),
+    NiriWindowRuleExcludeText(usize, usize, NiriRuleMatchField, String),
+    NiriWindowRuleExcludeBool(usize, usize, NiriRuleMatchField, bool),
     NiriLayerRuleAdd,
     NiriLayerRuleDelete(usize),
     NiriLayerRuleText(usize, NiriLayerRuleField, String),
     NiriLayerRuleBool(usize, NiriLayerRuleField, bool),
+    NiriLayerRuleExcludeAdd(usize),
+    NiriLayerRuleExcludeDelete(usize, usize),
+    NiriLayerRuleExcludeText(usize, usize, NiriRuleMatchField, String),
+    NiriLayerRuleExcludeBool(usize, usize, NiriRuleMatchField, bool),
     NiriDebugFlag(String, bool),
     NiriDebugText(String, String),
     CustomModuleAdd,
@@ -1635,6 +1700,22 @@ impl App {
                 self.update_niri_window_rule_bool(index, field, value);
                 Task::none()
             }
+            Message::NiriWindowRuleExcludeAdd(index) => {
+                self.add_niri_window_rule_exclude(index);
+                Task::none()
+            }
+            Message::NiriWindowRuleExcludeDelete(rule, exclude) => {
+                self.delete_niri_window_rule_exclude(rule, exclude);
+                Task::none()
+            }
+            Message::NiriWindowRuleExcludeText(rule, exclude, field, value) => {
+                self.update_niri_window_rule_exclude_text(rule, exclude, field, &value);
+                Task::none()
+            }
+            Message::NiriWindowRuleExcludeBool(rule, exclude, field, value) => {
+                self.update_niri_window_rule_exclude_bool(rule, exclude, field, value);
+                Task::none()
+            }
             Message::NiriLayerRuleAdd => {
                 self.add_niri_layer_rule();
                 Task::none()
@@ -1649,6 +1730,22 @@ impl App {
             }
             Message::NiriLayerRuleBool(index, field, value) => {
                 self.update_niri_layer_rule_bool(index, field, value);
+                Task::none()
+            }
+            Message::NiriLayerRuleExcludeAdd(index) => {
+                self.add_niri_layer_rule_exclude(index);
+                Task::none()
+            }
+            Message::NiriLayerRuleExcludeDelete(rule, exclude) => {
+                self.delete_niri_layer_rule_exclude(rule, exclude);
+                Task::none()
+            }
+            Message::NiriLayerRuleExcludeText(rule, exclude, field, value) => {
+                self.update_niri_layer_rule_exclude_text(rule, exclude, field, &value);
+                Task::none()
+            }
+            Message::NiriLayerRuleExcludeBool(rule, exclude, field, value) => {
+                self.update_niri_layer_rule_exclude_bool(rule, exclude, field, value);
                 Task::none()
             }
             Message::NiriDebugFlag(key, value) => {
@@ -3674,6 +3771,10 @@ impl App {
     }
 
     fn apps_set_type(&mut self, mime_type: &str, desktop: &str) {
+        if let Err(error) = mimeapps::validate_mime_type(mime_type) {
+            self.apps_error = Some(error);
+            return;
+        }
         if let Err(error) = mimeapps::validate_desktop_id(desktop) {
             self.apps_error = Some(error);
             return;
@@ -5059,13 +5160,65 @@ impl App {
                 NiriWindowRuleField::BorderColor => rule.border_color = text,
                 NiriWindowRuleField::FocusRingWidth => rule.focus_ring_width = value.parse().ok(),
                 NiriWindowRuleField::FocusRingColor => rule.focus_ring_color = text,
+                NiriWindowRuleField::TabIndicatorActiveColor => {
+                    rule.tab_indicator
+                        .get_or_insert_with(Default::default)
+                        .active_color = text;
+                }
+                NiriWindowRuleField::TabIndicatorInactiveColor => {
+                    rule.tab_indicator
+                        .get_or_insert_with(Default::default)
+                        .inactive_color = text;
+                }
+                NiriWindowRuleField::TabIndicatorUrgentColor => {
+                    rule.tab_indicator
+                        .get_or_insert_with(Default::default)
+                        .urgent_color = text;
+                }
                 NiriWindowRuleField::DefaultColumnWidth => {
                     rule.default_column_width = parse_rule_size(value);
                 }
                 NiriWindowRuleField::DefaultWindowHeight => {
                     rule.default_window_height = parse_rule_size(value);
                 }
+                NiriWindowRuleField::DefaultColumnDisplay => {
+                    rule.default_column_display = text;
+                }
+                NiriWindowRuleField::FloatingX => {
+                    rule.default_floating_position
+                        .get_or_insert_with(Default::default)
+                        .x = value.parse().ok();
+                }
+                NiriWindowRuleField::FloatingY => {
+                    rule.default_floating_position
+                        .get_or_insert_with(Default::default)
+                        .y = value.parse().ok();
+                }
+                NiriWindowRuleField::FloatingRelativeTo => {
+                    rule.default_floating_position
+                        .get_or_insert_with(Default::default)
+                        .relative_to = text;
+                }
+                NiriWindowRuleField::GeometryCornerRadius => {
+                    rule.geometry_corner_radius = value.parse().ok();
+                }
+                NiriWindowRuleField::BlockOutFrom => rule.block_out_from = text,
+                NiriWindowRuleField::ScrollFactor => rule.scroll_factor = value.parse().ok(),
                 NiriWindowRuleField::RuleOpacity => rule.opacity = value.parse().ok(),
+                NiriWindowRuleField::ShadowOffsetX => {
+                    rule.shadow
+                        .get_or_insert_with(Default::default)
+                        .offset
+                        .get_or_insert_with(Default::default)
+                        .x = value.parse().ok();
+                }
+                NiriWindowRuleField::ShadowOffsetY => {
+                    rule.shadow
+                        .get_or_insert_with(Default::default)
+                        .offset
+                        .get_or_insert_with(Default::default)
+                        .y = value.parse().ok();
+                }
                 NiriWindowRuleField::ShadowSoftness => {
                     rule.shadow.get_or_insert_with(Default::default).softness = value.parse().ok();
                 }
@@ -5075,15 +5228,24 @@ impl App {
                 NiriWindowRuleField::ShadowColor => {
                     rule.shadow.get_or_insert_with(Default::default).color = text;
                 }
-                NiriWindowRuleField::ShadowOff
-                | NiriWindowRuleField::IsActive
-                | NiriWindowRuleField::IsFocused
-                | NiriWindowRuleField::IsActiveInColumn
-                | NiriWindowRuleField::IsFloating
-                | NiriWindowRuleField::IsWindowCastTarget
-                | NiriWindowRuleField::IsUrgent
-                | NiriWindowRuleField::MatchAtStartup => {}
                 _ => {}
+            }
+            if rule
+                .default_floating_position
+                .as_ref()
+                .is_some_and(|position| {
+                    position.x.is_none() && position.y.is_none() && position.relative_to.is_none()
+                })
+            {
+                rule.default_floating_position = None;
+            }
+            if let Some(shadow) = &mut rule.shadow
+                && shadow
+                    .offset
+                    .as_ref()
+                    .is_some_and(|offset| offset.x.is_none() && offset.y.is_none())
+            {
+                shadow.offset = None;
             }
         }
         self.render_niri_draft();
@@ -5106,6 +5268,15 @@ impl App {
                 NiriWindowRuleField::OpenFullscreen => rule.open_fullscreen = Some(value),
                 NiriWindowRuleField::OpenFloating => rule.open_floating = Some(value),
                 NiriWindowRuleField::OpenFocused => rule.open_focused = Some(value),
+                NiriWindowRuleField::DrawBorderWithBackground => {
+                    rule.draw_border_with_background = Some(value);
+                }
+                NiriWindowRuleField::ClipToGeometry => rule.clip_to_geometry = Some(value),
+                NiriWindowRuleField::BabaIsFloat => rule.baba_is_float = Some(value),
+                NiriWindowRuleField::VariableRefreshRate => {
+                    rule.variable_refresh_rate = Some(value);
+                }
+                NiriWindowRuleField::TiledState => rule.tiled_state = Some(value),
                 NiriWindowRuleField::ShadowOff => {
                     rule.shadow.get_or_insert_with(Default::default).off = Some(value);
                 }
@@ -5122,6 +5293,63 @@ impl App {
                 NiriWindowRuleField::MatchAtStartup => rule.at_startup = Some(value),
                 _ => {}
             }
+        }
+        self.render_niri_draft();
+    }
+
+    fn add_niri_window_rule_exclude(&mut self, rule_index: usize) {
+        if let Some(form) = &mut self.niri_form
+            && let Some(rule) = form.values.window_rules.get_mut(rule_index)
+        {
+            rule.excludes.push(NiriRuleMatch::default());
+        }
+        self.render_niri_draft();
+    }
+
+    fn delete_niri_window_rule_exclude(&mut self, rule_index: usize, exclude_index: usize) {
+        if let Some(form) = &mut self.niri_form
+            && let Some(rule) = form.values.window_rules.get_mut(rule_index)
+            && exclude_index < rule.excludes.len()
+        {
+            rule.excludes.remove(exclude_index);
+        }
+        self.render_niri_draft();
+    }
+
+    fn update_niri_window_rule_exclude_text(
+        &mut self,
+        rule_index: usize,
+        exclude_index: usize,
+        field: NiriRuleMatchField,
+        value: &str,
+    ) {
+        if let Some(form) = &mut self.niri_form
+            && let Some(matched) = form
+                .values
+                .window_rules
+                .get_mut(rule_index)
+                .and_then(|rule| rule.excludes.get_mut(exclude_index))
+        {
+            update_rule_match_text(matched, field, value);
+        }
+        self.render_niri_draft();
+    }
+
+    fn update_niri_window_rule_exclude_bool(
+        &mut self,
+        rule_index: usize,
+        exclude_index: usize,
+        field: NiriRuleMatchField,
+        value: bool,
+    ) {
+        if let Some(form) = &mut self.niri_form
+            && let Some(matched) = form
+                .values
+                .window_rules
+                .get_mut(rule_index)
+                .and_then(|rule| rule.excludes.get_mut(exclude_index))
+        {
+            update_rule_match_bool(matched, field, value);
         }
         self.render_niri_draft();
     }
@@ -5157,6 +5385,20 @@ impl App {
                 NiriLayerRuleField::Opacity => rule.opacity = value.parse().ok(),
                 NiriLayerRuleField::BlockOutFrom => rule.block_out_from = text,
                 NiriLayerRuleField::Radius => rule.geometry_corner_radius = value.parse().ok(),
+                NiriLayerRuleField::ShadowOffsetX => {
+                    rule.shadow
+                        .get_or_insert_with(Default::default)
+                        .offset
+                        .get_or_insert_with(Default::default)
+                        .x = value.parse().ok();
+                }
+                NiriLayerRuleField::ShadowOffsetY => {
+                    rule.shadow
+                        .get_or_insert_with(Default::default)
+                        .offset
+                        .get_or_insert_with(Default::default)
+                        .y = value.parse().ok();
+                }
                 NiriLayerRuleField::ShadowSoftness => {
                     rule.shadow.get_or_insert_with(Default::default).softness = value.parse().ok();
                 }
@@ -5167,6 +5409,14 @@ impl App {
                     rule.shadow.get_or_insert_with(Default::default).color = text;
                 }
                 _ => {}
+            }
+            if let Some(shadow) = &mut rule.shadow
+                && shadow
+                    .offset
+                    .as_ref()
+                    .is_some_and(|offset| offset.x.is_none() && offset.y.is_none())
+            {
+                shadow.offset = None;
             }
         }
         self.render_niri_draft();
@@ -5192,6 +5442,63 @@ impl App {
                 NiriLayerRuleField::AtStartup => rule.at_startup = Some(value),
                 _ => {}
             }
+        }
+        self.render_niri_draft();
+    }
+
+    fn add_niri_layer_rule_exclude(&mut self, rule_index: usize) {
+        if let Some(form) = &mut self.niri_form
+            && let Some(rule) = form.values.layer_rules.get_mut(rule_index)
+        {
+            rule.excludes.push(NiriRuleMatch::default());
+        }
+        self.render_niri_draft();
+    }
+
+    fn delete_niri_layer_rule_exclude(&mut self, rule_index: usize, exclude_index: usize) {
+        if let Some(form) = &mut self.niri_form
+            && let Some(rule) = form.values.layer_rules.get_mut(rule_index)
+            && exclude_index < rule.excludes.len()
+        {
+            rule.excludes.remove(exclude_index);
+        }
+        self.render_niri_draft();
+    }
+
+    fn update_niri_layer_rule_exclude_text(
+        &mut self,
+        rule_index: usize,
+        exclude_index: usize,
+        field: NiriRuleMatchField,
+        value: &str,
+    ) {
+        if let Some(form) = &mut self.niri_form
+            && let Some(matched) = form
+                .values
+                .layer_rules
+                .get_mut(rule_index)
+                .and_then(|rule| rule.excludes.get_mut(exclude_index))
+        {
+            update_rule_match_text(matched, field, value);
+        }
+        self.render_niri_draft();
+    }
+
+    fn update_niri_layer_rule_exclude_bool(
+        &mut self,
+        rule_index: usize,
+        exclude_index: usize,
+        field: NiriRuleMatchField,
+        value: bool,
+    ) {
+        if let Some(form) = &mut self.niri_form
+            && let Some(matched) = form
+                .values
+                .layer_rules
+                .get_mut(rule_index)
+                .and_then(|rule| rule.excludes.get_mut(exclude_index))
+        {
+            update_rule_match_bool(matched, field, value);
         }
         self.render_niri_draft();
     }
@@ -7082,6 +7389,128 @@ impl App {
         .into()
     }
 
+    fn niri_rule_exclude_row<'a>(
+        &'a self,
+        rule_index: usize,
+        exclude_index: usize,
+        matched: &NiriRuleMatch,
+        layer: bool,
+    ) -> Element<'a, Message> {
+        let mut items = column![].spacing(4);
+        if layer {
+            items = items.push(
+                row![
+                    text(self.tr("niri-layer-namespace", &[])),
+                    text_input(
+                        NiriRuleMatchField::Namespace.placeholder(),
+                        matched.namespace.as_deref().unwrap_or_default(),
+                    )
+                    .on_input(move |value| Message::NiriLayerRuleExcludeText(
+                        rule_index,
+                        exclude_index,
+                        NiriRuleMatchField::Namespace,
+                        value,
+                    ))
+                    .width(Fill),
+                ]
+                .spacing(8),
+            );
+            items = items.push(
+                checkbox(matched.at_startup.unwrap_or(false))
+                    .label(self.tr("niri-layer-at-startup", &[]))
+                    .on_toggle(move |value| {
+                        Message::NiriLayerRuleExcludeBool(
+                            rule_index,
+                            exclude_index,
+                            NiriRuleMatchField::AtStartup,
+                            value,
+                        )
+                    }),
+            );
+        } else {
+            for (label, value, field) in [
+                (
+                    "niri-rule-app-id",
+                    matched.app_id.clone().unwrap_or_default(),
+                    NiriRuleMatchField::AppId,
+                ),
+                (
+                    "niri-rule-title",
+                    matched.title.clone().unwrap_or_default(),
+                    NiriRuleMatchField::Title,
+                ),
+            ] {
+                items = items.push(
+                    row![
+                        text(self.tr(label, &[])),
+                        text_input(field.placeholder(), &value)
+                            .on_input(move |value| Message::NiriWindowRuleExcludeText(
+                                rule_index,
+                                exclude_index,
+                                field,
+                                value,
+                            ))
+                            .width(Fill),
+                    ]
+                    .spacing(8),
+                );
+            }
+            for (label, checked, field) in [
+                (
+                    "niri-rule-is-active",
+                    matched.is_active.unwrap_or(false),
+                    NiriRuleMatchField::IsActive,
+                ),
+                (
+                    "niri-rule-is-focused",
+                    matched.is_focused.unwrap_or(false),
+                    NiriRuleMatchField::IsFocused,
+                ),
+                (
+                    "niri-rule-is-active-column",
+                    matched.is_active_in_column.unwrap_or(false),
+                    NiriRuleMatchField::IsActiveInColumn,
+                ),
+                (
+                    "niri-rule-is-floating",
+                    matched.is_floating.unwrap_or(false),
+                    NiriRuleMatchField::IsFloating,
+                ),
+                (
+                    "niri-rule-cast-target",
+                    matched.is_window_cast_target.unwrap_or(false),
+                    NiriRuleMatchField::IsWindowCastTarget,
+                ),
+                (
+                    "niri-rule-is-urgent",
+                    matched.is_urgent.unwrap_or(false),
+                    NiriRuleMatchField::IsUrgent,
+                ),
+                (
+                    "niri-rule-at-startup",
+                    matched.at_startup.unwrap_or(false),
+                    NiriRuleMatchField::AtStartup,
+                ),
+            ] {
+                items = items.push(checkbox(checked).label(self.tr(label, &[])).on_toggle(
+                    move |value| {
+                        Message::NiriWindowRuleExcludeBool(rule_index, exclude_index, field, value)
+                    },
+                ));
+            }
+        }
+        items = items.push(
+            button(text(self.tr("delete", &[])))
+                .style(theme::danger_button)
+                .on_press(if layer {
+                    Message::NiriLayerRuleExcludeDelete(rule_index, exclude_index)
+                } else {
+                    Message::NiriWindowRuleExcludeDelete(rule_index, exclude_index)
+                }),
+        );
+        items.into()
+    }
+
     fn view_niri(&self) -> Element<'_, Message> {
         let Some(form) = &self.niri_form else {
             return self.view_placeholder(
@@ -7827,6 +8256,30 @@ impl App {
                     NiriWindowRuleField::FocusRingColor,
                 ),
                 (
+                    "niri-rule-tab-active",
+                    rule.tab_indicator
+                        .as_ref()
+                        .and_then(|tab| tab.active_color.clone())
+                        .unwrap_or_default(),
+                    NiriWindowRuleField::TabIndicatorActiveColor,
+                ),
+                (
+                    "niri-rule-tab-inactive",
+                    rule.tab_indicator
+                        .as_ref()
+                        .and_then(|tab| tab.inactive_color.clone())
+                        .unwrap_or_default(),
+                    NiriWindowRuleField::TabIndicatorInactiveColor,
+                ),
+                (
+                    "niri-rule-tab-urgent",
+                    rule.tab_indicator
+                        .as_ref()
+                        .and_then(|tab| tab.urgent_color.clone())
+                        .unwrap_or_default(),
+                    NiriWindowRuleField::TabIndicatorUrgentColor,
+                ),
+                (
                     "niri-rule-default-column",
                     rule_size_text(rule.default_column_width.as_ref()),
                     NiriWindowRuleField::DefaultColumnWidth,
@@ -7837,9 +8290,75 @@ impl App {
                     NiriWindowRuleField::DefaultWindowHeight,
                 ),
                 (
+                    "niri-rule-column-display",
+                    rule.default_column_display.clone().unwrap_or_default(),
+                    NiriWindowRuleField::DefaultColumnDisplay,
+                ),
+                (
+                    "niri-rule-floating-x",
+                    number_text(
+                        rule.default_floating_position
+                            .as_ref()
+                            .and_then(|position| position.x),
+                    ),
+                    NiriWindowRuleField::FloatingX,
+                ),
+                (
+                    "niri-rule-floating-y",
+                    number_text(
+                        rule.default_floating_position
+                            .as_ref()
+                            .and_then(|position| position.y),
+                    ),
+                    NiriWindowRuleField::FloatingY,
+                ),
+                (
+                    "niri-rule-floating-relative",
+                    rule.default_floating_position
+                        .as_ref()
+                        .and_then(|position| position.relative_to.clone())
+                        .unwrap_or_default(),
+                    NiriWindowRuleField::FloatingRelativeTo,
+                ),
+                (
+                    "niri-rule-corner-radius",
+                    number_text(rule.geometry_corner_radius),
+                    NiriWindowRuleField::GeometryCornerRadius,
+                ),
+                (
+                    "niri-rule-block-out",
+                    rule.block_out_from.clone().unwrap_or_default(),
+                    NiriWindowRuleField::BlockOutFrom,
+                ),
+                (
+                    "niri-rule-scroll-factor",
+                    number_text(rule.scroll_factor),
+                    NiriWindowRuleField::ScrollFactor,
+                ),
+                (
                     "niri-rule-opacity",
                     number_text(rule.opacity),
                     NiriWindowRuleField::RuleOpacity,
+                ),
+                (
+                    "niri-rule-shadow-offset-x",
+                    number_text(
+                        rule.shadow
+                            .as_ref()
+                            .and_then(|shadow| shadow.offset.as_ref())
+                            .and_then(|offset| offset.x),
+                    ),
+                    NiriWindowRuleField::ShadowOffsetX,
+                ),
+                (
+                    "niri-rule-shadow-offset-y",
+                    number_text(
+                        rule.shadow
+                            .as_ref()
+                            .and_then(|shadow| shadow.offset.as_ref())
+                            .and_then(|offset| offset.y),
+                    ),
+                    NiriWindowRuleField::ShadowOffsetY,
                 ),
                 (
                     "niri-rule-shadow-softness",
@@ -7943,6 +8462,31 @@ impl App {
                     rule.open_focused.unwrap_or(false),
                     NiriWindowRuleField::OpenFocused,
                 ),
+                (
+                    "niri-rule-draw-border-bg",
+                    rule.draw_border_with_background.unwrap_or(false),
+                    NiriWindowRuleField::DrawBorderWithBackground,
+                ),
+                (
+                    "niri-rule-clip-geometry",
+                    rule.clip_to_geometry.unwrap_or(false),
+                    NiriWindowRuleField::ClipToGeometry,
+                ),
+                (
+                    "niri-rule-baba-float",
+                    rule.baba_is_float.unwrap_or(false),
+                    NiriWindowRuleField::BabaIsFloat,
+                ),
+                (
+                    "niri-rule-vrr",
+                    rule.variable_refresh_rate.unwrap_or(false),
+                    NiriWindowRuleField::VariableRefreshRate,
+                ),
+                (
+                    "niri-rule-tiled-state",
+                    rule.tiled_state.unwrap_or(false),
+                    NiriWindowRuleField::TiledState,
+                ),
             ] {
                 items = items.push(
                     checkbox(checked)
@@ -7950,6 +8494,18 @@ impl App {
                         .on_toggle(move |value| Message::NiriWindowRuleBool(index, field, value)),
                 );
             }
+            if !rule.excludes.is_empty() {
+                items = items.push(text(self.tr("niri-rule-excludes", &[])).size(16));
+            }
+            for (exclude_index, matched) in rule.excludes.iter().enumerate() {
+                items =
+                    items.push(self.niri_rule_exclude_row(index, exclude_index, matched, false));
+            }
+            items = items.push(
+                button(text(self.tr("niri-rule-exclude-add", &[])))
+                    .style(theme::primary_button)
+                    .on_press(Message::NiriWindowRuleExcludeAdd(index)),
+            );
             items = items.push(
                 button(text(self.tr("delete", &[])))
                     .style(theme::danger_button)
@@ -7983,6 +8539,26 @@ impl App {
                     "niri-layer-radius",
                     number_text(rule.geometry_corner_radius),
                     NiriLayerRuleField::Radius,
+                ),
+                (
+                    "niri-layer-shadow-offset-x",
+                    number_text(
+                        rule.shadow
+                            .as_ref()
+                            .and_then(|shadow| shadow.offset.as_ref())
+                            .and_then(|offset| offset.x),
+                    ),
+                    NiriLayerRuleField::ShadowOffsetX,
+                ),
+                (
+                    "niri-layer-shadow-offset-y",
+                    number_text(
+                        rule.shadow
+                            .as_ref()
+                            .and_then(|shadow| shadow.offset.as_ref())
+                            .and_then(|offset| offset.y),
+                    ),
+                    NiriLayerRuleField::ShadowOffsetY,
                 ),
                 (
                     "niri-layer-shadow-softness",
@@ -8044,6 +8620,17 @@ impl App {
                         .on_toggle(move |value| Message::NiriLayerRuleBool(index, field, value)),
                 );
             }
+            if !rule.excludes.is_empty() {
+                items = items.push(text(self.tr("niri-rule-excludes", &[])).size(16));
+            }
+            for (exclude_index, matched) in rule.excludes.iter().enumerate() {
+                items = items.push(self.niri_rule_exclude_row(index, exclude_index, matched, true));
+            }
+            items = items.push(
+                button(text(self.tr("niri-rule-exclude-add", &[])))
+                    .style(theme::primary_button)
+                    .on_press(Message::NiriLayerRuleExcludeAdd(index)),
+            );
             items = items.push(
                 button(text(self.tr("delete", &[])))
                     .style(theme::danger_button)
@@ -10604,6 +11191,35 @@ fn set_hot_corner(values: &mut NiriValues, corner: &str, enabled: bool) {
     values.gestures.hot_corners.retain(|item| item != corner);
     if enabled {
         values.gestures.hot_corners.push(corner.to_owned());
+    }
+}
+
+fn update_rule_match_text(matched: &mut NiriRuleMatch, field: NiriRuleMatchField, value: &str) {
+    let text = (!value.is_empty()).then(|| value.to_owned());
+    match field {
+        NiriRuleMatchField::AppId => matched.app_id = text,
+        NiriRuleMatchField::Title => matched.title = text,
+        NiriRuleMatchField::Namespace => matched.namespace = text,
+        NiriRuleMatchField::IsActive
+        | NiriRuleMatchField::IsFocused
+        | NiriRuleMatchField::IsActiveInColumn
+        | NiriRuleMatchField::IsFloating
+        | NiriRuleMatchField::IsWindowCastTarget
+        | NiriRuleMatchField::IsUrgent
+        | NiriRuleMatchField::AtStartup => {}
+    }
+}
+
+fn update_rule_match_bool(matched: &mut NiriRuleMatch, field: NiriRuleMatchField, value: bool) {
+    match field {
+        NiriRuleMatchField::IsActive => matched.is_active = Some(value),
+        NiriRuleMatchField::IsFocused => matched.is_focused = Some(value),
+        NiriRuleMatchField::IsActiveInColumn => matched.is_active_in_column = Some(value),
+        NiriRuleMatchField::IsFloating => matched.is_floating = Some(value),
+        NiriRuleMatchField::IsWindowCastTarget => matched.is_window_cast_target = Some(value),
+        NiriRuleMatchField::IsUrgent => matched.is_urgent = Some(value),
+        NiriRuleMatchField::AtStartup => matched.at_startup = Some(value),
+        NiriRuleMatchField::AppId | NiriRuleMatchField::Title | NiriRuleMatchField::Namespace => {}
     }
 }
 

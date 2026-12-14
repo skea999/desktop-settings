@@ -2,14 +2,20 @@
 
 use desktop_settings_model::Error;
 use desktop_settings_model::niri::{
-    NiriBindAction, NiriConfig, NiriEnvVar, NiriKeybind, NiriLayerRule, NiriOutput, NiriPosition,
-    NiriRuleSize, NiriSpawn, NiriValues, NiriVrr, NiriWindowRule, NiriWorkspace, apply::apply,
+    NiriBindAction, NiriConfig, NiriEnvVar, NiriFloatingPosition, NiriKeybind, NiriLayerRule,
+    NiriOutput, NiriPosition, NiriRuleMatch, NiriRuleShadow, NiriRuleShadowOffset, NiriRuleSize,
+    NiriSpawn, NiriTabIndicatorRule, NiriValues, NiriVrr, NiriWindowRule, NiriWorkspace,
+    apply::apply,
 };
 
 const FULL: &str = include_str!("fixtures/niri-full.kdl");
 
 fn parsed() -> NiriConfig {
     NiriConfig::parse(FULL).expect("parse fixture")
+}
+
+fn base_config() -> NiriConfig {
+    NiriConfig::parse("layout {\n    gaps 8\n}\n").expect("parse")
 }
 
 #[test]
@@ -657,7 +663,7 @@ fn reads_and_writes_tablet_calibration_and_touch_extras() {
 
 #[test]
 fn created_window_rule_round_trips() {
-    let config = NiriConfig::parse("layout {\n    gaps 8\n}\n").expect("parse");
+    let config = base_config();
     let mut desired = config.values().clone();
     desired.window_rules.push(NiriWindowRule {
         app_id: Some("firefox".to_owned()),
@@ -673,4 +679,245 @@ fn created_window_rule_round_trips() {
         reparsed.values().window_rules[0].app_id.as_deref(),
         Some("firefox")
     );
+}
+
+#[test]
+fn reads_and_writes_window_rule_extras_and_excludes() {
+    let source = r##"window-rule {
+    match app-id="firefox"
+    exclude title="~" is-floating=false
+    exclude is-active=true is-focused=false is-active-in-column=true is-window-cast-target=true is-urgent=true at-startup=true
+    tab-indicator {
+        active-color "#ff0000"
+        inactive-color "#00ff00"
+        urgent-color "#0000ff"
+        active-gradient from="#000000" to="#ffffff"
+    }
+    shadow {
+        draw-behind-window true
+    }
+    draw-border-with-background true
+    default-column-display "tabbed"
+    default-floating-position x=100 y=-200 relative-to="bottom-left"
+    geometry-corner-radius 12
+    clip-to-geometry true
+    baba-is-float true
+    block-out-from "screen-capture"
+    variable-refresh-rate true
+    scroll-factor 0.75
+    tiled-state true
+    unknown-child 42
+}
+"##;
+    let config = NiriConfig::parse(source).expect("parse");
+    let rule = &config.values().window_rules[0];
+    assert_eq!(rule.excludes.len(), 2);
+    assert_eq!(rule.excludes[0].title.as_deref(), Some("~"));
+    assert_eq!(rule.excludes[0].is_floating, Some(false));
+    assert_eq!(rule.excludes[1].is_active, Some(true));
+    assert_eq!(rule.excludes[1].is_focused, Some(false));
+    assert_eq!(rule.excludes[1].at_startup, Some(true));
+    assert_eq!(
+        rule.tab_indicator
+            .as_ref()
+            .and_then(|tab| tab.active_color.as_deref()),
+        Some("#ff0000")
+    );
+    assert_eq!(
+        rule.tab_indicator.as_ref().unwrap().urgent_color.as_deref(),
+        Some("#0000ff")
+    );
+    assert_eq!(rule.draw_border_with_background, Some(true));
+    assert_eq!(rule.default_column_display.as_deref(), Some("tabbed"));
+    assert_eq!(
+        rule.default_floating_position
+            .as_ref()
+            .unwrap()
+            .relative_to
+            .as_deref(),
+        Some("bottom-left")
+    );
+    assert_eq!(
+        rule.default_floating_position.as_ref().and_then(|p| p.x),
+        Some(100.0)
+    );
+    assert_eq!(rule.geometry_corner_radius, Some(12.0));
+    assert_eq!(rule.clip_to_geometry, Some(true));
+    assert_eq!(rule.baba_is_float, Some(true));
+    assert_eq!(rule.block_out_from.as_deref(), Some("screen-capture"));
+    assert_eq!(rule.variable_refresh_rate, Some(true));
+    assert_eq!(rule.scroll_factor, Some(0.75));
+    assert_eq!(rule.tiled_state, Some(true));
+
+    let mut desired = config.values().clone();
+    let updated = &mut desired.window_rules[0];
+    updated.excludes.push(NiriRuleMatch {
+        app_id: Some("bar".to_owned()),
+        ..Default::default()
+    });
+    updated.tab_indicator.as_mut().unwrap().inactive_color = Some("#123456".to_owned());
+    updated.default_column_display = Some("normal".to_owned());
+    updated.default_floating_position = Some(NiriFloatingPosition {
+        x: Some(-10.0),
+        y: Some(20.0),
+        relative_to: Some("top-right".to_owned()),
+    });
+    updated.clip_to_geometry = Some(false);
+    updated.scroll_factor = Some(1.5);
+    updated.tiled_state = Some(false);
+    updated.shadow = Some(NiriRuleShadow {
+        offset: Some(NiriRuleShadowOffset {
+            x: Some(3.0),
+            y: Some(-4.0),
+        }),
+        softness: Some(8.0),
+        ..Default::default()
+    });
+
+    let rendered = apply(&config, &desired).expect("apply");
+    assert!(rendered.contains("unknown-child 42"), "{rendered}");
+    assert!(rendered.contains("active-gradient"), "{rendered}");
+    assert!(rendered.contains("draw-behind-window true"), "{rendered}");
+    assert!(rendered.contains("clip-to-geometry false"), "{rendered}");
+    assert!(rendered.contains("offset x=3 y=-4"), "{rendered}");
+    let reparsed = NiriConfig::parse(rendered).expect("reparse");
+    assert_eq!(reparsed.values().window_rules, desired.window_rules);
+}
+
+#[test]
+fn reads_and_writes_layer_rule_extras_and_shadow_offset() {
+    let source = r##"layer-rule {
+    match namespace="notifications"
+    exclude namespace="osd" at-startup=true
+    shadow {
+        offset x=3 y=-4
+        softness 8
+    }
+}
+"##;
+    let config = NiriConfig::parse(source).expect("parse");
+    let rule = &config.values().layer_rules[0];
+    assert_eq!(rule.excludes.len(), 1);
+    assert_eq!(rule.excludes[0].namespace.as_deref(), Some("osd"));
+    assert_eq!(rule.excludes[0].at_startup, Some(true));
+    let offset = rule
+        .shadow
+        .as_ref()
+        .and_then(|shadow| shadow.offset.as_ref())
+        .expect("offset");
+    assert_eq!(offset.x, Some(3.0));
+    assert_eq!(offset.y, Some(-4.0));
+
+    let mut desired = config.values().clone();
+    desired.layer_rules[0].excludes.push(NiriRuleMatch {
+        namespace: Some("bar".to_owned()),
+        ..Default::default()
+    });
+    desired.layer_rules[0]
+        .shadow
+        .get_or_insert_with(Default::default)
+        .offset = Some(NiriRuleShadowOffset {
+        x: Some(10.0),
+        y: Some(20.0),
+    });
+    let rendered = apply(&config, &desired).expect("apply");
+    assert!(
+        rendered.contains("exclude namespace=\"osd\" at-startup=true"),
+        "{rendered}"
+    );
+    assert!(rendered.contains("offset x=10 y=20"), "{rendered}");
+    let reparsed = NiriConfig::parse(rendered).expect("reparse");
+    assert_eq!(reparsed.values().layer_rules, desired.layer_rules);
+}
+
+#[test]
+fn unsupported_rules_and_excludes_are_preserved_untouched() {
+    let source = r#"window-rule {
+    match app-id="firefox"
+    exclude unknown-prop=true
+}
+window-rule {
+    match app-id="managed"
+    default-column-width {}
+    opacity 0.9
+}
+layer-rule {
+    match namespace="notifications"
+    exclude layer-shell=true
+}
+"#;
+    let config = NiriConfig::parse(source).expect("parse");
+    assert_eq!(config.values().window_rules.len(), 1);
+    assert!(config.values().layer_rules.is_empty());
+
+    let mut desired = config.values().clone();
+    desired.window_rules[0].opacity = Some(0.5);
+    let rendered = apply(&config, &desired).expect("apply");
+    assert!(rendered.contains("exclude unknown-prop=true"), "{rendered}");
+    assert!(rendered.contains("exclude layer-shell=true"), "{rendered}");
+    assert!(rendered.contains("default-column-width"), "{rendered}");
+    assert!(rendered.contains("opacity 0.5"), "{rendered}");
+}
+
+#[test]
+fn created_rule_with_every_new_field_round_trips() {
+    let config = base_config();
+    let mut desired = config.values().clone();
+    desired.window_rules.push(NiriWindowRule {
+        app_id: Some("firefox".to_owned()),
+        excludes: vec![NiriRuleMatch {
+            app_id: Some("skip".to_owned()),
+            title: Some("popup".to_owned()),
+            is_focused: Some(false),
+            ..Default::default()
+        }],
+        tab_indicator: Some(NiriTabIndicatorRule {
+            active_color: Some("#ff0000".to_owned()),
+            inactive_color: Some("#00ff00".to_owned()),
+            urgent_color: Some("#0000ff".to_owned()),
+        }),
+        draw_border_with_background: Some(true),
+        default_column_display: Some("tabbed".to_owned()),
+        default_floating_position: Some(NiriFloatingPosition {
+            x: Some(100.0),
+            y: Some(-200.0),
+            relative_to: Some("bottom-left".to_owned()),
+        }),
+        geometry_corner_radius: Some(12.0),
+        clip_to_geometry: Some(true),
+        baba_is_float: Some(true),
+        block_out_from: Some("screencast".to_owned()),
+        variable_refresh_rate: Some(true),
+        scroll_factor: Some(0.5),
+        tiled_state: Some(true),
+        shadow: Some(NiriRuleShadow {
+            offset: Some(NiriRuleShadowOffset {
+                x: Some(1.0),
+                y: Some(2.0),
+            }),
+            softness: Some(4.0),
+            ..Default::default()
+        }),
+        ..NiriWindowRule::default()
+    });
+    desired.layer_rules.push(NiriLayerRule {
+        namespace: Some("notifications".to_owned()),
+        excludes: vec![NiriRuleMatch {
+            namespace: Some("osd".to_owned()),
+            at_startup: Some(true),
+            ..Default::default()
+        }],
+        shadow: Some(NiriRuleShadow {
+            offset: Some(NiriRuleShadowOffset {
+                x: Some(-3.0),
+                y: Some(6.0),
+            }),
+            ..Default::default()
+        }),
+        ..NiriLayerRule::default()
+    });
+    let rendered = apply(&config, &desired).expect("apply");
+    let reparsed = NiriConfig::parse(rendered).expect("reparse");
+    assert_eq!(reparsed.values().window_rules, desired.window_rules);
+    assert_eq!(reparsed.values().layer_rules, desired.layer_rules);
 }

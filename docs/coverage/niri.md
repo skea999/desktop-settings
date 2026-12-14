@@ -13,8 +13,8 @@ Missing groups (preserved untouched, not editable):
 
 | Group | Notes |
 |---|---|
-| window rules | **done (GUI + CLI):** app-id/title and boolean match props, open behavior, sizes, border, focus-ring, defaults, opacity, shadow |
-| layer rules | **done:** namespace match, opacity, block-out, radius, backdrop, float, shadow |
+| window rules | **done (GUI + CLI):** app-id/title and boolean match props, exclude blocks, open behavior, sizes, border, focus-ring, tab-indicator colours (gradient overrides preserved untouched), draw-border-with-background, corner radius/clip, float/block-out/VRR, default column display/floating position, scroll factor, tiled state, defaults, opacity, shadow incl. offset |
+| layer rules | **done:** namespace match, excludes, opacity, block-out, radius, backdrop, float, shadow incl. offset |
 | named workspaces | **done:** name + open-on-output (GUI + CLI) |
 | overview | **done:** zoom, backdrop colour, workspace shadow |
 | xwayland | **off/path done**; remaining satellite settings missing |

@@ -69,12 +69,29 @@ pub struct NiriWorkspace {
     pub open_on_output: Option<String>,
 }
 
+/// One match or exclude block on a window or layer rule.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NiriRuleMatch {
+    pub app_id: Option<String>,
+    pub title: Option<String>,
+    pub namespace: Option<String>,
+    pub is_active: Option<bool>,
+    pub is_urgent: Option<bool>,
+    pub is_focused: Option<bool>,
+    pub is_active_in_column: Option<bool>,
+    pub is_window_cast_target: Option<bool>,
+    pub is_floating: Option<bool>,
+    pub at_startup: Option<bool>,
+}
+
 /// Managed window-rule subset: app-id/title matches and open behavior.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct NiriWindowRule {
     pub app_id: Option<String>,
     pub title: Option<String>,
+    pub excludes: Vec<NiriRuleMatch>,
     pub open_on_output: Option<String>,
     pub open_on_workspace: Option<String>,
     pub open_maximized: Option<bool>,
@@ -90,8 +107,19 @@ pub struct NiriWindowRule {
     pub border_color: Option<String>,
     pub focus_ring_width: Option<f64>,
     pub focus_ring_color: Option<String>,
+    pub tab_indicator: Option<NiriTabIndicatorRule>,
+    pub draw_border_with_background: Option<bool>,
     pub default_column_width: Option<NiriRuleSize>,
     pub default_window_height: Option<NiriRuleSize>,
+    pub default_column_display: Option<String>,
+    pub default_floating_position: Option<NiriFloatingPosition>,
+    pub geometry_corner_radius: Option<f64>,
+    pub clip_to_geometry: Option<bool>,
+    pub baba_is_float: Option<bool>,
+    pub block_out_from: Option<String>,
+    pub variable_refresh_rate: Option<bool>,
+    pub scroll_factor: Option<f64>,
+    pub tiled_state: Option<bool>,
     pub opacity: Option<f64>,
     pub shadow: Option<NiriRuleShadow>,
     pub is_active: Option<bool>,
@@ -103,14 +131,41 @@ pub struct NiriWindowRule {
     pub at_startup: Option<bool>,
 }
 
+/// Window-rule tab-indicator colour overrides.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NiriTabIndicatorRule {
+    pub active_color: Option<String>,
+    pub inactive_color: Option<String>,
+    pub urgent_color: Option<String>,
+}
+
+/// Window-rule floating position.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NiriFloatingPosition {
+    pub x: Option<f64>,
+    pub y: Option<f64>,
+    pub relative_to: Option<String>,
+}
+
 /// Window-rule shadow overrides.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct NiriRuleShadow {
     pub off: Option<bool>,
+    pub offset: Option<NiriRuleShadowOffset>,
     pub softness: Option<f64>,
     pub spread: Option<f64>,
     pub color: Option<String>,
+}
+
+/// Shadow offset in logical pixels.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NiriRuleShadowOffset {
+    pub x: Option<f64>,
+    pub y: Option<f64>,
 }
 
 /// Managed debug flags.
@@ -217,6 +272,7 @@ impl NiriDebug {
 #[serde(default)]
 pub struct NiriLayerRule {
     pub namespace: Option<String>,
+    pub excludes: Vec<NiriRuleMatch>,
     pub opacity: Option<f64>,
     pub block_out_from: Option<String>,
     pub geometry_corner_radius: Option<f64>,

@@ -4,9 +4,10 @@ use kdl::{KdlDocument, KdlEntry, KdlEntryFormat, KdlNode, KdlNodeFormat, KdlValu
 
 use super::read::NiriConfig;
 use super::values::{
-    NiriBindAction, NiriDebug, NiriEdgeGesture, NiriEnvVar, NiriGestures, NiriKeybind,
-    NiriLayerRule, NiriOutput, NiriPosition, NiriRuleShadow, NiriSpawn, NiriStruts, NiriTablet,
-    NiriTouch, NiriTrackpoint, NiriValues, NiriVrr, NiriWindowRule, NiriWorkspace,
+    NiriBindAction, NiriDebug, NiriEdgeGesture, NiriEnvVar, NiriFloatingPosition, NiriGestures,
+    NiriKeybind, NiriLayerRule, NiriOutput, NiriPosition, NiriRuleMatch, NiriRuleShadow, NiriSpawn,
+    NiriStruts, NiriTabIndicatorRule, NiriTablet, NiriTouch, NiriTrackpoint, NiriValues, NiriVrr,
+    NiriWindowRule, NiriWorkspace,
 };
 use crate::error::Error;
 
@@ -806,8 +807,13 @@ fn value_repr(value: &KdlValue) -> String {
             repr.push('"');
             repr
         }
-        KdlValue::Integer(_) | KdlValue::Float(_) | KdlValue::Bool(_) | KdlValue::Null => {
-            value.to_string()
+        KdlValue::Integer(_) | KdlValue::Float(_) | KdlValue::Null => value.to_string(),
+        KdlValue::Bool(value) => {
+            if *value {
+                "true".to_owned()
+            } else {
+                "false".to_owned()
+            }
         }
     }
 }
@@ -1258,12 +1264,142 @@ fn window_rule_index(document: &KdlDocument, rule: &NiriWindowRule) -> Option<us
     })
 }
 
+fn set_rule_child_string(children: &mut KdlDocument, key: &str, value: Option<&str>) {
+    match value {
+        Some(value) => {
+            let child = ensure_child(children, key);
+            set_arg(child, KdlValue::String(value.to_owned()));
+        }
+        None => children
+            .nodes_mut()
+            .retain(|node| node.name().value() != key),
+    }
+}
+
+fn set_rule_child_number(children: &mut KdlDocument, key: &str, value: Option<f64>) {
+    match value {
+        Some(value) => {
+            let child = ensure_child(children, key);
+            set_arg(child, number_value(value));
+        }
+        None => children
+            .nodes_mut()
+            .retain(|node| node.name().value() != key),
+    }
+}
+
+fn set_rule_child_bool(children: &mut KdlDocument, key: &str, value: Option<bool>) {
+    match value {
+        Some(value) => {
+            let child = ensure_child(children, key);
+            set_arg(child, KdlValue::Bool(value));
+        }
+        None => children
+            .nodes_mut()
+            .retain(|node| node.name().value() != key),
+    }
+}
+
+fn push_match_props(node: &mut KdlNode, matched: &NiriRuleMatch, layer: bool) {
+    if layer {
+        if let Some(value) = &matched.namespace {
+            node.entries_mut().push(quoted_prop("namespace", value));
+        }
+    } else {
+        if let Some(value) = &matched.app_id {
+            node.entries_mut().push(quoted_prop("app-id", value));
+        }
+        if let Some(value) = &matched.title {
+            node.entries_mut().push(quoted_prop("title", value));
+        }
+    }
+    if layer {
+        if let Some(value) = matched.at_startup {
+            node.entries_mut().push(bool_prop("at-startup", value));
+        }
+        return;
+    }
+    for (value, key) in [
+        (matched.is_active, "is-active"),
+        (matched.is_focused, "is-focused"),
+        (matched.is_active_in_column, "is-active-in-column"),
+        (matched.is_floating, "is-floating"),
+        (matched.is_window_cast_target, "is-window-cast-target"),
+        (matched.is_urgent, "is-urgent"),
+        (matched.at_startup, "at-startup"),
+    ] {
+        if let Some(value) = value {
+            node.entries_mut().push(bool_prop(key, value));
+        }
+    }
+}
+
+fn apply_rule_excludes(children: &mut KdlDocument, layer: bool, excludes: &[NiriRuleMatch]) {
+    children
+        .nodes_mut()
+        .retain(|node| node.name().value() != "exclude");
+    for matched in excludes {
+        let mut node = new_node("exclude");
+        push_match_props(&mut node, matched, layer);
+        children.nodes_mut().push(node);
+    }
+}
+
+fn apply_floating_position(children: &mut KdlDocument, position: Option<&NiriFloatingPosition>) {
+    match position {
+        Some(position) => {
+            let node = ensure_child(children, "default-floating-position");
+            node.entries_mut().retain(|entry| {
+                entry
+                    .name()
+                    .is_none_or(|name| !matches!(name.value(), "x" | "y" | "relative-to"))
+            });
+            if let Some(x) = position.x {
+                node.entries_mut().push(number_prop("x", x));
+            }
+            if let Some(y) = position.y {
+                node.entries_mut().push(number_prop("y", y));
+            }
+            if let Some(relative_to) = &position.relative_to {
+                node.entries_mut()
+                    .push(quoted_prop("relative-to", relative_to));
+            }
+        }
+        None => children
+            .nodes_mut()
+            .retain(|node| node.name().value() != "default-floating-position"),
+    }
+}
+
+fn apply_rule_tab_indicator(children: &mut KdlDocument, tab: Option<&NiriTabIndicatorRule>) {
+    match tab {
+        Some(tab) => {
+            let node = ensure_child(children, "tab-indicator");
+            let inner = node.ensure_children();
+            for (value, key) in [
+                (tab.active_color.as_deref(), "active-color"),
+                (tab.inactive_color.as_deref(), "inactive-color"),
+                (tab.urgent_color.as_deref(), "urgent-color"),
+            ] {
+                set_rule_child_string(inner, key, value);
+            }
+        }
+        None => children
+            .nodes_mut()
+            .retain(|node| node.name().value() != "tab-indicator"),
+    }
+}
+
 fn apply_window_rules(
     document: &mut KdlDocument,
     current: &[NiriWindowRule],
     desired: &[NiriWindowRule],
 ) {
-    for removed in current.iter().filter(|rule| !desired.contains(rule)) {
+    for removed in current.iter().filter(|rule| {
+        !desired
+            .iter()
+            .any(|candidate| candidate.app_id == rule.app_id && candidate.title == rule.title)
+    }) {
         if let Some(index) = window_rule_index(document, removed) {
             document.nodes_mut().remove(index);
         }
@@ -1323,19 +1459,17 @@ fn apply_window_rules(
                 match_node.entries_mut().push(bool_prop(key, true));
             }
         }
+        apply_rule_excludes(children, false, &rule.excludes);
         for (value, key) in [
             (rule.open_on_output.as_deref(), "open-on-output"),
             (rule.open_on_workspace.as_deref(), "open-on-workspace"),
+            (
+                rule.default_column_display.as_deref(),
+                "default-column-display",
+            ),
+            (rule.block_out_from.as_deref(), "block-out-from"),
         ] {
-            match value {
-                Some(value) => {
-                    let child = ensure_child(children, key);
-                    set_arg(child, KdlValue::String(value.to_owned()));
-                }
-                None => children
-                    .nodes_mut()
-                    .retain(|node| node.name().value() != key),
-            }
+            set_rule_child_string(children, key, value);
         }
         for (size, key) in [
             (rule.default_column_width.as_ref(), "default-column-width"),
@@ -1345,7 +1479,9 @@ fn apply_window_rules(
                 Some(size) => {
                     let node = ensure_child(children, key);
                     let inner = node.ensure_children();
-                    inner.nodes_mut().clear();
+                    inner
+                        .nodes_mut()
+                        .retain(|node| !matches!(node.name().value(), "fixed" | "proportion"));
                     if let Some(fixed) = size.fixed {
                         let child = ensure_child(inner, "fixed");
                         set_arg(child, KdlValue::Integer(i128::from(fixed)));
@@ -1361,14 +1497,14 @@ fn apply_window_rules(
             }
         }
         apply_rule_shadow(children, rule.shadow.as_ref());
-        match rule.opacity {
-            Some(opacity) => {
-                let child = ensure_child(children, "opacity");
-                set_arg(child, KdlValue::Float(opacity));
-            }
-            None => children
-                .nodes_mut()
-                .retain(|node| node.name().value() != "opacity"),
+        apply_rule_tab_indicator(children, rule.tab_indicator.as_ref());
+        apply_floating_position(children, rule.default_floating_position.as_ref());
+        for (value, key) in [
+            (rule.opacity, "opacity"),
+            (rule.geometry_corner_radius, "geometry-corner-radius"),
+            (rule.scroll_factor, "scroll-factor"),
+        ] {
+            set_rule_child_number(children, key, value);
         }
         for (group, width, color) in [
             ("border", rule.border_width, rule.border_color.as_deref()),
@@ -1427,18 +1563,16 @@ fn apply_window_rules(
             (rule.open_fullscreen, "open-fullscreen"),
             (rule.open_floating, "open-floating"),
             (rule.open_focused, "open-focused"),
+            (
+                rule.draw_border_with_background,
+                "draw-border-with-background",
+            ),
+            (rule.clip_to_geometry, "clip-to-geometry"),
+            (rule.baba_is_float, "baba-is-float"),
+            (rule.variable_refresh_rate, "variable-refresh-rate"),
+            (rule.tiled_state, "tiled-state"),
         ] {
-            match value {
-                Some(true) => {
-                    let child = ensure_child(children, key);
-                    child.entries_mut().clear();
-                }
-                Some(false) | None => {
-                    children
-                        .nodes_mut()
-                        .retain(|node| node.name().value() != key);
-                }
-            }
+            set_rule_child_bool(children, key, value);
         }
     }
 }
@@ -1448,6 +1582,19 @@ fn quoted_prop(name: &str, value: &str) -> KdlEntry {
     let escaped = value.replace('\\', "\\\\").replace('"', "\\\"");
     entry.set_format(KdlEntryFormat {
         value_repr: format!("\"{escaped}\""),
+        leading: " ".to_owned(),
+        autoformat_keep: true,
+        ..KdlEntryFormat::default()
+    });
+    entry
+}
+
+fn number_prop(name: &str, value: f64) -> KdlEntry {
+    let value = number_value(value);
+    let repr = value_repr(&value);
+    let mut entry = KdlEntry::new_prop(name, value);
+    entry.set_format(KdlEntryFormat {
+        value_repr: repr,
         leading: " ".to_owned(),
         autoformat_keep: true,
         ..KdlEntryFormat::default()
@@ -1475,6 +1622,25 @@ fn apply_rule_shadow_named(
                 inner
                     .nodes_mut()
                     .retain(|node| node.name().value() != "off");
+            }
+            match &shadow.offset {
+                Some(offset) => {
+                    let node = ensure_child(inner, "offset");
+                    node.entries_mut().retain(|entry| {
+                        entry
+                            .name()
+                            .is_none_or(|name| !matches!(name.value(), "x" | "y"))
+                    });
+                    if let Some(x) = offset.x {
+                        node.entries_mut().push(number_prop("x", x));
+                    }
+                    if let Some(y) = offset.y {
+                        node.entries_mut().push(number_prop("y", y));
+                    }
+                }
+                None => inner
+                    .nodes_mut()
+                    .retain(|node| node.name().value() != "offset"),
             }
             for (value, key) in [(shadow.softness, "softness"), (shadow.spread, "spread")] {
                 match value {
@@ -1505,10 +1671,10 @@ fn layer_identity(node: &KdlNode) -> Option<String> {
     let match_node = node.children()?.get("match")?;
     let mut namespace = None;
     for entry in match_node.entries() {
-        if entry.name()?.value() == "namespace" {
-            namespace = entry.value().as_string().map(str::to_owned);
-        } else {
-            return None;
+        match entry.name()?.value() {
+            "namespace" => namespace = entry.value().as_string().map(str::to_owned),
+            "at-startup" => {}
+            _ => return None,
         }
     }
     namespace
@@ -1525,7 +1691,11 @@ fn apply_layer_rules(
     current: &[NiriLayerRule],
     desired: &[NiriLayerRule],
 ) {
-    for removed in current.iter().filter(|rule| !desired.contains(rule)) {
+    for removed in current.iter().filter(|rule| {
+        !desired
+            .iter()
+            .any(|candidate| candidate.namespace == rule.namespace)
+    }) {
         if let Some(index) = layer_rule_index(document, removed) {
             document.nodes_mut().remove(index);
         }
@@ -1557,42 +1727,19 @@ fn apply_layer_rules(
                 .entries_mut()
                 .push(bool_prop("at-startup", value));
         }
+        apply_rule_excludes(children, true, &rule.excludes);
         for (value, key) in [
             (rule.opacity, "opacity"),
             (rule.geometry_corner_radius, "geometry-corner-radius"),
         ] {
-            match value {
-                Some(value) => {
-                    let child = ensure_child(children, key);
-                    set_arg(child, KdlValue::Float(value));
-                }
-                None => children
-                    .nodes_mut()
-                    .retain(|node| node.name().value() != key),
-            }
+            set_rule_child_number(children, key, value);
         }
-        match rule.block_out_from.as_deref() {
-            Some(value) => {
-                let child = ensure_child(children, "block-out-from");
-                set_arg(child, KdlValue::String(value.to_owned()));
-            }
-            None => children
-                .nodes_mut()
-                .retain(|node| node.name().value() != "block-out-from"),
-        }
+        set_rule_child_string(children, "block-out-from", rule.block_out_from.as_deref());
         for (value, key) in [
             (rule.place_within_backdrop, "place-within-backdrop"),
             (rule.baba_is_float, "baba-is-float"),
         ] {
-            match value {
-                Some(true) => {
-                    let child = ensure_child(children, key);
-                    child.entries_mut().clear();
-                }
-                Some(false) | None => children
-                    .nodes_mut()
-                    .retain(|node| node.name().value() != key),
-            }
+            set_rule_child_bool(children, key, value);
         }
         apply_rule_shadow(children, rule.shadow.as_ref());
     }

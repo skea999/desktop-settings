@@ -2,6 +2,36 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [Unreleased]
+
+### Added
+
+- Niri window and layer rule coverage: repeated `exclude` matches, shadow
+  offsets, tab-indicator colours, border background/clip/float/block-out/VRR,
+  default column display and floating position, scroll factor, and tiled state,
+  with CLI item JSON and GUI controls.
+
+### Fixed
+
+- Modifying a window or layer rule no longer re-creates the rule node, so
+  unknown child fields and nested rule options survive edits.
+
+## [0.41.0] — 2026-12-10
+
+### Added
+
+- Niri window-rule excludes and remaining fields: shadow offset, tab-indicator
+  colours, draw-border-with-background, geometry radius, clip-to-geometry,
+  baba-is-float, block-out-from, variable-refresh-rate, default-column-display,
+  default-floating-position, scroll-factor, tiled-state.
+- Per-item CLI for window/layer rule excludes (`--rule` + `--index`).
+- Expanded Niri CLI matrix and model/GUI tests.
+
+### Fixed
+
+- MIME type and desktop-ID validation rejects control characters and injection.
+- Raffi CLI covers every GUI general setting with escaped values.
+
 ## [0.40.0] — 2026-12-10
 
 ### Added

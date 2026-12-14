@@ -1405,10 +1405,15 @@ fn niri_every_scalar_path_is_settable() {
         ("layout.border.width", "2"),
         ("layout.focus-ring.width", "3"),
         ("layout.struts.left", "5"),
+        ("layout.struts.right", "5"),
+        ("layout.struts.top", "5"),
+        ("layout.struts.bottom", "5"),
         ("animations.off", "true"),
         ("animations.slowdown", "2"),
         ("animations.window-open.duration-ms", "200"),
         ("animations.window-open.curve", "\"ease-out\""),
+        ("animations.window-close.duration-ms", "150"),
+        ("animations.window-close.curve", "\"linear\""),
         ("input.keyboard.xkb.layout", "\"us\""),
         ("input.keyboard.repeat-delay", "300"),
         ("input.keyboard.repeat-rate", "30"),
@@ -1438,6 +1443,8 @@ fn niri_every_scalar_path_is_settable() {
         ("overview.zoom", "0.5"),
         ("overview.backdrop-color", "\"#112233\""),
         ("overview.workspace-shadow.off", "true"),
+        ("overview.workspace-shadow.offset.x", "4"),
+        ("overview.workspace-shadow.offset.y", "6"),
         ("overview.workspace-shadow.softness", "10"),
         ("overview.workspace-shadow.spread", "2"),
         ("overview.workspace-shadow.color", "\"#000000\""),
@@ -1460,6 +1467,51 @@ fn niri_every_scalar_path_is_settable() {
         ("debug.preview-render", "\"screencast\""),
         ("debug.render-drm-device", "\"/dev/dri/renderD129\""),
         ("debug.ignore-drm-device", "/dev/dri/card1,/dev/dri/card2"),
+        ("debug.dbus-interfaces-in-non-session-instances", "true"),
+        ("debug.wait-for-frame-completion-before-queueing", "true"),
+        ("debug.disable-cursor-plane", "true"),
+        ("debug.disable-direct-scanout", "true"),
+        ("debug.keep-max-bpc-unchanged", "true"),
+        ("debug.restrict-primary-scanout-to-matching-format", "true"),
+        ("debug.force-pipewire-invalid-modifier", "true"),
+        ("debug.emulate-zero-presentation-time", "true"),
+        ("debug.disable-resize-throttling", "true"),
+        ("debug.disable-transactions", "true"),
+        ("debug.keep-laptop-panel-on-when-lid-is-closed", "true"),
+        ("debug.disable-monitor-names", "true"),
+        ("debug.strict-new-window-focus-policy", "true"),
+        ("debug.honor-xdg-activation-with-invalid-serial", "true"),
+        ("debug.deactivate-unfocused-windows", "true"),
+        ("debug.skip-cursor-only-updates-during-vrr", "true"),
+        ("input.trackpoint.off", "true"),
+        ("input.trackpoint.accel-profile", "\"adaptive\""),
+        ("input.trackpoint.scroll-method", "\"on-button-down\""),
+        ("input.trackpoint.scroll-button-lock", "true"),
+        ("input.trackpoint.left-handed", "true"),
+        ("input.trackpoint.middle-emulation", "true"),
+        ("input.trackball.off", "true"),
+        ("input.trackball.natural-scroll", "true"),
+        ("input.trackball.accel-speed", "0.2"),
+        ("input.trackball.accel-profile", "\"adaptive\""),
+        ("input.trackball.scroll-method", "\"on-button-down\""),
+        ("input.trackball.scroll-button", "2"),
+        ("input.trackball.scroll-button-lock", "true"),
+        ("input.trackball.middle-emulation", "true"),
+        ("input.tablet.off", "true"),
+        ("input.tablet.left-handed", "true"),
+        ("input.touch.off", "true"),
+        ("input.touch.tap", "true"),
+        ("input.touch.dwt", "true"),
+        ("input.touch.dwtp", "true"),
+        ("input.touch.drag-lock", "true"),
+        ("input.touch.natural-scroll", "true"),
+        ("input.touch.left-handed", "true"),
+        ("input.touch.disabled-on-external-mouse", "true"),
+        ("input.touch.middle-emulation", "true"),
+        ("input.touch.accel-profile", "\"adaptive\""),
+        ("input.touch.scroll-button", "2"),
+        ("input.touch.scroll-button-lock", "true"),
+        ("input.touch.tap-button-map", "\"left-right\""),
     ];
     for (key, value) in cases {
         let output = run(&[
@@ -1474,6 +1526,8 @@ fn niri_every_scalar_path_is_settable() {
         ]);
         assert!(output.status.success(), "path {key}: {}", stderr(&output));
     }
+    let shown = run(&["show", "niri", "--json", "--config", path.to_str().unwrap()]);
+    assert!(shown.status.success(), "{}", stderr(&shown));
     let rendered = fs::read_to_string(&path).unwrap();
     for marker in [
         "clipboard",
@@ -1484,6 +1538,7 @@ fn niri_every_scalar_path_is_settable() {
         "tablet",
         "touch",
         "debug",
+        "offset x=4 y=6",
     ] {
         assert!(rendered.contains(marker), "missing {marker}: {rendered}");
     }
@@ -1543,4 +1598,249 @@ fn niri_item_commands_cover_workspaces_and_rules() {
     );
     assert!(delete.status.success(), "{}", stderr(&delete));
     assert!(!fs::read_to_string(&path).unwrap().contains("Gmail"));
+}
+
+#[test]
+fn niri_rule_items_cover_new_fields_excludes_and_shadow_offset() {
+    let path = temp_config("niri-rule-extras", b"layout {\n    gaps 8\n}\n");
+    let rule = r##"{"app_id":"firefox","title":"Gmail","excludes":[{"app_id":"skip","title":"popup","is_active":true,"is_focused":false,"is_active_in_column":true,"is_floating":true,"is_window_cast_target":true,"is_urgent":false,"at_startup":true}],"tab_indicator":{"active_color":"#ff0000","inactive_color":"#00ff00","urgent_color":"#0000ff"},"draw_border_with_background":true,"geometry_corner_radius":12,"clip_to_geometry":true,"baba_is_float":true,"block_out_from":"screen-capture","variable_refresh_rate":true,"default_column_display":"tabbed","default_floating_position":{"x":100,"y":-200,"relative_to":"bottom-left"},"scroll_factor":0.75,"tiled_state":true,"shadow":{"offset":{"x":4,"y":-5},"softness":8}}"##;
+    let add = run_item("niri", "window-rules", "add", &["--data", rule], &path);
+    assert!(add.status.success(), "{}", stderr(&add));
+    let add_second = run_item(
+        "niri",
+        "window-rules",
+        "add",
+        &["--data", "{\"app_id\":\"second\",\"title\":\"Second\"}"],
+        &path,
+    );
+    assert!(add_second.status.success(), "{}", stderr(&add_second));
+
+    let layer = r##"{"namespace":"notifications","excludes":[{"namespace":"osd","at_startup":true}],"shadow":{"offset":{"x":3,"y":-4},"softness":5}}"##;
+    let add_layer = run_item("niri", "layer-rules", "add", &["--data", layer], &path);
+    assert!(add_layer.status.success(), "{}", stderr(&add_layer));
+
+    let rendered = fs::read_to_string(&path).unwrap();
+    for marker in [
+        "exclude app-id=\"skip\" title=\"popup\"",
+        "is-window-cast-target=true",
+        "is-urgent=false",
+        "tab-indicator",
+        "active-color \"#ff0000\"",
+        "inactive-color \"#00ff00\"",
+        "urgent-color \"#0000ff\"",
+        "draw-border-with-background true",
+        "geometry-corner-radius 12",
+        "clip-to-geometry true",
+        "baba-is-float true",
+        "block-out-from \"screen-capture\"",
+        "variable-refresh-rate true",
+        "default-column-display \"tabbed\"",
+        "default-floating-position x=100 y=-200 relative-to=\"bottom-left\"",
+        "scroll-factor 0.75",
+        "tiled-state true",
+        "offset x=4 y=-5",
+        "exclude namespace=\"osd\" at-startup=true",
+        "offset x=3 y=-4",
+    ] {
+        assert!(rendered.contains(marker), "missing {marker}: {rendered}");
+    }
+
+    let update = run_item(
+        "niri",
+        "window-rules",
+        "update",
+        &[
+            "--key",
+            "firefox",
+            "--data",
+            "{\"excludes\":[{\"app_id\":\"skip2\"}],\"shadow\":{\"offset\":{\"x\":9,\"y\":-10}}}",
+        ],
+        &path,
+    );
+    assert!(update.status.success(), "{}", stderr(&update));
+    let rendered = fs::read_to_string(&path).unwrap();
+    assert!(rendered.contains("exclude app-id=\"skip2\""), "{rendered}");
+    assert!(rendered.contains("offset x=9 y=-10"), "{rendered}");
+    assert!(rendered.contains("softness 8"), "{rendered}");
+
+    let move_rule = run_item(
+        "niri",
+        "window-rules",
+        "move",
+        &["--key", "firefox", "--to", "1"],
+        &path,
+    );
+    assert!(move_rule.status.success(), "{}", stderr(&move_rule));
+
+    let show = run(&["show", "niri", "--json", "--config", path.to_str().unwrap()]);
+    assert!(show.status.success(), "{}", stderr(&show));
+    let value: serde_json::Value = serde_json::from_str(&stdout(&show)).expect("show JSON");
+    let rules = value["window_rules"].as_array().expect("window_rules");
+    assert_eq!(rules.len(), 2);
+    let firefox = rules
+        .iter()
+        .find(|rule| rule["app_id"] == "firefox")
+        .expect("firefox rule");
+    assert_eq!(firefox["excludes"][0]["app_id"], "skip2");
+    assert_eq!(firefox["shadow"]["offset"]["x"], 9.0);
+    assert_eq!(firefox["tab_indicator"]["active_color"], "#ff0000");
+    assert_eq!(firefox["default_column_display"], "tabbed");
+    let layers = value["layer_rules"].as_array().expect("layer_rules");
+    assert_eq!(layers[0]["excludes"][0]["namespace"], "osd");
+    assert_eq!(layers[0]["shadow"]["offset"]["y"], -4.0);
+
+    let update_layer = run_item(
+        "niri",
+        "layer-rules",
+        "update",
+        &[
+            "--key",
+            "notifications",
+            "--data",
+            "{\"excludes\":[{\"namespace\":\"osd2\"}],\"shadow\":{\"offset\":{\"x\":7,\"y\":8}}}",
+        ],
+        &path,
+    );
+    assert!(update_layer.status.success(), "{}", stderr(&update_layer));
+    let delete_layer = run_item(
+        "niri",
+        "layer-rules",
+        "delete",
+        &["--key", "notifications"],
+        &path,
+    );
+    assert!(delete_layer.status.success(), "{}", stderr(&delete_layer));
+    let delete_rule = run_item(
+        "niri",
+        "window-rules",
+        "delete",
+        &["--key", "firefox"],
+        &path,
+    );
+    assert!(delete_rule.status.success(), "{}", stderr(&delete_rule));
+}
+
+#[test]
+fn niri_rule_exclude_items_are_per_item() {
+    let path = temp_config("niri-excludes", b"layout {\n    gaps 8\n}\n");
+    let add_rule = run_item(
+        "niri",
+        "window-rules",
+        "add",
+        &[
+            "--data",
+            "{\"app_id\":\"firefox\",\"excludes\":[{\"title\":\"A\"},{\"title\":\"B\"}]}",
+        ],
+        &path,
+    );
+    assert!(add_rule.status.success(), "{}", stderr(&add_rule));
+    let add = run_item(
+        "niri",
+        "window-excludes",
+        "add",
+        &["--rule", "firefox", "--data", "{\"title\":\"C\"}"],
+        &path,
+    );
+    assert!(add.status.success(), "{}", stderr(&add));
+    let update = run_item(
+        "niri",
+        "window-excludes",
+        "update",
+        &[
+            "--rule",
+            "firefox",
+            "--index",
+            "1",
+            "--data",
+            "{\"title\":\"B2\"}",
+        ],
+        &path,
+    );
+    assert!(update.status.success(), "{}", stderr(&update));
+    let move_item = run_item(
+        "niri",
+        "window-excludes",
+        "move",
+        &["--rule", "firefox", "--index", "0", "--to", "2"],
+        &path,
+    );
+    assert!(move_item.status.success(), "{}", stderr(&move_item));
+    let delete = run_item(
+        "niri",
+        "window-excludes",
+        "delete",
+        &["--rule", "firefox", "--index", "0"],
+        &path,
+    );
+    assert!(delete.status.success(), "{}", stderr(&delete));
+    let shown = run(&["show", "niri", "--json", "--config", path.to_str().unwrap()]);
+    assert!(shown.status.success(), "{}", stderr(&shown));
+    let rendered = fs::read_to_string(&path).unwrap();
+    assert!(rendered.contains("exclude title=\"C\""), "{rendered}");
+    assert!(rendered.contains("exclude title=\"A\""), "{rendered}");
+}
+
+#[test]
+fn apps_rejects_invalid_mime_type() {
+    let home = prefs_home("apps-mime-validation");
+    let apps = home.join(".local/share/applications");
+    fs::create_dir_all(&apps).expect("create apps");
+    fs::write(
+        apps.join("firefox.desktop"),
+        "[Desktop Entry]\nType=Application\nName=Firefox\nMimeType=text/html;\n",
+    )
+    .unwrap();
+    for bad in [
+        "text/html\n[Added Associations]",
+        "text/html=evil",
+        "noslash",
+    ] {
+        let output = run_with_home(
+            &["apps", "set", "--type", bad, "--desktop", "firefox.desktop"],
+            &home,
+        );
+        assert!(!output.status.success(), "accepted {bad:?}");
+    }
+}
+
+#[test]
+fn raffi_runs_every_general_setting_from_cli() {
+    let path = temp_config(
+        "raffi-all-general",
+        b"general:\n  theme: dark\n  theme_colors:\n    accent: \"#111111\"\n",
+    );
+    for (key, value) in [
+        ("general.ui_type", "native"),
+        ("general.default_script_shell", "bash"),
+        ("general.no_icons", "true"),
+        ("general.blur", "false"),
+        ("general.renderer", "gpu"),
+        ("general.main_view_chips", "keyword"),
+        ("general.clipboard_history", "cliphist"),
+        ("general.show_tips", "false"),
+        ("general.vim_mode", "true"),
+        (
+            "general.fallbacks",
+            "[addons.terminal, addons.web_searches]",
+        ),
+        ("general.terminal_classes", "[Alacritty, kitty]"),
+        ("general.main_view.entries", "[launchers, windows]"),
+        ("general.main_view.exclude", "[clipboard]"),
+    ] {
+        let output = run(&[
+            "set",
+            "raffi",
+            "--path",
+            key,
+            "--value",
+            value,
+            "--config",
+            path.to_str().unwrap(),
+        ]);
+        assert!(output.status.success(), "{key}: {}", stderr(&output));
+    }
+    let rendered = fs::read_to_string(&path).unwrap();
+    for marker in ["ui_type", "terminal_classes", "main_view", "fallbacks"] {
+        assert!(rendered.contains(marker), "{marker}: {rendered}");
+    }
 }

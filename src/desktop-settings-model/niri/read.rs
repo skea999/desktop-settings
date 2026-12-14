@@ -3,9 +3,10 @@
 use kdl::{KdlDocument, KdlEntry, KdlNode, KdlValue};
 
 use super::values::{
-    NiriBindAction, NiriDebug, NiriEdgeGesture, NiriEnvVar, NiriGestures, NiriKeybind,
-    NiriLayerRule, NiriOutput, NiriPosition, NiriRuleShadow, NiriRuleSize, NiriSpawn, NiriStruts,
-    NiriTablet, NiriTouch, NiriTrackpoint, NiriValues, NiriVrr, NiriWindowRule, NiriWorkspace,
+    NiriBindAction, NiriDebug, NiriEdgeGesture, NiriEnvVar, NiriFloatingPosition, NiriGestures,
+    NiriKeybind, NiriLayerRule, NiriOutput, NiriPosition, NiriRuleMatch, NiriRuleShadow,
+    NiriRuleShadowOffset, NiriRuleSize, NiriSpawn, NiriStruts, NiriTabIndicatorRule, NiriTablet,
+    NiriTouch, NiriTrackpoint, NiriValues, NiriVrr, NiriWindowRule, NiriWorkspace,
 };
 use crate::error::Error;
 
@@ -116,8 +117,7 @@ fn parse_values(doc: &KdlDocument) -> NiriValues {
             .and_then(|node| node.entries().first())
             .and_then(|entry| entry.value().as_string())
             .map(str::to_owned),
-        overview_workspace_shadow: child(doc, "overview", "workspace-shadow")
-            .and_then(|node| shadow_from_children(node.children()?)),
+        overview_workspace_shadow: shadow_from_node(child(doc, "overview", "workspace-shadow")),
         debug: debug(doc),
     }
 }
@@ -137,50 +137,113 @@ fn rule_text(node: &KdlNode, key: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
+fn parse_rule_match(node: &KdlNode, layer: bool) -> Option<NiriRuleMatch> {
+    let mut matched = NiriRuleMatch::default();
+    for entry in node.entries() {
+        let name = entry.name()?.value();
+        let bool_value = || entry.value().as_bool();
+        let string_value = || entry.value().as_string().map(str::to_owned);
+        match name {
+            "app-id" if !layer => matched.app_id = Some(string_value()?),
+            "title" if !layer => matched.title = Some(string_value()?),
+            "namespace" if layer => matched.namespace = Some(string_value()?),
+            "is-active" if !layer => matched.is_active = Some(bool_value()?),
+            "is-focused" if !layer => matched.is_focused = Some(bool_value()?),
+            "is-active-in-column" if !layer => {
+                matched.is_active_in_column = Some(bool_value()?);
+            }
+            "is-floating" if !layer => matched.is_floating = Some(bool_value()?),
+            "is-window-cast-target" if !layer => {
+                matched.is_window_cast_target = Some(bool_value()?);
+            }
+            "is-urgent" if !layer => matched.is_urgent = Some(bool_value()?),
+            "at-startup" => matched.at_startup = Some(bool_value()?),
+            _ => return None,
+        }
+    }
+    Some(matched)
+}
+
+fn rule_excludes(node: &KdlNode, layer: bool) -> Option<Vec<NiriRuleMatch>> {
+    let Some(children) = node.children() else {
+        return Some(Vec::new());
+    };
+    children
+        .nodes()
+        .iter()
+        .filter(|child| child.name().value() == "exclude")
+        .map(|child| parse_rule_match(child, layer))
+        .collect()
+}
+
+fn floating_position(node: &KdlNode) -> NiriFloatingPosition {
+    let mut position = NiriFloatingPosition::default();
+    for entry in node.entries() {
+        match entry.name().map(|name| name.value()) {
+            Some("x") => position.x = entry_number(entry),
+            Some("y") => position.y = entry_number(entry),
+            Some("relative-to") => {
+                position.relative_to = entry.value().as_string().map(str::to_owned);
+            }
+            _ => {}
+        }
+    }
+    position
+}
+
+fn tab_indicator(node: &KdlNode) -> Option<NiriTabIndicatorRule> {
+    let group = node.children()?.get("tab-indicator")?;
+    let children = group.children();
+    Some(NiriTabIndicatorRule {
+        active_color: children
+            .as_ref()
+            .and_then(|group| string(group.get("active-color"))),
+        inactive_color: children
+            .as_ref()
+            .and_then(|group| string(group.get("inactive-color"))),
+        urgent_color: children
+            .as_ref()
+            .and_then(|group| string(group.get("urgent-color"))),
+    })
+}
+
 fn layer_rules(doc: &KdlDocument) -> Vec<NiriLayerRule> {
     doc.nodes()
         .iter()
         .filter(|node| node.name().value() == "layer-rule")
         .filter_map(|node| {
-            let match_node = node.children()?.get("match")?;
-            let mut namespace = None;
-            let mut at_startup = None;
-            for entry in match_node.entries() {
-                match entry.name()?.value() {
-                    "namespace" => namespace = entry.value().as_string().map(str::to_owned),
-                    "at-startup" => at_startup = entry.value().as_bool(),
-                    _ => return None,
-                }
-            }
-            let namespace = namespace?;
-            let number = |key: &str| {
+            let matched = parse_rule_match(node.children()?.get("match")?, true)?;
+            let namespace = matched.namespace?;
+            let excludes = rule_excludes(node, true)?;
+            let number_value = |key: &str| {
                 node.children()
                     .and_then(|children| children.get(key))
-                    .and_then(|child| child.entries().first())
-                    .and_then(entry_number)
-            };
-            let flag = |key: &str| {
-                node.children()
-                    .and_then(|children| children.get(key))
-                    .map(|child| {
-                        child
-                            .entries()
-                            .first()
-                            .is_none_or(|entry| entry.value().as_bool().unwrap_or(true))
-                    })
+                    .and_then(|child| number(Some(child)))
             };
             Some(NiriLayerRule {
                 namespace: Some(namespace),
-                opacity: number("opacity"),
+                excludes,
+                opacity: number_value("opacity"),
                 block_out_from: rule_text(node, "block-out-from"),
-                geometry_corner_radius: number("geometry-corner-radius"),
-                place_within_backdrop: flag("place-within-backdrop"),
-                baba_is_float: flag("baba-is-float"),
-                at_startup,
+                geometry_corner_radius: number_value("geometry-corner-radius"),
+                place_within_backdrop: rule_flag(node, "place-within-backdrop"),
+                baba_is_float: rule_flag(node, "baba-is-float"),
+                at_startup: matched.at_startup,
                 shadow: rule_shadow(node),
             })
         })
         .collect()
+}
+
+fn rule_flag(node: &KdlNode, name: &str) -> Option<bool> {
+    node.children()
+        .and_then(|children| children.get(name))
+        .map(|child| {
+            child
+                .entries()
+                .first()
+                .is_none_or(|entry| entry.value().as_bool().unwrap_or(true))
+        })
 }
 
 fn window_rules(doc: &KdlDocument) -> Vec<NiriWindowRule> {
@@ -188,50 +251,22 @@ fn window_rules(doc: &KdlDocument) -> Vec<NiriWindowRule> {
         .iter()
         .filter(|node| node.name().value() == "window-rule")
         .filter_map(|node| {
-            let match_node = node.children()?.get("match")?;
-            let mut app_id = None;
-            let mut title = None;
-            let mut flags = std::collections::BTreeMap::new();
-            for entry in match_node.entries() {
-                match entry.name()?.value() {
-                    "app-id" => app_id = entry.value().as_string().map(str::to_owned),
-                    "title" => title = entry.value().as_string().map(str::to_owned),
-                    name @ ("is-active"
-                    | "is-focused"
-                    | "is-active-in-column"
-                    | "is-floating"
-                    | "is-window-cast-target"
-                    | "is-urgent"
-                    | "at-startup") => {
-                        flags.insert(name.to_owned(), entry.value().as_bool());
-                    }
-                    _ => return None,
-                }
-            }
-            if app_id.is_none() && title.is_none() {
+            let matched = parse_rule_match(node.children()?.get("match")?, false)?;
+            if matched.app_id.is_none() && matched.title.is_none() {
                 return None;
             }
-            let flag_value = |key: &str| flags.get(key).copied().flatten();
-            let flag = |name: &str| {
+            let excludes = rule_excludes(node, false)?;
+            let flag = |name: &str| rule_flag(node, name);
+            let number_value = |name: &str| {
                 node.children()
                     .and_then(|children| children.get(name))
-                    .map(|child| {
-                        child
-                            .entries()
-                            .first()
-                            .is_none_or(|entry| entry.value().as_bool().unwrap_or(true))
-                    })
+                    .and_then(|child| number(Some(child)))
             };
-            let text = |name: &str| {
-                node.children()
-                    .and_then(|children| children.get(name))
-                    .and_then(|child| child.entries().first())
-                    .and_then(|entry| entry.value().as_string())
-                    .map(str::to_owned)
-            };
+            let text = |name: &str| rule_text(node, name);
             Some(NiriWindowRule {
-                app_id,
-                title,
+                app_id: matched.app_id,
+                title: matched.title,
+                excludes,
                 open_on_output: text("open-on-output"),
                 open_on_workspace: text("open-on-workspace"),
                 open_maximized: flag("open-maximized"),
@@ -259,21 +294,31 @@ fn window_rules(doc: &KdlDocument) -> Vec<NiriWindowRule> {
                 border_color: group_string(node, "border", "color"),
                 focus_ring_width: group_number(node, "focus-ring", "width"),
                 focus_ring_color: group_string(node, "focus-ring", "color"),
+                tab_indicator: tab_indicator(node),
+                draw_border_with_background: flag("draw-border-with-background"),
                 default_column_width: rule_size(node, "default-column-width"),
                 default_window_height: rule_size(node, "default-window-height"),
-                opacity: node
+                default_column_display: text("default-column-display"),
+                default_floating_position: node
                     .children()
-                    .and_then(|children| children.get("opacity"))
-                    .and_then(|opacity| opacity.entries().first())
-                    .and_then(|entry| entry.value().as_float()),
+                    .and_then(|children| children.get("default-floating-position"))
+                    .map(floating_position),
+                geometry_corner_radius: number_value("geometry-corner-radius"),
+                clip_to_geometry: flag("clip-to-geometry"),
+                baba_is_float: flag("baba-is-float"),
+                block_out_from: text("block-out-from"),
+                variable_refresh_rate: flag("variable-refresh-rate"),
+                scroll_factor: number_value("scroll-factor"),
+                tiled_state: flag("tiled-state"),
+                opacity: number_value("opacity"),
                 shadow: rule_shadow(node),
-                is_active: flag_value("is-active"),
-                is_focused: flag_value("is-focused"),
-                is_active_in_column: flag_value("is-active-in-column"),
-                is_floating: flag_value("is-floating"),
-                is_window_cast_target: flag_value("is-window-cast-target"),
-                is_urgent: flag_value("is-urgent"),
-                at_startup: flag_value("at-startup"),
+                is_active: matched.is_active,
+                is_focused: matched.is_focused,
+                is_active_in_column: matched.is_active_in_column,
+                is_floating: matched.is_floating,
+                is_window_cast_target: matched.is_window_cast_target,
+                is_urgent: matched.is_urgent,
+                at_startup: matched.at_startup,
             })
         })
         .collect()
@@ -335,6 +380,18 @@ fn debug(doc: &KdlDocument) -> NiriDebug {
     }
 }
 
+fn shadow_offset(node: &KdlNode) -> NiriRuleShadowOffset {
+    let mut offset = NiriRuleShadowOffset::default();
+    for entry in node.entries() {
+        match entry.name().map(|name| name.value()) {
+            Some("x") => offset.x = entry_number(entry),
+            Some("y") => offset.y = entry_number(entry),
+            _ => {}
+        }
+    }
+    offset
+}
+
 fn shadow_from_children(shadow: &KdlDocument) -> Option<NiriRuleShadow> {
     let flag = |key: &str| {
         shadow.get(key).map(|child| {
@@ -355,17 +412,26 @@ fn shadow_from_children(shadow: &KdlDocument) -> Option<NiriRuleShadow> {
         .and_then(|child| child.entries().first())
         .and_then(|entry| entry.value().as_string())
         .map(str::to_owned);
-    let shadow = NiriRuleShadow {
+    Some(NiriRuleShadow {
         off: flag("off"),
+        offset: shadow.get("offset").map(shadow_offset),
         softness: number("softness"),
         spread: number("spread"),
         color,
-    };
-    (shadow != NiriRuleShadow::default()).then_some(shadow)
+    })
+}
+
+fn shadow_from_node(node: Option<&KdlNode>) -> Option<NiriRuleShadow> {
+    let node = node?;
+    Some(
+        node.children()
+            .and_then(shadow_from_children)
+            .unwrap_or_default(),
+    )
 }
 
 fn rule_shadow(node: &KdlNode) -> Option<NiriRuleShadow> {
-    shadow_from_children(node.children()?.get("shadow")?.children()?)
+    shadow_from_node(node.children().and_then(|children| children.get("shadow")))
 }
 
 fn rule_size(node: &KdlNode, group: &str) -> Option<NiriRuleSize> {
@@ -386,7 +452,7 @@ fn rule_size(node: &KdlNode, group: &str) -> Option<NiriRuleSize> {
                 .and_then(|entry| entry.value().as_integer())
                 .map(|value| value as f64)
         });
-    (fixed.is_some() || proportion.is_some()).then_some(NiriRuleSize { fixed, proportion })
+    Some(NiriRuleSize { fixed, proportion })
 }
 
 fn group_node<'a>(node: &'a KdlNode, group: &str, key: &str) -> Option<&'a KdlNode> {

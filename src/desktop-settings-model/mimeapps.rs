@@ -197,5 +197,29 @@ pub fn validate_desktop_id(id: &str) -> Result<(), String> {
     if id.contains('/') || id.contains('\\') || id.contains("..") {
         return Err(format!("{id} contains a path separator or traversal"));
     }
+    if id.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err(format!("{id} contains whitespace or control characters"));
+    }
+    Ok(())
+}
+
+/// Validate a MIME type key before writing it into mimeapps.list.
+pub fn validate_mime_type(mime: &str) -> Result<(), String> {
+    if mime.is_empty() || mime.len() > 255 {
+        return Err("MIME type is empty or too long".to_owned());
+    }
+    let mut parts = mime.split('/');
+    let (Some(kind), Some(subtype), None) = (parts.next(), parts.next(), parts.next()) else {
+        return Err(format!("{mime} is not a MIME type"));
+    };
+    let valid = |part: &str| {
+        !part.is_empty()
+            && part
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '+' | '-' | '_'))
+    };
+    if !valid(kind) || !valid(subtype) {
+        return Err(format!("{mime} contains invalid characters"));
+    }
     Ok(())
 }

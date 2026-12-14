@@ -26,8 +26,8 @@ The Raffi tab gets an **Addons** section with one checkbox per known addon.
   caches, commands, or actions.
 - Per-addon customization is deferred. It may be implemented later, one addon
   at a time, with its own specification.
-- `dsctl set raffi --path addons.<name>.<field>` remains the escape hatch for
-  advanced users, because generic TOML path editing already exists.
+- `dsctl set raffi --path addons.<name>.enabled --value true|false` exposes
+  the same toggle; per-addon fields stay file-edited for now.
 
 ## Consequences
 

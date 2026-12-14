@@ -5,8 +5,9 @@ use std::path::PathBuf;
 use desktop_settings_core::detect::{Component, Detection};
 use desktop_settings_gui::app::{
     AshellField, ButtonField, ConfirmKind, CustomModuleField, GreetdField, NiriEnvField, NiriField,
-    NiriLayerRuleField, NiriOutputField, NiriWindowRuleField, NiriWorkspaceField, RaffiField,
-    RegreetField, StasisField, VeilaField, WebSearchField, WindowKind, page_bounds,
+    NiriLayerRuleField, NiriOutputField, NiriRuleMatchField, NiriWindowRuleField,
+    NiriWorkspaceField, RaffiField, RegreetField, StasisField, VeilaField, WebSearchField,
+    WindowKind, page_bounds,
 };
 use desktop_settings_gui::{App, Args, Message, Section};
 use desktop_settings_model::ashell::AshellConfig;
@@ -1423,6 +1424,111 @@ fn niri_layer_rule_edits_reach_the_file() {
         rendered.contains("namespace=\"notifications\""),
         "{rendered}"
     );
+}
+
+#[test]
+fn niri_rule_new_fields_excludes_and_shadow_offsets_reach_the_file() {
+    let path = temp_niri("niri-rule-extras-gui", b"layout {\n    gaps 8\n}\n");
+    let mut app = niri_app(path.clone());
+    let _ = app.update(Message::SelectComponent(Component::Niri));
+    let _ = app.update(Message::NiriWindowRuleAdd);
+    let _ = app.update(Message::NiriWindowRuleText(
+        0,
+        NiriWindowRuleField::AppId,
+        "firefox".to_owned(),
+    ));
+    let _ = app.update(Message::NiriWindowRuleExcludeAdd(0));
+    let _ = app.update(Message::NiriWindowRuleExcludeText(
+        0,
+        0,
+        NiriRuleMatchField::Title,
+        "~".to_owned(),
+    ));
+    let _ = app.update(Message::NiriWindowRuleExcludeBool(
+        0,
+        0,
+        NiriRuleMatchField::IsFloating,
+        true,
+    ));
+    for (field, value) in [
+        (NiriWindowRuleField::TabIndicatorActiveColor, "#ff0000"),
+        (NiriWindowRuleField::TabIndicatorInactiveColor, "#00ff00"),
+        (NiriWindowRuleField::TabIndicatorUrgentColor, "#0000ff"),
+        (NiriWindowRuleField::GeometryCornerRadius, "12"),
+        (NiriWindowRuleField::BlockOutFrom, "screen-capture"),
+        (NiriWindowRuleField::DefaultColumnDisplay, "tabbed"),
+        (NiriWindowRuleField::FloatingX, "100"),
+        (NiriWindowRuleField::FloatingY, "-200"),
+        (NiriWindowRuleField::FloatingRelativeTo, "bottom-left"),
+        (NiriWindowRuleField::ScrollFactor, "0.75"),
+        (NiriWindowRuleField::ShadowOffsetX, "4"),
+        (NiriWindowRuleField::ShadowOffsetY, "-5"),
+    ] {
+        let _ = app.update(Message::NiriWindowRuleText(0, field, value.to_owned()));
+    }
+    for (field, value) in [
+        (NiriWindowRuleField::DrawBorderWithBackground, true),
+        (NiriWindowRuleField::ClipToGeometry, true),
+        (NiriWindowRuleField::BabaIsFloat, true),
+        (NiriWindowRuleField::VariableRefreshRate, true),
+        (NiriWindowRuleField::TiledState, true),
+    ] {
+        let _ = app.update(Message::NiriWindowRuleBool(0, field, value));
+    }
+    let _ = app.update(Message::NiriLayerRuleAdd);
+    let _ = app.update(Message::NiriLayerRuleText(
+        0,
+        NiriLayerRuleField::Namespace,
+        "notifications".to_owned(),
+    ));
+    let _ = app.update(Message::NiriLayerRuleExcludeAdd(0));
+    let _ = app.update(Message::NiriLayerRuleExcludeText(
+        0,
+        0,
+        NiriRuleMatchField::Namespace,
+        "osd".to_owned(),
+    ));
+    let _ = app.update(Message::NiriLayerRuleExcludeBool(
+        0,
+        0,
+        NiriRuleMatchField::AtStartup,
+        true,
+    ));
+    let _ = app.update(Message::NiriLayerRuleText(
+        0,
+        NiriLayerRuleField::ShadowOffsetX,
+        "3".to_owned(),
+    ));
+    let _ = app.update(Message::NiriLayerRuleText(
+        0,
+        NiriLayerRuleField::ShadowOffsetY,
+        "-4".to_owned(),
+    ));
+    let _ = app.update(Message::Apply(Component::Niri));
+
+    let rendered = std::fs::read_to_string(&path).unwrap();
+    for marker in [
+        "exclude title=\"~\" is-floating=true",
+        "tab-indicator",
+        "active-color \"#ff0000\"",
+        "inactive-color \"#00ff00\"",
+        "urgent-color \"#0000ff\"",
+        "draw-border-with-background true",
+        "geometry-corner-radius 12",
+        "clip-to-geometry true",
+        "baba-is-float true",
+        "block-out-from \"screen-capture\"",
+        "variable-refresh-rate true",
+        "default-column-display \"tabbed\"",
+        "default-floating-position x=100 y=-200 relative-to=\"bottom-left\"",
+        "scroll-factor 0.75",
+        "tiled-state true",
+        "offset x=4 y=-5",
+        "exclude namespace=\"osd\" at-startup=true",
+        "offset x=3 y=-4",
+    ] {
+        assert!(rendered.contains(marker), "missing {marker}: {rendered}");
+    }
 }
 
 #[test]
