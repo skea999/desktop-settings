@@ -474,3 +474,18 @@ fn reads_and_writes_window_rule_sizes() {
     let reparsed = NiriConfig::parse(rendered).expect("reparse");
     assert_eq!(reparsed.values().window_rules[0].max_height, Some(900));
 }
+
+#[test]
+fn reads_and_writes_window_rule_border() {
+    let source = "window-rule {\n    match app-id=\"firefox\"\n    border {\n        width 2\n        color \"#ff0000\"\n    }\n}\n";
+    let config = NiriConfig::parse(source).expect("parse niri");
+    assert_eq!(config.values().window_rules[0].border_width, Some(2.0));
+    let mut desired = config.values().clone();
+    desired.window_rules[0].focus_ring_width = Some(3.0);
+    let rendered = apply(&config, &desired).expect("apply");
+    let reparsed = NiriConfig::parse(rendered).expect("reparse");
+    assert_eq!(
+        reparsed.values().window_rules[0].focus_ring_width,
+        Some(3.0)
+    );
+}

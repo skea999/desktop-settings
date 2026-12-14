@@ -1227,6 +1227,41 @@ fn apply_window_rules(
                     .retain(|node| node.name().value() != key),
             }
         }
+        for (group, width, color) in [
+            ("border", rule.border_width, rule.border_color.as_deref()),
+            (
+                "focus-ring",
+                rule.focus_ring_width,
+                rule.focus_ring_color.as_deref(),
+            ),
+        ] {
+            if width.is_none() && color.is_none() {
+                children
+                    .nodes_mut()
+                    .retain(|node| node.name().value() != group);
+            } else {
+                let node = ensure_child(children, group);
+                let inner = node.ensure_children();
+                match width {
+                    Some(width) => {
+                        let child = ensure_child(inner, "width");
+                        set_arg(child, KdlValue::Float(width));
+                    }
+                    None => inner
+                        .nodes_mut()
+                        .retain(|node| node.name().value() != "width"),
+                }
+                match color {
+                    Some(color) => {
+                        let child = ensure_child(inner, "color");
+                        set_arg(child, KdlValue::String(color.to_owned()));
+                    }
+                    None => inner
+                        .nodes_mut()
+                        .retain(|node| node.name().value() != "color"),
+                }
+            }
+        }
         for (value, key) in [
             (rule.min_width, "min-width"),
             (rule.min_height, "min-height"),

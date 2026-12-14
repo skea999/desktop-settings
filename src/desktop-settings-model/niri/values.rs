@@ -82,6 +82,10 @@ pub struct NiriWindowRule {
     pub min_height: Option<u32>,
     pub max_width: Option<u32>,
     pub max_height: Option<u32>,
+    pub border_width: Option<f64>,
+    pub border_color: Option<String>,
+    pub focus_ring_width: Option<f64>,
+    pub focus_ring_color: Option<String>,
 }
 
 /// Tablet settings.

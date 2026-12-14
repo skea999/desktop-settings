@@ -175,9 +175,25 @@ fn window_rules(doc: &KdlDocument) -> Vec<NiriWindowRule> {
                     node.children()
                         .and_then(|children| children.get("max-height")),
                 ),
+                border_width: group_number(node, "border", "width"),
+                border_color: group_string(node, "border", "color"),
+                focus_ring_width: group_number(node, "focus-ring", "width"),
+                focus_ring_color: group_string(node, "focus-ring", "color"),
             })
         })
         .collect()
+}
+
+fn group_node<'a>(node: &'a KdlNode, group: &str, key: &str) -> Option<&'a KdlNode> {
+    node.children()?.get(group)?.children()?.get(key)
+}
+
+fn group_number(node: &KdlNode, group: &str, key: &str) -> Option<f64> {
+    number(group_node(node, group, key))
+}
+
+fn group_string(node: &KdlNode, group: &str, key: &str) -> Option<String> {
+    string(group_node(node, group, key))
 }
 
 fn workspaces(doc: &KdlDocument) -> Vec<NiriWorkspace> {

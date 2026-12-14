@@ -549,6 +549,10 @@ pub enum NiriWindowRuleField {
     MinHeight,
     MaxWidth,
     MaxHeight,
+    BorderWidth,
+    BorderColor,
+    FocusRingWidth,
+    FocusRingColor,
 }
 
 impl NiriWindowRuleField {
@@ -559,6 +563,8 @@ impl NiriWindowRuleField {
             Self::OpenOnOutput => "e.g. eDP-1",
             Self::OpenOnWorkspace => "e.g. web",
             Self::MinWidth | Self::MinHeight | Self::MaxWidth | Self::MaxHeight => "e.g. 800",
+            Self::BorderWidth | Self::FocusRingWidth => "e.g. 2",
+            Self::BorderColor | Self::FocusRingColor => "e.g. #ff0000",
             _ => "",
         }
     }
@@ -4897,6 +4903,10 @@ impl App {
                 NiriWindowRuleField::MinHeight => rule.min_height = value.parse().ok(),
                 NiriWindowRuleField::MaxWidth => rule.max_width = value.parse().ok(),
                 NiriWindowRuleField::MaxHeight => rule.max_height = value.parse().ok(),
+                NiriWindowRuleField::BorderWidth => rule.border_width = value.parse().ok(),
+                NiriWindowRuleField::BorderColor => rule.border_color = text,
+                NiriWindowRuleField::FocusRingWidth => rule.focus_ring_width = value.parse().ok(),
+                NiriWindowRuleField::FocusRingColor => rule.focus_ring_color = text,
                 _ => {}
             }
         }
@@ -7426,6 +7436,26 @@ impl App {
                     "niri-rule-max-height",
                     number_text(rule.max_height),
                     NiriWindowRuleField::MaxHeight,
+                ),
+                (
+                    "niri-rule-border-width",
+                    number_text(rule.border_width),
+                    NiriWindowRuleField::BorderWidth,
+                ),
+                (
+                    "niri-rule-border-color",
+                    rule.border_color.clone().unwrap_or_default(),
+                    NiriWindowRuleField::BorderColor,
+                ),
+                (
+                    "niri-rule-focus-width",
+                    number_text(rule.focus_ring_width),
+                    NiriWindowRuleField::FocusRingWidth,
+                ),
+                (
+                    "niri-rule-focus-color",
+                    rule.focus_ring_color.clone().unwrap_or_default(),
+                    NiriWindowRuleField::FocusRingColor,
                 ),
             ] {
                 items = items.push(

@@ -544,3 +544,7 @@ niri-rule-min-width = Minimum width
 niri-rule-min-height = Minimum height
 niri-rule-max-width = Maximum width
 niri-rule-max-height = Maximum height
+niri-rule-border-width = Border width
+niri-rule-border-color = Border color
+niri-rule-focus-width = Focus ring width
+niri-rule-focus-color = Focus ring color

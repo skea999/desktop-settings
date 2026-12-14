@@ -544,3 +544,7 @@ niri-rule-min-width = Larghezza minima
 niri-rule-min-height = Altezza minima
 niri-rule-max-width = Larghezza massima
 niri-rule-max-height = Altezza massima
+niri-rule-border-width = Larghezza bordo
+niri-rule-border-color = Colore bordo
+niri-rule-focus-width = Larghezza anello focus
+niri-rule-focus-color = Colore anello focus

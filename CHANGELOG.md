@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.33.0] — 2026-12-10
+
+### Added
+
+- Niri window-rule border and focus-ring width/color with GUI fields and
+  tests.
+
 ## [0.32.0] — 2026-12-10
 
 ### Added
