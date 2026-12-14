@@ -1333,7 +1333,11 @@ fn niri_workspace_items() {
         path.to_str().unwrap(),
     ]);
     assert!(add.status.success(), "{}", stderr(&add));
-    assert!(fs::read_to_string(&path).unwrap().contains("workspace web"));
+    assert!(
+        fs::read_to_string(&path)
+            .unwrap()
+            .contains("workspace \"web\"")
+    );
 }
 
 #[test]
@@ -1391,4 +1395,152 @@ fn niri_debug_flags_are_settable() {
             .unwrap()
             .contains("enable-overlay-planes")
     );
+}
+
+#[test]
+fn niri_every_scalar_path_is_settable() {
+    let path = temp_config("niri-all-paths", b"layout {\n    gaps 8\n}\n");
+    let cases = [
+        ("layout.gaps", "10"),
+        ("layout.border.width", "2"),
+        ("layout.focus-ring.width", "3"),
+        ("layout.struts.left", "5"),
+        ("animations.off", "true"),
+        ("animations.slowdown", "2"),
+        ("animations.window-open.duration-ms", "200"),
+        ("animations.window-open.curve", "\"ease-out\""),
+        ("input.keyboard.xkb.layout", "\"us\""),
+        ("input.keyboard.repeat-delay", "300"),
+        ("input.keyboard.repeat-rate", "30"),
+        ("input.keyboard.track-layout", "\"global\""),
+        ("input.keyboard.numlock", "true"),
+        ("input.touchpad.tap", "true"),
+        ("input.touchpad.natural-scroll", "true"),
+        ("input.touchpad.dwt", "true"),
+        ("input.touchpad.accel-speed", "0.2"),
+        ("input.touchpad.accel-profile", "\"adaptive\""),
+        ("input.mouse.accel-speed", "0.1"),
+        ("input.mouse.accel-profile", "\"flat\""),
+        ("input.mouse.natural-scroll", "true"),
+        ("cursor.xcursor-size", "24"),
+        ("cursor.xcursor-theme", "\"Adwaita\""),
+        ("screenshot-path", "\"~/Pictures\""),
+        ("hotkey-overlay.skip-at-startup", "true"),
+        ("gestures.hot-corners", "top-left,top-right"),
+        ("gestures.hot-corners.off", "false"),
+        ("gestures.dnd-edge-view-scroll.trigger-width", "100"),
+        ("gestures.dnd-edge-view-scroll.delay-ms", "100"),
+        ("gestures.dnd-edge-view-scroll.max-speed", "3000"),
+        ("gestures.dnd-edge-workspace-switch.trigger-height", "100"),
+        ("gestures.dnd-edge-workspace-switch.delay-ms", "100"),
+        ("gestures.dnd-edge-workspace-switch.max-speed", "3000"),
+        ("clipboard.disable-primary", "true"),
+        ("overview.zoom", "0.5"),
+        ("overview.backdrop-color", "\"#112233\""),
+        ("overview.workspace-shadow.off", "true"),
+        ("overview.workspace-shadow.softness", "10"),
+        ("overview.workspace-shadow.spread", "2"),
+        ("overview.workspace-shadow.color", "\"#000000\""),
+        ("xwayland-satellite.off", "true"),
+        ("xwayland-satellite.path", "\"/usr/bin/xwayland-satellite\""),
+        ("input.disable-power-key-handling", "true"),
+        ("input.workspace-auto-back-and-forth", "true"),
+        ("input.mod-key", "\"Super\""),
+        ("input.mod-key-nested", "\"Alt\""),
+        ("input.trackpoint.natural-scroll", "true"),
+        ("input.trackball.left-handed", "true"),
+        ("input.tablet.map-to-output", "\"eDP-1\""),
+        ("input.tablet.calibration-matrix", "1,0,0,0,1,0"),
+        ("input.touch.click-method", "\"button-areas\""),
+        ("input.touch.accel-speed", "0.2"),
+        ("input.touch.scroll-method", "\"edge\""),
+        ("input.touch.scroll-factor", "1.5"),
+        ("input.touch.drag", "true"),
+        ("debug.enable-overlay-planes", "true"),
+        ("debug.preview-render", "\"screencast\""),
+        ("debug.render-drm-device", "\"/dev/dri/renderD129\""),
+        ("debug.ignore-drm-device", "/dev/dri/card1,/dev/dri/card2"),
+    ];
+    for (key, value) in cases {
+        let output = run(&[
+            "set",
+            "niri",
+            "--path",
+            key,
+            "--value",
+            value,
+            "--config",
+            path.to_str().unwrap(),
+        ]);
+        assert!(output.status.success(), "path {key}: {}", stderr(&output));
+    }
+    let rendered = fs::read_to_string(&path).unwrap();
+    for marker in [
+        "clipboard",
+        "overview",
+        "xwayland-satellite",
+        "trackpoint",
+        "trackball",
+        "tablet",
+        "touch",
+        "debug",
+    ] {
+        assert!(rendered.contains(marker), "missing {marker}: {rendered}");
+    }
+}
+
+#[test]
+fn niri_item_commands_cover_workspaces_and_rules() {
+    let path = temp_config("niri-all-items", b"layout {\n    gaps 8\n}\n");
+    let add_workspace = run_item(
+        "niri",
+        "workspaces",
+        "add",
+        &["--data", "{\"name\":\"web\",\"open_on_output\":\"eDP-1\"}"],
+        &path,
+    );
+    assert!(add_workspace.status.success(), "{}", stderr(&add_workspace));
+
+    let rule = "{\"app_id\":\"firefox\",\"title\":\"Gmail\",\"is_active\":true,\"is_focused\":true,\"open_on_output\":\"eDP-1\",\"open_on_workspace\":\"web\",\"open_maximized\":true,\"open_maximized_to_edges\":true,\"open_fullscreen\":false,\"open_floating\":true,\"open_focused\":true,\"min_width\":400,\"min_height\":300,\"max_width\":1600,\"max_height\":900,\"border_width\":2,\"border_color\":\"#ff0000\",\"focus_ring_width\":3,\"focus_ring_color\":\"#00ff00\",\"default_column_width\":{\"fixed\":1200},\"default_window_height\":{\"proportion\":0.5},\"opacity\":0.9,\"shadow\":{\"off\":false,\"softness\":10,\"spread\":2,\"color\":\"#000000\"}}";
+    let add_rule = run_item("niri", "window-rules", "add", &["--data", rule], &path);
+    assert!(add_rule.status.success(), "{}", stderr(&add_rule));
+
+    let layer = "{\"namespace\":\"notifications\",\"opacity\":0.8,\"block_out_from\":\"screen-capture\",\"geometry_corner_radius\":12,\"place_within_backdrop\":true,\"baba_is_float\":true,\"at_startup\":true,\"shadow\":{\"softness\":5}}";
+    let add_layer = run_item("niri", "layer-rules", "add", &["--data", layer], &path);
+    assert!(add_layer.status.success(), "{}", stderr(&add_layer));
+
+    let rendered = fs::read_to_string(&path).unwrap();
+    for marker in [
+        "workspace",
+        "window-rule",
+        "layer-rule",
+        "border",
+        "focus-ring",
+        "default-column-width",
+        "opacity",
+        "shadow",
+        "is-active",
+        "app-id=\"firefox\"",
+        "namespace=\"notifications\"",
+    ] {
+        assert!(rendered.contains(marker), "missing {marker}: {rendered}");
+    }
+
+    let update = run_item(
+        "niri",
+        "window-rules",
+        "update",
+        &["--key", "firefox", "--data", "{\"is_urgent\":true}"],
+        &path,
+    );
+    assert!(update.status.success(), "{}", stderr(&update));
+    let delete = run_item(
+        "niri",
+        "window-rules",
+        "delete",
+        &["--key", "firefox"],
+        &path,
+    );
+    assert!(delete.status.success(), "{}", stderr(&delete));
+    assert!(!fs::read_to_string(&path).unwrap().contains("Gmail"));
 }

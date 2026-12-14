@@ -1223,9 +1223,8 @@ fn ensure_workspace<'a>(document: &'a mut KdlDocument, name: &str) -> &'a mut Kd
     if let Some(index) = index {
         return &mut document.nodes_mut()[index];
     }
-    let mut node = KdlNode::new("workspace");
-    node.entries_mut()
-        .push(KdlEntry::new(KdlValue::String(name.to_owned())));
+    let mut node = new_node("workspace");
+    node.entries_mut().push(quoted_arg(name));
     document.nodes_mut().push(node);
     let index = document.nodes().len() - 1;
     &mut document.nodes_mut()[index]
@@ -1239,6 +1238,13 @@ fn match_identity(node: &KdlNode) -> Option<(Option<String>, Option<String>)> {
         match entry.name()?.value() {
             "app-id" => app_id = entry.value().as_string().map(str::to_owned),
             "title" => title = entry.value().as_string().map(str::to_owned),
+            "is-active"
+            | "is-focused"
+            | "is-active-in-column"
+            | "is-floating"
+            | "is-window-cast-target"
+            | "is-urgent"
+            | "at-startup" => {}
             _ => return None,
         }
     }
@@ -1283,15 +1289,39 @@ fn apply_window_rules(
         let children = node.ensure_children();
         let match_node = ensure_child(children, "match");
         match_node.entries_mut().retain(|entry| {
-            entry
-                .name()
-                .is_none_or(|name| !matches!(name.value(), "app-id" | "title"))
+            entry.name().is_none_or(|name| {
+                !matches!(
+                    name.value(),
+                    "app-id"
+                        | "title"
+                        | "is-active"
+                        | "is-focused"
+                        | "is-active-in-column"
+                        | "is-floating"
+                        | "is-window-cast-target"
+                        | "is-urgent"
+                        | "at-startup"
+                )
+            })
         });
         if let Some(app_id) = &rule.app_id {
             match_node.entries_mut().push(quoted_prop("app-id", app_id));
         }
         if let Some(title) = &rule.title {
             match_node.entries_mut().push(quoted_prop("title", title));
+        }
+        for (value, key) in [
+            (rule.is_active, "is-active"),
+            (rule.is_focused, "is-focused"),
+            (rule.is_active_in_column, "is-active-in-column"),
+            (rule.is_floating, "is-floating"),
+            (rule.is_window_cast_target, "is-window-cast-target"),
+            (rule.is_urgent, "is-urgent"),
+            (rule.at_startup, "at-startup"),
+        ] {
+            if value == Some(true) {
+                match_node.entries_mut().push(bool_prop(key, true));
+            }
         }
         for (value, key) in [
             (rule.open_on_output.as_deref(), "open-on-output"),
@@ -1697,6 +1727,18 @@ fn bool_prop(name: &str, value: bool) -> KdlEntry {
     let mut entry = KdlEntry::new_prop(name, KdlValue::Bool(value));
     entry.set_format(KdlEntryFormat {
         value_repr: if value { "true" } else { "false" }.to_owned(),
+        leading: " ".to_owned(),
+        autoformat_keep: true,
+        ..KdlEntryFormat::default()
+    });
+    entry
+}
+
+fn quoted_arg(value: &str) -> KdlEntry {
+    let escaped = value.replace('\\', "\\\\").replace('"', "\\\"");
+    let mut entry = KdlEntry::new(KdlValue::String(value.to_owned()));
+    entry.set_format(KdlEntryFormat {
+        value_repr: format!("\"{escaped}\""),
         leading: " ".to_owned(),
         autoformat_keep: true,
         ..KdlEntryFormat::default()

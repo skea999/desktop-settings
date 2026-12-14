@@ -2,6 +2,19 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.40.0] — 2026-12-10
+
+### Added
+
+- Niri CLI completeness: overview backdrop/workspace shadow paths, window-rule
+  identity by app-id or title, and full scalar/item CLI test matrices.
+
+### Fixed
+
+- Workspace node quoting and spacing when created by the applier.
+- Window/layer rule identity matching when boolean match properties are
+  present, preventing duplicate rules on update.
+
 ## [0.39.0] — 2026-12-10
 
 ### Added

@@ -654,3 +654,23 @@ fn reads_and_writes_tablet_calibration_and_touch_extras() {
     let reparsed = NiriConfig::parse(rendered).expect("reparse");
     assert_eq!(reparsed.values().input_touch.scroll_factor, Some(1.5));
 }
+
+#[test]
+fn created_window_rule_round_trips() {
+    let config = NiriConfig::parse("layout {\n    gaps 8\n}\n").expect("parse");
+    let mut desired = config.values().clone();
+    desired.window_rules.push(NiriWindowRule {
+        app_id: Some("firefox".to_owned()),
+        title: Some("Gmail".to_owned()),
+        open_floating: Some(true),
+        ..NiriWindowRule::default()
+    });
+    let rendered = apply(&config, &desired).expect("apply");
+    println!("{rendered}");
+    let reparsed = NiriConfig::parse(rendered).expect("reparse");
+    assert_eq!(reparsed.values().window_rules.len(), 1);
+    assert_eq!(
+        reparsed.values().window_rules[0].app_id.as_deref(),
+        Some("firefox")
+    );
+}

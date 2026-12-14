@@ -22,4 +22,4 @@ Missing groups (preserved untouched, not editable):
 | hot corners | **done:** per-corner toggles + off |
 | debug | **done:** 17 flags, preview-render, DRM device paths and ignore list |
 
-Each group needs a typed model, guided fields, CLI parity, and tests.
+All managed groups have CLI parity (`set` scalar paths and per-item `item` commands for outputs, environment, spawn, binds, workspaces, window rules, layer rules) and automated tests.

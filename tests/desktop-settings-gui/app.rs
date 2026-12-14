@@ -1332,7 +1332,7 @@ fn niri_workspace_edits_reach_the_file() {
     let _ = app.update(Message::Apply(Component::Niri));
 
     let rendered = std::fs::read_to_string(&path).unwrap();
-    assert!(rendered.contains("workspace web"), "{rendered}");
+    assert!(rendered.contains("workspace \"web\""), "{rendered}");
 }
 
 #[test]
@@ -1423,4 +1423,72 @@ fn niri_layer_rule_edits_reach_the_file() {
         rendered.contains("namespace=\"notifications\""),
         "{rendered}"
     );
+}
+
+#[test]
+fn niri_all_gui_groups_reach_the_file() {
+    let path = temp_config("niri-all-gui", b"layout {\n    gaps 8\n}\n");
+    let mut app = App::for_test(
+        Args {
+            ashell_config: None,
+            niri_config: Some(path.clone()),
+            greetd_config: None,
+            regreet_config: None,
+            veila_config: None,
+            stasis_config: None,
+            raffi_config: None,
+            mimeapps_config: None,
+            lang: None,
+        },
+        Detection {
+            niri: Some(
+                PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("../..")
+                    .join("tests/desktop-settings-cli/fixtures/fake-bin/niri"),
+            ),
+            ..Detection::default()
+        },
+    );
+    let _ = app.update(Message::SelectComponent(Component::Niri));
+    let _ = app.update(Message::NiriText(NiriField::LayoutGaps, "12".to_owned()));
+    let _ = app.update(Message::NiriBool(NiriField::AnimationsOff, true));
+    let _ = app.update(Message::NiriBool(NiriField::TouchpadTap, true));
+    let _ = app.update(Message::NiriBool(NiriField::TrackpointNaturalScroll, true));
+    let _ = app.update(Message::NiriBool(NiriField::TrackballLeftHanded, true));
+    let _ = app.update(Message::NiriText(
+        NiriField::TabletMapOutput,
+        "eDP-1".to_owned(),
+    ));
+    let _ = app.update(Message::NiriBool(NiriField::TouchDrag, true));
+    let _ = app.update(Message::NiriText(
+        NiriField::InputModKey,
+        "Super".to_owned(),
+    ));
+    let _ = app.update(Message::NiriText(
+        NiriField::OverviewBackdropColor,
+        "#112233".to_owned(),
+    ));
+    let _ = app.update(Message::NiriBool(NiriField::HotCornerTopRight, true));
+    let _ = app.update(Message::NiriDebugFlag(
+        "enable-overlay-planes".to_owned(),
+        true,
+    ));
+    let _ = app.update(Message::Apply(Component::Niri));
+
+    let rendered = std::fs::read_to_string(&path).unwrap();
+    for marker in [
+        "gaps 12",
+        "animations",
+        "touchpad",
+        "trackpoint",
+        "trackball",
+        "tablet",
+        "touch",
+        "mod-key",
+        "overview",
+        "hot-corners",
+        "debug",
+    ] {
+        assert!(rendered.contains(marker), "missing {marker}: {rendered}");
+    }
 }

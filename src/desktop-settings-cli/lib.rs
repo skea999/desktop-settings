@@ -867,6 +867,31 @@ fn set_niri_value(values: &mut NiriValues, path: &str, value: &str) -> Result<()
         "cursor.xcursor-theme" => values.cursor_theme = Some(string()),
         "screenshot-path" => values.screenshot_path = Some(string()),
         "overview.zoom" => values.overview_zoom = Some(number()?),
+        "overview.backdrop-color" => values.overview_backdrop_color = Some(string()),
+        "overview.workspace-shadow.off" => {
+            values
+                .overview_workspace_shadow
+                .get_or_insert_with(Default::default)
+                .off = Some(boolean()?);
+        }
+        "overview.workspace-shadow.softness" => {
+            values
+                .overview_workspace_shadow
+                .get_or_insert_with(Default::default)
+                .softness = Some(number()?);
+        }
+        "overview.workspace-shadow.spread" => {
+            values
+                .overview_workspace_shadow
+                .get_or_insert_with(Default::default)
+                .spread = Some(number()?);
+        }
+        "overview.workspace-shadow.color" => {
+            values
+                .overview_workspace_shadow
+                .get_or_insert_with(Default::default)
+                .color = Some(string());
+        }
         "xwayland-satellite.off" => values.xwayland_satellite_off = Some(boolean()?),
         "xwayland-satellite.path" => values.xwayland_satellite_path = Some(string()),
         "clipboard.disable-primary" => values.clipboard_disable_primary = Some(boolean()?),
@@ -1256,6 +1281,13 @@ fn item_position(
 }
 
 fn item_identity(kind: ItemKind, item: &serde_json::Value) -> Option<String> {
+    if kind == ItemKind::WindowRules {
+        return item
+            .get("app_id")
+            .and_then(serde_json::Value::as_str)
+            .or_else(|| item.get("title").and_then(serde_json::Value::as_str))
+            .map(str::to_owned);
+    }
     let field = match kind {
         ItemKind::Binds => "key",
         ItemKind::Workspaces => "name",
