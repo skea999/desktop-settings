@@ -548,3 +548,6 @@ niri-rule-border-width = Border width
 niri-rule-border-color = Border color
 niri-rule-focus-width = Focus ring width
 niri-rule-focus-color = Focus ring color
+niri-rule-default-column = Default column width
+niri-rule-default-window = Default window height
+niri-rule-opacity = Opacity

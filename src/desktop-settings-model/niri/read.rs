@@ -4,8 +4,8 @@ use kdl::{KdlDocument, KdlNode, KdlValue};
 
 use super::values::{
     NiriBindAction, NiriEdgeGesture, NiriEnvVar, NiriGestures, NiriKeybind, NiriOutput,
-    NiriPosition, NiriSpawn, NiriStruts, NiriTablet, NiriTouch, NiriTrackpoint, NiriValues,
-    NiriVrr, NiriWindowRule, NiriWorkspace,
+    NiriPosition, NiriRuleSize, NiriSpawn, NiriStruts, NiriTablet, NiriTouch, NiriTrackpoint,
+    NiriValues, NiriVrr, NiriWindowRule, NiriWorkspace,
 };
 use crate::error::Error;
 
@@ -179,9 +179,37 @@ fn window_rules(doc: &KdlDocument) -> Vec<NiriWindowRule> {
                 border_color: group_string(node, "border", "color"),
                 focus_ring_width: group_number(node, "focus-ring", "width"),
                 focus_ring_color: group_string(node, "focus-ring", "color"),
+                default_column_width: rule_size(node, "default-column-width"),
+                default_window_height: rule_size(node, "default-window-height"),
+                opacity: node
+                    .children()
+                    .and_then(|children| children.get("opacity"))
+                    .and_then(|opacity| opacity.entries().first())
+                    .and_then(|entry| entry.value().as_float()),
             })
         })
         .collect()
+}
+
+fn rule_size(node: &KdlNode, group: &str) -> Option<NiriRuleSize> {
+    let group = node.children()?.get(group)?.children()?;
+    let fixed = group
+        .get("fixed")
+        .and_then(|child| child.entries().first())
+        .and_then(|entry| entry.value().as_integer())
+        .and_then(|value| u32::try_from(value).ok());
+    let proportion = group
+        .get("proportion")
+        .and_then(|child| child.entries().first())
+        .and_then(|entry| entry.value().as_float())
+        .or_else(|| {
+            group
+                .get("proportion")
+                .and_then(|child| child.entries().first())
+                .and_then(|entry| entry.value().as_integer())
+                .map(|value| value as f64)
+        });
+    (fixed.is_some() || proportion.is_some()).then_some(NiriRuleSize { fixed, proportion })
 }
 
 fn group_node<'a>(node: &'a KdlNode, group: &str, key: &str) -> Option<&'a KdlNode> {

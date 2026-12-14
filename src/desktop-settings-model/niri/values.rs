@@ -86,6 +86,17 @@ pub struct NiriWindowRule {
     pub border_color: Option<String>,
     pub focus_ring_width: Option<f64>,
     pub focus_ring_color: Option<String>,
+    pub default_column_width: Option<NiriRuleSize>,
+    pub default_window_height: Option<NiriRuleSize>,
+    pub opacity: Option<f64>,
+}
+
+/// Fixed pixel or proportional window-rule size.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NiriRuleSize {
+    pub fixed: Option<u32>,
+    pub proportion: Option<f64>,
 }
 
 /// Tablet settings.

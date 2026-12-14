@@ -548,3 +548,6 @@ niri-rule-border-width = Larghezza bordo
 niri-rule-border-color = Colore bordo
 niri-rule-focus-width = Larghezza anello focus
 niri-rule-focus-color = Colore anello focus
+niri-rule-default-column = Larghezza colonna predefinita
+niri-rule-default-window = Altezza finestra predefinita
+niri-rule-opacity = Opacità

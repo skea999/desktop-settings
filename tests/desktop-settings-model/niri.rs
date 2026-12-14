@@ -2,8 +2,8 @@
 
 use desktop_settings_model::Error;
 use desktop_settings_model::niri::{
-    NiriBindAction, NiriConfig, NiriEnvVar, NiriKeybind, NiriOutput, NiriPosition, NiriSpawn,
-    NiriValues, NiriVrr, NiriWindowRule, NiriWorkspace, apply::apply,
+    NiriBindAction, NiriConfig, NiriEnvVar, NiriKeybind, NiriOutput, NiriPosition, NiriRuleSize,
+    NiriSpawn, NiriValues, NiriVrr, NiriWindowRule, NiriWorkspace, apply::apply,
 };
 
 const FULL: &str = include_str!("fixtures/niri-full.kdl");
@@ -487,5 +487,32 @@ fn reads_and_writes_window_rule_border() {
     assert_eq!(
         reparsed.values().window_rules[0].focus_ring_width,
         Some(3.0)
+    );
+}
+
+#[test]
+fn reads_and_writes_window_rule_default_sizes_and_opacity() {
+    let source = "window-rule {\n    match app-id=\"firefox\"\n    default-column-width { fixed 1200; }\n    opacity 0.9\n}\n";
+    let config = NiriConfig::parse(source).expect("parse niri");
+    let rule = &config.values().window_rules[0];
+    assert_eq!(
+        rule.default_column_width.as_ref().unwrap().fixed,
+        Some(1200)
+    );
+    assert_eq!(rule.opacity, Some(0.9));
+    let mut desired = config.values().clone();
+    desired.window_rules[0].default_window_height = Some(NiriRuleSize {
+        fixed: None,
+        proportion: Some(0.5),
+    });
+    let rendered = apply(&config, &desired).expect("apply");
+    let reparsed = NiriConfig::parse(rendered).expect("reparse");
+    assert_eq!(
+        reparsed.values().window_rules[0]
+            .default_window_height
+            .as_ref()
+            .unwrap()
+            .proportion,
+        Some(0.5)
     );
 }

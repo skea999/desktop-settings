@@ -23,8 +23,8 @@ use desktop_settings_model::ashell::{
 use desktop_settings_model::greetd::{self, GreetdConfig, GreetdValues};
 use desktop_settings_model::mimeapps::{self, MimeappsConfig, MimeappsValues, ROLES};
 use desktop_settings_model::niri::{
-    self, NiriBindAction, NiriConfig, NiriEnvVar, NiriKeybind, NiriOutput, NiriPosition, NiriSpawn,
-    NiriValues, NiriVrr, NiriWindowRule, NiriWorkspace,
+    self, NiriBindAction, NiriConfig, NiriEnvVar, NiriKeybind, NiriOutput, NiriPosition,
+    NiriRuleSize, NiriSpawn, NiriValues, NiriVrr, NiriWindowRule, NiriWorkspace,
 };
 use desktop_settings_model::raffi::{self, RaffiConfig, RaffiValues};
 use desktop_settings_model::regreet::{self, RegreetConfig, RegreetValues};
@@ -553,6 +553,9 @@ pub enum NiriWindowRuleField {
     BorderColor,
     FocusRingWidth,
     FocusRingColor,
+    DefaultColumnWidth,
+    DefaultWindowHeight,
+    RuleOpacity,
 }
 
 impl NiriWindowRuleField {
@@ -565,6 +568,8 @@ impl NiriWindowRuleField {
             Self::MinWidth | Self::MinHeight | Self::MaxWidth | Self::MaxHeight => "e.g. 800",
             Self::BorderWidth | Self::FocusRingWidth => "e.g. 2",
             Self::BorderColor | Self::FocusRingColor => "e.g. #ff0000",
+            Self::DefaultColumnWidth | Self::DefaultWindowHeight => "fixed:1200 or proportion:0.75",
+            Self::RuleOpacity => "0.0 to 1.0",
             _ => "",
         }
     }
@@ -4907,6 +4912,13 @@ impl App {
                 NiriWindowRuleField::BorderColor => rule.border_color = text,
                 NiriWindowRuleField::FocusRingWidth => rule.focus_ring_width = value.parse().ok(),
                 NiriWindowRuleField::FocusRingColor => rule.focus_ring_color = text,
+                NiriWindowRuleField::DefaultColumnWidth => {
+                    rule.default_column_width = parse_rule_size(value);
+                }
+                NiriWindowRuleField::DefaultWindowHeight => {
+                    rule.default_window_height = parse_rule_size(value);
+                }
+                NiriWindowRuleField::RuleOpacity => rule.opacity = value.parse().ok(),
                 _ => {}
             }
         }
@@ -7457,6 +7469,21 @@ impl App {
                     rule.focus_ring_color.clone().unwrap_or_default(),
                     NiriWindowRuleField::FocusRingColor,
                 ),
+                (
+                    "niri-rule-default-column",
+                    rule_size_text(rule.default_column_width.as_ref()),
+                    NiriWindowRuleField::DefaultColumnWidth,
+                ),
+                (
+                    "niri-rule-default-window",
+                    rule_size_text(rule.default_window_height.as_ref()),
+                    NiriWindowRuleField::DefaultWindowHeight,
+                ),
+                (
+                    "niri-rule-opacity",
+                    number_text(rule.opacity),
+                    NiriWindowRuleField::RuleOpacity,
+                ),
             ] {
                 items = items.push(
                     row![
@@ -9929,6 +9956,35 @@ fn set_preview_color(
         3 => colors.text_muted = value,
         4 => colors.accent = value,
         _ => colors.border = value,
+    }
+}
+
+fn parse_rule_size(value: &str) -> Option<NiriRuleSize> {
+    if let Some(fixed) = value.strip_prefix("fixed:") {
+        return Some(NiriRuleSize {
+            fixed: fixed.trim().parse().ok(),
+            proportion: None,
+        });
+    }
+    if let Some(proportion) = value.strip_prefix("proportion:") {
+        return Some(NiriRuleSize {
+            fixed: None,
+            proportion: proportion.trim().parse().ok(),
+        });
+    }
+    None
+}
+
+fn rule_size_text(size: Option<&NiriRuleSize>) -> String {
+    let Some(size) = size else {
+        return String::new();
+    };
+    if let Some(fixed) = size.fixed {
+        format!("fixed:{fixed}")
+    } else if let Some(proportion) = size.proportion {
+        format!("proportion:{proportion}")
+    } else {
+        String::new()
     }
 }
 

@@ -1227,6 +1227,38 @@ fn apply_window_rules(
                     .retain(|node| node.name().value() != key),
             }
         }
+        for (size, key) in [
+            (rule.default_column_width.as_ref(), "default-column-width"),
+            (rule.default_window_height.as_ref(), "default-window-height"),
+        ] {
+            match size {
+                Some(size) => {
+                    let node = ensure_child(children, key);
+                    let inner = node.ensure_children();
+                    inner.nodes_mut().clear();
+                    if let Some(fixed) = size.fixed {
+                        let child = ensure_child(inner, "fixed");
+                        set_arg(child, KdlValue::Integer(i128::from(fixed)));
+                    }
+                    if let Some(proportion) = size.proportion {
+                        let child = ensure_child(inner, "proportion");
+                        set_arg(child, KdlValue::Float(proportion));
+                    }
+                }
+                None => children
+                    .nodes_mut()
+                    .retain(|node| node.name().value() != key),
+            }
+        }
+        match rule.opacity {
+            Some(opacity) => {
+                let child = ensure_child(children, "opacity");
+                set_arg(child, KdlValue::Float(opacity));
+            }
+            None => children
+                .nodes_mut()
+                .retain(|node| node.name().value() != "opacity"),
+        }
         for (group, width, color) in [
             ("border", rule.border_width, rule.border_color.as_deref()),
             (
