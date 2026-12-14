@@ -551,3 +551,7 @@ niri-rule-focus-color = Focus ring color
 niri-rule-default-column = Default column width
 niri-rule-default-window = Default window height
 niri-rule-opacity = Opacity
+niri-rule-shadow-softness = Shadow softness
+niri-rule-shadow-spread = Shadow spread
+niri-rule-shadow-color = Shadow color
+niri-rule-shadow-off = Disable shadow

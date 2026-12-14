@@ -551,3 +551,7 @@ niri-rule-focus-color = Colore anello focus
 niri-rule-default-column = Larghezza colonna predefinita
 niri-rule-default-window = Altezza finestra predefinita
 niri-rule-opacity = Opacità
+niri-rule-shadow-softness = Morbidezza ombra
+niri-rule-shadow-spread = Espansione ombra
+niri-rule-shadow-color = Colore ombra
+niri-rule-shadow-off = Disattiva ombra

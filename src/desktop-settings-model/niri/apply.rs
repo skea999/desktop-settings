@@ -1250,6 +1250,41 @@ fn apply_window_rules(
                     .retain(|node| node.name().value() != key),
             }
         }
+        match &rule.shadow {
+            Some(shadow) => {
+                let node = ensure_child(children, "shadow");
+                let inner = node.ensure_children();
+                if shadow.off == Some(true) {
+                    let child = ensure_child(inner, "off");
+                    child.entries_mut().clear();
+                } else {
+                    inner
+                        .nodes_mut()
+                        .retain(|node| node.name().value() != "off");
+                }
+                for (value, key) in [(shadow.softness, "softness"), (shadow.spread, "spread")] {
+                    match value {
+                        Some(value) => {
+                            let child = ensure_child(inner, key);
+                            set_arg(child, KdlValue::Float(value));
+                        }
+                        None => inner.nodes_mut().retain(|node| node.name().value() != key),
+                    }
+                }
+                match shadow.color.as_deref() {
+                    Some(color) => {
+                        let child = ensure_child(inner, "color");
+                        set_arg(child, KdlValue::String(color.to_owned()));
+                    }
+                    None => inner
+                        .nodes_mut()
+                        .retain(|node| node.name().value() != "color"),
+                }
+            }
+            None => children
+                .nodes_mut()
+                .retain(|node| node.name().value() != "shadow"),
+        }
         match rule.opacity {
             Some(opacity) => {
                 let child = ensure_child(children, "opacity");

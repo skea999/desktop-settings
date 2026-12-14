@@ -89,6 +89,17 @@ pub struct NiriWindowRule {
     pub default_column_width: Option<NiriRuleSize>,
     pub default_window_height: Option<NiriRuleSize>,
     pub opacity: Option<f64>,
+    pub shadow: Option<NiriRuleShadow>,
+}
+
+/// Window-rule shadow overrides.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NiriRuleShadow {
+    pub off: Option<bool>,
+    pub softness: Option<f64>,
+    pub spread: Option<f64>,
+    pub color: Option<String>,
 }
 
 /// Fixed pixel or proportional window-rule size.

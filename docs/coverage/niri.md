@@ -13,7 +13,7 @@ Missing groups (preserved untouched, not editable):
 
 | Group | Notes |
 |---|---|
-| window rules | **done (GUI + CLI):** app-id/title + open output/workspace/maximized/fullscreen/floating/focused. **Missing:** shadow (default sizes/opacity done) |
+| window rules | **done (GUI + CLI):** matches, open behavior, sizes, border, focus-ring, defaults, opacity, shadow |
 | layer rules | layer-shell rules |
 | named workspaces | **done:** name + open-on-output (GUI + CLI) |
 | overview | **zoom done**; backdrop colour and workspace shadow missing |

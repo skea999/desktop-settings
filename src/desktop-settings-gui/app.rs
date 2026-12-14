@@ -556,6 +556,10 @@ pub enum NiriWindowRuleField {
     DefaultColumnWidth,
     DefaultWindowHeight,
     RuleOpacity,
+    ShadowOff,
+    ShadowSoftness,
+    ShadowSpread,
+    ShadowColor,
 }
 
 impl NiriWindowRuleField {
@@ -570,6 +574,9 @@ impl NiriWindowRuleField {
             Self::BorderColor | Self::FocusRingColor => "e.g. #ff0000",
             Self::DefaultColumnWidth | Self::DefaultWindowHeight => "fixed:1200 or proportion:0.75",
             Self::RuleOpacity => "0.0 to 1.0",
+            Self::ShadowSoftness | Self::ShadowSpread => "e.g. 10",
+            Self::ShadowColor => "e.g. #000000",
+            Self::ShadowOff => "",
             _ => "",
         }
     }
@@ -4919,6 +4926,16 @@ impl App {
                     rule.default_window_height = parse_rule_size(value);
                 }
                 NiriWindowRuleField::RuleOpacity => rule.opacity = value.parse().ok(),
+                NiriWindowRuleField::ShadowSoftness => {
+                    rule.shadow.get_or_insert_with(Default::default).softness = value.parse().ok();
+                }
+                NiriWindowRuleField::ShadowSpread => {
+                    rule.shadow.get_or_insert_with(Default::default).spread = value.parse().ok();
+                }
+                NiriWindowRuleField::ShadowColor => {
+                    rule.shadow.get_or_insert_with(Default::default).color = text;
+                }
+                NiriWindowRuleField::ShadowOff => {}
                 _ => {}
             }
         }
@@ -4942,6 +4959,9 @@ impl App {
                 NiriWindowRuleField::OpenFullscreen => rule.open_fullscreen = Some(value),
                 NiriWindowRuleField::OpenFloating => rule.open_floating = Some(value),
                 NiriWindowRuleField::OpenFocused => rule.open_focused = Some(value),
+                NiriWindowRuleField::ShadowOff => {
+                    rule.shadow.get_or_insert_with(Default::default).off = Some(value);
+                }
                 _ => {}
             }
         }
@@ -7484,6 +7504,24 @@ impl App {
                     number_text(rule.opacity),
                     NiriWindowRuleField::RuleOpacity,
                 ),
+                (
+                    "niri-rule-shadow-softness",
+                    number_text(rule.shadow.as_ref().and_then(|shadow| shadow.softness)),
+                    NiriWindowRuleField::ShadowSoftness,
+                ),
+                (
+                    "niri-rule-shadow-spread",
+                    number_text(rule.shadow.as_ref().and_then(|shadow| shadow.spread)),
+                    NiriWindowRuleField::ShadowSpread,
+                ),
+                (
+                    "niri-rule-shadow-color",
+                    rule.shadow
+                        .as_ref()
+                        .and_then(|shadow| shadow.color.clone())
+                        .unwrap_or_default(),
+                    NiriWindowRuleField::ShadowColor,
+                ),
             ] {
                 items = items.push(
                     row![
@@ -7495,6 +7533,18 @@ impl App {
                     .spacing(8),
                 );
             }
+            items = items.push(
+                checkbox(
+                    rule.shadow
+                        .as_ref()
+                        .and_then(|shadow| shadow.off)
+                        .unwrap_or(false),
+                )
+                .label(self.tr("niri-rule-shadow-off", &[]))
+                .on_toggle(move |value| {
+                    Message::NiriWindowRuleBool(index, NiriWindowRuleField::ShadowOff, value)
+                }),
+            );
             for (label, checked, field) in [
                 (
                     "niri-rule-maximized",

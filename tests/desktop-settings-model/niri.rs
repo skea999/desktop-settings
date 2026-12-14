@@ -516,3 +516,32 @@ fn reads_and_writes_window_rule_default_sizes_and_opacity() {
         Some(0.5)
     );
 }
+
+#[test]
+fn reads_and_writes_window_rule_shadow() {
+    let source = "window-rule {\n    match app-id=\"firefox\"\n    shadow {\n        softness 10\n        color \"#000000\"\n    }\n}\n";
+    let config = NiriConfig::parse(source).expect("parse niri");
+    assert_eq!(
+        config.values().window_rules[0]
+            .shadow
+            .as_ref()
+            .unwrap()
+            .softness,
+        Some(10.0)
+    );
+    let mut desired = config.values().clone();
+    desired.window_rules[0]
+        .shadow
+        .get_or_insert_with(Default::default)
+        .off = Some(true);
+    let rendered = apply(&config, &desired).expect("apply");
+    let reparsed = NiriConfig::parse(rendered).expect("reparse");
+    assert_eq!(
+        reparsed.values().window_rules[0]
+            .shadow
+            .as_ref()
+            .unwrap()
+            .off,
+        Some(true)
+    );
+}

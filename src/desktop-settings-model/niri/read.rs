@@ -4,8 +4,8 @@ use kdl::{KdlDocument, KdlNode, KdlValue};
 
 use super::values::{
     NiriBindAction, NiriEdgeGesture, NiriEnvVar, NiriGestures, NiriKeybind, NiriOutput,
-    NiriPosition, NiriRuleSize, NiriSpawn, NiriStruts, NiriTablet, NiriTouch, NiriTrackpoint,
-    NiriValues, NiriVrr, NiriWindowRule, NiriWorkspace,
+    NiriPosition, NiriRuleShadow, NiriRuleSize, NiriSpawn, NiriStruts, NiriTablet, NiriTouch,
+    NiriTrackpoint, NiriValues, NiriVrr, NiriWindowRule, NiriWorkspace,
 };
 use crate::error::Error;
 
@@ -186,9 +186,45 @@ fn window_rules(doc: &KdlDocument) -> Vec<NiriWindowRule> {
                     .and_then(|children| children.get("opacity"))
                     .and_then(|opacity| opacity.entries().first())
                     .and_then(|entry| entry.value().as_float()),
+                shadow: rule_shadow(node),
             })
         })
         .collect()
+}
+
+fn rule_shadow(node: &KdlNode) -> Option<NiriRuleShadow> {
+    let shadow = node.children()?.get("shadow")?.children()?;
+    let flag = |key: &str| {
+        shadow.get(key).map(|child| {
+            child
+                .entries()
+                .first()
+                .is_none_or(|entry| entry.value().as_bool().unwrap_or(true))
+        })
+    };
+    let number = |key: &str| {
+        shadow
+            .get(key)
+            .and_then(|child| child.entries().first())
+            .and_then(|entry| {
+                entry
+                    .value()
+                    .as_float()
+                    .or_else(|| entry.value().as_integer().map(|value| value as f64))
+            })
+    };
+    let color = shadow
+        .get("color")
+        .and_then(|child| child.entries().first())
+        .and_then(|entry| entry.value().as_string())
+        .map(str::to_owned);
+    let shadow = NiriRuleShadow {
+        off: flag("off"),
+        softness: number("softness"),
+        spread: number("spread"),
+        color,
+    };
+    (shadow != NiriRuleShadow::default()).then_some(shadow)
 }
 
 fn rule_size(node: &KdlNode, group: &str) -> Option<NiriRuleSize> {

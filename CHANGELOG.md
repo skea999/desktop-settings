@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.35.0] — 2026-12-10
+
+### Added
+
+- Niri window-rule shadow: off, softness, spread, colour, with GUI fields and
+  model tests.
+
 ## [0.34.0] — 2026-12-10
 
 ### Added
