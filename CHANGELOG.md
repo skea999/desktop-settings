@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.31.0] — 2026-12-10
+
+### Added
+
+- Niri window-rule GUI: add/delete rules with app-id/title, open output and
+  workspace, maximized, fullscreen, floating, focused; GUI write test.
+
 ## [0.30.0] — 2026-12-10
 
 ### Added

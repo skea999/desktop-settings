@@ -5,8 +5,8 @@ use std::path::PathBuf;
 use desktop_settings_core::detect::{Component, Detection};
 use desktop_settings_gui::app::{
     AshellField, ButtonField, ConfirmKind, CustomModuleField, GreetdField, NiriEnvField, NiriField,
-    NiriOutputField, NiriWorkspaceField, RaffiField, RegreetField, StasisField, VeilaField,
-    WebSearchField, WindowKind, page_bounds,
+    NiriOutputField, NiriWindowRuleField, NiriWorkspaceField, RaffiField, RegreetField,
+    StasisField, VeilaField, WebSearchField, WindowKind, page_bounds,
 };
 use desktop_settings_gui::{App, Args, Message, Section};
 use desktop_settings_model::ashell::AshellConfig;
@@ -1333,4 +1333,48 @@ fn niri_workspace_edits_reach_the_file() {
 
     let rendered = std::fs::read_to_string(&path).unwrap();
     assert!(rendered.contains("workspace web"), "{rendered}");
+}
+
+#[test]
+fn niri_window_rule_edits_reach_the_file() {
+    let path = temp_config("niri-rule-gui", b"layout {\n    gaps 8\n}\n");
+    let mut app = App::for_test(
+        Args {
+            ashell_config: None,
+            niri_config: Some(path.clone()),
+            greetd_config: None,
+            regreet_config: None,
+            veila_config: None,
+            stasis_config: None,
+            raffi_config: None,
+            mimeapps_config: None,
+            lang: None,
+        },
+        Detection {
+            niri: Some(
+                PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("../..")
+                    .join("tests/desktop-settings-cli/fixtures/fake-bin/niri"),
+            ),
+            ..Detection::default()
+        },
+    );
+    let _ = app.update(Message::SelectComponent(Component::Niri));
+    let _ = app.update(Message::NiriWindowRuleAdd);
+    let _ = app.update(Message::NiriWindowRuleText(
+        0,
+        NiriWindowRuleField::AppId,
+        "firefox".to_owned(),
+    ));
+    let _ = app.update(Message::NiriWindowRuleBool(
+        0,
+        NiriWindowRuleField::OpenFloating,
+        true,
+    ));
+    let _ = app.update(Message::Apply(Component::Niri));
+
+    let rendered = std::fs::read_to_string(&path).unwrap();
+    assert!(rendered.contains("window-rule"), "{rendered}");
+    assert!(rendered.contains("app-id=\"firefox\""), "{rendered}");
+    assert!(rendered.contains("open-floating"), "{rendered}");
 }

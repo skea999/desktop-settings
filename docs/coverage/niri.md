@@ -13,7 +13,7 @@ Missing groups (preserved untouched, not editable):
 
 | Group | Notes |
 |---|---|
-| window rules | **model/CLI done:** app-id/title + open output/workspace/maximized/fullscreen/floating/focused; GUI and remaining fields missing |
+| window rules | **done (GUI + CLI):** app-id/title + open output/workspace/maximized/fullscreen/floating/focused. **Missing:** size/border/shadow rules |
 | layer rules | layer-shell rules |
 | named workspaces | **done:** name + open-on-output (GUI + CLI) |
 | overview | **zoom done**; backdrop colour and workspace shadow missing |

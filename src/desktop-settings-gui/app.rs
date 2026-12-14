@@ -24,7 +24,7 @@ use desktop_settings_model::greetd::{self, GreetdConfig, GreetdValues};
 use desktop_settings_model::mimeapps::{self, MimeappsConfig, MimeappsValues, ROLES};
 use desktop_settings_model::niri::{
     self, NiriBindAction, NiriConfig, NiriEnvVar, NiriKeybind, NiriOutput, NiriPosition, NiriSpawn,
-    NiriValues, NiriVrr, NiriWorkspace,
+    NiriValues, NiriVrr, NiriWindowRule, NiriWorkspace,
 };
 use desktop_settings_model::raffi::{self, RaffiConfig, RaffiValues};
 use desktop_settings_model::regreet::{self, RegreetConfig, RegreetValues};
@@ -531,6 +531,32 @@ impl NiriOutputField {
 pub enum NiriWorkspaceField {
     Name,
     OpenOnOutput,
+}
+
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NiriWindowRuleField {
+    AppId,
+    Title,
+    OpenOnOutput,
+    OpenOnWorkspace,
+    OpenMaximized,
+    OpenMaximizedToEdges,
+    OpenFullscreen,
+    OpenFloating,
+    OpenFocused,
+}
+
+impl NiriWindowRuleField {
+    fn placeholder(self) -> &'static str {
+        match self {
+            Self::AppId => "e.g. firefox",
+            Self::Title => "e.g. Gmail",
+            Self::OpenOnOutput => "e.g. eDP-1",
+            Self::OpenOnWorkspace => "e.g. web",
+            _ => "",
+        }
+    }
 }
 
 impl NiriWorkspaceField {
@@ -1072,6 +1098,10 @@ pub enum Message {
     NiriWorkspaceAdd,
     NiriWorkspaceDelete(usize),
     NiriWorkspaceText(usize, NiriWorkspaceField, String),
+    NiriWindowRuleAdd,
+    NiriWindowRuleDelete(usize),
+    NiriWindowRuleText(usize, NiriWindowRuleField, String),
+    NiriWindowRuleBool(usize, NiriWindowRuleField, bool),
     CustomModuleAdd,
     CustomModuleText(usize, CustomModuleField, String),
     CustomModuleDelete(usize),
@@ -1502,6 +1532,22 @@ impl App {
             }
             Message::NiriWorkspaceText(index, field, value) => {
                 self.update_niri_workspace(index, field, &value);
+                Task::none()
+            }
+            Message::NiriWindowRuleAdd => {
+                self.add_niri_window_rule();
+                Task::none()
+            }
+            Message::NiriWindowRuleDelete(index) => {
+                self.delete_niri_window_rule(index);
+                Task::none()
+            }
+            Message::NiriWindowRuleText(index, field, value) => {
+                self.update_niri_window_rule_text(index, field, &value);
+                Task::none()
+            }
+            Message::NiriWindowRuleBool(index, field, value) => {
+                self.update_niri_window_rule_bool(index, field, value);
                 Task::none()
             }
             Message::OpenAshellButtons => {
@@ -4811,6 +4857,66 @@ impl App {
         self.render_niri_draft();
     }
 
+    fn add_niri_window_rule(&mut self) {
+        if let Some(form) = &mut self.niri_form {
+            form.values.window_rules.push(NiriWindowRule::default());
+        }
+        self.render_niri_draft();
+    }
+
+    fn delete_niri_window_rule(&mut self, index: usize) {
+        if let Some(form) = &mut self.niri_form
+            && index < form.values.window_rules.len()
+        {
+            form.values.window_rules.remove(index);
+        }
+        self.render_niri_draft();
+    }
+
+    fn update_niri_window_rule_text(
+        &mut self,
+        index: usize,
+        field: NiriWindowRuleField,
+        value: &str,
+    ) {
+        if let Some(form) = &mut self.niri_form
+            && let Some(rule) = form.values.window_rules.get_mut(index)
+        {
+            let text = (!value.is_empty()).then(|| value.to_owned());
+            match field {
+                NiriWindowRuleField::AppId => rule.app_id = text,
+                NiriWindowRuleField::Title => rule.title = text,
+                NiriWindowRuleField::OpenOnOutput => rule.open_on_output = text,
+                NiriWindowRuleField::OpenOnWorkspace => rule.open_on_workspace = text,
+                _ => {}
+            }
+        }
+        self.render_niri_draft();
+    }
+
+    fn update_niri_window_rule_bool(
+        &mut self,
+        index: usize,
+        field: NiriWindowRuleField,
+        value: bool,
+    ) {
+        if let Some(form) = &mut self.niri_form
+            && let Some(rule) = form.values.window_rules.get_mut(index)
+        {
+            match field {
+                NiriWindowRuleField::OpenMaximized => rule.open_maximized = Some(value),
+                NiriWindowRuleField::OpenMaximizedToEdges => {
+                    rule.open_maximized_to_edges = Some(value);
+                }
+                NiriWindowRuleField::OpenFullscreen => rule.open_fullscreen = Some(value),
+                NiriWindowRuleField::OpenFloating => rule.open_floating = Some(value),
+                NiriWindowRuleField::OpenFocused => rule.open_focused = Some(value),
+                _ => {}
+            }
+        }
+        self.render_niri_draft();
+    }
+
     fn add_niri_output(&mut self) {
         if let Some(form) = &mut self.niri_form {
             form.values.outputs.push(NiriOutput {
@@ -7268,6 +7374,84 @@ impl App {
             button(text(self.tr("niri-workspace-add", &[])))
                 .style(theme::primary_button)
                 .on_press(Message::NiriWorkspaceAdd),
+        );
+        items = items.push(text(self.tr("niri-window-rules", &[])).size(20));
+        for (index, rule) in values.window_rules.iter().enumerate() {
+            for (label, value, field) in [
+                (
+                    "niri-rule-app-id",
+                    rule.app_id.clone().unwrap_or_default(),
+                    NiriWindowRuleField::AppId,
+                ),
+                (
+                    "niri-rule-title",
+                    rule.title.clone().unwrap_or_default(),
+                    NiriWindowRuleField::Title,
+                ),
+                (
+                    "niri-rule-output",
+                    rule.open_on_output.clone().unwrap_or_default(),
+                    NiriWindowRuleField::OpenOnOutput,
+                ),
+                (
+                    "niri-rule-workspace",
+                    rule.open_on_workspace.clone().unwrap_or_default(),
+                    NiriWindowRuleField::OpenOnWorkspace,
+                ),
+            ] {
+                items = items.push(
+                    row![
+                        text(self.tr(label, &[])),
+                        text_input(field.placeholder(), &value)
+                            .on_input(move |value| Message::NiriWindowRuleText(index, field, value))
+                            .width(Fill),
+                    ]
+                    .spacing(8),
+                );
+            }
+            for (label, checked, field) in [
+                (
+                    "niri-rule-maximized",
+                    rule.open_maximized.unwrap_or(false),
+                    NiriWindowRuleField::OpenMaximized,
+                ),
+                (
+                    "niri-rule-maximized-edges",
+                    rule.open_maximized_to_edges.unwrap_or(false),
+                    NiriWindowRuleField::OpenMaximizedToEdges,
+                ),
+                (
+                    "niri-rule-fullscreen",
+                    rule.open_fullscreen.unwrap_or(false),
+                    NiriWindowRuleField::OpenFullscreen,
+                ),
+                (
+                    "niri-rule-floating",
+                    rule.open_floating.unwrap_or(false),
+                    NiriWindowRuleField::OpenFloating,
+                ),
+                (
+                    "niri-rule-focused",
+                    rule.open_focused.unwrap_or(false),
+                    NiriWindowRuleField::OpenFocused,
+                ),
+            ] {
+                items = items.push(
+                    checkbox(checked)
+                        .label(self.tr(label, &[]))
+                        .on_toggle(move |value| Message::NiriWindowRuleBool(index, field, value)),
+                );
+            }
+            items = items.push(
+                button(text(self.tr("delete", &[])))
+                    .style(theme::danger_button)
+                    .on_press(Message::NiriWindowRuleDelete(index)),
+            );
+        }
+        items = items.push(
+            button(text(self.tr("niri-window-rule-add", &[])))
+                .style(theme::primary_button)
+                .on_press(Message::NiriWindowRuleAdd),
         );
         items = items.push(
             button(text(self.tr("niri-outputs", &[])))
