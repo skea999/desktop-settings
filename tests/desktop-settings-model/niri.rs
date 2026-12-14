@@ -461,3 +461,16 @@ fn parses_minimal_window_rule() {
     let source = "    window-rule {\n\n    match app-id=\"firefox\"\n}\n";
     NiriConfig::parse(source).expect("minimal rule");
 }
+
+#[test]
+fn reads_and_writes_window_rule_sizes() {
+    let source =
+        "window-rule {\n    match app-id=\"firefox\"\n    min-width 400\n    max-width 1600\n}\n";
+    let config = NiriConfig::parse(source).expect("parse niri");
+    assert_eq!(config.values().window_rules[0].min_width, Some(400));
+    let mut desired = config.values().clone();
+    desired.window_rules[0].max_height = Some(900);
+    let rendered = apply(&config, &desired).expect("apply");
+    let reparsed = NiriConfig::parse(rendered).expect("reparse");
+    assert_eq!(reparsed.values().window_rules[0].max_height, Some(900));
+}

@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.32.0] — 2026-12-10
+
+### Added
+
+- Niri window-rule size limits: min/max width and height, GUI + model tests;
+  per-item CLI accepts them through rule JSON.
+
 ## [0.31.0] — 2026-12-10
 
 ### Added

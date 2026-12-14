@@ -159,6 +159,22 @@ fn window_rules(doc: &KdlDocument) -> Vec<NiriWindowRule> {
                 open_fullscreen: flag("open-fullscreen"),
                 open_floating: flag("open-floating"),
                 open_focused: flag("open-focused"),
+                min_width: u32_value(
+                    node.children()
+                        .and_then(|children| children.get("min-width")),
+                ),
+                min_height: u32_value(
+                    node.children()
+                        .and_then(|children| children.get("min-height")),
+                ),
+                max_width: u32_value(
+                    node.children()
+                        .and_then(|children| children.get("max-width")),
+                ),
+                max_height: u32_value(
+                    node.children()
+                        .and_then(|children| children.get("max-height")),
+                ),
             })
         })
         .collect()

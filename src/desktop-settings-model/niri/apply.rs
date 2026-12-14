@@ -1228,6 +1228,22 @@ fn apply_window_rules(
             }
         }
         for (value, key) in [
+            (rule.min_width, "min-width"),
+            (rule.min_height, "min-height"),
+            (rule.max_width, "max-width"),
+            (rule.max_height, "max-height"),
+        ] {
+            match value {
+                Some(value) => {
+                    let child = ensure_child(children, key);
+                    set_arg(child, KdlValue::Integer(i128::from(value)));
+                }
+                None => children
+                    .nodes_mut()
+                    .retain(|node| node.name().value() != key),
+            }
+        }
+        for (value, key) in [
             (rule.open_maximized, "open-maximized"),
             (rule.open_maximized_to_edges, "open-maximized-to-edges"),
             (rule.open_fullscreen, "open-fullscreen"),

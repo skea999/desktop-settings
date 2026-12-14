@@ -78,6 +78,10 @@ pub struct NiriWindowRule {
     pub open_fullscreen: Option<bool>,
     pub open_floating: Option<bool>,
     pub open_focused: Option<bool>,
+    pub min_width: Option<u32>,
+    pub min_height: Option<u32>,
+    pub max_width: Option<u32>,
+    pub max_height: Option<u32>,
 }
 
 /// Tablet settings.

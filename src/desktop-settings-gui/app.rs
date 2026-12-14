@@ -545,6 +545,10 @@ pub enum NiriWindowRuleField {
     OpenFullscreen,
     OpenFloating,
     OpenFocused,
+    MinWidth,
+    MinHeight,
+    MaxWidth,
+    MaxHeight,
 }
 
 impl NiriWindowRuleField {
@@ -554,6 +558,7 @@ impl NiriWindowRuleField {
             Self::Title => "e.g. Gmail",
             Self::OpenOnOutput => "e.g. eDP-1",
             Self::OpenOnWorkspace => "e.g. web",
+            Self::MinWidth | Self::MinHeight | Self::MaxWidth | Self::MaxHeight => "e.g. 800",
             _ => "",
         }
     }
@@ -4888,6 +4893,10 @@ impl App {
                 NiriWindowRuleField::Title => rule.title = text,
                 NiriWindowRuleField::OpenOnOutput => rule.open_on_output = text,
                 NiriWindowRuleField::OpenOnWorkspace => rule.open_on_workspace = text,
+                NiriWindowRuleField::MinWidth => rule.min_width = value.parse().ok(),
+                NiriWindowRuleField::MinHeight => rule.min_height = value.parse().ok(),
+                NiriWindowRuleField::MaxWidth => rule.max_width = value.parse().ok(),
+                NiriWindowRuleField::MaxHeight => rule.max_height = value.parse().ok(),
                 _ => {}
             }
         }
@@ -7397,6 +7406,26 @@ impl App {
                     "niri-rule-workspace",
                     rule.open_on_workspace.clone().unwrap_or_default(),
                     NiriWindowRuleField::OpenOnWorkspace,
+                ),
+                (
+                    "niri-rule-min-width",
+                    number_text(rule.min_width),
+                    NiriWindowRuleField::MinWidth,
+                ),
+                (
+                    "niri-rule-min-height",
+                    number_text(rule.min_height),
+                    NiriWindowRuleField::MinHeight,
+                ),
+                (
+                    "niri-rule-max-width",
+                    number_text(rule.max_width),
+                    NiriWindowRuleField::MaxWidth,
+                ),
+                (
+                    "niri-rule-max-height",
+                    number_text(rule.max_height),
+                    NiriWindowRuleField::MaxHeight,
                 ),
             ] {
                 items = items.push(

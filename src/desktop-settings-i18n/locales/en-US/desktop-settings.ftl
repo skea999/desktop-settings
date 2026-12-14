@@ -540,3 +540,7 @@ niri-rule-fullscreen = Open fullscreen
 niri-rule-floating = Open floating
 niri-rule-focused = Open focused
 niri-window-rule-add = Add window rule
+niri-rule-min-width = Minimum width
+niri-rule-min-height = Minimum height
+niri-rule-max-width = Maximum width
+niri-rule-max-height = Maximum height
