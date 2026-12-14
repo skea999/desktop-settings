@@ -56,6 +56,9 @@ pub struct NiriValues {
     pub workspaces: Vec<NiriWorkspace>,
     pub window_rules: Vec<NiriWindowRule>,
     pub layer_rules: Vec<NiriLayerRule>,
+    pub overview_backdrop_color: Option<String>,
+    pub overview_workspace_shadow: Option<NiriRuleShadow>,
+    pub debug: NiriDebug,
 }
 
 /// One named workspace declaration.
@@ -101,6 +104,102 @@ pub struct NiriRuleShadow {
     pub softness: Option<f64>,
     pub spread: Option<f64>,
     pub color: Option<String>,
+}
+
+/// Managed debug flags.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NiriDebug {
+    pub dbus_interfaces_in_non_session_instances: Option<bool>,
+    pub wait_for_frame_completion_before_queueing: Option<bool>,
+    pub enable_overlay_planes: Option<bool>,
+    pub disable_cursor_plane: Option<bool>,
+    pub disable_direct_scanout: Option<bool>,
+    pub keep_max_bpc_unchanged: Option<bool>,
+    pub restrict_primary_scanout_to_matching_format: Option<bool>,
+    pub force_pipewire_invalid_modifier: Option<bool>,
+    pub emulate_zero_presentation_time: Option<bool>,
+    pub disable_resize_throttling: Option<bool>,
+    pub disable_transactions: Option<bool>,
+    pub keep_laptop_panel_on_when_lid_is_closed: Option<bool>,
+    pub disable_monitor_names: Option<bool>,
+    pub strict_new_window_focus_policy: Option<bool>,
+    pub honor_xdg_activation_with_invalid_serial: Option<bool>,
+    pub deactivate_unfocused_windows: Option<bool>,
+    pub skip_cursor_only_updates_during_vrr: Option<bool>,
+}
+
+impl NiriDebug {
+    /// Set one flag by its KDL name.
+    pub fn set(&mut self, key: &str, value: bool) -> bool {
+        let slot = match key {
+            "dbus-interfaces-in-non-session-instances" => {
+                &mut self.dbus_interfaces_in_non_session_instances
+            }
+            "wait-for-frame-completion-before-queueing" => {
+                &mut self.wait_for_frame_completion_before_queueing
+            }
+            "enable-overlay-planes" => &mut self.enable_overlay_planes,
+            "disable-cursor-plane" => &mut self.disable_cursor_plane,
+            "disable-direct-scanout" => &mut self.disable_direct_scanout,
+            "keep-max-bpc-unchanged" => &mut self.keep_max_bpc_unchanged,
+            "restrict-primary-scanout-to-matching-format" => {
+                &mut self.restrict_primary_scanout_to_matching_format
+            }
+            "force-pipewire-invalid-modifier" => &mut self.force_pipewire_invalid_modifier,
+            "emulate-zero-presentation-time" => &mut self.emulate_zero_presentation_time,
+            "disable-resize-throttling" => &mut self.disable_resize_throttling,
+            "disable-transactions" => &mut self.disable_transactions,
+            "keep-laptop-panel-on-when-lid-is-closed" => {
+                &mut self.keep_laptop_panel_on_when_lid_is_closed
+            }
+            "disable-monitor-names" => &mut self.disable_monitor_names,
+            "strict-new-window-focus-policy" => &mut self.strict_new_window_focus_policy,
+            "honor-xdg-activation-with-invalid-serial" => {
+                &mut self.honor_xdg_activation_with_invalid_serial
+            }
+            "deactivate-unfocused-windows" => &mut self.deactivate_unfocused_windows,
+            "skip-cursor-only-updates-during-vrr" => &mut self.skip_cursor_only_updates_during_vrr,
+            _ => return false,
+        };
+        *slot = Some(value);
+        true
+    }
+
+    /// Read one flag by its KDL name.
+    #[must_use]
+    pub fn get(&self, key: &str) -> Option<bool> {
+        match key {
+            "dbus-interfaces-in-non-session-instances" => {
+                self.dbus_interfaces_in_non_session_instances
+            }
+            "wait-for-frame-completion-before-queueing" => {
+                self.wait_for_frame_completion_before_queueing
+            }
+            "enable-overlay-planes" => self.enable_overlay_planes,
+            "disable-cursor-plane" => self.disable_cursor_plane,
+            "disable-direct-scanout" => self.disable_direct_scanout,
+            "keep-max-bpc-unchanged" => self.keep_max_bpc_unchanged,
+            "restrict-primary-scanout-to-matching-format" => {
+                self.restrict_primary_scanout_to_matching_format
+            }
+            "force-pipewire-invalid-modifier" => self.force_pipewire_invalid_modifier,
+            "emulate-zero-presentation-time" => self.emulate_zero_presentation_time,
+            "disable-resize-throttling" => self.disable_resize_throttling,
+            "disable-transactions" => self.disable_transactions,
+            "keep-laptop-panel-on-when-lid-is-closed" => {
+                self.keep_laptop_panel_on_when_lid_is_closed
+            }
+            "disable-monitor-names" => self.disable_monitor_names,
+            "strict-new-window-focus-policy" => self.strict_new_window_focus_policy,
+            "honor-xdg-activation-with-invalid-serial" => {
+                self.honor_xdg_activation_with_invalid_serial
+            }
+            "deactivate-unfocused-windows" => self.deactivate_unfocused_windows,
+            "skip-cursor-only-updates-during-vrr" => self.skip_cursor_only_updates_during_vrr,
+            _ => None,
+        }
+    }
 }
 
 /// Managed layer-rule subset: namespace match plus visual overrides.

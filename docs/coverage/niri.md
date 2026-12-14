@@ -14,12 +14,12 @@ Missing groups (preserved untouched, not editable):
 | Group | Notes |
 |---|---|
 | window rules | **done (GUI + CLI):** matches, open behavior, sizes, border, focus-ring, defaults, opacity, shadow |
-| layer rules | **done:** namespace, opacity, block-out, radius, backdrop, float, shadow |
+| layer rules | **done:** namespace match, opacity, block-out, radius, backdrop, float, shadow |
 | named workspaces | **done:** name + open-on-output (GUI + CLI) |
-| overview | **zoom done**; backdrop colour and workspace shadow missing |
+| overview | **done:** zoom, backdrop colour, workspace shadow |
 | xwayland | **off/path done**; remaining satellite settings missing |
 | input extras | **done:** power-key flag, back-and-forth, mod keys, trackpoint, trackball (GUI + CLI), tablet/touch (GUI + CLI). **Missing:** device groups complete |
-| hot corners | per-corner actions, beyond the managed boolean |
-| debug | render-drm-device and debug switches |
+| hot corners | **done:** per-corner toggles + off |
+| debug | **done:** 17 debug flags. **Missing:** preview-render, DRM device paths |
 
 Each group needs a typed model, guided fields, CLI parity, and tests.

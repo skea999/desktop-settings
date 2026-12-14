@@ -414,6 +414,10 @@ pub enum NiriField {
     HotkeySkip,
     HotCorners,
     HotCornersOff,
+    HotCornerTopLeft,
+    HotCornerTopRight,
+    HotCornerBottomLeft,
+    HotCornerBottomRight,
     EdgeViewWidth,
     EdgeViewDelay,
     EdgeViewSpeed,
@@ -428,6 +432,11 @@ pub enum NiriField {
     InputWorkspaceBackAndForth,
     InputModKey,
     InputModKeyNested,
+    OverviewBackdropColor,
+    OverviewShadowOff,
+    OverviewShadowSoftness,
+    OverviewShadowSpread,
+    OverviewShadowColor,
     TrackpointOff,
     TrackpointNaturalScroll,
     TrackpointAccelSpeed,
@@ -1158,6 +1167,7 @@ pub enum Message {
     NiriLayerRuleDelete(usize),
     NiriLayerRuleText(usize, NiriLayerRuleField, String),
     NiriLayerRuleBool(usize, NiriLayerRuleField, bool),
+    NiriDebugFlag(String, bool),
     CustomModuleAdd,
     CustomModuleText(usize, CustomModuleField, String),
     CustomModuleDelete(usize),
@@ -1620,6 +1630,10 @@ impl App {
             }
             Message::NiriLayerRuleBool(index, field, value) => {
                 self.update_niri_layer_rule_bool(index, field, value);
+                Task::none()
+            }
+            Message::NiriDebugFlag(key, value) => {
+                self.update_niri_debug(&key, value);
                 Task::none()
             }
             Message::OpenAshellButtons => {
@@ -2258,6 +2272,25 @@ impl App {
             NiriField::OverviewZoom => values.overview_zoom = value.parse().ok(),
             NiriField::InputModKey => values.input_mod_key = string(),
             NiriField::InputModKeyNested => values.input_mod_key_nested = string(),
+            NiriField::OverviewBackdropColor => values.overview_backdrop_color = string(),
+            NiriField::OverviewShadowSoftness => {
+                values
+                    .overview_workspace_shadow
+                    .get_or_insert_with(Default::default)
+                    .softness = value.parse().ok();
+            }
+            NiriField::OverviewShadowSpread => {
+                values
+                    .overview_workspace_shadow
+                    .get_or_insert_with(Default::default)
+                    .spread = value.parse().ok();
+            }
+            NiriField::OverviewShadowColor => {
+                values
+                    .overview_workspace_shadow
+                    .get_or_insert_with(Default::default)
+                    .color = string();
+            }
             NiriField::TrackpointAccelSpeed => {
                 values.input_trackpoint.accel_speed = value.parse().ok();
             }
@@ -2287,6 +2320,10 @@ impl App {
             | NiriField::MouseNaturalScroll
             | NiriField::HotkeySkip
             | NiriField::HotCornersOff
+            | NiriField::HotCornerTopLeft
+            | NiriField::HotCornerTopRight
+            | NiriField::HotCornerBottomLeft
+            | NiriField::HotCornerBottomRight
             | NiriField::ClipboardDisablePrimary
             | NiriField::XwaylandOff
             | NiriField::InputDisablePowerKey
@@ -2296,6 +2333,7 @@ impl App {
             | NiriField::TrackpointScrollButtonLock
             | NiriField::TrackpointLeftHanded
             | NiriField::TrackpointMiddleEmulation
+            | NiriField::OverviewShadowOff
             | NiriField::TrackballOff
             | NiriField::TrackballNaturalScroll
             | NiriField::TrackballScrollButtonLock
@@ -2330,6 +2368,10 @@ impl App {
             NiriField::MouseNaturalScroll => values.mouse_natural_scroll = Some(value),
             NiriField::HotkeySkip => values.hotkey_overlay_skip_at_startup = Some(value),
             NiriField::HotCornersOff => values.gestures.hot_corners_off = value,
+            NiriField::HotCornerTopLeft => set_hot_corner(values, "top-left", value),
+            NiriField::HotCornerTopRight => set_hot_corner(values, "top-right", value),
+            NiriField::HotCornerBottomLeft => set_hot_corner(values, "bottom-left", value),
+            NiriField::HotCornerBottomRight => set_hot_corner(values, "bottom-right", value),
             NiriField::ClipboardDisablePrimary => {
                 values.clipboard_disable_primary = Some(value);
             }
@@ -2339,6 +2381,12 @@ impl App {
                 values.input_workspace_back_and_forth = Some(value);
             }
             NiriField::TrackpointOff => values.input_trackpoint.off = Some(value),
+            NiriField::OverviewShadowOff => {
+                values
+                    .overview_workspace_shadow
+                    .get_or_insert_with(Default::default)
+                    .off = Some(value);
+            }
             NiriField::TrackpointNaturalScroll => {
                 values.input_trackpoint.natural_scroll = Some(value);
             }
@@ -5086,6 +5134,13 @@ impl App {
         self.render_niri_draft();
     }
 
+    fn update_niri_debug(&mut self, key: &str, value: bool) {
+        if let Some(form) = &mut self.niri_form {
+            form.values.debug.set(key, value);
+        }
+        self.render_niri_draft();
+    }
+
     fn add_niri_output(&mut self) {
         if let Some(form) = &mut self.niri_form {
             form.values.outputs.push(NiriOutput {
@@ -7149,11 +7204,6 @@ impl App {
         items = items.push(text(self.tr("niri-gestures", &[])).size(20));
         for (label, value, field) in [
             (
-                "niri-hot-corners",
-                values.gestures.hot_corners.join(", "),
-                NiriField::HotCorners,
-            ),
-            (
                 "niri-edge-view-width",
                 number_text(values.gestures.dnd_edge_view_scroll.trigger_width),
                 NiriField::EdgeViewWidth,
@@ -7188,6 +7238,26 @@ impl App {
         }
         for (label, checked, field) in [
             (
+                "niri-hot-corner-top-left",
+                corner_enabled(values, "top-left"),
+                NiriField::HotCornerTopLeft,
+            ),
+            (
+                "niri-hot-corner-top-right",
+                corner_enabled(values, "top-right"),
+                NiriField::HotCornerTopRight,
+            ),
+            (
+                "niri-hot-corner-bottom-left",
+                corner_enabled(values, "bottom-left"),
+                NiriField::HotCornerBottomLeft,
+            ),
+            (
+                "niri-hot-corner-bottom-right",
+                corner_enabled(values, "bottom-right"),
+                NiriField::HotCornerBottomRight,
+            ),
+            (
                 "niri-hot-corners-off",
                 values.gestures.hot_corners_off,
                 NiriField::HotCornersOff,
@@ -7215,6 +7285,55 @@ impl App {
             number_text(values.overview_zoom),
             NiriField::OverviewZoom,
         ));
+        items = items.push(self.niri_text_field(
+            "niri-overview-backdrop",
+            values.overview_backdrop_color.clone().unwrap_or_default(),
+            NiriField::OverviewBackdropColor,
+        ));
+        for (label, value, field) in [
+            (
+                "niri-overview-shadow-softness",
+                number_text(
+                    values
+                        .overview_workspace_shadow
+                        .as_ref()
+                        .and_then(|shadow| shadow.softness),
+                ),
+                NiriField::OverviewShadowSoftness,
+            ),
+            (
+                "niri-overview-shadow-spread",
+                number_text(
+                    values
+                        .overview_workspace_shadow
+                        .as_ref()
+                        .and_then(|shadow| shadow.spread),
+                ),
+                NiriField::OverviewShadowSpread,
+            ),
+            (
+                "niri-overview-shadow-color",
+                values
+                    .overview_workspace_shadow
+                    .as_ref()
+                    .and_then(|shadow| shadow.color.clone())
+                    .unwrap_or_default(),
+                NiriField::OverviewShadowColor,
+            ),
+        ] {
+            items = items.push(self.niri_text_field(label, value, field));
+        }
+        items = items.push(
+            checkbox(
+                values
+                    .overview_workspace_shadow
+                    .as_ref()
+                    .and_then(|shadow| shadow.off)
+                    .unwrap_or(false),
+            )
+            .label(self.tr("niri-overview-shadow-off", &[]))
+            .on_toggle(|value| Message::NiriBool(NiriField::OverviewShadowOff, value)),
+        );
         items = items.push(self.niri_text_field(
             "niri-xwayland-path",
             values.xwayland_satellite_path.clone().unwrap_or_default(),
@@ -7796,6 +7915,34 @@ impl App {
                 .style(theme::primary_button)
                 .on_press(Message::NiriLayerRuleAdd),
         );
+        items = items.push(text(self.tr("niri-debug", &[])).size(20));
+        for key in [
+            "dbus-interfaces-in-non-session-instances",
+            "wait-for-frame-completion-before-queueing",
+            "enable-overlay-planes",
+            "disable-cursor-plane",
+            "disable-direct-scanout",
+            "keep-max-bpc-unchanged",
+            "restrict-primary-scanout-to-matching-format",
+            "force-pipewire-invalid-modifier",
+            "emulate-zero-presentation-time",
+            "disable-resize-throttling",
+            "disable-transactions",
+            "keep-laptop-panel-on-when-lid-is-closed",
+            "disable-monitor-names",
+            "strict-new-window-focus-policy",
+            "honor-xdg-activation-with-invalid-serial",
+            "deactivate-unfocused-windows",
+            "skip-cursor-only-updates-during-vrr",
+        ] {
+            let label = key.to_owned();
+            let flag = key.to_owned();
+            items = items.push(
+                checkbox(values.debug.get(key).unwrap_or(false))
+                    .label(label)
+                    .on_toggle(move |value| Message::NiriDebugFlag(flag.clone(), value)),
+            );
+        }
         items = items.push(
             button(text(self.tr("niri-outputs", &[])))
                 .style(theme::sidebar_button)
@@ -10213,6 +10360,21 @@ fn set_preview_color(
         3 => colors.text_muted = value,
         4 => colors.accent = value,
         _ => colors.border = value,
+    }
+}
+
+fn corner_enabled(values: &NiriValues, corner: &str) -> bool {
+    values
+        .gestures
+        .hot_corners
+        .iter()
+        .any(|item| item == corner)
+}
+
+fn set_hot_corner(values: &mut NiriValues, corner: &str, enabled: bool) {
+    values.gestures.hot_corners.retain(|item| item != corner);
+    if enabled {
+        values.gestures.hot_corners.push(corner.to_owned());
     }
 }
 

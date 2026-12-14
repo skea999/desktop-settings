@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.37.0] — 2026-12-10
+
+### Added
+
+- Niri hot-corner per-corner toggles, overview backdrop colour and workspace
+  shadow, and 17 debug flags with GUI, CLI, and tests.
+
 ## [0.36.0] — 2026-12-10
 
 ### Added

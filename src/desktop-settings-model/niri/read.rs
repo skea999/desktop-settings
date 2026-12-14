@@ -3,9 +3,9 @@
 use kdl::{KdlDocument, KdlEntry, KdlNode, KdlValue};
 
 use super::values::{
-    NiriBindAction, NiriEdgeGesture, NiriEnvVar, NiriGestures, NiriKeybind, NiriLayerRule,
-    NiriOutput, NiriPosition, NiriRuleShadow, NiriRuleSize, NiriSpawn, NiriStruts, NiriTablet,
-    NiriTouch, NiriTrackpoint, NiriValues, NiriVrr, NiriWindowRule, NiriWorkspace,
+    NiriBindAction, NiriDebug, NiriEdgeGesture, NiriEnvVar, NiriGestures, NiriKeybind,
+    NiriLayerRule, NiriOutput, NiriPosition, NiriRuleShadow, NiriRuleSize, NiriSpawn, NiriStruts,
+    NiriTablet, NiriTouch, NiriTrackpoint, NiriValues, NiriVrr, NiriWindowRule, NiriWorkspace,
 };
 use crate::error::Error;
 
@@ -112,6 +112,13 @@ fn parse_values(doc: &KdlDocument) -> NiriValues {
         workspaces: workspaces(doc),
         window_rules: window_rules(doc),
         layer_rules: layer_rules(doc),
+        overview_backdrop_color: child(doc, "overview", "backdrop-color")
+            .and_then(|node| node.entries().first())
+            .and_then(|entry| entry.value().as_string())
+            .map(str::to_owned),
+        overview_workspace_shadow: child(doc, "overview", "workspace-shadow")
+            .and_then(|node| shadow_from_children(node.children()?)),
+        debug: debug(doc),
     }
 }
 
@@ -252,8 +259,38 @@ fn window_rules(doc: &KdlDocument) -> Vec<NiriWindowRule> {
         .collect()
 }
 
-fn rule_shadow(node: &KdlNode) -> Option<NiriRuleShadow> {
-    let shadow = node.children()?.get("shadow")?.children()?;
+fn debug(doc: &KdlDocument) -> NiriDebug {
+    let get = |key: &str| {
+        child(doc, "debug", key).map(|node| {
+            node.entries()
+                .first()
+                .is_none_or(|entry| entry.value().as_bool().unwrap_or(true))
+        })
+    };
+    NiriDebug {
+        dbus_interfaces_in_non_session_instances: get("dbus-interfaces-in-non-session-instances"),
+        wait_for_frame_completion_before_queueing: get("wait-for-frame-completion-before-queueing"),
+        enable_overlay_planes: get("enable-overlay-planes"),
+        disable_cursor_plane: get("disable-cursor-plane"),
+        disable_direct_scanout: get("disable-direct-scanout"),
+        keep_max_bpc_unchanged: get("keep-max-bpc-unchanged"),
+        restrict_primary_scanout_to_matching_format: get(
+            "restrict-primary-scanout-to-matching-format",
+        ),
+        force_pipewire_invalid_modifier: get("force-pipewire-invalid-modifier"),
+        emulate_zero_presentation_time: get("emulate-zero-presentation-time"),
+        disable_resize_throttling: get("disable-resize-throttling"),
+        disable_transactions: get("disable-transactions"),
+        keep_laptop_panel_on_when_lid_is_closed: get("keep-laptop-panel-on-when-lid-is-closed"),
+        disable_monitor_names: get("disable-monitor-names"),
+        strict_new_window_focus_policy: get("strict-new-window-focus-policy"),
+        honor_xdg_activation_with_invalid_serial: get("honor-xdg-activation-with-invalid-serial"),
+        deactivate_unfocused_windows: get("deactivate-unfocused-windows"),
+        skip_cursor_only_updates_during_vrr: get("skip-cursor-only-updates-during-vrr"),
+    }
+}
+
+fn shadow_from_children(shadow: &KdlDocument) -> Option<NiriRuleShadow> {
     let flag = |key: &str| {
         shadow.get(key).map(|child| {
             child
@@ -280,6 +317,10 @@ fn rule_shadow(node: &KdlNode) -> Option<NiriRuleShadow> {
         color,
     };
     (shadow != NiriRuleShadow::default()).then_some(shadow)
+}
+
+fn rule_shadow(node: &KdlNode) -> Option<NiriRuleShadow> {
+    shadow_from_children(node.children()?.get("shadow")?.children()?)
 }
 
 fn rule_size(node: &KdlNode, group: &str) -> Option<NiriRuleSize> {

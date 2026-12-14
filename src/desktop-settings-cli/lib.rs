@@ -757,6 +757,12 @@ fn set_niri_value(values: &mut NiriValues, path: &str, value: &str) -> Result<()
             .parse::<bool>()
             .map_err(|_| failure(format!("{path} needs true or false")))
     };
+    if let Some(flag) = path.strip_prefix("debug.") {
+        if values.debug.set(flag, boolean()?) {
+            return Ok(());
+        }
+        return Err(failure(format!("unsupported niri path: {path}")));
+    }
     match path {
         "layout.gaps" => values.layout_gaps = Some(number()?),
         "layout.border.width" => values.layout_border_width = Some(number()?),

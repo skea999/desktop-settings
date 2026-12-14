@@ -564,3 +564,38 @@ fn reads_and_writes_layer_rules() {
     let reparsed = NiriConfig::parse(rendered).expect("reparse");
     assert_eq!(reparsed.values().layer_rules.len(), 2);
 }
+
+#[test]
+fn reads_and_writes_overview_backdrop_and_shadow() {
+    let source = "overview {\n    backdrop-color \"#112233\"\n    workspace-shadow {\n        softness 5\n    }\n}\n";
+    let config = NiriConfig::parse(source).expect("parse niri");
+    assert_eq!(
+        config.values().overview_backdrop_color.as_deref(),
+        Some("#112233")
+    );
+    let mut desired = config.values().clone();
+    desired
+        .overview_workspace_shadow
+        .get_or_insert_with(Default::default)
+        .off = Some(true);
+    let rendered = apply(&config, &desired).expect("apply");
+    let reparsed = NiriConfig::parse(rendered).expect("reparse");
+    let shadow = reparsed
+        .values()
+        .overview_workspace_shadow
+        .clone()
+        .expect("shadow");
+    assert!(shadow.off.unwrap_or(false));
+}
+
+#[test]
+fn reads_and_writes_debug_flags() {
+    let source = "debug {\n    enable-overlay-planes\n    disable-direct-scanout\n}\n";
+    let config = NiriConfig::parse(source).expect("parse niri");
+    assert_eq!(config.values().debug.enable_overlay_planes, Some(true));
+    let mut desired = config.values().clone();
+    desired.debug.disable_transactions = Some(true);
+    let rendered = apply(&config, &desired).expect("apply");
+    let reparsed = NiriConfig::parse(rendered).expect("reparse");
+    assert_eq!(reparsed.values().debug.disable_transactions, Some(true));
+}

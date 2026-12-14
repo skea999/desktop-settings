@@ -4,9 +4,9 @@ use kdl::{KdlDocument, KdlEntry, KdlEntryFormat, KdlNode, KdlNodeFormat, KdlValu
 
 use super::read::NiriConfig;
 use super::values::{
-    NiriBindAction, NiriEdgeGesture, NiriEnvVar, NiriGestures, NiriKeybind, NiriLayerRule,
-    NiriOutput, NiriPosition, NiriRuleShadow, NiriSpawn, NiriStruts, NiriTablet, NiriTouch,
-    NiriTrackpoint, NiriValues, NiriVrr, NiriWindowRule, NiriWorkspace,
+    NiriBindAction, NiriDebug, NiriEdgeGesture, NiriEnvVar, NiriGestures, NiriKeybind,
+    NiriLayerRule, NiriOutput, NiriPosition, NiriRuleShadow, NiriSpawn, NiriStruts, NiriTablet,
+    NiriTouch, NiriTrackpoint, NiriValues, NiriVrr, NiriWindowRule, NiriWorkspace,
 };
 use crate::error::Error;
 
@@ -22,12 +22,34 @@ pub fn apply(config: &NiriConfig, values: &NiriValues) -> Result<String, Error> 
     if values.workspaces != config.values.workspaces {
         apply_workspaces(&mut document, &values.workspaces);
     }
+    if differs_ref(
+        values.overview_backdrop_color.as_deref(),
+        config.values.overview_backdrop_color.as_deref(),
+    ) {
+        match values.overview_backdrop_color.as_deref() {
+            Some(color) => set_string(&mut document, &["overview", "backdrop-color"], color),
+            None => remove_path(&mut document, &["overview", "backdrop-color"]),
+        }
+    }
+    if values.overview_workspace_shadow != config.values.overview_workspace_shadow {
+        let overview = ensure_path(&mut document, &["overview"]);
+        let children = overview.ensure_children();
+        match values.overview_workspace_shadow.as_ref() {
+            Some(shadow) => apply_rule_shadow_named(children, "workspace-shadow", Some(shadow)),
+            None => children
+                .nodes_mut()
+                .retain(|node| node.name().value() != "workspace-shadow"),
+        }
+    }
     if values.layer_rules != config.values.layer_rules {
         apply_layer_rules(
             &mut document,
             &config.values.layer_rules,
             &values.layer_rules,
         );
+    }
+    if values.debug != config.values.debug {
+        apply_debug(&mut document, &config.values.debug, &values.debug);
     }
     if values.window_rules != config.values.window_rules {
         apply_window_rules(
@@ -1353,9 +1375,17 @@ fn quoted_prop(name: &str, value: &str) -> KdlEntry {
 }
 
 fn apply_rule_shadow(children: &mut KdlDocument, shadow: Option<&NiriRuleShadow>) {
+    apply_rule_shadow_named(children, "shadow", shadow);
+}
+
+fn apply_rule_shadow_named(
+    children: &mut KdlDocument,
+    group: &str,
+    shadow: Option<&NiriRuleShadow>,
+) {
     match shadow {
         Some(shadow) => {
-            let node = ensure_child(children, "shadow");
+            let node = ensure_child(children, group);
             let inner = node.ensure_children();
             if shadow.off == Some(true) {
                 let child = ensure_child(inner, "off");
@@ -1386,7 +1416,7 @@ fn apply_rule_shadow(children: &mut KdlDocument, shadow: Option<&NiriRuleShadow>
         }
         None => children
             .nodes_mut()
-            .retain(|node| node.name().value() != "shadow"),
+            .retain(|node| node.name().value() != group),
     }
 }
 
@@ -1475,5 +1505,99 @@ fn apply_layer_rules(
             }
         }
         apply_rule_shadow(children, rule.shadow.as_ref());
+    }
+}
+
+fn apply_debug(document: &mut KdlDocument, current: &NiriDebug, desired: &NiriDebug) {
+    for (key, old, new) in [
+        (
+            "dbus-interfaces-in-non-session-instances",
+            current.dbus_interfaces_in_non_session_instances,
+            desired.dbus_interfaces_in_non_session_instances,
+        ),
+        (
+            "wait-for-frame-completion-before-queueing",
+            current.wait_for_frame_completion_before_queueing,
+            desired.wait_for_frame_completion_before_queueing,
+        ),
+        (
+            "enable-overlay-planes",
+            current.enable_overlay_planes,
+            desired.enable_overlay_planes,
+        ),
+        (
+            "disable-cursor-plane",
+            current.disable_cursor_plane,
+            desired.disable_cursor_plane,
+        ),
+        (
+            "disable-direct-scanout",
+            current.disable_direct_scanout,
+            desired.disable_direct_scanout,
+        ),
+        (
+            "keep-max-bpc-unchanged",
+            current.keep_max_bpc_unchanged,
+            desired.keep_max_bpc_unchanged,
+        ),
+        (
+            "restrict-primary-scanout-to-matching-format",
+            current.restrict_primary_scanout_to_matching_format,
+            desired.restrict_primary_scanout_to_matching_format,
+        ),
+        (
+            "force-pipewire-invalid-modifier",
+            current.force_pipewire_invalid_modifier,
+            desired.force_pipewire_invalid_modifier,
+        ),
+        (
+            "emulate-zero-presentation-time",
+            current.emulate_zero_presentation_time,
+            desired.emulate_zero_presentation_time,
+        ),
+        (
+            "disable-resize-throttling",
+            current.disable_resize_throttling,
+            desired.disable_resize_throttling,
+        ),
+        (
+            "disable-transactions",
+            current.disable_transactions,
+            desired.disable_transactions,
+        ),
+        (
+            "keep-laptop-panel-on-when-lid-is-closed",
+            current.keep_laptop_panel_on_when_lid_is_closed,
+            desired.keep_laptop_panel_on_when_lid_is_closed,
+        ),
+        (
+            "disable-monitor-names",
+            current.disable_monitor_names,
+            desired.disable_monitor_names,
+        ),
+        (
+            "strict-new-window-focus-policy",
+            current.strict_new_window_focus_policy,
+            desired.strict_new_window_focus_policy,
+        ),
+        (
+            "honor-xdg-activation-with-invalid-serial",
+            current.honor_xdg_activation_with_invalid_serial,
+            desired.honor_xdg_activation_with_invalid_serial,
+        ),
+        (
+            "deactivate-unfocused-windows",
+            current.deactivate_unfocused_windows,
+            desired.deactivate_unfocused_windows,
+        ),
+        (
+            "skip-cursor-only-updates-during-vrr",
+            current.skip_cursor_only_updates_during_vrr,
+            desired.skip_cursor_only_updates_during_vrr,
+        ),
+    ] {
+        if old != new {
+            set_flag(document, &["debug", key], new == Some(true));
+        }
     }
 }

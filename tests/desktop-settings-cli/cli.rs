@@ -1371,3 +1371,24 @@ fn niri_layer_rule_items() {
     assert!(add.status.success(), "{}", stderr(&add));
     assert!(fs::read_to_string(&path).unwrap().contains("layer-rule"));
 }
+
+#[test]
+fn niri_debug_flags_are_settable() {
+    let path = temp_config("niri-debug", b"layout {\n    gaps 8\n}\n");
+    let output = run(&[
+        "set",
+        "niri",
+        "--path",
+        "debug.enable-overlay-planes",
+        "--value",
+        "true",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(
+        fs::read_to_string(&path)
+            .unwrap()
+            .contains("enable-overlay-planes")
+    );
+}
