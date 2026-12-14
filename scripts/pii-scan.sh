@@ -9,7 +9,7 @@ ROOT=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
 cd "$ROOT" || exit 2
 
 EMAIL='[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}'
-PHONE='(\+[1-9][0-9 .()_-]{7,}[0-9]|\([0-9]{2,4}\)[ .-]?[0-9]{3,4}[ .-][0-9]{3,4})'
+PHONE='(\+[1-9][0-9 .()_-]{7,}[0-9]|\([0-9]{2,4}\)[ .-]?[0-9]{3,4}[ .-][0-9]{3,4}|[0-9]{3}[ .-][0-9]{3}[ .-][0-9]{4})'
 ALLOW_FILE=.info-scan-allow
 GIT_EMAIL=$(git config user.email 2>/dev/null || true)
 FINDINGS=$(mktemp) || exit 2
@@ -73,7 +73,7 @@ run_scan() {
 
 self_test() {
   tmp=$(mktemp -d)
-  printf 'contact: alice@%s\n' 'example.net' >"$tmp/dirty.txt"
+  printf 'contact: alice@%s\nphone: 555-%s\n' 'example.net' '123-4567' >"$tmp/dirty.txt"
   printf 'contact: test@example.com\nversion 1.2.3\n' >"$tmp/clean.txt"
   if sh "$0" --scan-root "$tmp" >/dev/null 2>&1; then
     echo "pii-scan self-test: dirty sample was not detected" >&2

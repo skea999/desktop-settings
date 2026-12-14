@@ -24,8 +24,10 @@ coverage/
 !docs/coverage/
 !docs/coverage/**
 
-# Environment
+# Environment and key material
 .env*
+*.pem
+*.key
 !.env.example
 
 # Editor

@@ -633,7 +633,7 @@ fn reads_and_writes_window_rule_match_flags() {
     desired.window_rules[0].is_focused = Some(false);
     let rendered = apply(&config, &desired).expect("apply");
     let reparsed = NiriConfig::parse(rendered).expect("reparse");
-    assert!(reparsed.values().window_rules[0].is_focused.is_none());
+    assert_eq!(reparsed.values().window_rules[0].is_focused, Some(false));
 }
 
 #[test]

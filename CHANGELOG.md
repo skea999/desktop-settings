@@ -2,19 +2,29 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
-## [Unreleased]
-
-### Added
-
-- Niri window and layer rule coverage: repeated `exclude` matches, shadow
-  offsets, tab-indicator colours, border background/clip/float/block-out/VRR,
-  default column display and floating position, scroll factor, and tiled state,
-  with CLI item JSON and GUI controls.
+## [0.41.1] — 2026-12-10
 
 ### Fixed
 
-- Modifying a window or layer rule no longer re-creates the rule node, so
-  unknown child fields and nested rule options survive edits.
+- Privilege helper: fixed `/etc/greetd` root (no environment override), absolute
+  `/usr/bin/pkexec`, regular-file/owner/1 MiB checks on temp inputs, 0600 default
+  for new ReGreet configs.
+- MIME/desktop validation rejects list separators, control characters, and
+  unsafe desktop IDs; `apps show/reset` validate MIME types.
+- Raffi CLI validates addon names, path segments, list syntax, and control
+  characters for raw YAML values.
+- Niri rules: reject empty/wrong-kind excludes and partial floating positions;
+  preserve four-argument corner radius untouched; escape KDL control characters;
+  keep explicit false matches; prefer canonical rule identity in exclude CLI.
+- Info scan: stronger pre-commit secret patterns, key-file ignores, sanitized
+  manifest root, phone pattern and self-test.
+
+### Review backlog
+
+- Duplicate Niri rule identity and rule move ordering remain open.
+- Raffi raw YAML set still lacks full YAML parse validation.
+- Other integrations CLI parity gaps remain (ashell lists, Veila visuals,
+  Stasis blocks).
 
 ## [0.41.0] — 2026-12-10
 

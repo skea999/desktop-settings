@@ -122,6 +122,14 @@ fn parse_values(doc: &KdlDocument) -> NiriValues {
     }
 }
 
+fn single_number(node: Option<&KdlNode>) -> Option<f64> {
+    let node = node?;
+    if node.entries().len() != 1 {
+        return None;
+    }
+    number(Some(node))
+}
+
 fn entry_number(entry: &KdlEntry) -> Option<f64> {
     entry
         .value()
@@ -225,7 +233,10 @@ fn layer_rules(doc: &KdlDocument) -> Vec<NiriLayerRule> {
                 excludes,
                 opacity: number_value("opacity"),
                 block_out_from: rule_text(node, "block-out-from"),
-                geometry_corner_radius: number_value("geometry-corner-radius"),
+                geometry_corner_radius: single_number(
+                    node.children()
+                        .and_then(|children| children.get("geometry-corner-radius")),
+                ),
                 place_within_backdrop: rule_flag(node, "place-within-backdrop"),
                 baba_is_float: rule_flag(node, "baba-is-float"),
                 at_startup: matched.at_startup,
@@ -303,7 +314,10 @@ fn window_rules(doc: &KdlDocument) -> Vec<NiriWindowRule> {
                     .children()
                     .and_then(|children| children.get("default-floating-position"))
                     .map(floating_position),
-                geometry_corner_radius: number_value("geometry-corner-radius"),
+                geometry_corner_radius: single_number(
+                    node.children()
+                        .and_then(|children| children.get("geometry-corner-radius")),
+                ),
                 clip_to_geometry: flag("clip-to-geometry"),
                 baba_is_float: flag("baba-is-float"),
                 block_out_from: text("block-out-from"),

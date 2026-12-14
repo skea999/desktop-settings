@@ -623,10 +623,21 @@ fn set_component(
                 .into_bytes()
         }
         ComponentArg::Raffi => {
+            if path.split('.').any(|part| {
+                part.is_empty()
+                    || part
+                        .chars()
+                        .any(|c| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '-')))
+            }) {
+                return Err(failure("raffi path contains invalid characters"));
+            }
             if let Some(rest) = path.strip_prefix("addons.") {
                 let name = rest
                     .strip_suffix(".enabled")
                     .ok_or_else(|| failure(format!("unsupported raffi path: {path}")))?;
+                if !raffi::addons::ADDONS.contains(&name) {
+                    return Err(failure(format!("unknown raffi addon: {name}")));
+                }
                 let enabled = value
                     .parse::<bool>()
                     .map_err(|_| failure("addon enabled needs true or false"))?;
@@ -642,6 +653,14 @@ fn set_component(
             {
                 if value.chars().any(char::is_control) {
                     return Err(failure("raffi value cannot contain control characters"));
+                }
+                if (path == "general.fallbacks"
+                    || path == "general.terminal_classes"
+                    || path.ends_with(".entries")
+                    || path.ends_with(".exclude"))
+                    && !(value.starts_with('[') && value.ends_with(']'))
+                {
+                    return Err(failure("raffi list values must use [a, b] syntax"));
                 }
                 let parts: Vec<&str> = path.split('.').collect();
                 let rendered = if value.starts_with('"')
@@ -1190,14 +1209,25 @@ fn mutate_rule_excludes(
         .get_mut(rules_key)
         .and_then(serde_json::Value::as_array_mut)
         .ok_or_else(|| failure(format!("no {rules_key} list")))?;
-    let target = rules
-        .iter_mut()
-        .find(|item| {
-            item.get("app_id").and_then(serde_json::Value::as_str) == Some(rule)
-                || item.get("title").and_then(serde_json::Value::as_str) == Some(rule)
-                || item.get("namespace").and_then(serde_json::Value::as_str) == Some(rule)
+    let primary = if kind == ItemKind::WindowExcludes {
+        "app_id"
+    } else {
+        "namespace"
+    };
+    let rule_index = rules
+        .iter()
+        .position(|item| item.get(primary).and_then(serde_json::Value::as_str) == Some(rule))
+        .or_else(|| {
+            (kind == ItemKind::WindowExcludes)
+                .then(|| {
+                    rules.iter().position(|item| {
+                        item.get("title").and_then(serde_json::Value::as_str) == Some(rule)
+                    })
+                })
+                .flatten()
         })
         .ok_or_else(|| failure(format!("rule {rule} not found")))?;
+    let target = &mut rules[rule_index];
     let object = target
         .as_object_mut()
         .ok_or_else(|| failure("rule is not an object"))?;
@@ -1912,6 +1942,9 @@ fn apps_list(search: &str) -> Result<ExitCode, CliError> {
 }
 
 fn apps_show(role: Option<RoleArg>, mime_type: Option<&str>) -> Result<ExitCode, CliError> {
+    if let Some(mime_type) = mime_type {
+        mimeapps::validate_mime_type(mime_type).map_err(failure)?;
+    }
     let path = apps_path()?;
     let values = applications::effective_defaults(&path);
     let defaults = &values.defaults;
@@ -1985,6 +2018,9 @@ fn apps_set(
 }
 
 fn apps_reset(role: Option<RoleArg>, mime_type: Option<&str>) -> Result<ExitCode, CliError> {
+    if let Some(mime_type) = mime_type {
+        mimeapps::validate_mime_type(mime_type).map_err(failure)?;
+    }
     let (path, original, config) = load_mimeapps()?;
     let mut values = config.values().clone();
     match (role, mime_type) {

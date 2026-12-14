@@ -42,9 +42,7 @@ impl PrivilegedComponent {
 }
 
 fn allowed_root() -> PathBuf {
-    std::env::var_os("DESKTOP_SETTINGS_PRIVILEGED_ROOT")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/etc/greetd"))
+    PathBuf::from("/etc/greetd")
 }
 
 fn allowed_target(root: &Path, component: PrivilegedComponent) -> PathBuf {
@@ -89,7 +87,7 @@ pub fn apply_with_pkexec(
         let _ = std::fs::remove_file(&original_path);
         return Err(error.to_string());
     }
-    let status = Command::new("pkexec")
+    let status = Command::new("/usr/bin/pkexec")
         .arg(helper)
         .arg("privileged-apply")
         .arg("--component")
@@ -158,13 +156,8 @@ pub fn privileged_apply_in(
             expected_target.display()
         ));
     }
-    let original_bytes = std::fs::read(original)
-        .map_err(|error| format!("cannot read {}: {error}", original.display()))?;
-    let proposed_bytes = std::fs::read(proposed)
-        .map_err(|error| format!("cannot read {}: {error}", proposed.display()))?;
-    if proposed_bytes.len() > 1024 * 1024 {
-        return Err("proposed config is larger than 1 MiB".to_owned());
-    }
+    let original_bytes = read_private_file(original)?;
+    let proposed_bytes = read_private_file(proposed)?;
     let current = guard::read(&target).map_err(|error| error.to_string())?;
     if !overwrite && current != original_bytes {
         return Err("configuration changed on disk; reload and retry".to_owned());
@@ -179,8 +172,43 @@ pub fn privileged_apply_in(
             RegreetConfig::parse(text).map_err(|error| error.to_string())?;
         }
     }
+    let default_mode = match component {
+        PrivilegedComponent::Greetd => 0o644,
+        PrivilegedComponent::Regreet => 0o600,
+    };
     let _ = backup::create(&target).map_err(|error| error.to_string())?;
-    atomic::write(&target, &proposed_bytes, 0o644).map_err(|error| error.to_string())?;
+    atomic::write(&target, &proposed_bytes, default_mode).map_err(|error| error.to_string())?;
     println!("applied {}", target.display());
     Ok(())
+}
+
+fn read_private_file(path: &Path) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let metadata = std::fs::symlink_metadata(path)
+        .map_err(|error| format!("cannot inspect {}: {error}", path.display()))?;
+    if !metadata.file_type().is_file() {
+        return Err(format!("{} is not a regular file", path.display()));
+    }
+    if metadata.len() > 1024 * 1024 {
+        return Err(format!("{} is larger than 1 MiB", path.display()));
+    }
+    #[cfg(unix)]
+    if let Ok(uid) = std::env::var("PKEXEC_UID")
+        && let Ok(uid) = uid.parse::<u32>()
+    {
+        use std::os::unix::fs::MetadataExt;
+        if metadata.uid() != uid {
+            return Err(format!("{} is not owned by the caller", path.display()));
+        }
+    }
+    let file = std::fs::File::open(path)
+        .map_err(|error| format!("cannot open {}: {error}", path.display()))?;
+    let mut bytes = Vec::new();
+    file.take(1024 * 1024 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+    if bytes.len() > 1024 * 1024 {
+        return Err(format!("{} is larger than 1 MiB", path.display()));
+    }
+    Ok(bytes)
 }

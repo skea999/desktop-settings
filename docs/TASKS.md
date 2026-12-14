@@ -279,6 +279,16 @@ remain unmanaged. Move one partial integration to complete per release.
 
 ## Known gaps (open)
 
+- Niri rule identity includes only app-id/title (window) or namespace (layer);
+  duplicate identities and rule move ordering need a stable index.
+- Niri layout styles (shadow, tab-indicator, presets), animation groups,
+  mouse/touchpad full fields, output extras, cursor extras, switch-events,
+  recent-windows remain preserved-only.
+- Raffi raw YAML `set` needs full parser validation; ashell list editors and
+  Stasis/Veila partial groups still lack per-item CLI parity.
+- Privilege helper still resolves the pkexec helper from the current executable
+  directory; install a fixed root-owned helper path with polkit policy.
+
 - **Runtime validation for greetd, ReGreet, and Veila.** Their formats are
   checked structurally only. Upstream exposes no validation command. Do not
   add a runtime validator until upstream provides one or a safe contract

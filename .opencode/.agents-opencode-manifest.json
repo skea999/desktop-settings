@@ -3,7 +3,7 @@
   "package": "agents-opencode",
   "scope": "project",
   "target": "v2",
-  "rootDir": "/home/skem/Progetti/skea-store",
+  "rootDir": ".",
   "sourceVersion": "4.3.5",
   "updatedAt": "2026-11-13T00:40:30.473Z",
   "managedFiles": [

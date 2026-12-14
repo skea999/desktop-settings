@@ -197,8 +197,11 @@ pub fn validate_desktop_id(id: &str) -> Result<(), String> {
     if id.contains('/') || id.contains('\\') || id.contains("..") {
         return Err(format!("{id} contains a path separator or traversal"));
     }
-    if id.chars().any(|c| c.is_control() || c.is_whitespace()) {
-        return Err(format!("{id} contains whitespace or control characters"));
+    if !id
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '+' | '-'))
+    {
+        return Err(format!("{id} contains invalid characters"));
     }
     Ok(())
 }

@@ -835,6 +835,7 @@ fn differs_ref<T: PartialEq + ?Sized>(desired: Option<&T>, current: Option<&T>) 
 }
 
 fn validate(values: &NiriValues) -> Result<(), Error> {
+    validate_rules(values)?;
     check_number(values.layout_gaps, 0.0, 65535.0, "layout.gaps")?;
     check_number(values.animations_slowdown, 0.0, 10.0, "animations.slowdown")?;
     check_number(
@@ -1009,6 +1010,98 @@ fn check_u32(value: Option<u32>, max: u32, name: &str) -> Result<(), Error> {
         && value > max
     {
         return Err(Error::Invalid(format!("{name} is out of range")));
+    }
+    Ok(())
+}
+
+fn validate_rule_match(matched: &NiriRuleMatch, layer: bool) -> Result<(), Error> {
+    let has_any = matched.app_id.is_some()
+        || matched.title.is_some()
+        || matched.namespace.is_some()
+        || matched.is_active.is_some()
+        || matched.is_urgent.is_some()
+        || matched.is_focused.is_some()
+        || matched.is_active_in_column.is_some()
+        || matched.is_window_cast_target.is_some()
+        || matched.is_floating.is_some()
+        || matched.at_startup.is_some();
+    if !has_any {
+        return Err(Error::Invalid(
+            "rule match/exclude has no predicates".to_owned(),
+        ));
+    }
+    if layer {
+        if matched.app_id.is_some()
+            || matched.title.is_some()
+            || matched.is_active.is_some()
+            || matched.is_urgent.is_some()
+            || matched.is_focused.is_some()
+            || matched.is_active_in_column.is_some()
+            || matched.is_window_cast_target.is_some()
+            || matched.is_floating.is_some()
+        {
+            return Err(Error::Invalid(
+                "layer rule match contains window-only predicates".to_owned(),
+            ));
+        }
+    } else if matched.namespace.is_some() {
+        return Err(Error::Invalid(
+            "window rule match contains a layer-only predicate".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_rules(values: &NiriValues) -> Result<(), Error> {
+    for rule in &values.window_rules {
+        for exclude in &rule.excludes {
+            validate_rule_match(exclude, false)?;
+        }
+        if let Some(position) = &rule.default_floating_position
+            && (position.x.is_none() || position.y.is_none())
+        {
+            return Err(Error::Invalid(
+                "default-floating-position needs both x and y".to_owned(),
+            ));
+        }
+        if let Some(opacity) = rule.opacity
+            && !(0.0..=1.0).contains(&opacity)
+        {
+            return Err(Error::Invalid(
+                "window rule opacity must be 0..1".to_owned(),
+            ));
+        }
+        if let Some(factor) = rule.scroll_factor
+            && !(0.0..=100.0).contains(&factor)
+        {
+            return Err(Error::Invalid(
+                "window rule scroll-factor must be 0..100".to_owned(),
+            ));
+        }
+        if let Some(radius) = rule.geometry_corner_radius
+            && radius < 0.0
+        {
+            return Err(Error::Invalid(
+                "window rule corner radius cannot be negative".to_owned(),
+            ));
+        }
+    }
+    for rule in &values.layer_rules {
+        for exclude in &rule.excludes {
+            validate_rule_match(exclude, true)?;
+        }
+        if let Some(opacity) = rule.opacity
+            && !(0.0..=1.0).contains(&opacity)
+        {
+            return Err(Error::Invalid("layer rule opacity must be 0..1".to_owned()));
+        }
+        if let Some(radius) = rule.geometry_corner_radius
+            && radius < 0.0
+        {
+            return Err(Error::Invalid(
+                "layer rule corner radius cannot be negative".to_owned(),
+            ));
+        }
     }
     Ok(())
 }
@@ -1455,8 +1548,8 @@ fn apply_window_rules(
             (rule.is_urgent, "is-urgent"),
             (rule.at_startup, "at-startup"),
         ] {
-            if value == Some(true) {
-                match_node.entries_mut().push(bool_prop(key, true));
+            if let Some(value) = value {
+                match_node.entries_mut().push(bool_prop(key, value));
             }
         }
         apply_rule_excludes(children, false, &rule.excludes);
@@ -1577,9 +1670,25 @@ fn apply_window_rules(
     }
 }
 
+fn escape_kdl(value: &str) -> String {
+    let mut escaped = String::new();
+    for character in value.chars() {
+        match character {
+            '\\' => escaped.push_str("\\\\"),
+            '"' => escaped.push_str("\\\""),
+            '\n' => escaped.push_str("\\n"),
+            '\r' => escaped.push_str("\\r"),
+            '\t' => escaped.push_str("\\t"),
+            c if c.is_control() => escaped.push_str(&format!("\\u{{{:x}}}", c as u32)),
+            c => escaped.push(c),
+        }
+    }
+    escaped
+}
+
 fn quoted_prop(name: &str, value: &str) -> KdlEntry {
     let mut entry = KdlEntry::new_prop(name, KdlValue::String(value.to_owned()));
-    let escaped = value.replace('\\', "\\\\").replace('"', "\\\"");
+    let escaped = escape_kdl(value);
     entry.set_format(KdlEntryFormat {
         value_repr: format!("\"{escaped}\""),
         leading: " ".to_owned(),
@@ -1882,7 +1991,7 @@ fn bool_prop(name: &str, value: bool) -> KdlEntry {
 }
 
 fn quoted_arg(value: &str) -> KdlEntry {
-    let escaped = value.replace('\\', "\\\\").replace('"', "\\\"");
+    let escaped = escape_kdl(value);
     let mut entry = KdlEntry::new(KdlValue::String(value.to_owned()));
     entry.set_format(KdlEntryFormat {
         value_repr: format!("\"{escaped}\""),
