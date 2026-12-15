@@ -19,8 +19,12 @@ Implemented groups:
   config-notification-open-close, exit-confirmation-open-close,
   screenshot-ui-open, overview-open-close and recent-windows-close with
   off/easing/spring. Curves include linear/ease-out-quad/ease-out-cubic/
-  ease-out-expo and four-argument cubic-bezier; springs include damping-ratio,
-  stiffness and epsilon with upstream ranges. Top-level `on` clears `off`.
+  ease-out-expo and four-argument cubic-bezier; cubic-bezier x1/x2 are within
+  0..=1 and y1/y2 match upstream `FloatOrInt<i32::MIN..=i32::MAX>` bounds.
+  Springs include damping-ratio, stiffness and epsilon with upstream ranges.
+  Spring/easing are mutually exclusive; clearing a spring (`animations.<group>.spring`
+  with an empty value, `none`, or `null` in CLI, or the GUI clear-spring button)
+  allows switching back to easing. Top-level `on` clears `off`.
 - **input:** keyboard xkb layout/rules/model/variant/options/file, repeat-delay,
   repeat-rate, track-layout, numlock; full touchpad and mouse libinput fields
   (off, tap, natural-scroll, dwt/dwtp, drag/drag-lock, accel speed/profile,
@@ -72,14 +76,20 @@ Deferred / preserved untouched explicitly:
 
 Gradients are inline property nodes (`from`, `to`, `angle`, `relative-to`,
 `in`) with no child stops; gradient nodes that use children or invalid property
-forms are left untouched as unmanaged. Layer rules have no gradient slots.
-Window-rule gradient overrides are editable through typed JSON and GUI fields.
+forms are left untouched as unmanaged. Editing a slot whose existing node is
+unmodeled is rejected with a validation error instead of overwriting it; remove
+the unmodeled node manually first. Gradient `from`/`to` color syntax is
+checked by the external `niri validate -c` validator (Apply always runs it),
+not by the lightweight model parser. Layer rules have no gradient slots.
+Window-rule gradient overrides are editable through typed JSON and GUI fields;
+typed JSON uses canonical `in` and `mode_custom` keys only.
 
 Modelines keep their fixed 11-argument shape: per-item `output-modeline add`
-accepts a full 11-token JSON array (or 11-token string) only when no modeline is
-set, `delete` is rejected with a fixed-length error, and `update`/`move` edit
-individual tokens. Ordering validation (`hdisplay < hsync-start < hsync-end <
-htotal` and vertical equivalents) rejects malformed modelines before write.
+accepts a full 11-token JSON array (or 11-token string parsed with shell-style
+quoting) only when no modeline is set, `delete` is rejected with a fixed-length
+error, and `update`/`move` edit individual tokens. Ordering validation
+(`hdisplay < hsync-start < hsync-end < htotal` and vertical equivalents)
+rejects malformed modelines before write.
 
 Rule order is editable: per-item `item niri window-rules|layer-rules move` reorders
 the matching KDL nodes while leaving unmanaged rules and unknown child nodes in
@@ -94,8 +104,10 @@ rules, rule excludes, preset column widths/heights, switch-event commands,
 output hot corners/modeline, and tablet/touch calibration matrices). Gradient
 slots use nested scalar paths (`layout.border.active-gradient.from` and
 siblings, or a full inline spec at the slot path); animation springs use
-`animations.<group>.spring.{damping-ratio,stiffness,epsilon}`; curve paths
-accept cubic-bezier arguments; and output custom mode uses the per-output
+`animations.<group>.spring.{damping-ratio,stiffness,epsilon}`, and clearing
+`animations.<group>.spring` switches back to easing; curve paths accept
+cubic-bezier arguments; and output custom mode uses the per-output
 `mode_custom` JSON field. GUI forms cover every new group (gradient property
-fields, spring fields, cubic-bezier text, custom-shader, custom output mode,
-and animations on), and model, CLI, GUI and i18n tests assert parsed values.
+fields, spring fields with clear buttons, cubic-bezier text, custom-shader,
+custom output mode, and animations on), and model, CLI, GUI and i18n tests
+assert parsed values.

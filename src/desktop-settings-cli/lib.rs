@@ -1174,6 +1174,10 @@ fn set_niri_value(values: &mut NiriValues, path: &str, value: &str) -> Result<()
                     "off" => values.animations_window_open_off = Some(boolean()?),
                     "duration-ms" => values.animations_window_open_ms = Some(integer()?),
                     "curve" => values.animations_window_open_curve = Some(curve()?),
+                    "spring" => {
+                        clear_spring_value(value, path)?;
+                        values.animations_window_open_spring = None;
+                    }
                     "spring.damping-ratio" | "damping-ratio" => {
                         values.animations_window_open_ms = None;
                         values.animations_window_open_curve = None;
@@ -1212,6 +1216,10 @@ fn set_niri_value(values: &mut NiriValues, path: &str, value: &str) -> Result<()
                     "off" => values.animations_window_close_off = Some(boolean()?),
                     "duration-ms" => values.animations_window_close_ms = Some(integer()?),
                     "curve" => values.animations_window_close_curve = Some(curve()?),
+                    "spring" => {
+                        clear_spring_value(value, path)?;
+                        values.animations_window_close_spring = None;
+                    }
                     "spring.damping-ratio" | "damping-ratio" => {
                         values.animations_window_close_ms = None;
                         values.animations_window_close_curve = None;
@@ -1253,6 +1261,10 @@ fn set_niri_value(values: &mut NiriValues, path: &str, value: &str) -> Result<()
                     "off" => animation.off = Some(boolean()?),
                     "duration-ms" => animation.duration_ms = Some(integer()?),
                     "curve" => animation.curve = Some(curve()?),
+                    "spring" => {
+                        clear_spring_value(value, path)?;
+                        animation.spring = None;
+                    }
                     "spring.damping-ratio" | "damping-ratio" => {
                         animation.duration_ms = None;
                         animation.curve = None;
@@ -1672,6 +1684,17 @@ fn niri_animation_mut<'a>(
 
 fn parse_calibration_matrix(value: &str) -> Result<Vec<f64>, CliError> {
     niri::parse_calibration_matrix(value).map_err(failure)
+}
+
+fn clear_spring_value(value: &str, path: &str) -> Result<(), CliError> {
+    let text = value.trim().trim_matches('"');
+    if !text.is_empty() && !text.eq_ignore_ascii_case("none") && !text.eq_ignore_ascii_case("null")
+    {
+        return Err(failure(format!(
+            "{path} clears spring only with an empty value, none, or null"
+        )));
+    }
+    Ok(())
 }
 
 fn parse_rule_size_value(
@@ -2934,7 +2957,7 @@ fn parse_modeline_add(data: Option<&str>) -> Result<Vec<String>, CliError> {
                 _ => Err(failure("output modeline tokens must be strings")),
             })
             .collect::<Result<_, _>>()?,
-        serde_json::Value::String(text) => text.split_whitespace().map(str::to_owned).collect(),
+        serde_json::Value::String(text) => niri::split_argv(&text),
         _ => {
             return Err(failure("output modeline needs 11 string arguments"));
         }

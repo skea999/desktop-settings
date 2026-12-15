@@ -4023,7 +4023,7 @@ fn niri_cli_window_rule_gradients_round_trip() {
             "--key",
             "firefox",
             "--data",
-            "{\"border_active_gradient\":{\"from\":\"#000000\",\"to\":\"#ffffff\",\"angle\":90,\"relative_to\":\"window\",\"in\":\"srgb-linear\"},\"tab_indicator\":{\"urgent_gradient\":{\"from\":\"#111111\",\"to\":\"#222222\",\"in_\":\"oklch longer hue\"}}}",
+            "{\"border_active_gradient\":{\"from\":\"#000000\",\"to\":\"#ffffff\",\"angle\":90,\"relative_to\":\"window\",\"in\":\"srgb-linear\"},\"tab_indicator\":{\"urgent_gradient\":{\"from\":\"#111111\",\"to\":\"#222222\",\"in\":\"oklch longer hue\"}}}",
         ],
         &path,
     );
@@ -4062,6 +4062,155 @@ fn niri_cli_window_rule_gradients_round_trip() {
         &path,
     );
     assert!(!invalid.status.success());
+}
+
+#[test]
+fn niri_cli_clears_spring_and_switches_to_easing() {
+    use desktop_settings_model::niri::NiriConfig;
+
+    let source = b"animations {\n    workspace-switch {\n        spring damping-ratio=1.0 stiffness=1000 epsilon=0.0001\n    }\n    window-open {\n        spring damping-ratio=0.6 stiffness=900 epsilon=0.001\n    }\n}\n";
+    let path = temp_config("niri-clear-spring-cli", source);
+    let mixed = run(&[
+        "set",
+        "niri",
+        "--path",
+        "animations.window-open.curve",
+        "--value",
+        "\"linear\"",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+    assert!(!mixed.status.success(), "mixed spring and easing must fail");
+    let clear = run(&[
+        "set",
+        "niri",
+        "--path",
+        "animations.workspace-switch.spring",
+        "--value",
+        "",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+    assert!(clear.status.success(), "{}", stderr(&clear));
+    for (key, value) in [
+        ("animations.workspace-switch.curve", "\"linear\""),
+        ("animations.workspace-switch.duration-ms", "120"),
+        ("animations.window-open.spring", "none"),
+        ("animations.window-open.curve", "\"ease-out-quad\""),
+    ] {
+        let output = run(&[
+            "set",
+            "niri",
+            "--path",
+            key,
+            "--value",
+            value,
+            "--config",
+            path.to_str().unwrap(),
+        ]);
+        assert!(output.status.success(), "{key}: {}", stderr(&output));
+    }
+    let invalid = run(&[
+        "set",
+        "niri",
+        "--path",
+        "animations.window-open.spring",
+        "--value",
+        "\"keep\"",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+    assert!(!invalid.status.success());
+    let rendered = fs::read_to_string(&path).expect("read cleared spring config");
+    assert!(!rendered.contains("spring"), "{rendered}");
+    let config = NiriConfig::parse(&rendered).expect("parse cleared spring config");
+    let values = config.values();
+    assert!(values.animations_workspace_switch.spring.is_none());
+    assert_eq!(values.animations_workspace_switch.duration_ms, Some(120));
+    assert_eq!(
+        values.animations_workspace_switch.curve.as_deref(),
+        Some("linear")
+    );
+    assert!(values.animations_window_open_spring.is_none());
+    assert_eq!(
+        values.animations_window_open_curve.as_deref(),
+        Some("ease-out-quad")
+    );
+}
+
+#[test]
+fn niri_cli_modeline_string_uses_shell_quoting() {
+    use desktop_settings_model::niri::NiriConfig;
+
+    let path = temp_config("niri-modeline-quote-cli", b"output \"eDP-1\" {\n}\n");
+    let add = run_item(
+        "niri",
+        "output-modeline",
+        "add",
+        &[
+            "--key",
+            "eDP-1",
+            "--data",
+            r#""173 1920 2048 2248 2576 1080 1083 1088 1120 \"-hsync\" +vsync""#,
+        ],
+        &path,
+    );
+    assert!(add.status.success(), "{}", stderr(&add));
+    let config = NiriConfig::parse(fs::read_to_string(&path).unwrap())
+        .expect("parse quoted modeline output");
+    let modeline = config.values().outputs[0]
+        .modeline
+        .as_ref()
+        .expect("modeline");
+    assert_eq!(modeline.len(), 11);
+    assert_eq!(modeline[9], "-hsync");
+    assert_eq!(modeline[10], "+vsync");
+}
+
+#[test]
+fn niri_item_update_existing_gradient_and_output_uses_canonical_keys() {
+    use desktop_settings_model::niri::NiriConfig;
+
+    let source = "output \"eDP-1\" {\n    mode \"1920x1080@100\"\n}\nwindow-rule {\n    match app-id=\"firefox\"\n    border {\n        active-gradient from=\"#000000\" to=\"#ffffff\" in=\"srgb\" angle=90\n    }\n}\n";
+    let path = temp_config("niri-item-canonical-update", source.as_bytes());
+    let gradient = run_item(
+        "niri",
+        "window-rules",
+        "update",
+        &[
+            "--key",
+            "firefox",
+            "--data",
+            "{\"border_active_gradient\":{\"in\":\"oklab\"}}",
+        ],
+        &path,
+    );
+    assert!(gradient.status.success(), "{}", stderr(&gradient));
+    let output = run_item(
+        "niri",
+        "outputs",
+        "update",
+        &["--key", "eDP-1", "--data", "{\"mode_custom\":true}"],
+        &path,
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    let rendered = fs::read_to_string(&path).expect("read canonical update");
+    assert!(
+        rendered.contains("mode custom=true \"1920x1080@100\""),
+        "{rendered}"
+    );
+    let config = NiriConfig::parse(&rendered).expect("parse canonical update");
+    let values = config.values();
+    let rule = &values.window_rules[0];
+    let gradient = rule
+        .border_active_gradient
+        .as_ref()
+        .expect("existing gradient");
+    assert_eq!(gradient.from.as_deref(), Some("#000000"));
+    assert_eq!(gradient.to.as_deref(), Some("#ffffff"));
+    assert_eq!(gradient.angle, Some(90));
+    assert_eq!(gradient.in_.as_deref(), Some("oklab"));
+    assert_eq!(values.outputs[0].mode_custom, Some(true));
 }
 
 #[test]

@@ -1018,7 +1018,6 @@ fn outputs(doc: &KdlDocument) -> Vec<NiriOutput> {
                 name,
                 mode: string(mode_node),
                 mode_custom: property_bool(mode_node, "custom"),
-                custom: property_bool(mode_node, "custom").filter(|value| *value),
                 scale: number(children.and_then(|children| children.get("scale"))),
                 position,
                 transform: string(children.and_then(|children| children.get("transform"))),

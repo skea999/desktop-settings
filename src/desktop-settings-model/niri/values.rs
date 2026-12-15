@@ -315,7 +315,7 @@ pub struct NiriGradient {
     pub to: Option<String>,
     pub angle: Option<i16>,
     pub relative_to: Option<String>,
-    #[serde(rename = "in", alias = "in_")]
+    #[serde(rename = "in")]
     pub in_: Option<String>,
 }
 
@@ -550,15 +550,12 @@ pub struct NiriEnvVar {
 }
 
 /// One managed Niri output.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct NiriOutput {
     pub name: String,
     pub mode: Option<String>,
-    #[serde(alias = "custom")]
     pub mode_custom: Option<bool>,
-    #[serde(skip)]
-    pub custom: Option<bool>,
     pub scale: Option<f64>,
     pub position: Option<NiriPosition>,
     pub transform: Option<String>,
@@ -572,30 +569,10 @@ pub struct NiriOutput {
 }
 
 impl NiriOutput {
-    /// True when either custom-mode field requests custom mode.
+    /// True when the output requests custom mode.
     #[must_use]
     pub fn mode_is_custom(&self) -> bool {
-        let requested = self.mode_custom == Some(true) || self.custom == Some(true);
-        let disabled = self.mode_custom == Some(false) || self.custom == Some(false);
-        requested && !disabled
-    }
-}
-
-impl PartialEq for NiriOutput {
-    fn eq(&self, other: &Self) -> bool {
-        self.name == other.name
-            && self.mode == other.mode
-            && self.mode_is_custom() == other.mode_is_custom()
-            && self.scale == other.scale
-            && self.position == other.position
-            && self.transform == other.transform
-            && self.variable_refresh_rate == other.variable_refresh_rate
-            && self.off == other.off
-            && self.focus_at_startup == other.focus_at_startup
-            && self.background_color == other.background_color
-            && self.backdrop_color == other.backdrop_color
-            && self.hot_corners == other.hot_corners
-            && self.modeline == other.modeline
+        self.mode_custom == Some(true)
     }
 }
 

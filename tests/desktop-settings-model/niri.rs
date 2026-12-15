@@ -1238,7 +1238,7 @@ window-rule {
 }
 
 #[test]
-fn multi_arg_colors_and_cubic_bezier_are_unmanaged_and_preserved() {
+fn multi_arg_colors_are_unmanaged_and_cubic_bezier_round_trips() {
     let source = r##"window-rule {
     match app-id="firefox"
     border {
@@ -2378,6 +2378,93 @@ window-rule {
 }
 
 #[test]
+fn unmodeled_gradients_reject_edits_and_preserve_children() {
+    let source = r##"layout {
+    gaps 8
+    focus-ring {
+        // keep stop comment
+        urgent-gradient from="#111111" to="#222222" {
+            stop 0.5 "#333333"
+        }
+    }
+}
+window-rule {
+    match app-id="firefox"
+    border {
+        active-gradient from="#000000" to="#ffffff" {
+            stop 0.4 "#444444"
+        }
+    }
+}
+"##;
+    let config = NiriConfig::parse(source).expect("parse unmodeled gradients");
+    assert!(config.values().layout_focus_ring_urgent_gradient.is_none());
+    assert!(
+        config.values().window_rules[0]
+            .border_active_gradient
+            .is_none()
+    );
+    let replacement = NiriGradient {
+        from: Some("#000000".to_owned()),
+        to: Some("#ffffff".to_owned()),
+        ..NiriGradient::default()
+    };
+    let mut layout_edit = config.values().clone();
+    layout_edit.layout_focus_ring_urgent_gradient = Some(replacement.clone());
+    let error = apply(&config, &layout_edit).expect_err("reject unmodeled layout gradient edit");
+    assert!(matches!(error, Error::Invalid(_)));
+    assert!(error.to_string().contains("unmodeled"), "{error}");
+    let mut rule_edit = config.values().clone();
+    rule_edit.window_rules[0].border_active_gradient = Some(replacement);
+    let error = apply(&config, &rule_edit).expect_err("reject unmodeled rule gradient edit");
+    assert!(matches!(error, Error::Invalid(_)));
+    assert!(error.to_string().contains("unmodeled"), "{error}");
+
+    let mut unrelated = config.values().clone();
+    unrelated.layout_gaps = Some(12.0);
+    unrelated.window_rules[0].opacity = Some(0.8);
+    let rendered = apply(&config, &unrelated).expect("unrelated edit keeps unmodeled nodes");
+    assert!(rendered.contains("// keep stop comment"), "{rendered}");
+    assert!(rendered.contains("stop 0.5 \"#333333\""), "{rendered}");
+    assert!(rendered.contains("stop 0.4 \"#444444\""), "{rendered}");
+    assert_eq!(
+        NiriConfig::parse(&rendered).expect("reparse").values(),
+        &unrelated
+    );
+}
+
+#[test]
+fn converting_rule_gradient_to_color_preserves_group_comments() {
+    let source = r##"window-rule {
+    match app-id="firefox"
+    border {
+        // keep border comment
+        active-gradient from="#000000" to="#ffffff"
+    }
+    focus-ring {
+        width 3
+        // keep focus comment
+        active-gradient from="#111111" to="#222222"
+    }
+}
+"##;
+    let config = NiriConfig::parse(source).expect("parse rule gradients");
+    let mut desired = config.values().clone();
+    desired.window_rules[0].border_active_gradient = None;
+    desired.window_rules[0].border_active_color = Some("#ff0000".to_owned());
+    desired.window_rules[0].focus_ring_active_gradient = None;
+    desired.window_rules[0].focus_ring_active_color = Some("#00ff00".to_owned());
+    let rendered = apply(&config, &desired).expect("convert gradients to colors");
+    assert!(rendered.contains("// keep border comment"), "{rendered}");
+    assert!(rendered.contains("// keep focus comment"), "{rendered}");
+    assert!(rendered.contains("active-color \"#ff0000\""), "{rendered}");
+    assert!(rendered.contains("active-color \"#00ff00\""), "{rendered}");
+    assert!(!rendered.contains("active-gradient"), "{rendered}");
+    let reparsed = NiriConfig::parse(&rendered).expect("reparse converted rule");
+    assert_eq!(reparsed.values(), &desired);
+}
+
+#[test]
 fn gradient_validation_rejects_bad_properties_and_new_gradients_are_inline() {
     let config = NiriConfig::parse("layout {\n    gaps 8\n}\n").expect("parse empty");
     let invalid = [
@@ -2613,6 +2700,11 @@ fn animation_validation_rejects_bad_springs_and_curves() {
         };
         assert!(matches!(apply(&config, &values), Err(Error::Invalid(_))));
     }
+    let bounded = NiriValues {
+        animations_window_open_curve: Some("cubic-bezier 0 2147483647 1 -2147483648".to_owned()),
+        ..NiriValues::default()
+    };
+    apply(&config, &bounded).expect("cubic-bezier y coordinates accept i32 limits");
     for curve in [
         "cubic-bezier",
         "cubic-bezier 0.1 0.2 0.3",
@@ -2620,6 +2712,11 @@ fn animation_validation_rejects_bad_springs_and_curves() {
         "cubic-bezier 1.1 0.2 0.3 1",
         "cubic-bezier 0.1 0.2 -0.1 1",
         "cubic-bezier 0.1 NaN 0.3 1",
+        "cubic-bezier 0.1 2147483648 0.3 1",
+        "cubic-bezier 0.1 -2147483649 0.3 1",
+        "cubic-bezier 0.1 0.2 0.9 2147483648",
+        "cubic-bezier 0.1 0.2 0.9 -2147483649",
+        "cubic-bezier 0.1 2147483647.5 0.3 1",
         "bounce",
     ] {
         let values = NiriValues {

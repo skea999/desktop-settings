@@ -154,6 +154,15 @@ pub fn normalize_curve_tokens(tokens: &[String]) -> Result<String, String> {
             if !(0.0..=1.0).contains(&x1) || !(0.0..=1.0).contains(&x2) {
                 return Err("cubic-bezier x1 and x2 must be between 0 and 1".to_owned());
             }
+            let y_min = f64::from(i32::MIN);
+            let y_max = f64::from(i32::MAX);
+            if !(y_min..=y_max).contains(&y1) || !(y_min..=y_max).contains(&y2) {
+                return Err(format!(
+                    "cubic-bezier y1 and y2 must be between {} and {}",
+                    i32::MIN,
+                    i32::MAX
+                ));
+            }
             Ok(format!(
                 "cubic-bezier {} {} {} {}",
                 curve_number(x1),

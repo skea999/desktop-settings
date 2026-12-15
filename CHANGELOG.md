@@ -2,6 +2,30 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.49.0] — 2026-12-15
+
+### Fixed
+
+- Niri GUI spring text edits parse before mutating so invalid or empty input
+  leaves existing spring/easing values unchanged.
+- Niri spring timing can be cleared explicitly from CLI
+  (`animations.<group>.spring` with empty/`none`/`null`) and GUI clear-spring
+  buttons, allowing a switch back to easing while mixed spring+easing states
+  remain rejected.
+- Niri typed JSON uses canonical `in` and `mode_custom` keys only, fixing
+  duplicate-field failures when updating existing gradient or output items;
+  redundant output custom fields and the dead GUI field variant are removed.
+- Editing an unmodeled Niri gradient slot with children/stops is rejected
+  instead of overwriting the existing node, and unmodeled gradients stay
+  untouched on unrelated edits.
+- Niri cubic-bezier y1/y2 enforce the upstream `i32` range as `f64`.
+- Window-rule gradient-to-color conversion defers empty-group cleanup so border
+  and focus-ring comments are preserved.
+- Niri CLI modeline string adds parse shell-style quoting and keep the
+  fixed 11-token requirement, so quoted polarity tokens such as `"-hsync"` work.
+- Niri coverage notes document that gradient color syntax validation depends on
+  the external `niri validate -c` validator.
+
 ## [0.48.0] — 2026-12-15
 
 ### Added

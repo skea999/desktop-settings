@@ -663,7 +663,6 @@ pub enum NiriOutputField {
     Name,
     Mode,
     ModeCustom,
-    Custom,
     Scale,
     X,
     Y,
@@ -1056,7 +1055,7 @@ impl NiriOutputField {
         match self {
             Self::Name => "e.g. eDP-1",
             Self::Mode => "e.g. 1920x1080@60",
-            Self::ModeCustom | Self::Custom => "custom mode requires WxH@refresh",
+            Self::ModeCustom => "custom mode requires WxH@refresh",
             Self::Scale => "e.g. 1.5",
             Self::X | Self::Y => "pixels, e.g. 0",
             Self::BackgroundColor | Self::BackdropColor => "e.g. #001100",
@@ -1722,6 +1721,7 @@ pub enum Message {
     AshellOutputs(String),
     NiriText(NiriField, String),
     NiriBool(NiriField, bool),
+    NiriClearSpring(NiriAnimationKind),
     GreetdText(GreetdField, String),
     GreetdBool(GreetdField, bool),
     RegreetText(RegreetField, String),
@@ -2041,6 +2041,10 @@ impl App {
             }
             Message::NiriBool(field, value) => {
                 self.update_niri_bool(field, value);
+                Task::none()
+            }
+            Message::NiriClearSpring(kind) => {
+                self.clear_niri_spring(kind);
                 Task::none()
             }
             Message::GreetdText(field, value) => {
@@ -3115,86 +3119,48 @@ impl App {
                         }
                     };
             }
-            NiriField::WindowOpenSpringDampingRatio => {
-                values.animations_window_open_ms = None;
-                values.animations_window_open_curve = None;
-                values
-                    .animations_window_open_spring
-                    .get_or_insert_with(niri::NiriSpring::template)
-                    .damping_ratio = parsed_value!(
-                    error,
-                    parse_optional_f64,
+            NiriField::WindowOpenSpringDampingRatio
+            | NiriField::WindowOpenSpringStiffness
+            | NiriField::WindowOpenSpringEpsilon => {
+                let spring_field = match field {
+                    NiriField::WindowOpenSpringDampingRatio => NiriAnimationField::DampingRatio,
+                    NiriField::WindowOpenSpringStiffness => NiriAnimationField::Stiffness,
+                    _ => NiriAnimationField::Epsilon,
+                };
+                if let Err(message) = update_spring_text(
+                    &mut values.animations_window_open_ms,
+                    &mut values.animations_window_open_curve,
+                    &mut values.animations_window_open_spring,
+                    spring_field,
                     value,
-                    "window-open.spring.damping-ratio"
-                );
-            }
-            NiriField::WindowOpenSpringStiffness => {
-                values.animations_window_open_ms = None;
-                values.animations_window_open_curve = None;
-                values
-                    .animations_window_open_spring
-                    .get_or_insert_with(niri::NiriSpring::template)
-                    .stiffness = parsed_value!(
-                    error,
-                    parse_optional_u32,
-                    value,
-                    "window-open.spring.stiffness"
-                );
-            }
-            NiriField::WindowOpenSpringEpsilon => {
-                values.animations_window_open_ms = None;
-                values.animations_window_open_curve = None;
-                values
-                    .animations_window_open_spring
-                    .get_or_insert_with(niri::NiriSpring::template)
-                    .epsilon = parsed_value!(
-                    error,
-                    parse_optional_f64,
-                    value,
-                    "window-open.spring.epsilon"
-                );
+                    "window-open",
+                ) {
+                    *error = Some(message);
+                    return;
+                }
             }
             NiriField::WindowOpenCustomShader => {
                 values.animations_window_open_custom_shader = string();
             }
-            NiriField::WindowCloseSpringDampingRatio => {
-                values.animations_window_close_ms = None;
-                values.animations_window_close_curve = None;
-                values
-                    .animations_window_close_spring
-                    .get_or_insert_with(niri::NiriSpring::template)
-                    .damping_ratio = parsed_value!(
-                    error,
-                    parse_optional_f64,
+            NiriField::WindowCloseSpringDampingRatio
+            | NiriField::WindowCloseSpringStiffness
+            | NiriField::WindowCloseSpringEpsilon => {
+                let spring_field = match field {
+                    NiriField::WindowCloseSpringDampingRatio => NiriAnimationField::DampingRatio,
+                    NiriField::WindowCloseSpringStiffness => NiriAnimationField::Stiffness,
+                    _ => NiriAnimationField::Epsilon,
+                };
+                if let Err(message) = update_spring_text(
+                    &mut values.animations_window_close_ms,
+                    &mut values.animations_window_close_curve,
+                    &mut values.animations_window_close_spring,
+                    spring_field,
                     value,
-                    "window-close.spring.damping-ratio"
-                );
-            }
-            NiriField::WindowCloseSpringStiffness => {
-                values.animations_window_close_ms = None;
-                values.animations_window_close_curve = None;
-                values
-                    .animations_window_close_spring
-                    .get_or_insert_with(niri::NiriSpring::template)
-                    .stiffness = parsed_value!(
-                    error,
-                    parse_optional_u32,
-                    value,
-                    "window-close.spring.stiffness"
-                );
-            }
-            NiriField::WindowCloseSpringEpsilon => {
-                values.animations_window_close_ms = None;
-                values.animations_window_close_curve = None;
-                values
-                    .animations_window_close_spring
-                    .get_or_insert_with(niri::NiriSpring::template)
-                    .epsilon = parsed_value!(
-                    error,
-                    parse_optional_f64,
-                    value,
-                    "window-close.spring.epsilon"
-                );
+                    "window-close",
+                ) {
+                    *error = Some(message);
+                    return;
+                }
             }
             NiriField::WindowCloseCustomShader => {
                 values.animations_window_close_custom_shader = string();
@@ -3456,44 +3422,20 @@ impl App {
                                 }
                             };
                     }
-                    NiriAnimationField::DampingRatio => {
-                        values.animations_window_open_ms = None;
-                        values.animations_window_open_curve = None;
-                        values
-                            .animations_window_open_spring
-                            .get_or_insert_with(niri::NiriSpring::template)
-                            .damping_ratio = parsed_value!(
-                            error,
-                            parse_optional_f64,
+                    NiriAnimationField::DampingRatio
+                    | NiriAnimationField::Stiffness
+                    | NiriAnimationField::Epsilon => {
+                        if let Err(message) = update_spring_text(
+                            &mut values.animations_window_open_ms,
+                            &mut values.animations_window_open_curve,
+                            &mut values.animations_window_open_spring,
+                            field,
                             value,
-                            "animation.spring.damping-ratio"
-                        );
-                    }
-                    NiriAnimationField::Stiffness => {
-                        values.animations_window_open_ms = None;
-                        values.animations_window_open_curve = None;
-                        values
-                            .animations_window_open_spring
-                            .get_or_insert_with(niri::NiriSpring::template)
-                            .stiffness = parsed_value!(
-                            error,
-                            parse_optional_u32,
-                            value,
-                            "animation.spring.stiffness"
-                        );
-                    }
-                    NiriAnimationField::Epsilon => {
-                        values.animations_window_open_ms = None;
-                        values.animations_window_open_curve = None;
-                        values
-                            .animations_window_open_spring
-                            .get_or_insert_with(niri::NiriSpring::template)
-                            .epsilon = parsed_value!(
-                            error,
-                            parse_optional_f64,
-                            value,
-                            "animation.spring.epsilon"
-                        );
+                            "animation",
+                        ) {
+                            *error = Some(message);
+                            return;
+                        }
                     }
                     NiriAnimationField::CustomShader => {
                         values.animations_window_open_custom_shader = string();
@@ -3519,44 +3461,20 @@ impl App {
                                 }
                             };
                     }
-                    NiriAnimationField::DampingRatio => {
-                        values.animations_window_close_ms = None;
-                        values.animations_window_close_curve = None;
-                        values
-                            .animations_window_close_spring
-                            .get_or_insert_with(niri::NiriSpring::template)
-                            .damping_ratio = parsed_value!(
-                            error,
-                            parse_optional_f64,
+                    NiriAnimationField::DampingRatio
+                    | NiriAnimationField::Stiffness
+                    | NiriAnimationField::Epsilon => {
+                        if let Err(message) = update_spring_text(
+                            &mut values.animations_window_close_ms,
+                            &mut values.animations_window_close_curve,
+                            &mut values.animations_window_close_spring,
+                            field,
                             value,
-                            "animation.spring.damping-ratio"
-                        );
-                    }
-                    NiriAnimationField::Stiffness => {
-                        values.animations_window_close_ms = None;
-                        values.animations_window_close_curve = None;
-                        values
-                            .animations_window_close_spring
-                            .get_or_insert_with(niri::NiriSpring::template)
-                            .stiffness = parsed_value!(
-                            error,
-                            parse_optional_u32,
-                            value,
-                            "animation.spring.stiffness"
-                        );
-                    }
-                    NiriAnimationField::Epsilon => {
-                        values.animations_window_close_ms = None;
-                        values.animations_window_close_curve = None;
-                        values
-                            .animations_window_close_spring
-                            .get_or_insert_with(niri::NiriSpring::template)
-                            .epsilon = parsed_value!(
-                            error,
-                            parse_optional_f64,
-                            value,
-                            "animation.spring.epsilon"
-                        );
+                            "animation",
+                        ) {
+                            *error = Some(message);
+                            return;
+                        }
                     }
                     NiriAnimationField::CustomShader => {
                         values.animations_window_close_custom_shader = string();
@@ -3584,44 +3502,20 @@ impl App {
                                     }
                                 };
                             }
-                            NiriAnimationField::DampingRatio => {
-                                animation.duration_ms = None;
-                                animation.curve = None;
-                                animation
-                                    .spring
-                                    .get_or_insert_with(niri::NiriSpring::template)
-                                    .damping_ratio = parsed_value!(
-                                    error,
-                                    parse_optional_f64,
+                            NiriAnimationField::DampingRatio
+                            | NiriAnimationField::Stiffness
+                            | NiriAnimationField::Epsilon => {
+                                if let Err(message) = update_spring_text(
+                                    &mut animation.duration_ms,
+                                    &mut animation.curve,
+                                    &mut animation.spring,
+                                    field,
                                     value,
-                                    "animation.spring.damping-ratio"
-                                );
-                            }
-                            NiriAnimationField::Stiffness => {
-                                animation.duration_ms = None;
-                                animation.curve = None;
-                                animation
-                                    .spring
-                                    .get_or_insert_with(niri::NiriSpring::template)
-                                    .stiffness = parsed_value!(
-                                    error,
-                                    parse_optional_u32,
-                                    value,
-                                    "animation.spring.stiffness"
-                                );
-                            }
-                            NiriAnimationField::Epsilon => {
-                                animation.duration_ms = None;
-                                animation.curve = None;
-                                animation
-                                    .spring
-                                    .get_or_insert_with(niri::NiriSpring::template)
-                                    .epsilon = parsed_value!(
-                                    error,
-                                    parse_optional_f64,
-                                    value,
-                                    "animation.spring.epsilon"
-                                );
+                                    "animation",
+                                ) {
+                                    *error = Some(message);
+                                    return;
+                                }
                             }
                             NiriAnimationField::CustomShader => {
                                 animation.custom_shader = string();
@@ -3825,6 +3719,28 @@ impl App {
             | NiriField::TabletLeftHanded
             | NiriField::TouchOff => {}
             _ => {}
+        }
+        self.render_niri_draft();
+    }
+
+    fn clear_niri_spring(&mut self, kind: NiriAnimationKind) {
+        {
+            let Some(form) = &mut self.niri_form else {
+                return;
+            };
+            match kind {
+                NiriAnimationKind::WindowOpen => {
+                    form.values.animations_window_open_spring = None;
+                }
+                NiriAnimationKind::WindowClose => {
+                    form.values.animations_window_close_spring = None;
+                }
+                _ => {
+                    if let Some(animation) = niri_animation_mut(&mut form.values, kind) {
+                        animation.spring = None;
+                    }
+                }
+            }
         }
         self.render_niri_draft();
     }
@@ -7651,7 +7567,7 @@ impl App {
         match field {
             NiriOutputField::Name => output.name = value.to_owned(),
             NiriOutputField::Mode => output.mode = string(),
-            NiriOutputField::ModeCustom | NiriOutputField::Custom => {}
+            NiriOutputField::ModeCustom => {}
             NiriOutputField::Scale => {
                 output.scale = parsed_value!(error, parse_optional_f64, value, "output.scale");
             }
@@ -7722,7 +7638,7 @@ impl App {
         match field {
             NiriOutputField::Off => output.off = Some(value),
             NiriOutputField::FocusAtStartup => output.focus_at_startup = Some(value),
-            NiriOutputField::ModeCustom | NiriOutputField::Custom => {
+            NiriOutputField::ModeCustom => {
                 output.mode_custom = Some(value);
             }
             _ => {}
@@ -12057,6 +11973,19 @@ impl App {
         ] {
             items = items.push(self.niri_text_field(label, value, field));
         }
+        for (label, kind) in [
+            (
+                "niri-window-open-clear-spring",
+                NiriAnimationKind::WindowOpen,
+            ),
+            (
+                "niri-window-close-clear-spring",
+                NiriAnimationKind::WindowClose,
+            ),
+        ] {
+            items = items
+                .push(button(text(self.tr(label, &[]))).on_press(Message::NiriClearSpring(kind)));
+        }
         for (label, checked, field) in [
             (
                 "niri-window-open-off",
@@ -12811,6 +12740,10 @@ impl App {
                     NiriField::Animation(kind, field),
                 ));
             }
+            items = items.push(
+                button(text(self.tr("niri-animation-clear-spring", &[])))
+                    .on_press(Message::NiriClearSpring(kind)),
+            );
             if kind == NiriAnimationKind::WindowResize {
                 items = items.push(self.niri_text_field(
                     "niri-animation-custom-shader",
@@ -16223,6 +16156,52 @@ fn parse_optional_f64(value: &str, name: &str) -> Result<Option<f64>, String> {
         Some(_) => Err(format!("{name} must be finite")),
         None => Ok(None),
     }
+}
+
+enum ParsedSpringValue {
+    DampingRatio(f64),
+    Stiffness(u32),
+    Epsilon(f64),
+}
+
+fn parse_required_f64(value: &str, name: &str) -> Result<f64, String> {
+    parse_optional_f64(value, name)?.ok_or_else(|| format!("{name} needs a value"))
+}
+
+fn parse_required_u32(value: &str, name: &str) -> Result<u32, String> {
+    parse_optional_u32(value, name)?.ok_or_else(|| format!("{name} needs a value"))
+}
+
+fn update_spring_text(
+    easing_ms: &mut Option<u32>,
+    easing_curve: &mut Option<String>,
+    spring: &mut Option<niri::NiriSpring>,
+    field: NiriAnimationField,
+    value: &str,
+    name: &str,
+) -> Result<(), String> {
+    let parsed = match field {
+        NiriAnimationField::DampingRatio => {
+            parse_required_f64(value, &format!("{name}.spring.damping-ratio"))
+                .map(ParsedSpringValue::DampingRatio)
+        }
+        NiriAnimationField::Stiffness => {
+            parse_required_u32(value, &format!("{name}.spring.stiffness"))
+                .map(ParsedSpringValue::Stiffness)
+        }
+        NiriAnimationField::Epsilon => parse_required_f64(value, &format!("{name}.spring.epsilon"))
+            .map(ParsedSpringValue::Epsilon),
+        _ => return Ok(()),
+    }?;
+    *easing_ms = None;
+    *easing_curve = None;
+    let spring = spring.get_or_insert_with(niri::NiriSpring::template);
+    match parsed {
+        ParsedSpringValue::DampingRatio(value) => spring.damping_ratio = Some(value),
+        ParsedSpringValue::Stiffness(value) => spring.stiffness = Some(value),
+        ParsedSpringValue::Epsilon(value) => spring.epsilon = Some(value),
+    }
+    Ok(())
 }
 
 fn parse_optional_u32(value: &str, name: &str) -> Result<Option<u32>, String> {

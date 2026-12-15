@@ -1,6 +1,8 @@
 //! Lossless Niri KDL applier.
 
-use kdl::{KdlDocument, KdlEntry, KdlEntryFormat, KdlNode, KdlNodeFormat, KdlValue};
+use kdl::{
+    KdlDocument, KdlDocumentFormat, KdlEntry, KdlEntryFormat, KdlNode, KdlNodeFormat, KdlValue,
+};
 
 use super::read::NiriConfig;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -19,7 +21,7 @@ pub fn apply(config: &NiriConfig, values: &NiriValues) -> Result<String, Error> 
     if &config.values == values {
         return Ok(config.source.clone());
     }
-    validate(values, &config.values)?;
+    validate(&config.document, values, &config.values)?;
 
     let mut document = config.document.clone();
     apply_scalars(&mut document, &config.values, values);
@@ -1401,7 +1403,7 @@ fn apply_outputs(document: &mut KdlDocument, current: &[NiriOutput], desired: &[
         let previous = current.iter().find(|item| item.name == output.name);
         let node = ensure_output(document, &output.name);
         if previous.map_or(
-            output.mode.is_some() || output.mode_custom.is_some() || output.custom.is_some(),
+            output.mode.is_some() || output.mode_custom.is_some(),
             |item| item.mode != output.mode || item.mode_is_custom() != output.mode_is_custom(),
         ) {
             match &output.mode {
@@ -1913,6 +1915,16 @@ fn ensure_path<'a>(document: &'a mut KdlDocument, path: &[&str]) -> &'a mut KdlN
     }
 }
 
+fn document_node<'a>(document: &'a KdlDocument, path: &[&str]) -> Option<&'a KdlNode> {
+    let (first, rest) = path.split_first()?;
+    let node = document.get(first)?;
+    if rest.is_empty() {
+        Some(node)
+    } else {
+        document_node(node.children()?, rest)
+    }
+}
+
 fn remove_path(document: &mut KdlDocument, path: &[&str]) {
     let Some((first, rest)) = path.split_first() else {
         return;
@@ -2064,10 +2076,14 @@ fn differs_ref<T: PartialEq + ?Sized>(desired: Option<&T>, current: Option<&T>) 
     desired.is_some_and(|value| current != Some(value))
 }
 
-fn validate(values: &NiriValues, current: &NiriValues) -> Result<(), Error> {
+fn validate(
+    document: &KdlDocument,
+    values: &NiriValues,
+    current: &NiriValues,
+) -> Result<(), Error> {
     validate_rules(values, current)?;
     validate_strings(values)?;
-    validate_gradients(values)?;
+    validate_gradients(document, values, current)?;
     validate_exclusivity(values)?;
     check_number(values.layout_gaps, 0.0, 65535.0, "layout.gaps")?;
     check_number(
@@ -2675,89 +2691,191 @@ fn validate_spring(spring: &NiriSpring, name: &str) -> Result<(), Error> {
     Ok(())
 }
 
-fn validate_gradients(values: &NiriValues) -> Result<(), Error> {
-    let layout_slots = [
+fn check_unmodeled_gradient(
+    name: &str,
+    current: Option<&NiriGradient>,
+    exists: bool,
+) -> Result<(), Error> {
+    if current.is_none() && exists {
+        return Err(Error::Invalid(format!(
+            "{name} is an unmodeled gradient; remove it manually before editing"
+        )));
+    }
+    Ok(())
+}
+
+fn rule_gradient_node_exists(node: &KdlNode, group: &str, key: &str) -> bool {
+    node.children()
+        .and_then(|children| children.get(group))
+        .and_then(|group| group.children())
+        .is_some_and(|children| children.get(key).is_some())
+}
+
+type LayoutGradientSlot<'a> = (
+    &'a str,
+    &'a [&'a str],
+    Option<&'a NiriGradient>,
+    Option<&'a NiriGradient>,
+);
+
+fn validate_gradients(
+    document: &KdlDocument,
+    values: &NiriValues,
+    current: &NiriValues,
+) -> Result<(), Error> {
+    let layout_slots: [LayoutGradientSlot<'_>; 10] = [
         (
             "layout.border.active-gradient",
-            &values.layout_border_active_gradient,
+            &["layout", "border", "active-gradient"],
+            current.layout_border_active_gradient.as_ref(),
+            values.layout_border_active_gradient.as_ref(),
         ),
         (
             "layout.border.inactive-gradient",
-            &values.layout_border_inactive_gradient,
+            &["layout", "border", "inactive-gradient"],
+            current.layout_border_inactive_gradient.as_ref(),
+            values.layout_border_inactive_gradient.as_ref(),
         ),
         (
             "layout.border.urgent-gradient",
-            &values.layout_border_urgent_gradient,
+            &["layout", "border", "urgent-gradient"],
+            current.layout_border_urgent_gradient.as_ref(),
+            values.layout_border_urgent_gradient.as_ref(),
         ),
         (
             "layout.focus-ring.active-gradient",
-            &values.layout_focus_ring_active_gradient,
+            &["layout", "focus-ring", "active-gradient"],
+            current.layout_focus_ring_active_gradient.as_ref(),
+            values.layout_focus_ring_active_gradient.as_ref(),
         ),
         (
             "layout.focus-ring.inactive-gradient",
-            &values.layout_focus_ring_inactive_gradient,
+            &["layout", "focus-ring", "inactive-gradient"],
+            current.layout_focus_ring_inactive_gradient.as_ref(),
+            values.layout_focus_ring_inactive_gradient.as_ref(),
         ),
         (
             "layout.focus-ring.urgent-gradient",
-            &values.layout_focus_ring_urgent_gradient,
+            &["layout", "focus-ring", "urgent-gradient"],
+            current.layout_focus_ring_urgent_gradient.as_ref(),
+            values.layout_focus_ring_urgent_gradient.as_ref(),
         ),
         (
             "layout.tab-indicator.active-gradient",
-            &values.layout_tab_indicator_active_gradient,
+            &["layout", "tab-indicator", "active-gradient"],
+            current.layout_tab_indicator_active_gradient.as_ref(),
+            values.layout_tab_indicator_active_gradient.as_ref(),
         ),
         (
             "layout.tab-indicator.inactive-gradient",
-            &values.layout_tab_indicator_inactive_gradient,
+            &["layout", "tab-indicator", "inactive-gradient"],
+            current.layout_tab_indicator_inactive_gradient.as_ref(),
+            values.layout_tab_indicator_inactive_gradient.as_ref(),
         ),
         (
             "layout.tab-indicator.urgent-gradient",
-            &values.layout_tab_indicator_urgent_gradient,
+            &["layout", "tab-indicator", "urgent-gradient"],
+            current.layout_tab_indicator_urgent_gradient.as_ref(),
+            values.layout_tab_indicator_urgent_gradient.as_ref(),
         ),
         (
             "layout.insert-hint.gradient",
-            &values.layout_insert_hint_gradient,
+            &["layout", "insert-hint", "gradient"],
+            current.layout_insert_hint_gradient.as_ref(),
+            values.layout_insert_hint_gradient.as_ref(),
         ),
     ];
-    for (name, gradient) in layout_slots {
-        if let Some(gradient) = gradient {
+    for (name, path, current_gradient, desired_gradient) in layout_slots {
+        if let Some(gradient) = desired_gradient {
             super::validate_gradient(gradient, name).map_err(Error::Invalid)?;
+            check_unmodeled_gradient(
+                name,
+                current_gradient,
+                document_node(document, path).is_some(),
+            )?;
         }
     }
+    let (pairs, _) = pair_window_rule_nodes(document, &current.window_rules, &values.window_rules);
     for (index, rule) in values.window_rules.iter().enumerate() {
-        for (name, gradient) in [
-            ("border.active-gradient", &rule.border_active_gradient),
-            ("border.inactive-gradient", &rule.border_inactive_gradient),
-            ("border.urgent-gradient", &rule.border_urgent_gradient),
+        let pair = pairs.get(index).copied().flatten();
+        let current_rule = pair.map(|(current_index, _)| &current.window_rules[current_index]);
+        let node = pair.map(|(_, node_index)| &document.nodes()[node_index]);
+        for (name, current_gradient, desired_gradient, group, key) in [
+            (
+                "border.active-gradient",
+                current_rule.and_then(|rule| rule.border_active_gradient.as_ref()),
+                rule.border_active_gradient.as_ref(),
+                "border",
+                "active-gradient",
+            ),
+            (
+                "border.inactive-gradient",
+                current_rule.and_then(|rule| rule.border_inactive_gradient.as_ref()),
+                rule.border_inactive_gradient.as_ref(),
+                "border",
+                "inactive-gradient",
+            ),
+            (
+                "border.urgent-gradient",
+                current_rule.and_then(|rule| rule.border_urgent_gradient.as_ref()),
+                rule.border_urgent_gradient.as_ref(),
+                "border",
+                "urgent-gradient",
+            ),
             (
                 "focus-ring.active-gradient",
-                &rule.focus_ring_active_gradient,
+                current_rule.and_then(|rule| rule.focus_ring_active_gradient.as_ref()),
+                rule.focus_ring_active_gradient.as_ref(),
+                "focus-ring",
+                "active-gradient",
             ),
             (
                 "focus-ring.inactive-gradient",
-                &rule.focus_ring_inactive_gradient,
+                current_rule.and_then(|rule| rule.focus_ring_inactive_gradient.as_ref()),
+                rule.focus_ring_inactive_gradient.as_ref(),
+                "focus-ring",
+                "inactive-gradient",
             ),
             (
                 "focus-ring.urgent-gradient",
-                &rule.focus_ring_urgent_gradient,
+                current_rule.and_then(|rule| rule.focus_ring_urgent_gradient.as_ref()),
+                rule.focus_ring_urgent_gradient.as_ref(),
+                "focus-ring",
+                "urgent-gradient",
             ),
         ] {
-            if let Some(gradient) = gradient {
-                super::validate_gradient(gradient, &format!("window-rule[{index}].{name}"))
-                    .map_err(Error::Invalid)?;
+            if let Some(gradient) = desired_gradient {
+                let full_name = format!("window-rule[{index}].{name}");
+                super::validate_gradient(gradient, &full_name).map_err(Error::Invalid)?;
+                let exists = node.is_some_and(|node| rule_gradient_node_exists(node, group, key));
+                check_unmodeled_gradient(&full_name, current_gradient, exists)?;
             }
         }
+        let current_tab = current_rule.and_then(|rule| rule.tab_indicator.as_ref());
         if let Some(tab) = &rule.tab_indicator {
-            for (name, gradient) in [
-                ("active-gradient", &tab.active_gradient),
-                ("inactive-gradient", &tab.inactive_gradient),
-                ("urgent-gradient", &tab.urgent_gradient),
+            for (name, current_gradient, desired_gradient) in [
+                (
+                    "active-gradient",
+                    current_tab.and_then(|tab| tab.active_gradient.as_ref()),
+                    tab.active_gradient.as_ref(),
+                ),
+                (
+                    "inactive-gradient",
+                    current_tab.and_then(|tab| tab.inactive_gradient.as_ref()),
+                    tab.inactive_gradient.as_ref(),
+                ),
+                (
+                    "urgent-gradient",
+                    current_tab.and_then(|tab| tab.urgent_gradient.as_ref()),
+                    tab.urgent_gradient.as_ref(),
+                ),
             ] {
-                if let Some(gradient) = gradient {
-                    super::validate_gradient(
-                        gradient,
-                        &format!("window-rule[{index}].tab-indicator.{name}"),
-                    )
-                    .map_err(Error::Invalid)?;
+                if let Some(gradient) = desired_gradient {
+                    let full_name = format!("window-rule[{index}].tab-indicator.{name}");
+                    super::validate_gradient(gradient, &full_name).map_err(Error::Invalid)?;
+                    let exists = node
+                        .is_some_and(|node| rule_gradient_node_exists(node, "tab-indicator", name));
+                    check_unmodeled_gradient(&full_name, current_gradient, exists)?;
                 }
             }
         }
@@ -4182,6 +4300,45 @@ fn apply_rule_size_child(
     }
 }
 
+fn remove_child_preserving_comments(children: &mut KdlDocument, name: &str) {
+    let Some(index) = children
+        .nodes()
+        .iter()
+        .position(|node| node.name().value() == name)
+    else {
+        return;
+    };
+    let mut removed = children.nodes_mut().remove(index);
+    let Some(format) = removed.format_mut() else {
+        return;
+    };
+    let preserved = format!(
+        "{}{}",
+        std::mem::take(&mut format.leading),
+        std::mem::take(&mut format.trailing)
+    );
+    if preserved.trim().is_empty() {
+        return;
+    }
+    if let Some(next) = children.nodes_mut().get_mut(index) {
+        if let Some(next_format) = next.format_mut() {
+            next_format.leading = format!("{preserved}{}", next_format.leading);
+        } else {
+            next.set_format(KdlNodeFormat {
+                leading: preserved,
+                ..KdlNodeFormat::default()
+            });
+        }
+    } else if let Some(children_format) = children.format_mut() {
+        children_format.leading = format!("{preserved}{}", children_format.leading);
+    } else {
+        children.set_format(KdlDocumentFormat {
+            leading: preserved,
+            trailing: String::new(),
+        });
+    }
+}
+
 fn cleanup_rule_group(children: &mut KdlDocument, group: &str) {
     let remove = children.get(group).is_some_and(|node| {
         node.entries().is_empty()
@@ -4438,12 +4595,11 @@ fn apply_rule_gradient_group(
                     .get_mut(group)
                     .and_then(|node| node.children_mut().as_mut())
                 {
-                    inner.nodes_mut().retain(|node| node.name().value() != *key);
+                    remove_child_preserving_comments(inner, key);
                 }
             }
         }
     }
-    cleanup_rule_group(children, group);
 }
 
 fn apply_rule_scroll_factor(
@@ -4716,6 +4872,9 @@ fn apply_window_rule_fields(
     ] {
         apply_opt_bool_child(children, key, current, desired);
     }
+    for group in ["border", "focus-ring", "tab-indicator"] {
+        cleanup_rule_group(children, group);
+    }
 }
 
 fn create_window_rule_node(rule: &NiriWindowRule) -> KdlNode {
@@ -4763,11 +4922,13 @@ fn managed_node_map(
     map
 }
 
-fn apply_window_rules(
-    document: &mut KdlDocument,
+type WindowRulePairingResult = (Vec<Option<(usize, usize)>>, Vec<Option<usize>>);
+
+fn pair_window_rule_nodes(
+    document: &KdlDocument,
     current: &[NiriWindowRule],
     desired: &[NiriWindowRule],
-) {
+) -> WindowRulePairingResult {
     let mut node_map = managed_node_map(document, "window-rule", false);
     let mut current_nodes: Vec<Option<usize>> = vec![None; current.len()];
     for (index, rule) in current.iter().enumerate() {
@@ -4776,7 +4937,7 @@ fn apply_window_rules(
             current_nodes[index] = queue.pop_front();
         }
     }
-    let mut current_by_key: HashMap<String, std::collections::VecDeque<usize>> = HashMap::new();
+    let mut current_by_key: HashMap<String, VecDeque<usize>> = HashMap::new();
     for (index, rule) in current.iter().enumerate() {
         current_by_key
             .entry(window_rule_key(rule))
@@ -4784,17 +4945,17 @@ fn apply_window_rules(
             .push_back(index);
     }
     let mut used_current = vec![false; current.len()];
-    let mut pairings: Vec<Option<(usize, usize, usize)>> = vec![None; desired.len()];
+    let mut pairings: Vec<Option<(usize, usize)>> = vec![None; desired.len()];
     for (desired_index, rule) in desired.iter().enumerate() {
         let key = window_rule_key(rule);
         if let Some(current_index) = current_by_key
             .get_mut(&key)
-            .and_then(std::collections::VecDeque::pop_front)
+            .and_then(VecDeque::pop_front)
             .filter(|index| !used_current[*index])
             && let Some(node_index) = current_nodes[current_index]
         {
             used_current[current_index] = true;
-            pairings[desired_index] = Some((desired_index, current_index, node_index));
+            pairings[desired_index] = Some((current_index, node_index));
         }
     }
     for (desired_index, rule) in desired.iter().enumerate() {
@@ -4810,7 +4971,7 @@ fn apply_window_rules(
             && let Some(node_index) = current_nodes[current_index]
         {
             used_current[current_index] = true;
-            pairings[desired_index] = Some((desired_index, current_index, node_index));
+            pairings[desired_index] = Some((current_index, node_index));
         }
     }
     let mut remaining_current: VecDeque<usize> = (0..current.len())
@@ -4823,15 +4984,28 @@ fn apply_window_rules(
         if let Some(current_index) = remaining_current.pop_front()
             && let Some(node_index) = current_nodes[current_index]
         {
-            used_current[current_index] = true;
-            pairings[desired_index] = Some((desired_index, current_index, node_index));
+            pairings[desired_index] = Some((current_index, node_index));
         }
     }
-    let retained: Vec<(usize, usize, usize)> = pairings.iter().flatten().copied().collect();
-    for (desired_index, current_index, node_index) in retained {
-        let node = &mut document.nodes_mut()[node_index];
-        let children = node.ensure_children();
-        apply_window_rule_fields(children, &current[current_index], &desired[desired_index]);
+    (pairings, current_nodes)
+}
+
+fn apply_window_rules(
+    document: &mut KdlDocument,
+    current: &[NiriWindowRule],
+    desired: &[NiriWindowRule],
+) {
+    let (pairings, current_nodes) = pair_window_rule_nodes(document, current, desired);
+    let mut used_current = vec![false; current.len()];
+    for &(current_index, _) in pairings.iter().flatten() {
+        used_current[current_index] = true;
+    }
+    for (desired_index, pair) in pairings.iter().enumerate() {
+        if let Some((current_index, node_index)) = *pair {
+            let node = &mut document.nodes_mut()[node_index];
+            let children = node.ensure_children();
+            apply_window_rule_fields(children, &current[current_index], &desired[desired_index]);
+        }
     }
     let mut remove_nodes: Vec<usize> = current_nodes
         .iter()

@@ -3499,6 +3499,110 @@ fn niri_gradients_springs_cubic_and_custom_output_gui_reach_file() {
 }
 
 #[test]
+fn niri_gui_invalid_spring_text_keeps_values() {
+    let source = b"animations {\n    window-open {\n        duration-ms 120\n        curve \"linear\"\n    }\n    workspace-switch {\n        duration-ms 150\n        curve \"ease-out-quad\"\n    }\n}\n";
+    let path = temp_niri("niri-invalid-spring-gui", source);
+    let mut app = niri_app(path.clone());
+    let _ = app.update(Message::SelectComponent(Component::Niri));
+    for (field, value) in [
+        (NiriField::WindowOpenSpringDampingRatio, "nope"),
+        (NiriField::WindowOpenSpringStiffness, ""),
+        (
+            NiriField::Animation(
+                NiriAnimationKind::WorkspaceSwitch,
+                NiriAnimationField::DampingRatio,
+            ),
+            "NaN",
+        ),
+        (
+            NiriField::Animation(
+                NiriAnimationKind::WorkspaceSwitch,
+                NiriAnimationField::Stiffness,
+            ),
+            "",
+        ),
+    ] {
+        let _ = app.update(Message::NiriText(field, value.to_owned()));
+        assert!(
+            app.form_error(Component::Niri).is_some(),
+            "expected error for {field:?} value {value:?}"
+        );
+    }
+    let _ = app.update(Message::NiriText(NiriField::LayoutGaps, "12".to_owned()));
+    let _ = app.update(Message::Apply(Component::Niri));
+    assert!(app.form_error(Component::Niri).is_none());
+    let rendered = std::fs::read_to_string(&path).unwrap();
+    assert!(!rendered.contains("spring"), "{rendered}");
+    let parsed = NiriConfig::parse(rendered).expect("parse unchanged easing config");
+    let values = parsed.values();
+    assert_eq!(values.layout_gaps, Some(12.0));
+    assert_eq!(values.animations_window_open_ms, Some(120));
+    assert_eq!(
+        values.animations_window_open_curve.as_deref(),
+        Some("linear")
+    );
+    assert!(values.animations_window_open_spring.is_none());
+    assert_eq!(values.animations_workspace_switch.duration_ms, Some(150));
+    assert_eq!(
+        values.animations_workspace_switch.curve.as_deref(),
+        Some("ease-out-quad")
+    );
+    assert!(values.animations_workspace_switch.spring.is_none());
+}
+
+#[test]
+fn niri_gui_clears_spring_and_switches_to_easing() {
+    let source = b"animations {\n    workspace-switch {\n        spring damping-ratio=1.0 stiffness=1000 epsilon=0.0001\n    }\n    window-open {\n        spring damping-ratio=0.6 stiffness=900 epsilon=0.001\n    }\n}\n";
+    let path = temp_niri("niri-clear-spring-gui", source);
+    let mut app = niri_app(path.clone());
+    let _ = app.update(Message::SelectComponent(Component::Niri));
+    let _ = app.update(Message::NiriText(
+        NiriField::Animation(
+            NiriAnimationKind::WorkspaceSwitch,
+            NiriAnimationField::Curve,
+        ),
+        "linear".to_owned(),
+    ));
+    assert!(app.form_error(Component::Niri).is_some());
+    let _ = app.update(Message::Apply(Component::Niri));
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        String::from_utf8_lossy(source)
+    );
+    let _ = app.update(Message::NiriClearSpring(NiriAnimationKind::WorkspaceSwitch));
+    assert!(app.form_error(Component::Niri).is_none());
+    let _ = app.update(Message::NiriText(
+        NiriField::Animation(
+            NiriAnimationKind::WorkspaceSwitch,
+            NiriAnimationField::DurationMs,
+        ),
+        "120".to_owned(),
+    ));
+    let _ = app.update(Message::NiriClearSpring(NiriAnimationKind::WindowOpen));
+    let _ = app.update(Message::NiriText(
+        NiriField::WindowOpenCurve,
+        "ease-out-quad".to_owned(),
+    ));
+    let _ = app.update(Message::Apply(Component::Niri));
+    assert!(app.form_error(Component::Niri).is_none());
+    let rendered = std::fs::read_to_string(&path).unwrap();
+    assert!(!rendered.contains("spring"), "{rendered}");
+    let parsed = NiriConfig::parse(rendered).expect("parse spring cleared config");
+    let values = parsed.values();
+    assert!(values.animations_workspace_switch.spring.is_none());
+    assert_eq!(values.animations_workspace_switch.duration_ms, Some(120));
+    assert_eq!(
+        values.animations_workspace_switch.curve.as_deref(),
+        Some("linear")
+    );
+    assert!(values.animations_window_open_spring.is_none());
+    assert_eq!(
+        values.animations_window_open_curve.as_deref(),
+        Some("ease-out-quad")
+    );
+}
+
+#[test]
 fn stasis_mode_only_profile_reloads_in_gui() {
     let (mut app, path) = stasis_app(
         "stasis-mode-only",
