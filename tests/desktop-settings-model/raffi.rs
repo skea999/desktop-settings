@@ -205,6 +205,79 @@ fn yaml_flow_lists_keep_ambiguous_items_as_strings() {
 }
 
 #[test]
+fn real_yaml_parser_rejects_malformed_multi_document_and_non_mapping() {
+    for source in [
+        "general:\n  theme: [unclosed\n",
+        "general:\n  theme: dark\n---\ngeneral:\n  theme: light\n",
+        "- just\n- a list\n",
+    ] {
+        let error = RaffiConfig::parse(source).expect_err("invalid YAML must fail");
+        assert!(matches!(error, Error::Invalid(_)), "{source:?}: {error}");
+    }
+}
+
+#[test]
+fn real_yaml_parser_rejects_invalid_managed_types() {
+    for (source, field) in [
+        ("general:\n  font_size: nope\n", "font_size"),
+        ("general:\n  font_size: -1\n", "font_size"),
+        ("general:\n  show_preview: \"true\"\n", "show_preview"),
+        ("general:\n  opacity: dark\n", "opacity"),
+        ("general:\n  fallbacks: nope\n", "fallbacks"),
+        ("general:\n  theme_colors: nope\n", "theme_colors"),
+        ("general:\n  preview:\n    colors: nope\n", "colors"),
+        ("general:\n  main_view: nope\n", "main_view"),
+        ("version: one\ngeneral:\n  theme: dark\n", "version"),
+        (
+            "general:\n  theme: dark\naddons:\n  web_searches: nope\n",
+            "web_searches",
+        ),
+        (
+            "general:\n  theme: dark\naddons:\n  clipboard:\n    enabled: nope\n",
+            "enabled",
+        ),
+        ("general:\n  theme: dark\naddons: []\n", "addons"),
+    ] {
+        let error = RaffiConfig::parse(source).expect_err("invalid type must fail");
+        assert!(matches!(error, Error::Invalid(_)), "{source:?}: {error}");
+        assert!(
+            error.to_string().contains(field),
+            "error for {field} was {error}"
+        );
+    }
+}
+
+#[test]
+fn accepts_upstream_top_level_mapping_and_preserves_unknown_keys() {
+    let source = "# keep\nversion: 1\ngeneral:\n  theme: dark\n  unknown_general: 7\naddons:\n  clipboard:\n    enabled: true\n    max_items: 20\n  keyword_min_chars: 3\n  script_filters: []\n  text_snippets: []\nlaunchers:\n  firefox:\n    binary: firefox\n";
+    let config = RaffiConfig::parse(source).expect("parse full Raffi config");
+    assert_eq!(config.values().general.theme.as_deref(), Some("dark"));
+
+    let mut values = config.values().clone();
+    values.general.font_size = Some(22);
+    let rendered = apply(&config, &values).expect("apply full Raffi config");
+
+    for marker in [
+        "# keep",
+        "version: 1",
+        "unknown_general: 7",
+        "max_items: 20",
+        "keyword_min_chars: 3",
+        "script_filters: []",
+        "text_snippets: []",
+        "launchers:",
+        "firefox:",
+        "binary: firefox",
+    ] {
+        assert!(rendered.contains(marker), "lost {marker}: {rendered}");
+    }
+    let documents = yaml_rust2::YamlLoader::load_from_str(&rendered).expect("valid YAML");
+    assert_eq!(documents.len(), 1);
+    let reparsed = RaffiConfig::parse(rendered).expect("reparse full Raffi config");
+    assert_eq!(reparsed.values().general.font_size, Some(22));
+}
+
+#[test]
 fn yaml_disallowed_controls_and_line_separators_are_rejected() {
     let source = "general:\n  theme: dark\n  fallbacks: []\n";
     let config = RaffiConfig::parse(source).expect("parse control source");

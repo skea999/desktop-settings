@@ -3,7 +3,7 @@
 use super::values::{MainView, Preview, PreviewColors, RaffiGeneral, RaffiValues, ThemeColors};
 use super::yaml;
 use crate::error::Error;
-use crate::lines;
+use yaml_rust2::yaml::{Hash, Yaml};
 
 /// Parsed Raffi source plus typed values.
 #[derive(Debug, Clone)]
@@ -13,47 +13,74 @@ pub struct RaffiConfig {
 }
 
 impl RaffiConfig {
-    /// Parse the managed scalars from `raffi.yaml`.
+    /// Parse the managed values from `raffi.yaml` using a real YAML parser.
     pub fn parse(source: impl Into<String>) -> Result<Self, Error> {
         let source = source.into();
-        if lines::find_block(&lines::split(&source).0, "general:").is_none() {
-            return Err(Error::Invalid("missing general: mapping".to_owned()));
+        let document = yaml::parse_document(&source)?;
+        let root = document
+            .as_hash()
+            .ok_or_else(|| Error::Invalid("YAML root must be a mapping".to_owned()))?;
+        validate_version(root)?;
+        let addons = yaml::optional_hash(root, "addons", "config")?;
+        if let Some(addons) = addons {
+            validate_addons(addons)?;
         }
-        let raw = |key: &str| lines::read(&source, "general:", key);
-        let general = RaffiGeneral {
-            theme: lines::text_value(raw("theme")),
-            font_size: lines::int_value(raw("font_size"))?,
-            font_family: lines::text_value(raw("font_family")),
-            window_width: lines::int_value(raw("window_width"))?,
-            window_height: lines::int_value(raw("window_height"))?,
-            padding: lines::int_value(raw("padding"))?,
-            opacity: lines::float_value(raw("opacity"))?,
-            show_preview: lines::bool_value(raw("show_preview"))?,
-            close_on_action: lines::bool_value(raw("close_on_action"))?,
-            launch: lines::text_value(raw("launch")),
-            raise_running: lines::bool_value(raw("raise_running"))?,
-            max_history: lines::int_value(raw("max_history"))?,
-            sort_mode: lines::text_value(raw("sort_mode")),
-            ui_type: lines::text_value(raw("ui_type")),
-            default_script_shell: lines::text_value(raw("default_script_shell")),
-            no_icons: lines::bool_value(raw("no_icons"))?,
-            blur: lines::bool_value(raw("blur"))?,
-            renderer: lines::text_value(raw("renderer")),
-            main_view_chips: lines::text_value(raw("main_view_chips")),
-            clipboard_history: lines::text_value(raw("clipboard_history")),
-            show_tips: lines::bool_value(raw("show_tips"))?,
-            vim_mode: lines::bool_value(raw("vim_mode"))?,
-            theme_colors: theme_colors(&source),
-            preview: preview(&source),
-            main_view: main_view(&source),
-            fallbacks: yaml::get_list(&source, &["general", "fallbacks"]),
-            terminal_classes: yaml::get_list(&source, &["general", "terminal_classes"]),
+        let empty = Hash::new();
+        let general = match yaml::lookup(root, "general") {
+            None => return Err(Error::Invalid("missing general: mapping".to_owned())),
+            Some(Yaml::Hash(map)) => map,
+            Some(Yaml::Null) => &empty,
+            Some(other) => {
+                return Err(Error::Invalid(format!(
+                    "general must be a mapping, found {}",
+                    yaml::type_name(other)
+                )));
+            }
         };
-        let web_searches = super::websearch::parse(&source);
+        let context = "general";
+        let general_values = RaffiGeneral {
+            theme: yaml::optional_string(general, "theme", context)?,
+            font_size: yaml::optional_u64(general, "font_size", context)?,
+            font_family: yaml::optional_string(general, "font_family", context)?,
+            window_width: yaml::optional_u64(general, "window_width", context)?,
+            window_height: yaml::optional_u64(general, "window_height", context)?,
+            padding: yaml::optional_u64(general, "padding", context)?,
+            opacity: yaml::optional_f64(general, "opacity", context)?,
+            show_preview: yaml::optional_bool(general, "show_preview", context)?,
+            close_on_action: yaml::optional_bool(general, "close_on_action", context)?,
+            launch: yaml::optional_string(general, "launch", context)?,
+            raise_running: yaml::optional_bool(general, "raise_running", context)?,
+            max_history: yaml::optional_u64(general, "max_history", context)?,
+            sort_mode: yaml::optional_string(general, "sort_mode", context)?,
+            ui_type: yaml::optional_string(general, "ui_type", context)?,
+            default_script_shell: yaml::optional_string(general, "default_script_shell", context)?,
+            no_icons: yaml::optional_bool(general, "no_icons", context)?,
+            blur: yaml::optional_bool(general, "blur", context)?,
+            renderer: yaml::optional_string(general, "renderer", context)?,
+            main_view_chips: yaml::optional_string(general, "main_view_chips", context)?,
+            clipboard_history: yaml::optional_string(general, "clipboard_history", context)?,
+            show_tips: yaml::optional_bool(general, "show_tips", context)?,
+            vim_mode: yaml::optional_bool(general, "vim_mode", context)?,
+            theme_colors: yaml::optional_hash(general, "theme_colors", context)?
+                .map(theme_colors)
+                .transpose()?
+                .filter(|colors| *colors != ThemeColors::default()),
+            preview: yaml::optional_hash(general, "preview", context)?
+                .map(preview)
+                .transpose()?
+                .filter(|preview| *preview != Preview::default()),
+            main_view: yaml::optional_hash(general, "main_view", context)?
+                .map(main_view)
+                .transpose()?
+                .filter(|view| *view != MainView::default()),
+            fallbacks: yaml::string_list(general, "fallbacks", context)?,
+            terminal_classes: yaml::string_list(general, "terminal_classes", context)?,
+        };
+        let web_searches = super::websearch::parse_addons(addons)?;
         Ok(Self {
             source,
             values: RaffiValues {
-                general,
+                general: general_values,
                 web_searches,
             },
         })
@@ -75,53 +102,99 @@ impl RaffiConfig {
     }
 }
 
-fn theme_colors(source: &str) -> Option<ThemeColors> {
-    let get = |key: &str| {
-        yaml::get(source, &["general", "theme_colors", key]).map(|value| lines::unquote(&value))
+fn validate_version(root: &Hash) -> Result<(), Error> {
+    let Some(version) = yaml::lookup(root, "version") else {
+        return Ok(());
     };
-    let colors = ThemeColors {
-        bg_base: get("bg_base"),
-        bg_input: get("bg_input"),
-        accent: get("accent"),
-        accent_hover: get("accent_hover"),
-        text_main: get("text_main"),
-        text_muted: get("text_muted"),
-        selection_bg: get("selection_bg"),
-        border: get("border"),
-    };
-    (colors != ThemeColors::default()).then_some(colors)
+    match version {
+        Yaml::Integer(value) if (0..=i64::from(u32::MAX)).contains(value) => Ok(()),
+        _ => Err(Error::Invalid(
+            "version must be a non-negative 32-bit integer".to_owned(),
+        )),
+    }
 }
 
-fn preview(source: &str) -> Option<Preview> {
-    let get = |key: &str| {
-        yaml::get(source, &["general", "preview", key]).map(|value| lines::unquote(&value))
-    };
-    let colors = |key: &str| {
-        yaml::get(source, &["general", "preview", "colors", key])
-            .map(|value| lines::unquote(&value))
-    };
-    let preview = Preview {
-        font_size: lines::int_value(get("font_size")).ok().flatten(),
-        font_family: get("font_family"),
-        mono_font_family: get("mono_font_family"),
-        width_percent: lines::float_value(get("width_percent")).ok().flatten(),
-        colors: {
-            let colors = PreviewColors {
-                bg: colors("bg"),
-                bg_block: colors("bg_block"),
-                text_main: colors("text_main"),
-                text_muted: colors("text_muted"),
-                accent: colors("accent"),
-                border: colors("border"),
-            };
-            (colors != PreviewColors::default()).then_some(colors)
-        },
-    };
-    (preview != Preview::default()).then_some(preview)
+fn validate_addons(addons: &Hash) -> Result<(), Error> {
+    for (key, value) in addons {
+        let Some(name) = key.as_str() else {
+            return Err(Error::Invalid("addons keys must be strings".to_owned()));
+        };
+        match name {
+            "web_searches" => {}
+            "keyword_min_chars" => {
+                yaml::optional_u64(addons, name, "addons")?;
+            }
+            "script_filters" | "text_snippets" => {
+                if !matches!(value, Yaml::Null | Yaml::Array(_)) {
+                    return Err(Error::Invalid(format!(
+                        "addons.{name} must be a list, found {}",
+                        yaml::type_name(value)
+                    )));
+                }
+            }
+            _ => match value {
+                Yaml::Null => {}
+                Yaml::Hash(map) => {
+                    let context = format!("addons.{name}");
+                    yaml::optional_bool(map, "enabled", &context)?;
+                }
+                other => {
+                    return Err(Error::Invalid(format!(
+                        "addons.{name} must be a mapping, found {}",
+                        yaml::type_name(other)
+                    )));
+                }
+            },
+        }
+    }
+    Ok(())
 }
 
-fn main_view(source: &str) -> Option<MainView> {
-    let entries = yaml::get_list(source, &["general", "main_view", "entries"]);
-    let exclude = yaml::get_list(source, &["general", "main_view", "exclude"]);
-    (!entries.is_empty() || !exclude.is_empty()).then_some(MainView { entries, exclude })
+fn theme_colors(map: &Hash) -> Result<ThemeColors, Error> {
+    let context = "general.theme_colors";
+    Ok(ThemeColors {
+        bg_base: yaml::optional_string(map, "bg_base", context)?,
+        bg_input: yaml::optional_string(map, "bg_input", context)?,
+        accent: yaml::optional_string(map, "accent", context)?,
+        accent_hover: yaml::optional_string(map, "accent_hover", context)?,
+        text_main: yaml::optional_string(map, "text_main", context)?,
+        text_muted: yaml::optional_string(map, "text_muted", context)?,
+        selection_bg: yaml::optional_string(map, "selection_bg", context)?,
+        border: yaml::optional_string(map, "border", context)?,
+    })
+}
+
+fn preview(map: &Hash) -> Result<Preview, Error> {
+    let context = "general.preview";
+    let colors = yaml::optional_hash(map, "colors", context)?
+        .map(preview_colors)
+        .transpose()?
+        .filter(|colors| *colors != PreviewColors::default());
+    Ok(Preview {
+        font_size: yaml::optional_u64(map, "font_size", context)?,
+        font_family: yaml::optional_string(map, "font_family", context)?,
+        mono_font_family: yaml::optional_string(map, "mono_font_family", context)?,
+        width_percent: yaml::optional_f64(map, "width_percent", context)?,
+        colors,
+    })
+}
+
+fn preview_colors(map: &Hash) -> Result<PreviewColors, Error> {
+    let context = "general.preview.colors";
+    Ok(PreviewColors {
+        bg: yaml::optional_string(map, "bg", context)?,
+        bg_block: yaml::optional_string(map, "bg_block", context)?,
+        text_main: yaml::optional_string(map, "text_main", context)?,
+        text_muted: yaml::optional_string(map, "text_muted", context)?,
+        accent: yaml::optional_string(map, "accent", context)?,
+        border: yaml::optional_string(map, "border", context)?,
+    })
+}
+
+fn main_view(map: &Hash) -> Result<MainView, Error> {
+    let context = "general.main_view";
+    Ok(MainView {
+        entries: yaml::string_list(map, "entries", context)?,
+        exclude: yaml::string_list(map, "exclude", context)?,
+    })
 }

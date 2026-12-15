@@ -158,15 +158,40 @@ pub(crate) fn key_and_value_start(line: &str) -> Option<(&str, usize)> {
     Some((key, value_start))
 }
 
-/// Locate the value start of `key` inside a block body.
+fn block_child_indent(lines: &[String], block: &Block) -> usize {
+    let is_child = |line: &String| {
+        !is_ignorable(line)
+            && indent_of(line) > block.indent
+            && !line.trim_start().starts_with("- ")
+    };
+    let direct = lines
+        .iter()
+        .take(block.end)
+        .skip(block.start + 1)
+        .filter(|line| is_child(line))
+        .map(|line| indent_of(line))
+        .min();
+    direct
+        .or_else(|| {
+            lines
+                .iter()
+                .filter(|line| is_child(line))
+                .map(|line| indent_of(line))
+                .min()
+        })
+        .unwrap_or(block.indent + 2)
+}
+
+/// Locate the value start of `key` among the direct children of a block.
 fn key_value_start(lines: &[String], block: &Block, key: &str) -> Option<(usize, usize)> {
+    let wanted = block_child_indent(lines, block);
     for (index, line) in lines
         .iter()
         .enumerate()
         .take(block.end)
         .skip(block.start + 1)
     {
-        if is_ignorable(line) {
+        if is_ignorable(line) || indent_of(line) != wanted {
             continue;
         }
         if let Some((found, value_start)) = key_and_value_start(line)
@@ -242,9 +267,10 @@ pub(crate) fn set_keys(
                 while position > block.start + 1 && lines[position - 1].trim().is_empty() {
                     position -= 1;
                 }
+                let child_indent = block_child_indent(&lines, &block);
                 lines.insert(
                     position,
-                    format!("{}{key}{separator}{rendered}", " ".repeat(block.indent + 2)),
+                    format!("{}{key}{separator}{rendered}", " ".repeat(child_indent)),
                 );
             }
             (None, None) => {}
@@ -252,12 +278,6 @@ pub(crate) fn set_keys(
         source = join(&lines, trailing, newline);
     }
     Ok(source)
-}
-
-fn is_quoted(text: &str) -> bool {
-    text.len() >= 2
-        && ((text.starts_with('"') && text.ends_with('"'))
-            || (text.starts_with('\'') && text.ends_with('\'')))
 }
 
 /// Decode the escapes supported by quoted RUNE and YAML strings.
@@ -375,53 +395,6 @@ pub(crate) fn render_string(value: &str) -> Result<String, Error> {
 /// Always-quoted RUNE rendering for command strings.
 pub(crate) fn render_quoted(value: &str) -> Result<String, Error> {
     quoted(value, "string value")
-}
-
-/// Read one managed scalar from a section.
-pub(crate) fn read(source: &str, header: &str, key: &str) -> Option<String> {
-    let (lines, _) = split(source);
-    let block = find_block(&lines, header)?;
-    let (index, start) = key_value_start(&lines, &block, key)?;
-    Some(value_text(&lines[index], start).to_owned())
-}
-
-/// Parse a boolean scalar.
-pub(crate) fn bool_value(raw: Option<String>) -> Result<Option<bool>, Error> {
-    raw.map(|raw| {
-        raw.parse::<bool>()
-            .map_err(|_| Error::Invalid(format!("invalid boolean: {raw}")))
-    })
-    .transpose()
-}
-
-/// Parse an unsigned integer scalar.
-pub(crate) fn int_value(raw: Option<String>) -> Result<Option<u64>, Error> {
-    raw.map(|raw| {
-        raw.parse::<u64>()
-            .map_err(|_| Error::Invalid(format!("invalid integer: {raw}")))
-    })
-    .transpose()
-}
-
-/// Parse a floating-point scalar.
-pub(crate) fn float_value(raw: Option<String>) -> Result<Option<f64>, Error> {
-    raw.map(|raw| {
-        raw.parse::<f64>()
-            .map_err(|_| Error::Invalid(format!("invalid number: {raw}")))
-    })
-    .transpose()
-}
-
-/// Parse a string scalar, mapping the RUNE `None` sentinel to an absent value.
-pub(crate) fn text_value(raw: Option<String>) -> Option<String> {
-    let raw = raw?;
-    let trimmed = raw.trim();
-    if !is_quoted(trimmed)
-        && (trimmed.eq_ignore_ascii_case("none") || trimmed.eq_ignore_ascii_case("null"))
-    {
-        return None;
-    }
-    Some(unquote(trimmed))
 }
 
 /// Record a changed boolean.

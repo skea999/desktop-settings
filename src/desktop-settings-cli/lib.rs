@@ -714,6 +714,7 @@ fn set_component(
             }) {
                 return Err(failure("raffi path contains invalid characters"));
             }
+            let config = RaffiConfig::parse(source.clone()).map_err(failure)?;
             if let Some(rest) = path.strip_prefix("addons.") {
                 let name = rest
                     .strip_suffix(".enabled")
@@ -724,45 +725,12 @@ fn set_component(
                 let enabled = value
                     .parse::<bool>()
                     .map_err(|_| failure("addon enabled needs true or false"))?;
-                raffi::addons::set_addon_enabled(&source, name, enabled)
-                    .map_err(failure)?
-                    .into_bytes()
-            } else if path.starts_with("general.")
-                && (path.contains("theme_colors.")
-                    || path.contains("preview.")
-                    || path.contains("main_view.")
-                    || path == "general.fallbacks"
-                    || path == "general.terminal_classes")
-            {
-                if value.chars().any(char::is_control) {
-                    return Err(failure("raffi value cannot contain control characters"));
-                }
-                if (path == "general.fallbacks"
-                    || path == "general.terminal_classes"
-                    || path.ends_with(".entries")
-                    || path.ends_with(".exclude"))
-                    && !(value.starts_with('[') && value.ends_with(']'))
-                {
-                    return Err(failure("raffi list values must use [a, b] syntax"));
-                }
-                let parts: Vec<&str> = path.split('.').collect();
-                let rendered = if value.starts_with('"')
-                    || value.starts_with('\'')
-                    || value == "true"
-                    || value == "false"
-                    || value.parse::<f64>().is_ok()
-                    || value.starts_with('[')
-                {
-                    value.to_owned()
-                } else {
-                    let inner = value.trim_matches('"');
-                    format!("\"{}\"", inner.replace('\\', "\\\\").replace('"', "\\\""))
-                };
-                raffi::yaml::set(&source, &parts, Some(&rendered))
-                    .map_err(failure)?
-                    .into_bytes()
+                let rendered =
+                    raffi::addons::set_addon_enabled(&source, name, enabled).map_err(failure)?;
+                RaffiConfig::parse(rendered.clone()).map_err(failure)?;
+                rendered.into_bytes()
             } else {
-                let config = RaffiConfig::parse(source).map_err(failure)?;
+                raffi::yaml::validate_raw_value(value).map_err(failure)?;
                 let mut values = config.values().clone();
                 set_raffi_value(&mut values, path, value)?;
                 raffi::apply::apply(&config, &values)
@@ -794,6 +762,62 @@ fn set_raffi_value(values: &mut RaffiValues, path: &str, value: &str) -> Result<
         let text = value.trim().trim_matches('"');
         (!text.is_empty() && !text.eq_ignore_ascii_case("null")).then(|| text.to_owned())
     };
+    let list = || raffi::yaml::parse_string_list(value).map_err(failure);
+    if let Some(key) = path.strip_prefix("general.theme_colors.") {
+        let colors = values
+            .general
+            .theme_colors
+            .get_or_insert_with(Default::default);
+        match key {
+            "bg_base" => colors.bg_base = text(),
+            "bg_input" => colors.bg_input = text(),
+            "accent" => colors.accent = text(),
+            "accent_hover" => colors.accent_hover = text(),
+            "text_main" => colors.text_main = text(),
+            "text_muted" => colors.text_muted = text(),
+            "selection_bg" => colors.selection_bg = text(),
+            "border" => colors.border = text(),
+            _ => return Err(failure(format!("unsupported raffi path: {path}"))),
+        }
+        return Ok(());
+    }
+    if let Some(key) = path.strip_prefix("general.preview.") {
+        if let Some(color_key) = key.strip_prefix("colors.") {
+            let preview = values.general.preview.get_or_insert_with(Default::default);
+            let colors = preview.colors.get_or_insert_with(Default::default);
+            match color_key {
+                "bg" => colors.bg = text(),
+                "bg_block" => colors.bg_block = text(),
+                "text_main" => colors.text_main = text(),
+                "text_muted" => colors.text_muted = text(),
+                "accent" => colors.accent = text(),
+                "border" => colors.border = text(),
+                _ => return Err(failure(format!("unsupported raffi path: {path}"))),
+            }
+            return Ok(());
+        }
+        let preview = values.general.preview.get_or_insert_with(Default::default);
+        match key {
+            "font_size" => preview.font_size = Some(integer()?),
+            "font_family" => preview.font_family = text(),
+            "mono_font_family" => preview.mono_font_family = text(),
+            "width_percent" => preview.width_percent = Some(number()?),
+            _ => return Err(failure(format!("unsupported raffi path: {path}"))),
+        }
+        return Ok(());
+    }
+    if let Some(key) = path.strip_prefix("general.main_view.") {
+        let view = values
+            .general
+            .main_view
+            .get_or_insert_with(Default::default);
+        match key {
+            "entries" => view.entries = list()?,
+            "exclude" => view.exclude = list()?,
+            _ => return Err(failure(format!("unsupported raffi path: {path}"))),
+        }
+        return Ok(());
+    }
     let key = path.strip_prefix("general.").unwrap_or(path);
     let general = &mut values.general;
     match key {
@@ -819,6 +843,8 @@ fn set_raffi_value(values: &mut RaffiValues, path: &str, value: &str) -> Result<
         "clipboard_history" => general.clipboard_history = text(),
         "show_tips" => general.show_tips = Some(boolean()?),
         "vim_mode" => general.vim_mode = Some(boolean()?),
+        "fallbacks" => general.fallbacks = list()?,
+        "terminal_classes" => general.terminal_classes = list()?,
         _ => return Err(failure(format!("unsupported raffi path: {path}"))),
     }
     Ok(())

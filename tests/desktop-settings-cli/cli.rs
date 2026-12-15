@@ -2634,6 +2634,160 @@ fn raffi_web_search_items() {
 }
 
 #[test]
+fn raffi_set_rejects_unknown_paths_injection_and_malformed_yaml() {
+    let path = temp_config(
+        "raffi-negative",
+        b"version: 1\ngeneral:\n  theme: dark\n  theme_colors:\n    accent: \"#111111\"\n  preview:\n    font_size: 16\n  main_view:\n    entries: [launchers]\n",
+    );
+    let original = fs::read_to_string(&path).unwrap();
+    for (key, value) in [
+        ("general.theme_colors.unknown", "#fff"),
+        ("general.preview.unknown", "1"),
+        ("general.preview.colors.unknown", "#fff"),
+        ("general.main_view.unknown", "[x]"),
+        ("general.unknown", "x"),
+        ("general.fallbacks.unknown", "[x]"),
+        ("addons.unknown.enabled", "true"),
+        ("addons.clipboard.disabled", "true"),
+    ] {
+        let output = run(&[
+            "set",
+            "raffi",
+            "--path",
+            key,
+            "--value",
+            value,
+            "--config",
+            path.to_str().unwrap(),
+        ]);
+        assert!(!output.status.success(), "accepted {key}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), original, "{key}");
+    }
+    for bad in [
+        "line\u{2028}sep",
+        "para\u{2029}sep",
+        "new\nline",
+        "tab\tchar",
+        "esc\u{1b}",
+        "\"#fff\"\n  injected: true",
+    ] {
+        let output = run(&[
+            "set",
+            "raffi",
+            "--path",
+            "general.theme_colors.accent",
+            "--value",
+            bad,
+            "--config",
+            path.to_str().unwrap(),
+        ]);
+        assert!(!output.status.success(), "accepted {bad:?}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), original, "{bad:?}");
+    }
+
+    let malformed = temp_config("raffi-malformed", b"general:\n  theme: [unclosed\n");
+    let malformed_original = fs::read_to_string(&malformed).unwrap();
+    let output = run(&[
+        "set",
+        "raffi",
+        "--path",
+        "general.theme",
+        "--value",
+        "light",
+        "--config",
+        malformed.to_str().unwrap(),
+    ]);
+    assert!(!output.status.success());
+    assert_eq!(fs::read_to_string(&malformed).unwrap(), malformed_original);
+}
+
+#[test]
+fn raffi_set_block_lists_reconcile_without_stale_lines() {
+    let path = temp_config(
+        "raffi-list-reconcile",
+        b"version: 1\ngeneral:\n  theme: dark\n  fallbacks:\n    - addons.terminal\n    - addons.web_searches\n  terminal_classes:\n    - Alacritty\n  main_view:\n    entries:\n      - launchers\n      - windows\n",
+    );
+    let output = run(&[
+        "set",
+        "raffi",
+        "--path",
+        "general.fallbacks",
+        "--value",
+        "[addons.web_searches]",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let rendered = fs::read_to_string(&path).unwrap();
+    assert!(rendered.contains("fallbacks: [addons.web_searches]"));
+    assert!(!rendered.contains("- addons.terminal"), "{rendered}");
+    assert!(!rendered.contains("- addons.web_searches"), "{rendered}");
+    let config = desktop_settings_model::raffi::RaffiConfig::parse(&rendered).unwrap();
+    assert_eq!(config.values().general.fallbacks, ["addons.web_searches"]);
+
+    let output = run(&[
+        "set",
+        "raffi",
+        "--path",
+        "general.main_view.entries",
+        "--value",
+        "[clipboard]",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let rendered = fs::read_to_string(&path).unwrap();
+    assert!(rendered.contains("entries: [clipboard]"), "{rendered}");
+    assert!(!rendered.contains("- launchers"), "{rendered}");
+    assert!(!rendered.contains("- windows"), "{rendered}");
+    let config = desktop_settings_model::raffi::RaffiConfig::parse(&rendered).unwrap();
+    assert_eq!(
+        config.values().general.main_view.as_ref().unwrap().entries,
+        ["clipboard"]
+    );
+
+    let four = temp_config(
+        "raffi-list-four",
+        b"version: 1\ngeneral:\n    theme: dark\n    fallbacks:\n        - addons.terminal\n",
+    );
+    let output = run(&[
+        "set",
+        "raffi",
+        "--path",
+        "general.theme",
+        "--value",
+        "light",
+        "--config",
+        four.to_str().unwrap(),
+    ]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let rendered = fs::read_to_string(&four).unwrap();
+    assert!(rendered.contains("    theme: light"), "{rendered}");
+    assert!(rendered.contains("- addons.terminal"), "{rendered}");
+    desktop_settings_model::raffi::RaffiConfig::parse(&rendered).expect("parse four-space theme");
+
+    let output = run(&[
+        "set",
+        "raffi",
+        "--path",
+        "general.fallbacks",
+        "--value",
+        "[clipboard]",
+        "--config",
+        four.to_str().unwrap(),
+    ]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let rendered = fs::read_to_string(&four).unwrap();
+    assert!(
+        rendered.contains("    fallbacks: [clipboard]"),
+        "{rendered}"
+    );
+    assert!(!rendered.contains("- addons.terminal"), "{rendered}");
+    desktop_settings_model::raffi::RaffiConfig::parse(&rendered)
+        .expect("parse four-space fallbacks");
+}
+
+#[test]
 fn niri_misc_scalars_are_settable() {
     let path = temp_config("niri-misc-cli", b"layout {\n    gaps 8\n}\n");
     for (key, value) in [

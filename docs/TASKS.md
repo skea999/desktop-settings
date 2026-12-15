@@ -288,9 +288,8 @@ remain unmanaged. Move one partial integration to complete per release.
 - Niri deferred items: gradients, spring parameters, per-output/workspace
   layout overrides, recent-windows binds, and touch map/calibration fields
   remain preserved-only (see `docs/coverage/niri.md`).
-- Raffi raw YAML `set` needs full parser validation; Veila partial groups
-  still lack per-item CLI parity; Stasis profile blocks are CLI-editable but
-  have no GUI profile table yet.
+- Veila partial groups still lack per-item CLI parity; Stasis profile blocks
+  are CLI-editable but have no GUI profile table yet.
 - **Runtime validation for greetd, ReGreet, and Veila.** Their formats are
   checked structurally only. Upstream exposes no validation command. Do not
   add a runtime validator until upstream provides one or a safe contract

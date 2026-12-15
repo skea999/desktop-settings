@@ -50,6 +50,10 @@ name = "raffi_addons"
 path = "../../tests/desktop-settings-model/raffi_addons.rs"
 
 [[test]]
+name = "raffi_indent"
+path = "../../tests/desktop-settings-model/raffi_indent.rs"
+
+[[test]]
 name = "raffi"
 path = "../../tests/desktop-settings-model/raffi.rs"
 
@@ -67,6 +71,7 @@ serde.workspace = true
 thiserror.workspace = true
 toml.workspace = true
 toml_edit = { workspace = true, features = [ "serde" ] }
+yaml-rust2.workspace = true
 
 [lints]
 workspace = true

@@ -1,7 +1,7 @@
 //! Lossless Raffi YAML applier.
 
 use super::read::RaffiConfig;
-use super::values::RaffiValues;
+use super::values::{MainView, Preview, PreviewColors, RaffiValues, ThemeColors};
 use super::yaml;
 use crate::error::Error;
 use crate::lines;
@@ -128,7 +128,48 @@ pub fn apply(config: &RaffiConfig, values: &RaffiValues) -> Result<String, Error
     if config.values.web_searches != values.web_searches {
         source = super::websearch::replace(&source, &values.web_searches)?;
     }
+    let reparsed = RaffiConfig::parse(source.clone())?;
+    if reparsed.values() != &normalized(values) {
+        return Err(Error::Invalid(
+            "applied Raffi YAML did not preserve managed values".to_owned(),
+        ));
+    }
     Ok(source)
+}
+
+fn normalized(values: &RaffiValues) -> RaffiValues {
+    let mut values = values.clone();
+    let general = &mut values.general;
+    if general
+        .theme_colors
+        .as_ref()
+        .is_some_and(|colors| *colors == ThemeColors::default())
+    {
+        general.theme_colors = None;
+    }
+    let empty_preview = if let Some(preview) = general.preview.as_mut() {
+        if preview
+            .colors
+            .as_ref()
+            .is_some_and(|colors| *colors == PreviewColors::default())
+        {
+            preview.colors = None;
+        }
+        *preview == Preview::default()
+    } else {
+        false
+    };
+    if empty_preview {
+        general.preview = None;
+    }
+    if general
+        .main_view
+        .as_ref()
+        .is_some_and(|view| *view == MainView::default())
+    {
+        general.main_view = None;
+    }
+    values
 }
 
 fn apply_text(

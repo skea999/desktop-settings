@@ -18,8 +18,27 @@ Missing:
 Addon toggles are enable-only per ADR 0006. Launchers need a list editor with
 add/update/delete/move and CLI parity.
 
+Validation: reads and writes parse the full document with `yaml-rust2`.
+Malformed YAML, multiple documents, non-mapping roots, and invalid managed
+field types are rejected. Every apply reparses the generated YAML and checks
+that the managed values round-trip before returning it. Top-level `version`,
+`general`, `addons`, and unmanaged keys such as `launchers` are accepted and
+preserved.
+
+Raw CLI writes (`dsctl set raffi`) go through the typed Raffi model with a
+whitelist of managed paths; unknown paths fail, controls (including U+2028 and
+U+2029) are rejected, and block lists are reconciled instead of leaving stale
+lines.
+
+Indentation: values are read by the real YAML parser, and in-place edits infer
+the document indentation step. Two-space and four-space YAML files preserve
+their layout for general scalars, nested tables, lists, web searches, and
+addon toggles without duplicate keys.
+
 Write behavior: YAML scalars that could be read as another type or syntax
 (`true`, `null`, numbers, leading indicators, `#`, whitespace, `foo: bar`) are
 quoted, including flow-list items; quotes, backslashes, newline, tab, and CR
 round-trip through escapes, while other controls and U+2028/U+2029 are
-rejected. CRLF files keep CRLF and mixed/bare-CR files are rejected on edit.
+rejected. Comments and unknown keys outside rewritten blocks are preserved.
+CRLF files keep CRLF and mixed/bare-CR files are rejected on edit. Launchers
+remain deferred.

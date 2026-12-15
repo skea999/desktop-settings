@@ -1,7 +1,9 @@
 //! Raffi web-search entries under `addons.web_searches`.
 
 use serde::{Deserialize, Serialize};
+use yaml_rust2::yaml::{Hash, Yaml};
 
+use super::yaml;
 use crate::error::Error;
 use crate::lines;
 
@@ -15,84 +17,36 @@ pub struct WebSearch {
     pub close_on_action: Option<bool>,
 }
 
-fn indent(line: &str) -> usize {
-    lines::indent_of(line)
-}
-
-fn find(lines_list: &[String], start: usize, end: usize, depth: usize, key: &str) -> Option<usize> {
-    let wanted = depth * 2;
-    lines_list
-        .iter()
-        .enumerate()
-        .take(end)
-        .skip(start)
-        .find(|(_, line)| {
-            !lines::is_ignorable(line)
-                && indent(line) == wanted
-                && line
-                    .trim_start()
-                    .strip_prefix(key)
-                    .is_some_and(|rest| rest.starts_with(':'))
-        })
-        .map(|(index, _)| index)
-}
-
-fn value(text: &str) -> String {
-    let trimmed = text.trim();
-    lines::unquote(trimmed)
-}
-
-/// Parse web-search entries, preserving order.
-#[must_use]
-pub fn parse(source: &str) -> Vec<WebSearch> {
-    let (lines_list, _) = lines::split(source);
-    let Some(addons) = find(&lines_list, 0, lines_list.len(), 0, "addons") else {
-        return Vec::new();
+pub(crate) fn parse_addons(addons: Option<&Hash>) -> Result<Vec<WebSearch>, Error> {
+    let Some(addons) = addons else {
+        return Ok(Vec::new());
     };
-    let addons_end = lines::block_end(&lines_list, addons);
-    let Some(header) = find(&lines_list, addons + 1, addons_end, 1, "web_searches") else {
-        return Vec::new();
-    };
-    let end = lines::block_end(&lines_list, header);
-    let mut items: Vec<WebSearch> = Vec::new();
-    let mut current: Option<WebSearch> = None;
-    for line in lines_list.iter().take(end).skip(header + 1) {
-        if lines::is_ignorable(line) {
-            continue;
-        }
-        let trimmed = line.trim_start();
-        if indent(line) == 4 && trimmed.starts_with("- ") {
-            if let Some(item) = current.take() {
-                items.push(item);
-            }
-            current = Some(WebSearch::default());
-            if let Some(item) = &mut current {
-                apply_field(item, trimmed.trim_start_matches("- ").trim());
-            }
-        } else if indent(line) >= 6
-            && let Some(item) = &mut current
-        {
-            apply_field(item, trimmed);
-        }
-    }
-    if let Some(item) = current {
-        items.push(item);
-    }
-    items
-}
-
-fn apply_field(item: &mut WebSearch, line: &str) {
-    let Some((key, value_text)) = line.split_once(':') else {
-        return;
-    };
-    let value = value(value_text);
-    match key.trim() {
-        "name" => item.name = value,
-        "keyword" => item.keyword = value,
-        "url" => item.url = value,
-        "icon" => item.icon = Some(value),
-        "close_on_action" => item.close_on_action = value.parse::<bool>().ok(),
-        _ => {}
+    match yaml::lookup(addons, "web_searches") {
+        None | Some(Yaml::Null) => Ok(Vec::new()),
+        Some(Yaml::Array(items)) => items
+            .iter()
+            .enumerate()
+            .map(|(index, item)| {
+                let context = format!("addons.web_searches[{index}]");
+                let Some(map) = item.as_hash() else {
+                    return Err(Error::Invalid(format!(
+                        "{context} must be a mapping, found {}",
+                        yaml::type_name(item)
+                    )));
+                };
+                Ok(WebSearch {
+                    name: yaml::required_string(map, "name", &context)?,
+                    keyword: yaml::required_string(map, "keyword", &context)?,
+                    url: yaml::required_string(map, "url", &context)?,
+                    icon: yaml::optional_string(map, "icon", &context)?,
+                    close_on_action: yaml::optional_bool(map, "close_on_action", &context)?,
+                })
+            })
+            .collect(),
+        Some(other) => Err(Error::Invalid(format!(
+            "addons.web_searches must be a list, found {}",
+            yaml::type_name(other)
+        ))),
     }
 }
 
@@ -100,17 +54,23 @@ fn scalar(value: &str) -> Result<String, Error> {
     lines::render_string(value)
 }
 
-fn render_block(items: &[WebSearch]) -> Result<Vec<String>, Error> {
-    let mut rendered = vec!["  web_searches:".to_owned()];
+fn render_block(
+    items: &[WebSearch],
+    header_indent: usize,
+    item_indent: usize,
+) -> Result<Vec<String>, Error> {
+    let mut rendered = vec![format!("{}web_searches:", " ".repeat(header_indent))];
+    let item_prefix = " ".repeat(item_indent);
+    let field_prefix = " ".repeat(item_indent + 2);
     for item in items {
-        rendered.push(format!("    - name: {}", scalar(&item.name)?));
-        rendered.push(format!("      keyword: {}", scalar(&item.keyword)?));
-        rendered.push(format!("      url: {}", scalar(&item.url)?));
+        rendered.push(format!("{item_prefix}- name: {}", scalar(&item.name)?));
+        rendered.push(format!("{field_prefix}keyword: {}", scalar(&item.keyword)?));
+        rendered.push(format!("{field_prefix}url: {}", scalar(&item.url)?));
         if let Some(icon) = &item.icon {
-            rendered.push(format!("      icon: {}", scalar(icon)?));
+            rendered.push(format!("{field_prefix}icon: {}", scalar(icon)?));
         }
         if let Some(close) = item.close_on_action {
-            rendered.push(format!("      close_on_action: {close}"));
+            rendered.push(format!("{field_prefix}close_on_action: {close}"));
         }
     }
     Ok(rendered)
@@ -120,8 +80,8 @@ fn render_block(items: &[WebSearch]) -> Result<Vec<String>, Error> {
 /// are not preserved; comments elsewhere are.
 pub fn replace(source: &str, items: &[WebSearch]) -> Result<String, Error> {
     let (mut lines_list, trailing, newline) = lines::split_for_edit(source)?;
-    let addons = find(&lines_list, 0, lines_list.len(), 0, "addons");
-    let Some(addons) = addons else {
+    let step = yaml::indent_step(&lines_list);
+    let Some(addons) = yaml::find_top_key(&lines_list, "addons") else {
         if items.is_empty() {
             return Ok(lines::join(&lines_list, trailing, newline));
         }
@@ -129,20 +89,29 @@ pub fn replace(source: &str, items: &[WebSearch]) -> Result<String, Error> {
             lines_list.push(String::new());
         }
         lines_list.push("addons:".to_owned());
-        lines_list.extend(render_block(items)?);
-        return Ok(lines::join(&lines_list, trailing, newline));
+        lines_list.extend(render_block(items, step, step + step)?);
+        return yaml::finish_edit(&lines_list, trailing, newline);
     };
+    let addons_indent = lines::indent_of(&lines_list[addons]);
     let addons_end = lines::block_end(&lines_list, addons);
-    if let Some(header) = find(&lines_list, addons + 1, addons_end, 1, "web_searches") {
-        let end = lines::block_end(&lines_list, header);
+    let child_indent = yaml::child_indent(&lines_list, addons + 1, addons_end, addons_indent, step);
+    if let Some(header) = yaml::find_key_at(
+        &lines_list,
+        addons + 1,
+        addons_end,
+        child_indent,
+        "web_searches",
+    ) {
+        let header_indent = lines::indent_of(&lines_list[header]);
+        let end = yaml::value_block_end(&lines_list, header);
         lines_list.drain(header..end);
         if !items.is_empty() {
-            let rendered = render_block(items)?;
+            let rendered = render_block(items, header_indent, header_indent + step)?;
             for (offset, line) in rendered.into_iter().enumerate() {
                 lines_list.insert(header + offset, line);
             }
         }
-        return Ok(lines::join(&lines_list, trailing, newline));
+        return yaml::finish_edit(&lines_list, trailing, newline);
     }
     if items.is_empty() {
         return Ok(lines::join(&lines_list, trailing, newline));
@@ -151,8 +120,9 @@ pub fn replace(source: &str, items: &[WebSearch]) -> Result<String, Error> {
     while position > addons + 1 && lines_list[position - 1].trim().is_empty() {
         position -= 1;
     }
-    for (offset, line) in render_block(items)?.into_iter().enumerate() {
+    let rendered = render_block(items, child_indent, child_indent + step)?;
+    for (offset, line) in rendered.into_iter().enumerate() {
         lines_list.insert(position + offset, line);
     }
-    Ok(lines::join(&lines_list, trailing, newline))
+    yaml::finish_edit(&lines_list, trailing, newline)
 }

@@ -1,7 +1,9 @@
 //! Enable-only Raffi addon toggles (ADR 0006).
 
+use super::yaml;
 use crate::error::Error;
 use crate::lines;
+use yaml_rust2::yaml::Yaml;
 
 /// Known addon names from the upstream schema.
 pub const ADDONS: [&str; 26] = [
@@ -33,107 +35,81 @@ pub const ADDONS: [&str; 26] = [
     "devtools",
 ];
 
-fn indent(line: &str) -> usize {
-    line.len() - line.trim_start().len()
-}
-
 /// Read `addons.<name>.enabled`. Missing means false unless the addon is
 /// enabled by upstream defaults (only `apps` is opt-in, so absent is false).
 #[must_use]
 pub fn addon_enabled(source: &str, name: &str) -> bool {
-    let (lines, _) = lines::split(source);
-    let mut in_addons = false;
-    let mut in_addon = false;
-    for line in &lines {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
-            continue;
-        }
-        if indent(line) == 0 {
-            in_addons = trimmed == "addons:";
-            in_addon = false;
-            continue;
-        }
-        if !in_addons {
-            continue;
-        }
-        if indent(line) == 2 && trimmed == format!("{name}:") {
-            in_addon = true;
-            continue;
-        }
-        if in_addon && indent(line) <= 2 {
-            in_addon = false;
-        }
-        if in_addon
-            && indent(line) == 4
-            && let Some(value) = trimmed.strip_prefix("enabled:")
-        {
-            return value.trim().eq_ignore_ascii_case("true");
-        }
-    }
-    false
+    let Ok(document) = yaml::parse_document(source) else {
+        return false;
+    };
+    let Some(root) = document.as_hash() else {
+        return false;
+    };
+    let Some(addons) = yaml::lookup(root, "addons").and_then(Yaml::as_hash) else {
+        return false;
+    };
+    let Some(addon) = yaml::lookup(addons, name).and_then(Yaml::as_hash) else {
+        return false;
+    };
+    yaml::lookup(addon, "enabled")
+        .and_then(Yaml::as_bool)
+        .unwrap_or(false)
 }
 
 /// Set `addons.<name>.enabled`, creating the addon block when necessary.
 pub fn set_addon_enabled(source: &str, name: &str, enabled: bool) -> Result<String, Error> {
-    let (mut lines, trailing, newline) = lines::split_for_edit(source)?;
-    let value = if enabled { "true" } else { "false" };
-    let mut addons_start = None;
-    let mut addons_end = lines.len();
-    for (index, line) in lines.iter().enumerate() {
-        if indent(line) == 0 {
-            if line.trim() == "addons:" {
-                addons_start = Some(index);
-            } else if addons_start.is_some() {
-                addons_end = index;
-                break;
-            }
-        }
-    }
-    let Some(addons_start) = addons_start else {
-        if !lines.is_empty() && !lines.last().is_some_and(|line| line.trim().is_empty()) {
-            lines.push(String::new());
-        }
-        lines.push("addons:".to_owned());
-        lines.push(format!("  {name}:"));
-        lines.push(format!("    enabled: {value}"));
-        return Ok(lines::join(&lines, trailing, newline));
-    };
-
-    let mut addon_start = None;
-    let mut addon_end = addons_end;
-    for (index, line) in lines
-        .iter()
-        .enumerate()
-        .take(addons_end)
-        .skip(addons_start + 1)
+    if name.is_empty()
+        || !name
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || character == '_')
     {
-        if indent(line) == 2 && line.trim() == format!("{name}:") {
-            addon_start = Some(index);
-        } else if addon_start.is_some() && indent(line) <= 2 && !line.trim().is_empty() {
-            addon_end = index;
-            break;
-        }
+        return Err(Error::Invalid("invalid raffi addon name".to_owned()));
     }
-
-    if let Some(addon_start) = addon_start {
-        for (index, line) in lines
-            .iter()
-            .enumerate()
-            .take(addon_end)
-            .skip(addon_start + 1)
+    let (mut lines_list, trailing, newline) = lines::split_for_edit(source)?;
+    let value = if enabled { "true" } else { "false" };
+    let step = yaml::indent_step(&lines_list);
+    let Some(addons) = yaml::find_top_key(&lines_list, "addons") else {
+        if !lines_list.is_empty() && !lines_list.last().is_some_and(|line| line.trim().is_empty()) {
+            lines_list.push(String::new());
+        }
+        lines_list.push("addons:".to_owned());
+        lines_list.push(format!("{}{name}:", " ".repeat(step)));
+        lines_list.push(format!("{}enabled: {value}", " ".repeat(step + step)));
+        return yaml::finish_edit(&lines_list, trailing, newline);
+    };
+    let addons_indent = lines::indent_of(&lines_list[addons]);
+    let addons_end = lines::block_end(&lines_list, addons);
+    let addon_indent = yaml::child_indent(&lines_list, addons + 1, addons_end, addons_indent, step);
+    if let Some(addon) = yaml::find_key_at(&lines_list, addons + 1, addons_end, addon_indent, name)
+    {
+        let addon_header_indent = lines::indent_of(&lines_list[addon]);
+        let addon_end = lines::block_end(&lines_list, addon);
+        let enabled_indent =
+            yaml::child_indent(&lines_list, addon + 1, addon_end, addon_header_indent, step);
+        if let Some(index) =
+            yaml::find_key_at(&lines_list, addon + 1, addon_end, enabled_indent, "enabled")
         {
-            if indent(line) == 4 && line.trim_start().starts_with("enabled:") {
-                lines[index] = format!("    enabled: {value}");
-                return Ok(lines::join(&lines, trailing, newline));
-            }
+            lines_list[index] = yaml::replace_value(&lines_list[index], value);
+            return yaml::finish_edit(&lines_list, trailing, newline);
         }
-        lines.insert(addon_start + 1, format!("    enabled: {value}"));
-        return Ok(lines::join(&lines, trailing, newline));
+        let mut position = addon_end.min(lines_list.len());
+        while position > addon + 1 && lines_list[position - 1].trim().is_empty() {
+            position -= 1;
+        }
+        lines_list.insert(
+            position,
+            format!("{}enabled: {value}", " ".repeat(enabled_indent)),
+        );
+        return yaml::finish_edit(&lines_list, trailing, newline);
     }
-
-    let insert_at = addons_end;
-    lines.insert(insert_at, format!("  {name}:"));
-    lines.insert(insert_at + 1, format!("    enabled: {value}"));
-    Ok(lines::join(&lines, trailing, newline))
+    let mut insert_at = addons_end.min(lines_list.len());
+    while insert_at > addons + 1 && lines_list[insert_at - 1].trim().is_empty() {
+        insert_at -= 1;
+    }
+    lines_list.insert(insert_at, format!("{}{name}:", " ".repeat(addon_indent)));
+    lines_list.insert(
+        insert_at + 1,
+        format!("{}enabled: {value}", " ".repeat(addon_indent + step)),
+    );
+    yaml::finish_edit(&lines_list, trailing, newline)
 }

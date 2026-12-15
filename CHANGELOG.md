@@ -2,6 +2,23 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.54.0] — 2026-12-15
+
+### Fixed
+
+- Raffi YAML parsing now uses `yaml-rust2` to validate the full document and
+  reject malformed YAML, multiple documents, non-mapping roots, and invalid
+  managed field types. Every applied draft is reparsed and checked to preserve
+  the managed values before it is returned.
+- `dsctl set raffi` routes all managed general, nested, list, and addon paths
+  through the typed Raffi model. Unknown paths and control characters
+  (including U+2028/U+2029) fail, and block-list updates replace stale items
+  instead of leaving old lines behind.
+- Raffi YAML edits infer the document indentation step instead of assuming two
+  spaces, preserving four-space documents for general scalars, nested
+  `theme_colors`/`preview` tables, `fallbacks`, `main_view`, web searches, and
+  addon toggles without duplicate keys.
+
 ## [0.53.0] — 2026-12-15 — 2026-12-15
 
 ### Security
