@@ -1,4 +1,5 @@
 #!/bin/sh
+export LC_ALL=C
 if [ "${1:-}" = "--version" ]; then
     printf 'niri 25.11.0\n'
     exit 0
@@ -6,60 +7,138 @@ fi
 [ "$1" = "validate" ] || exit 2
 [ "$2" = "-c" ] || exit 2
 [ -f "$3" ] || exit 2
-if [ -x /usr/bin/niri ] && ! /bin/grep -Eq '^[[:space:]]*include[[:space:]]' "$3"; then
+
+trim_text() {
+    value=$1
+    while :; do
+        case "$value" in
+            [[:space:]]*) value=${value#?} ;;
+            *) break ;;
+        esac
+    done
+    while :; do
+        case "$value" in
+            *[[:space:]]) value=${value%?} ;;
+            *) break ;;
+        esac
+    done
+    printf '%s' "$value"
+}
+
+file=$3
+has_include=0
+while IFS= read -r line || [ -n "$line" ]; do
+    trimmed=$(trim_text "$line")
+    case "$trimmed" in
+        include|include[[:space:]]*) has_include=1 ;;
+    esac
+done < "$file"
+
+if [ -x /usr/bin/niri ] && [ "$has_include" -eq 0 ]; then
     exec /usr/bin/niri "$@"
 fi
-# Fallback checks when the real binary is unavailable.
-if ! /usr/bin/awk '
-BEGIN { depth = 0; bad = 0 }
-{
-    line = $0
-    quoted = 0
-    escaped = 0
-    for (i = 1; i <= length(line); i++) {
-        c = substr(line, i, 1)
-        if (escaped) { escaped = 0; continue }
-        if (c == "\\" && quoted) { escaped = 1; continue }
-        if (c == "\"") { quoted = !quoted; continue }
-        if (quoted) continue
-        if (c == "/" && substr(line, i + 1, 1) == "/") break
-        if (c == "{") depth++
-        else if (c == "}") { depth--; if (depth < 0) bad = 1 }
-    }
-    if (quoted) bad = 1
-}
-END { exit !(bad == 0 && depth == 0) }
-' "$3"; then
+
+# Fallback checks when the real binary is unavailable or includes are used.
+bad=0
+depth=0
+while IFS= read -r line || [ -n "$line" ]; do
+    trimmed=$(trim_text "$line")
+    case "$trimmed" in
+        draw-behind-window|drag) exit 1 ;;
+    esac
+    rest=$line
+    quoted=0
+    escaped=0
+    while [ -n "$rest" ]; do
+        c=${rest%"${rest#?}"}
+        rest=${rest#?}
+        if [ "$escaped" -eq 1 ]; then
+            escaped=0
+            continue
+        fi
+        if [ "$quoted" -eq 1 ] && [ "$c" = "\\" ]; then
+            escaped=1
+            continue
+        fi
+        if [ "$c" = '"' ]; then
+            if [ "$quoted" -eq 1 ]; then
+                quoted=0
+            else
+                quoted=1
+            fi
+            continue
+        fi
+        if [ "$quoted" -eq 1 ]; then
+            continue
+        fi
+        if [ "$c" = '/' ]; then
+            case "$rest" in
+                /*) break ;;
+            esac
+        fi
+        if [ "$c" = '{' ]; then
+            depth=$((depth + 1))
+        elif [ "$c" = '}' ]; then
+            depth=$((depth - 1))
+            if [ "$depth" -lt 0 ]; then
+                bad=1
+            fi
+        fi
+    done
+    if [ "$quoted" -eq 1 ]; then
+        bad=1
+    fi
+done < "$file"
+if [ "$bad" -ne 0 ] || [ "$depth" -ne 0 ]; then
     exit 1
 fi
-if /bin/grep -Eq '^[[:space:]]*draw-behind-window[[:space:]]*$' "$3"; then
-    exit 1
-fi
-if /bin/grep -Eq '^[[:space:]]*drag[[:space:]]*$' "$3"; then
-    exit 1
-fi
-if /usr/bin/awk '
-BEGIN { group = ""; depth = 0 }
-{
-    if (group != "" && $0 ~ /^[[:space:]]*(color|tap|dwt|dwtp|drag-lock|natural-scroll|left-handed|click-method|accel-speed|accel-profile|scroll-method|scroll-button|scroll-button-lock|tap-button-map|scroll-factor)[[:space:]]/) {
-        exit 1
-    }
-    opens = gsub(/\{/, "{")
-    closes = gsub(/\}/, "}")
-    if ($0 ~ /^[[:space:]]*(border|focus-ring)[[:space:]]*\{/) {
-        group = "border"
-        depth = opens - closes
-        if (depth <= 0) group = ""
-    } else if ($0 ~ /^[[:space:]]*touch[[:space:]]*\{/) {
-        group = "touch"
-        depth = opens - closes
-        if (depth <= 0) group = ""
-    } else if (group != "") {
-        depth += opens - closes
-        if (depth <= 0) group = ""
-    }
-}' "$3"; then
-    exit 0
-else
-    exit 1
-fi
+
+group=
+group_depth=0
+while IFS= read -r line || [ -n "$line" ]; do
+    trimmed=$(trim_text "$line")
+    if [ -n "$group" ]; then
+        case "$trimmed" in
+            color[[:space:]]*|tap[[:space:]]*|dwt[[:space:]]*|dwtp[[:space:]]*|drag-lock[[:space:]]*|natural-scroll[[:space:]]*|left-handed[[:space:]]*|click-method[[:space:]]*|accel-speed[[:space:]]*|accel-profile[[:space:]]*|scroll-method[[:space:]]*|scroll-button[[:space:]]*|scroll-button-lock[[:space:]]*|tap-button-map[[:space:]]*|scroll-factor[[:space:]]*)
+                exit 1
+                ;;
+        esac
+    fi
+    opens=0
+    closes=0
+    rest=$line
+    while [ -n "$rest" ]; do
+        c=${rest%"${rest#?}"}
+        rest=${rest#?}
+        if [ "$c" = '{' ]; then
+            opens=$((opens + 1))
+        elif [ "$c" = '}' ]; then
+            closes=$((closes + 1))
+        fi
+    done
+    case "$trimmed" in
+        border\{*|border[[:space:]]*'{'*|focus-ring\{*|focus-ring[[:space:]]*'{'*)
+            group=border
+            group_depth=$((opens - closes))
+            if [ "$group_depth" -le 0 ]; then
+                group=
+            fi
+            ;;
+        touch\{*|touch[[:space:]]*'{'*)
+            group=touch
+            group_depth=$((opens - closes))
+            if [ "$group_depth" -le 0 ]; then
+                group=
+            fi
+            ;;
+        *)
+            if [ -n "$group" ]; then
+                group_depth=$((group_depth + opens - closes))
+                if [ "$group_depth" -le 0 ]; then
+                    group=
+                fi
+            fi
+            ;;
+    esac
+done < "$file"
+exit 0

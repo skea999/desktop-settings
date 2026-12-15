@@ -139,6 +139,7 @@ fn stasis_profile_keys_exist_in_both_locales() {
         "stasis-profiles-empty",
         "stasis-profile-add",
         "stasis-profile-name",
+        "stasis-profile-rename",
         "stasis-profile-mode",
         "stasis-profile-select",
         "stasis-profile-selected",

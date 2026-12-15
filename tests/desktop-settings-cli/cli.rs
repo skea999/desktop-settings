@@ -4063,3 +4063,290 @@ fn niri_cli_window_rule_gradients_round_trip() {
     );
     assert!(!invalid.status.success());
 }
+
+#[test]
+fn stasis_profile_rename_preserves_body_comments_and_unknowns() {
+    let path = temp_config(
+        "stasis-profile-rename",
+        b"default:\n  monitor_games true\nend\n\ngaming:\n  # keep gaming comment\n  mode \"overlay\"\n  unknown_key \"keep me\"\n  mystery:\n    alpha 1\n  end\n  monitor_games true\nend\n\nwork:\n  mode \"fresh\"\nend\n",
+    );
+    let rename = run_item(
+        "stasis",
+        "profiles",
+        "rename",
+        &["--key", "gaming", "--data", "\"travel\""],
+        &path,
+    );
+    assert!(rename.status.success(), "{}", stderr(&rename));
+    let rendered = fs::read_to_string(&path).expect("read renamed profile");
+    assert!(rendered.contains("travel:"));
+    assert!(!rendered.contains("gaming:"));
+    assert_eq!(rendered.matches("travel:").count(), 1);
+    assert!(rendered.contains("# keep gaming comment"));
+    assert!(rendered.contains("unknown_key \"keep me\""));
+    assert!(rendered.contains("mystery:"));
+    assert!(rendered.contains("alpha 1"));
+    let config = desktop_settings_model::stasis::StasisConfig::parse(&rendered).expect("parse");
+    let travel = config
+        .values()
+        .profiles
+        .get("travel")
+        .expect("travel profile");
+    assert_eq!(travel.mode.as_deref(), Some("overlay"));
+    assert_eq!(travel.values.monitor_games, Some(true));
+    assert!(config.values().profiles.contains_key("work"));
+
+    let before = fs::read(&path).expect("read before errors");
+    let invalid = run_item(
+        "stasis",
+        "profiles",
+        "rename",
+        &["--key", "travel", "--data", "\"bad name\""],
+        &path,
+    );
+    assert_eq!(invalid.status.code(), Some(2));
+    assert!(stderr(&invalid).contains("invalid Stasis profile name"));
+    assert_eq!(fs::read(&path).expect("read after invalid"), before);
+    let duplicate = run_item(
+        "stasis",
+        "profiles",
+        "rename",
+        &["--key", "travel", "--data", "\"work\""],
+        &path,
+    );
+    assert_eq!(duplicate.status.code(), Some(2));
+    assert!(stderr(&duplicate).contains("work already exists"));
+    assert_eq!(fs::read(&path).expect("read after duplicate"), before);
+}
+
+#[test]
+fn stasis_profile_add_without_data_defaults_to_overlay_and_blocks_collisions() {
+    let path = temp_config(
+        "stasis-profile-add",
+        b"default:\n  monitor_games true\nend\n\nextra:\n  alpha 1\nend\n",
+    );
+    let add = run_item("stasis", "profiles", "add", &["--key", "quick"], &path);
+    assert!(add.status.success(), "{}", stderr(&add));
+    let config = desktop_settings_model::stasis::StasisConfig::parse(
+        fs::read_to_string(&path).expect("read added profile"),
+    )
+    .expect("parse added profile");
+    assert_eq!(
+        config
+            .values()
+            .profiles
+            .get("quick")
+            .expect("quick profile")
+            .mode
+            .as_deref(),
+        Some("overlay")
+    );
+
+    let before = fs::read(&path).expect("read before collision");
+    let collide_add = run_item("stasis", "profiles", "add", &["--key", "extra"], &path);
+    assert_eq!(collide_add.status.code(), Some(2));
+    assert!(stderr(&collide_add).contains("top-level block extra already exists"));
+    assert_eq!(fs::read(&path).expect("read after add collision"), before);
+
+    let collide_rename = run_item(
+        "stasis",
+        "profiles",
+        "rename",
+        &["--key", "quick", "--data", "\"extra\""],
+        &path,
+    );
+    assert_eq!(collide_rename.status.code(), Some(2));
+    assert!(stderr(&collide_rename).contains("top-level block extra already exists"));
+    assert_eq!(
+        fs::read(&path).expect("read after rename collision"),
+        before
+    );
+    let rendered = fs::read_to_string(&path).expect("read collision file");
+    assert_eq!(rendered.matches("extra:").count(), 1);
+}
+
+#[test]
+fn stasis_profile_scoped_lists_actions_and_chassis_items() {
+    let path = temp_config(
+        "stasis-profile-items",
+        b"default:\n  monitor_games true\nend\n\ngaming:\n  # keep profile comment\n  mode \"overlay\"\n  unknown_key \"keep me\"\nend\n",
+    );
+    for (kind, item) in [
+        ("game-blacklist", "\"chess\""),
+        ("extra-games", "\"osu\""),
+        ("media-blacklist", "\"vlc\""),
+        ("inhibit-apps", "\"mpv\""),
+        ("inhibit-apps", "\"vlc\""),
+        ("suspend-inhibit-apps", "\"handbrake\""),
+        ("suspend-inhibit-media", "\"spotify\""),
+    ] {
+        let add = run_item(
+            "stasis",
+            kind,
+            "add",
+            &["--profile", "gaming", "--data", item],
+            &path,
+        );
+        assert!(add.status.success(), "{kind}: {}", stderr(&add));
+    }
+    let update = run_item(
+        "stasis",
+        "inhibit-apps",
+        "update",
+        &[
+            "--profile",
+            "gaming",
+            "--key",
+            "vlc",
+            "--data",
+            "\"spotify\"",
+        ],
+        &path,
+    );
+    assert!(update.status.success(), "{}", stderr(&update));
+    let moved = run_item(
+        "stasis",
+        "inhibit-apps",
+        "move",
+        &["--profile", "gaming", "--key", "spotify", "--to", "0"],
+        &path,
+    );
+    assert!(moved.status.success(), "{}", stderr(&moved));
+    let deleted = run_item(
+        "stasis",
+        "inhibit-apps",
+        "delete",
+        &["--profile", "gaming", "--key", "mpv"],
+        &path,
+    );
+    assert!(deleted.status.success(), "{}", stderr(&deleted));
+
+    for (kind, data) in [
+        (
+            "action-blocks",
+            "{\"name\":\"early_dpms\",\"timeout\":120,\"command\":\"dpms off\"}",
+        ),
+        (
+            "ac-action-blocks",
+            "{\"name\":\"suspend\",\"timeout\":300,\"command\":\"systemctl suspend\"}",
+        ),
+        (
+            "battery-action-blocks",
+            "{\"name\":\"dpms\",\"timeout\":30,\"command\":\"dpms off\"}",
+        ),
+    ] {
+        let add = run_item(
+            "stasis",
+            kind,
+            "add",
+            &["--profile", "gaming", "--data", data],
+            &path,
+        );
+        assert!(add.status.success(), "{kind}: {}", stderr(&add));
+    }
+    let action_update = run_item(
+        "stasis",
+        "action-blocks",
+        "update",
+        &[
+            "--profile",
+            "gaming",
+            "--key",
+            "early_dpms",
+            "--data",
+            "{\"resume_command\":\"dpms on\"}",
+        ],
+        &path,
+    );
+    assert!(action_update.status.success(), "{}", stderr(&action_update));
+    let action_delete = run_item(
+        "stasis",
+        "action-blocks",
+        "delete",
+        &["--profile", "gaming", "--key", "early_dpms"],
+        &path,
+    );
+    assert!(action_delete.status.success(), "{}", stderr(&action_delete));
+    let profile_set = run(&[
+        "set",
+        "stasis",
+        "--path",
+        "profiles.gaming.debounce_seconds",
+        "--value",
+        "12",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+    assert!(profile_set.status.success(), "{}", stderr(&profile_set));
+    let profile_chassis_set = run(&[
+        "set",
+        "stasis",
+        "--path",
+        "profiles.gaming.ac.suspend.timeout",
+        "--value",
+        "600",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+    assert!(
+        profile_chassis_set.status.success(),
+        "{}",
+        stderr(&profile_chassis_set)
+    );
+
+    let rendered = fs::read_to_string(&path).expect("read profile items");
+    assert!(rendered.contains("# keep profile comment"));
+    assert!(rendered.contains("unknown_key \"keep me\""));
+    let config = desktop_settings_model::stasis::StasisConfig::parse(&rendered).expect("parse");
+    assert_eq!(config.values().default.inhibit_apps, None);
+    assert!(config.values().default.actions.is_empty());
+    let gaming = config
+        .values()
+        .profiles
+        .get("gaming")
+        .expect("gaming profile");
+    assert_eq!(
+        gaming.values.game_blacklist,
+        Some(vec![
+            desktop_settings_model::stasis::StasisPattern::Literal("chess".to_owned())
+        ])
+    );
+    assert_eq!(
+        gaming.values.extra_games,
+        Some(vec![
+            desktop_settings_model::stasis::StasisPattern::Literal("osu".to_owned())
+        ])
+    );
+    assert_eq!(
+        gaming.values.media_blacklist,
+        Some(vec![
+            desktop_settings_model::stasis::StasisPattern::Literal("vlc".to_owned())
+        ])
+    );
+    assert_eq!(
+        gaming.values.inhibit_apps,
+        Some(vec![
+            desktop_settings_model::stasis::StasisPattern::Literal("spotify".to_owned())
+        ])
+    );
+    assert_eq!(
+        gaming.values.suspend_inhibit_apps,
+        Some(vec![
+            desktop_settings_model::stasis::StasisPattern::Literal("handbrake".to_owned())
+        ])
+    );
+    assert_eq!(
+        gaming.values.suspend_inhibit_media,
+        Some(vec![
+            desktop_settings_model::stasis::StasisPattern::Literal("spotify".to_owned())
+        ])
+    );
+    assert_eq!(gaming.values.debounce_seconds, Some(12));
+    assert!(gaming.values.actions.is_empty());
+    let ac = gaming.values.ac.as_ref().expect("profile ac");
+    assert_eq!(ac[0].name, "suspend");
+    assert_eq!(ac[0].timeout, Some(600));
+    let battery = gaming.values.battery.as_ref().expect("profile battery");
+    assert_eq!(battery[0].name, "dpms");
+    assert_eq!(battery[0].timeout, Some(30));
+}

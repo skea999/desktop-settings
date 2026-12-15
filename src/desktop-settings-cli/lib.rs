@@ -26,6 +26,7 @@ use desktop_settings_model::raffi::{self, RaffiConfig, RaffiValues};
 use desktop_settings_model::regreet::{self, RegreetConfig, RegreetValues};
 use desktop_settings_model::stasis::{
     self, StasisAction, StasisConfig, StasisDefaults, StasisPattern, StasisValues,
+    valid_action_name, valid_profile_name,
 };
 use desktop_settings_model::veila::{self, VeilaConfig, VeilaValues};
 use toml_edit::{DocumentMut, Item, Table, Value};
@@ -145,6 +146,9 @@ pub enum Command {
         /// Destination index for move.
         #[arg(long, value_name = "INDEX")]
         to: Option<usize>,
+        /// Target Stasis profile for profile-scoped list and action items.
+        #[arg(long, value_name = "NAME")]
+        profile: Option<String>,
         /// Override the config path.
         #[arg(long, value_name = "PATH")]
         config: Option<PathBuf>,
@@ -345,6 +349,7 @@ pub enum ItemAction {
     Update,
     Delete,
     Move,
+    Rename,
 }
 
 impl ComponentArg {
@@ -436,6 +441,7 @@ fn execute(cli: Cli) -> Result<ExitCode, CliError> {
             rule_index,
             data,
             to,
+            profile,
             config,
             overwrite,
         } => item_command(
@@ -448,6 +454,7 @@ fn execute(cli: Cli) -> Result<ExitCode, CliError> {
             rule_index,
             data.as_deref(),
             to,
+            profile.as_deref(),
             config.as_deref(),
             overwrite,
         ),
@@ -833,13 +840,6 @@ fn stasis_patterns(value: &str, path: &str) -> Result<Option<Vec<StasisPattern>>
         .map_err(|_| failure(format!("{path} needs a JSON array of strings")))
 }
 
-fn valid_stasis_name(name: &str) -> bool {
-    !name.is_empty()
-        && name
-            .chars()
-            .all(|character| character.is_ascii_alphanumeric() || matches!(character, '_' | '-'))
-}
-
 fn set_stasis_action(
     list: &mut Vec<StasisAction>,
     action_name: &str,
@@ -847,7 +847,7 @@ fn set_stasis_action(
     value: &str,
     path: &str,
 ) -> Result<(), CliError> {
-    if !valid_stasis_name(action_name) {
+    if !valid_action_name(action_name) {
         return Err(failure(format!(
             "invalid Stasis action name: {action_name}"
         )));
@@ -941,7 +941,7 @@ fn set_stasis_value(values: &mut StasisValues, path: &str, value: &str) -> Resul
         let (name, field) = rest
             .split_once('.')
             .ok_or_else(|| failure("profile path needs a field"))?;
-        if !valid_stasis_name(name) || name == "default" {
+        if !valid_profile_name(name) {
             return Err(failure(format!("invalid Stasis profile name: {name}")));
         }
         let profile = values.profiles.entry(name.to_owned()).or_default();
@@ -1771,9 +1771,21 @@ fn item_command(
     rule_index: Option<usize>,
     data: Option<&str>,
     to: Option<usize>,
+    profile: Option<&str>,
     config: Option<&Path>,
     overwrite: bool,
 ) -> Result<ExitCode, CliError> {
+    if profile.is_some()
+        && !(component == ComponentArg::Stasis
+            && (kind.is_stasis_action_blocks() || kind.is_stasis_list()))
+    {
+        return Err(failure(
+            "--profile is only available for Stasis profile list and action operations",
+        ));
+    }
+    if action == ItemAction::Rename && kind != ItemKind::Profiles {
+        return Err(failure("rename is only available for Stasis profiles"));
+    }
     let (config_path, original, source) = load_source(component, config)?;
     let mut root = match component {
         ComponentArg::Ashell => {
@@ -1822,7 +1834,9 @@ fn item_command(
                 "--rule-index is only available for rule exclude operations",
             ));
         }
-        mutate_item(&mut root, component, kind, action, key, index, data, to)?;
+        mutate_item(
+            &mut root, component, kind, action, key, index, data, to, profile,
+        )?;
     }
     let proposed = match component {
         ComponentArg::Ashell => {
@@ -1990,6 +2004,9 @@ fn mutate_rule_excludes(
             let item = excludes.remove(position);
             excludes.insert(destination, item);
         }
+        ItemAction::Rename => {
+            return Err(failure("rename is only available for Stasis profiles"));
+        }
     }
     Ok(())
 }
@@ -2004,6 +2021,7 @@ fn mutate_item(
     index: Option<usize>,
     data: Option<&str>,
     to: Option<usize>,
+    profile: Option<&str>,
 ) -> Result<(), CliError> {
     if !kind.matches(component) {
         return Err(failure(format!(
@@ -2018,12 +2036,70 @@ fn mutate_item(
     if kind == ItemKind::Profiles {
         return mutate_profiles(root, action, key, data);
     }
+    if action == ItemAction::Rename {
+        return Err(failure("rename is only available for Stasis profiles"));
+    }
     if matches!(kind, ItemKind::OutputHotCorners | ItemKind::OutputModeline) {
         return mutate_output_array(root, kind, action, key, index, data, to);
     }
     if kind.is_stasis_action_blocks() && action == ItemAction::Move {
         return Err(failure("move is not available for Stasis action blocks"));
     }
+    if let Some(profile) = profile {
+        let target = stasis_profile_mut(root, profile)?;
+        return mutate_item_array(
+            target,
+            kind,
+            &kind.path()[1..],
+            action,
+            key,
+            index,
+            data,
+            to,
+        );
+    }
+    mutate_item_array(root, kind, kind.path(), action, key, index, data, to)?;
+    if kind.is_number_list() {
+        let items = lookup_json_path(root, kind.path())
+            .and_then(serde_json::Value::as_array)
+            .ok_or_else(|| failure("calibration-matrix needs six numbers"))?;
+        let matrix: Vec<f64> = items
+            .iter()
+            .map(|item| {
+                item.as_f64()
+                    .filter(|value| value.is_finite())
+                    .ok_or_else(|| failure("calibration-matrix needs finite numbers"))
+            })
+            .collect::<Result<_, _>>()?;
+        desktop_settings_model::niri::validate_calibration_matrix(&matrix).map_err(failure)?;
+    }
+    Ok(())
+}
+
+fn stasis_profile_mut<'a>(
+    root: &'a mut serde_json::Value,
+    name: &str,
+) -> Result<&'a mut serde_json::Value, CliError> {
+    if !valid_profile_name(name) {
+        return Err(failure(format!("invalid Stasis profile name: {name}")));
+    }
+    root.get_mut("profiles")
+        .and_then(serde_json::Value::as_object_mut)
+        .and_then(|profiles| profiles.get_mut(name))
+        .ok_or_else(|| failure(format!("profile {name} not found")))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn mutate_item_array(
+    root: &mut serde_json::Value,
+    kind: ItemKind,
+    path: &[&str],
+    action: ItemAction,
+    key: Option<&str>,
+    index: Option<usize>,
+    data: Option<&str>,
+    to: Option<usize>,
+) -> Result<(), CliError> {
     match action {
         ItemAction::Add => {
             let mut item = parse_item_for(kind, data)?;
@@ -2033,7 +2109,7 @@ fn mutate_item(
             {
                 item["name"] = serde_json::Value::String(key.to_owned());
             }
-            let items = item_array(root, kind)?;
+            let items = item_array_at(root, path, kind)?;
             if kind.is_number_list() && item.is_array() {
                 if let serde_json::Value::Array(values) = item {
                     items.extend(values);
@@ -2062,7 +2138,7 @@ fn mutate_item(
         }
         ItemAction::Update => {
             let patch = parse_item_for(kind, data)?;
-            let items = item_array(root, kind)?;
+            let items = item_array_at(root, path, kind)?;
             let position = item_position(kind, items, key, index)?;
             if kind.is_string_list() {
                 items[position] = patch;
@@ -2086,7 +2162,7 @@ fn mutate_item(
         }
         ItemAction::Delete => {
             let empty = {
-                let items = item_array(root, kind)?;
+                let items = item_array_at(root, path, kind)?;
                 let position = item_position(kind, items, key, index)?;
                 items.remove(position);
                 items.is_empty()
@@ -2097,7 +2173,7 @@ fn mutate_item(
         }
         ItemAction::Move => {
             let destination = to.ok_or_else(|| failure("move needs --to"))?;
-            let items = item_array(root, kind)?;
+            let items = item_array_at(root, path, kind)?;
             let position = item_position(kind, items, key, index)?;
             if destination >= items.len() {
                 return Err(failure(format!(
@@ -2107,20 +2183,9 @@ fn mutate_item(
             let item = items.remove(position);
             items.insert(destination, item);
         }
-    }
-    if kind.is_number_list() {
-        let items = lookup_json_path(root, kind.path())
-            .and_then(serde_json::Value::as_array)
-            .ok_or_else(|| failure("calibration-matrix needs six numbers"))?;
-        let matrix: Vec<f64> = items
-            .iter()
-            .map(|item| {
-                item.as_f64()
-                    .filter(|value| value.is_finite())
-                    .ok_or_else(|| failure("calibration-matrix needs finite numbers"))
-            })
-            .collect::<Result<_, _>>()?;
-        desktop_settings_model::niri::validate_calibration_matrix(&matrix).map_err(failure)?;
+        ItemAction::Rename => {
+            return Err(failure("rename is only available for Stasis profiles"));
+        }
     }
     Ok(())
 }
@@ -2179,8 +2244,32 @@ fn mutate_env(
             }
         }
         ItemAction::Move => unreachable!("move handled above"),
+        ItemAction::Rename => {
+            return Err(failure("rename is only available for Stasis profiles"));
+        }
     }
     Ok(())
+}
+
+fn parse_profile_rename(data: Option<&str>) -> Result<String, CliError> {
+    let value = parse_item_json(data)?;
+    let name = match &value {
+        serde_json::Value::String(name) => name.clone(),
+        serde_json::Value::Object(map) => map
+            .get("name")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned)
+            .ok_or_else(|| failure("rename data needs a string name"))?,
+        _ => {
+            return Err(failure(
+                "rename data needs a JSON string or object with name",
+            ));
+        }
+    };
+    if !valid_profile_name(&name) {
+        return Err(failure(format!("invalid Stasis profile name: {name}")));
+    }
+    Ok(name)
 }
 
 fn mutate_profiles(
@@ -2190,13 +2279,8 @@ fn mutate_profiles(
     data: Option<&str>,
 ) -> Result<(), CliError> {
     let key = key.ok_or_else(|| failure("this operation needs --key"))?;
-    if key == "default"
-        || key.is_empty()
-        || !key
-            .chars()
-            .all(|character| character.is_ascii_alphanumeric() || matches!(character, '_' | '-'))
-    {
-        return Err(failure("profile name is invalid"));
+    if !valid_profile_name(key) {
+        return Err(failure(format!("invalid Stasis profile name: {key}")));
     }
     let object = root
         .as_object_mut()
@@ -2218,7 +2302,7 @@ fn mutate_profiles(
             let item = if data.is_some() {
                 parse_item(data)?
             } else {
-                serde_json::json!({})
+                serde_json::json!({"mode": "overlay"})
             };
             profiles.insert(key.to_owned(), item);
         }
@@ -2233,6 +2317,19 @@ fn mutate_profiles(
                 return Err(failure(format!("{key} not found")));
             }
         }
+        ItemAction::Rename => {
+            let new_name = parse_profile_rename(data)?;
+            if new_name == key {
+                return Ok(());
+            }
+            if profiles.contains_key(&new_name) {
+                return Err(failure(format!("{new_name} already exists")));
+            }
+            let existing = profiles
+                .remove(key)
+                .ok_or_else(|| failure(format!("{key} not found")))?;
+            profiles.insert(new_name, existing);
+        }
         ItemAction::Move => {
             return Err(failure("move is not available for profiles"));
         }
@@ -2240,11 +2337,11 @@ fn mutate_profiles(
     Ok(())
 }
 
-fn item_array(
-    root: &mut serde_json::Value,
+fn item_array_at<'a>(
+    root: &'a mut serde_json::Value,
+    path: &[&str],
     kind: ItemKind,
-) -> Result<&mut Vec<serde_json::Value>, CliError> {
-    let path = kind.path();
+) -> Result<&'a mut Vec<serde_json::Value>, CliError> {
     let mut current = root;
     for (position, segment) in path.iter().enumerate() {
         let is_leaf = position + 1 == path.len();
@@ -2780,7 +2877,7 @@ fn mutate_output_array(
                     "output modeline has a fixed 11-argument shape; deleting a token is not allowed",
                 ));
             }
-            ItemAction::Update | ItemAction::Move => {}
+            ItemAction::Update | ItemAction::Move | ItemAction::Rename => {}
         }
     }
     match action {
@@ -2819,6 +2916,9 @@ fn mutate_output_array(
             }
             let item = items.remove(position);
             items.insert(destination, item);
+        }
+        ItemAction::Rename => {
+            return Err(failure("rename is only available for Stasis profiles"));
         }
     }
     Ok(())
@@ -3129,6 +3229,18 @@ impl ItemKind {
         matches!(
             self,
             Self::ActionBlocks | Self::AcActionBlocks | Self::BatteryActionBlocks
+        )
+    }
+
+    fn is_stasis_list(self) -> bool {
+        matches!(
+            self,
+            Self::GameBlacklist
+                | Self::ExtraGames
+                | Self::MediaBlacklist
+                | Self::InhibitApps
+                | Self::SuspendInhibitApps
+                | Self::SuspendInhibitMedia
         )
     }
 }

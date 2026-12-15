@@ -565,6 +565,7 @@ stasis-profiles = Profili
 stasis-profiles-empty = Nessun profilo presente.
 stasis-profile-add = Aggiungi profilo
 stasis-profile-name = Nome profilo
+stasis-profile-rename = Rinomina
 stasis-profile-mode = Modalità
 stasis-profile-select = Seleziona
 stasis-profile-selected = Selezionato

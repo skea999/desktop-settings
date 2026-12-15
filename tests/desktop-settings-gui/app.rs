@@ -287,6 +287,19 @@ fn niri_app(path: PathBuf) -> App {
     )
 }
 
+fn stasis_app(name: &str, source: &[u8]) -> (App, PathBuf) {
+    let path = temp_config(name, source);
+    let mut args = args();
+    args.stasis_config = Some(path.clone());
+    let detection = Detection {
+        stasis: Some(PathBuf::from("/bin/stasis")),
+        ..Detection::default()
+    };
+    let mut app = App::for_test(args, detection);
+    let _ = app.update(Message::SelectComponent(Component::Stasis));
+    (app, path)
+}
+
 #[test]
 fn dirty_draft_applies_and_clears_dirty_state() {
     let (mut app, path) =
@@ -572,8 +585,8 @@ fn invalid_draft_is_not_written_and_stays_dirty() {
         std::fs::read(&invalid_path).expect("read original"),
         b"position = \"Top\"\n"
     );
-    let state = invalid_app.validation().expect("validation state");
-    assert!(matches!(&state.result, Ok(report) if !report.is_valid()));
+    assert!(invalid_app.form_error(Component::Ashell).is_some());
+    assert!(invalid_app.validation().is_none());
 }
 
 #[test]
@@ -2108,7 +2121,8 @@ fn stasis_profile_table_adds_renames_and_deletes() {
     );
     let _ = app.update(Message::SelectComponent(Component::Stasis));
     let _ = app.update(Message::StasisProfileAdd);
-    let _ = app.update(Message::StasisProfileRename("travel".to_owned()));
+    let _ = app.update(Message::StasisProfileName("travel".to_owned()));
+    let _ = app.update(Message::StasisProfileRename);
     let _ = app.update(Message::StasisProfileMode("fresh".to_owned()));
     let _ = app.update(Message::StasisProfileBool(StasisField::MonitorMedia, false));
     let _ = app.update(Message::StasisProfileListAdd(
@@ -2139,7 +2153,15 @@ fn stasis_profile_table_adds_renames_and_deletes() {
     assert!(config.values().profiles.contains_key("work"));
 
     let _ = app.update(Message::StasisProfileSelect("travel".to_owned()));
-    let _ = app.update(Message::StasisProfileRename("gaming".to_owned()));
+    let _ = app.update(Message::StasisProfileName("gaming".to_owned()));
+    let _ = app.update(Message::StasisProfileRename);
+    assert!(
+        app.form_error(Component::Stasis)
+            .is_some_and(|error| error.contains("duplicate profile name"))
+    );
+    let _ = app.update(Message::StasisProfileName("desk".to_owned()));
+    let _ = app.update(Message::StasisProfileRename);
+    assert!(app.form_error(Component::Stasis).is_none());
     let _ = app.update(Message::StasisProfileSelect("work".to_owned()));
     let _ = app.update(Message::StasisProfileDelete("work".to_owned()));
     let _ = app.update(Message::Apply(Component::Stasis));
@@ -2150,7 +2172,8 @@ fn stasis_profile_table_adds_renames_and_deletes() {
     let config = StasisConfig::parse(rendered).unwrap();
     assert!(!config.values().profiles.contains_key("work"));
     assert!(config.values().profiles.contains_key("gaming"));
-    assert!(config.values().profiles.contains_key("travel"));
+    assert!(config.values().profiles.contains_key("desk"));
+    assert!(!config.values().profiles.contains_key("travel"));
 }
 
 #[test]
@@ -3473,4 +3496,172 @@ fn niri_gradients_springs_cubic_and_custom_output_gui_reach_file() {
         Some("oklch longer hue")
     );
     assert_eq!(values.outputs[0].mode_custom, Some(true));
+}
+
+#[test]
+fn stasis_mode_only_profile_reloads_in_gui() {
+    let (mut app, path) = stasis_app(
+        "stasis-mode-only",
+        b"default:\n  monitor_games true\nend\n\ngaming:\n  mode \"overlay\"\nend\n",
+    );
+    let _ = app.update(Message::StasisProfileSelect("gaming".to_owned()));
+    let _ = app.update(Message::StasisProfileMode("fresh".to_owned()));
+    let _ = app.update(Message::Apply(Component::Stasis));
+
+    let rendered = std::fs::read_to_string(&path).unwrap();
+    assert!(rendered.contains("gaming:"));
+    assert!(rendered.contains("mode \"fresh\""));
+    let config = StasisConfig::parse(rendered).unwrap();
+    assert_eq!(
+        config
+            .values()
+            .profiles
+            .get("gaming")
+            .expect("gaming profile")
+            .mode
+            .as_deref(),
+        Some("fresh")
+    );
+}
+
+#[test]
+fn stasis_profile_rename_preserves_body_and_validates_names() {
+    let source = b"default:\n  monitor_games true\nend\n\ngaming:\n  # keep profile comment\n  mode \"overlay\"\n  unknown_key \"keep me\"\n  mystery:\n    alpha 1\n  end\n  monitor_games true\nend\n";
+    let (mut app, path) = stasis_app("stasis-rename-gui", source);
+    let _ = app.update(Message::StasisProfileSelect("gaming".to_owned()));
+    let _ = app.update(Message::StasisProfileName("bad name".to_owned()));
+    let _ = app.update(Message::StasisProfileRename);
+    assert!(
+        app.form_error(Component::Stasis)
+            .is_some_and(|error| error.contains("invalid profile name"))
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), source);
+
+    let _ = app.update(Message::StasisProfileName("travel".to_owned()));
+    let _ = app.update(Message::StasisProfileRename);
+    assert!(app.form_error(Component::Stasis).is_none());
+    let _ = app.update(Message::Apply(Component::Stasis));
+
+    let rendered = std::fs::read_to_string(&path).unwrap();
+    assert!(rendered.contains("travel:"));
+    assert!(!rendered.contains("gaming:"));
+    assert!(rendered.contains("# keep profile comment"));
+    assert!(rendered.contains("unknown_key \"keep me\""));
+    assert!(rendered.contains("mystery:"));
+    assert!(rendered.contains("alpha 1"));
+    let config = StasisConfig::parse(rendered).unwrap();
+    let travel = config
+        .values()
+        .profiles
+        .get("travel")
+        .expect("travel profile");
+    assert_eq!(travel.mode.as_deref(), Some("overlay"));
+    assert_eq!(travel.values.monitor_games, Some(true));
+}
+
+#[test]
+fn stasis_render_error_surfaces_and_clears_on_recovery() {
+    let source = b"default:\n  monitor_games true\nend\n\ngaming:\n  mode \"overlay\"\nend\n\nextra:\n  alpha 1\nend\n";
+    let (mut app, path) = stasis_app("stasis-render-error", source);
+    let _ = app.update(Message::StasisProfileSelect("gaming".to_owned()));
+    let _ = app.update(Message::StasisProfileName("extra".to_owned()));
+    let _ = app.update(Message::StasisProfileRename);
+    assert!(
+        app.form_error(Component::Stasis)
+            .is_some_and(|error| error.contains("top-level block extra already exists"))
+    );
+    assert!(!app.is_dirty(Component::Stasis));
+    let _ = app.update(Message::Apply(Component::Stasis));
+    assert_eq!(std::fs::read(&path).unwrap(), source);
+
+    let _ = app.update(Message::StasisProfileName("gaming".to_owned()));
+    let _ = app.update(Message::StasisProfileRename);
+    assert!(app.form_error(Component::Stasis).is_none());
+    assert_eq!(std::fs::read(&path).unwrap(), source);
+}
+
+#[test]
+fn stasis_invalid_initial_source_preserves_bytes_and_blocks_apply() {
+    let source = b"default:\n  monitor_games maybe\n";
+    let (mut app, path) = stasis_app("stasis-invalid-source", source);
+    assert!(app.form_error(Component::Stasis).is_some());
+    let _ = app.update(Message::StasisBool(StasisField::MonitorGames, false));
+    assert!(!app.is_dirty(Component::Stasis));
+    let _ = app.update(Message::Apply(Component::Stasis));
+    assert_eq!(std::fs::read(&path).unwrap(), source);
+    assert!(app.form_error(Component::Stasis).is_some());
+}
+
+#[test]
+fn stasis_action_name_edits_validate_names_and_duplicates() {
+    let source = b"default:\n  monitor_games true\n\n  startup:\n    timeout 0\n    command \"true\"\n  end\nend\n";
+    let (mut app, path) = stasis_app("stasis-action-errors", source);
+    let _ = app.update(Message::StasisActionAdd(StasisActionScope::Default));
+    let _ = app.update(Message::StasisActionText(
+        StasisActionScope::Default,
+        1,
+        StasisActionField::Name,
+        "bad name".to_owned(),
+    ));
+    assert!(
+        app.form_error(Component::Stasis)
+            .is_some_and(|error| error.contains("invalid action name"))
+    );
+    let _ = app.update(Message::StasisActionText(
+        StasisActionScope::Default,
+        1,
+        StasisActionField::Name,
+        "startup".to_owned(),
+    ));
+    assert!(
+        app.form_error(Component::Stasis)
+            .is_some_and(|error| error.contains("duplicate action name"))
+    );
+    let _ = app.update(Message::StasisActionText(
+        StasisActionScope::Default,
+        1,
+        StasisActionField::Name,
+        "early_dpms".to_owned(),
+    ));
+    assert!(app.form_error(Component::Stasis).is_none());
+    let _ = app.update(Message::Apply(Component::Stasis));
+
+    let config = StasisConfig::parse(std::fs::read_to_string(&path).unwrap()).unwrap();
+    let names: Vec<&str> = config
+        .values()
+        .default
+        .actions
+        .iter()
+        .map(|action| action.name.as_str())
+        .collect();
+    assert_eq!(names, ["startup", "early_dpms"]);
+}
+
+#[test]
+fn stasis_section_switch_preserves_draft_and_selection() {
+    let path = temp_config(
+        "stasis-switch",
+        b"default:\n  monitor_games true\nend\n\ngaming:\n  mode \"overlay\"\nend\n",
+    );
+    let mut args = args();
+    args.stasis_config = Some(path.clone());
+    args.veila_config = Some(path.clone());
+    let detection = Detection {
+        stasis: Some(PathBuf::from("/bin/stasis")),
+        veila: Some(PathBuf::from("/bin/veila")),
+        ..Detection::default()
+    };
+    let mut app = App::for_test(args, detection);
+    let _ = app.update(Message::SelectComponent(Component::Stasis));
+    let _ = app.update(Message::StasisProfileSelect("gaming".to_owned()));
+    let _ = app.update(Message::StasisBool(StasisField::MonitorGames, false));
+    let _ = app.update(Message::SelectComponent(Component::Veila));
+    assert_eq!(app.section(), Section::Veila);
+    let _ = app.update(Message::SelectComponent(Component::Stasis));
+    assert_eq!(app.section(), Section::Stasis);
+    assert!(app.is_dirty(Component::Stasis));
+    let _ = app.update(Message::Apply(Component::Stasis));
+    let config = StasisConfig::parse(std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(config.values().default.monitor_games, Some(false));
+    assert!(config.values().profiles.contains_key("gaming"));
 }

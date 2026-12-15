@@ -324,3 +324,142 @@ fn unknown_blocks_and_top_level_metadata_survive() {
     assert!(rendered.contains("@author \"x\""));
     assert!(rendered.contains("monitor_games false"));
 }
+
+#[test]
+fn mode_only_profile_is_managed_and_reloads() {
+    let source = "default:\n  monitor_games true\nend\n\ngaming:\n  mode \"overlay\"\nend\n";
+    let config = StasisConfig::parse(source).expect("parse mode-only profile");
+    let gaming = config
+        .values()
+        .profiles
+        .get("gaming")
+        .expect("mode-only profile retained");
+    assert_eq!(gaming.mode.as_deref(), Some("overlay"));
+    assert_eq!(
+        gaming.values,
+        desktop_settings_model::stasis::StasisDefaults::default()
+    );
+    assert_eq!(
+        apply(&config, config.values()).expect("unchanged apply"),
+        source
+    );
+
+    let mut values = config.values().clone();
+    values.profiles.get_mut("gaming").expect("profile").mode = Some("fresh".to_owned());
+    let rendered = apply(&config, &values).expect("render mode-only profile");
+    assert!(rendered.contains("gaming:"));
+    assert!(rendered.contains("mode \"fresh\""));
+    let reparsed = StasisConfig::parse(&rendered).expect("reload mode-only profile");
+    assert_eq!(
+        reparsed
+            .values()
+            .profiles
+            .get("gaming")
+            .unwrap()
+            .mode
+            .as_deref(),
+        Some("fresh")
+    );
+}
+
+#[test]
+fn profile_rename_preserves_header_body_comments_and_unknowns() {
+    let source = "default:\n  monitor_games true\nend\n\ngaming:\n  # keep profile comment\n  mode \"overlay\"\n  unknown_key \"keep me\"\n  mystery:\n    alpha 1\n  end\n  monitor_games true\nend\n\nwork:\n  mode \"fresh\"\nend\n";
+    let config = StasisConfig::parse(source).expect("parse rename source");
+    let mut values = config.values().clone();
+    let profile = values.profiles.remove("gaming").expect("gaming profile");
+    values.profiles.insert("travel".to_owned(), profile);
+
+    let rendered = apply(&config, &values).expect("rename profile");
+    assert!(rendered.contains("travel:"));
+    assert!(!rendered.contains("gaming:"));
+    assert_eq!(rendered.matches("travel:").count(), 1);
+    assert!(rendered.contains("# keep profile comment"));
+    assert!(rendered.contains("unknown_key \"keep me\""));
+    assert!(rendered.contains("mystery:"));
+    assert!(rendered.contains("alpha 1"));
+    let reparsed = StasisConfig::parse(&rendered).expect("reparse renamed profile");
+    let travel = reparsed
+        .values()
+        .profiles
+        .get("travel")
+        .expect("renamed profile");
+    assert_eq!(travel.mode.as_deref(), Some("overlay"));
+    assert_eq!(travel.values.monitor_games, Some(true));
+    assert!(reparsed.values().profiles.contains_key("work"));
+
+    let mut edited = reparsed.values().clone();
+    let mut travel_edit = edited.profiles.remove("travel").expect("travel profile");
+    travel_edit.values.debounce_seconds = Some(20);
+    edited.profiles.insert("desk".to_owned(), travel_edit);
+    let rendered = apply(&reparsed, &edited).expect("rename and edit profile");
+    assert!(rendered.contains("desk:"));
+    assert!(rendered.contains("# keep profile comment"));
+    assert!(rendered.contains("unknown_key \"keep me\""));
+    assert!(rendered.contains("alpha 1"));
+    assert!(rendered.contains("debounce_seconds 20"));
+    assert!(!rendered.contains("travel:"));
+    assert_eq!(
+        StasisConfig::parse(&rendered)
+            .expect("reparse edited rename")
+            .values()
+            .profiles
+            .get("desk")
+            .unwrap()
+            .values
+            .debounce_seconds,
+        Some(20)
+    );
+}
+
+#[test]
+fn profile_add_and_rename_reject_unknown_top_level_block_collisions() {
+    let source = "default:\n  monitor_games true\nend\n\nextra:\n  alpha 1\nend\n";
+    let config = StasisConfig::parse(source).expect("parse collision source");
+    let mut values = config.values().clone();
+    values.profiles.insert(
+        "extra".to_owned(),
+        StasisProfile {
+            mode: Some("overlay".to_owned()),
+            values: desktop_settings_model::stasis::StasisDefaults::default(),
+        },
+    );
+    let error = apply(&config, &values).expect_err("collision must fail");
+    assert!(matches!(error, Error::Invalid(_)));
+    assert!(error.to_string().contains("extra"));
+
+    let source = "default:\n  monitor_games true\nend\n\ngaming:\n  mode \"overlay\"\nend\n\nextra:\n  alpha 1\nend\n";
+    let config = StasisConfig::parse(source).expect("parse rename collision source");
+    let mut values = config.values().clone();
+    let profile = values.profiles.remove("gaming").expect("gaming profile");
+    values.profiles.insert("extra".to_owned(), profile);
+    let error = apply(&config, &values).expect_err("rename collision must fail");
+    assert!(matches!(error, Error::Invalid(_)));
+    assert!(error.to_string().contains("extra"));
+}
+
+#[test]
+fn profile_names_use_the_shared_validator() {
+    assert!(desktop_settings_model::stasis::valid_profile_name("gaming"));
+    assert!(desktop_settings_model::stasis::valid_profile_name(
+        "work-2_x"
+    ));
+    assert!(!desktop_settings_model::stasis::valid_profile_name(""));
+    assert!(!desktop_settings_model::stasis::valid_profile_name(
+        "default"
+    ));
+    assert!(!desktop_settings_model::stasis::valid_profile_name(
+        "bad name"
+    ));
+
+    let config = StasisConfig::parse("default:\nend\n").expect("parse");
+    let mut values = config.values().clone();
+    values.profiles.insert(
+        "bad name".to_owned(),
+        StasisProfile {
+            mode: Some("overlay".to_owned()),
+            values: Default::default(),
+        },
+    );
+    assert!(apply(&config, &values).is_err());
+}

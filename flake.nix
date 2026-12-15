@@ -31,7 +31,7 @@
       };
       desktop-settings = pkgs.rustPlatform.buildRustPackage {
         pname = "desktop-settings";
-        version = "0.47.0";
+        version = "0.48.0";
         inherit src;
 
         cargoLock.lockFile = ./Cargo.lock;
@@ -45,7 +45,7 @@
           pkgs.vulkan-loader
           pkgs.wayland
         ];
-        nativeCheckInputs = [pkgs.coreutils];
+        nativeCheckInputs = [pkgs.coreutils pkgs.gawk pkgs.gnugrep];
 
         preCheck = ''
           patchShebangs tests/desktop-settings-core/fixtures/fake-bin

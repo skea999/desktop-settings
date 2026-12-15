@@ -2,6 +2,31 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.48.0] — 2026-12-15
+
+### Added
+
+- Stasis profile CLI parity: `dsctl item stasis profiles rename` rewrites the
+  profile header in place while preserving body comments, unknown fields, and
+  unknown blocks; `--profile <name>` scopes per-item CRUD for all six list
+  knobs and desktop/`ac`/`battery` action blocks; `profiles add` without
+  `--data` defaults to `mode "overlay"`.
+- Stasis GUI profile name editing uses a local buffer committed on Enter or
+  the Rename button, with visible invalid/duplicate errors; action name edits
+  validate identifiers and duplicates.
+
+### Fixed
+
+- Stasis RUNE parser retains mode-only profiles; adding or renaming a profile
+  to an existing unknown top-level block name is rejected without duplicating
+  blocks.
+- Stasis GUI render/apply errors surface in the form, invalid initial source
+  bytes are preserved and block Apply, and `form_error` covers all component
+  forms so parse errors block writes.
+- The fake `niri` test validator uses POSIX shell builtins only, fixing Nix
+  sandbox `flake check` runs that lack `/usr/bin/awk` and `/bin/grep`; Nix
+  check inputs include `gawk` and `gnugrep`.
+
 ## [0.47.0] — 2026-12-15
 
 ### Added

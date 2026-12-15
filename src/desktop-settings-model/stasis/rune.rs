@@ -1,8 +1,11 @@
 //! RUNE parser and line-preserving editor for the managed Stasis subset.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use super::values::{StasisAction, StasisDefaults, StasisPattern, StasisProfile, StasisValues};
+use super::values::{
+    StasisAction, StasisDefaults, StasisPattern, StasisProfile, StasisValues, valid_action_name,
+    valid_profile_name,
+};
 use crate::error::Error;
 use crate::lines;
 
@@ -73,13 +76,6 @@ fn header_name(line: &str) -> Option<&str> {
         return None;
     }
     Some(name)
-}
-
-fn valid_name(name: &str) -> bool {
-    !name.is_empty()
-        && name
-            .chars()
-            .all(|character| character.is_ascii_alphanumeric() || matches!(character, '_' | '-'))
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -425,6 +421,7 @@ fn parse_section_key(
                 )));
             }
             collect.mode = Some(lowered);
+            collect.managed = true;
         }
         "enable_loginctl_integration" => {
             out.enable_loginctl_integration = Some(parse_bool(raw, &context)?);
@@ -659,7 +656,7 @@ fn parse_action_dispatch(
     if !known && !has_action_fields(lines, span) {
         return Ok(None);
     }
-    if header_name(&lines[span.header]).is_none() || !valid_name(name) {
+    if header_name(&lines[span.header]).is_none() || !valid_action_name(name) {
         return Err(invalid(format!("invalid action block name {name}")));
     }
     let mut action = StasisAction {
@@ -764,7 +761,7 @@ pub(crate) fn parse(source: &str) -> Result<StasisValues, Error> {
                 values.default = collect.values;
                 default_seen = true;
             } else {
-                if !valid_name(name) {
+                if !valid_profile_name(name) {
                     return Err(invalid(format!("invalid profile name {name}")));
                 }
                 if !profile_names.insert(name.to_owned()) {
@@ -1203,7 +1200,7 @@ fn update_action_list(
         .map(|action| action.name.as_str())
         .collect();
     for new in new_actions {
-        if !valid_name(&new.name) {
+        if !valid_action_name(&new.name) {
             return Err(invalid(format!("invalid action block name {}", new.name)));
         }
     }
@@ -1578,29 +1575,106 @@ pub(crate) fn apply_values(
     if old == new {
         return Ok(source.to_owned());
     }
-    let (mut lines, trailing) = lines::split(source);
-    let step = detect_indent_step(&lines).unwrap_or(2);
-    update_section_values(&mut lines, "default", &old.default, &new.default, step)?;
-    let old_names: BTreeSet<&String> = old.profiles.keys().collect();
-    let new_names: BTreeSet<&String> = new.profiles.keys().collect();
-    for name in old_names.difference(&new_names) {
-        if let Some(span) = find_top_block(&lines, name)? {
-            remove_block(&mut lines, &span);
-        } else {
-            return Err(invalid(format!("missing profile block {name}")));
-        }
-    }
-    for (name, new_profile) in &new.profiles {
-        if !valid_name(name) || name == "default" {
+    for (name, profile) in &new.profiles {
+        if !valid_profile_name(name) {
             return Err(invalid(format!("invalid profile name {name}")));
         }
-        if let Some(mode) = &new_profile.mode
+        if let Some(mode) = &profile.mode
             && !matches!(mode.as_str(), "overlay" | "fresh")
         {
             return Err(invalid(format!("invalid profile mode {mode}")));
         }
-        if let Some(old_profile) = old.profiles.get(name) {
-            if old_profile == new_profile {
+    }
+    let (mut lines, trailing) = lines::split(source);
+    let step = detect_indent_step(&lines).unwrap_or(2);
+    update_section_values(&mut lines, "default", &old.default, &new.default, step)?;
+
+    let old_names: BTreeSet<&String> = old.profiles.keys().collect();
+    let new_names: BTreeSet<&String> = new.profiles.keys().collect();
+    let removed: Vec<String> = old_names
+        .difference(&new_names)
+        .map(|name| (*name).clone())
+        .collect();
+    let added: Vec<String> = new_names
+        .difference(&old_names)
+        .map(|name| (*name).clone())
+        .collect();
+    let mut renamed_removed = vec![false; removed.len()];
+    let mut renamed_added = vec![false; added.len()];
+    let mut renames: BTreeMap<String, String> = BTreeMap::new();
+    for (added_index, new_name) in added.iter().enumerate() {
+        let new_profile = &new.profiles[new_name];
+        let matched = removed
+            .iter()
+            .enumerate()
+            .find_map(|(removed_index, old_name)| {
+                (!renamed_removed[removed_index] && &old.profiles[old_name] == new_profile)
+                    .then_some(removed_index)
+            });
+        if let Some(removed_index) = matched {
+            renamed_removed[removed_index] = true;
+            renamed_added[added_index] = true;
+            renames.insert(removed[removed_index].clone(), new_name.clone());
+        }
+    }
+    let leftover_removed: Vec<(usize, &String)> = removed
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| !renamed_removed[*index])
+        .collect();
+    let leftover_added: Vec<(usize, &String)> = added
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| !renamed_added[*index])
+        .collect();
+    if let ([(removed_index, old_name)], [(added_index, new_name)]) =
+        (leftover_removed.as_slice(), leftover_added.as_slice())
+    {
+        renamed_removed[*removed_index] = true;
+        renamed_added[*added_index] = true;
+        renames.insert((*old_name).clone(), (*new_name).clone());
+    }
+
+    let mut previous: BTreeMap<&str, &StasisProfile> = BTreeMap::new();
+    for (name, profile) in &old.profiles {
+        if new.profiles.contains_key(name) {
+            previous.insert(name.as_str(), profile);
+        }
+    }
+    for (old_name, new_name) in &renames {
+        if let Some(profile) = old.profiles.get(old_name) {
+            previous.insert(new_name.as_str(), profile);
+        }
+    }
+
+    for name in new.profiles.keys() {
+        if old.profiles.contains_key(name) {
+            if find_top_block(&lines, name)?.is_none() {
+                return Err(invalid(format!("missing profile block {name}")));
+            }
+        } else if find_top_block(&lines, name)?.is_some() {
+            return Err(invalid(format!(
+                "cannot create profile {name}: top-level block {name} already exists"
+            )));
+        }
+    }
+
+    for (old_name, new_name) in &renames {
+        let span = find_top_block(&lines, old_name)?
+            .ok_or_else(|| invalid(format!("missing profile block {old_name}")))?;
+        lines[span.header] = format!("{new_name}:");
+    }
+    for (index, old_name) in removed.iter().enumerate() {
+        if renamed_removed[index] {
+            continue;
+        }
+        let span = find_top_block(&lines, old_name)?
+            .ok_or_else(|| invalid(format!("missing profile block {old_name}")))?;
+        remove_block(&mut lines, &span);
+    }
+    for (name, new_profile) in &new.profiles {
+        if let Some(old_profile) = previous.get(name.as_str()) {
+            if *old_profile == new_profile {
                 continue;
             }
             let Some(section) = find_top_block(&lines, name)? else {

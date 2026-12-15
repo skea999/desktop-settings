@@ -31,6 +31,7 @@ use desktop_settings_model::raffi::{self, RaffiConfig, RaffiValues};
 use desktop_settings_model::regreet::{self, RegreetConfig, RegreetValues};
 use desktop_settings_model::stasis::{
     self, StasisAction, StasisConfig, StasisDefaults, StasisPattern, StasisProfile, StasisValues,
+    valid_action_name, valid_profile_name,
 };
 use desktop_settings_model::veila::{self, VeilaConfig, VeilaValues};
 use iced::widget::{
@@ -134,9 +135,10 @@ struct VeilaForm {
 
 #[derive(Debug, Clone)]
 struct StasisForm {
-    baseline: StasisConfig,
+    baseline: Option<StasisConfig>,
     values: StasisValues,
     selected_profile: Option<String>,
+    profile_name: String,
     error: Option<String>,
 }
 
@@ -1745,7 +1747,8 @@ pub enum Message {
     StasisProfileAdd,
     StasisProfileDelete(String),
     StasisProfileSelect(String),
-    StasisProfileRename(String),
+    StasisProfileName(String),
+    StasisProfileRename,
     StasisProfileMode(String),
     StasisProfileText(StasisField, String),
     StasisProfileBool(StasisField, bool),
@@ -2140,8 +2143,12 @@ impl App {
                 self.stasis_profile_select(&name);
                 Task::none()
             }
-            Message::StasisProfileRename(name) => {
-                self.stasis_profile_rename(&name);
+            Message::StasisProfileName(name) => {
+                self.update_stasis_profile_name(&name);
+                Task::none()
+            }
+            Message::StasisProfileRename => {
+                self.stasis_profile_rename();
                 Task::none()
             }
             Message::StasisProfileMode(mode) => {
@@ -2511,15 +2518,35 @@ impl App {
     #[must_use]
     pub fn form_error(&self, component: Component) -> Option<&str> {
         match component {
+            Component::Ashell => self
+                .ashell_form
+                .as_ref()
+                .and_then(|form| form.error.as_deref()),
             Component::Niri => self
                 .niri_form
+                .as_ref()
+                .and_then(|form| form.error.as_deref()),
+            Component::Greetd => self
+                .greetd_form
+                .as_ref()
+                .and_then(|form| form.error.as_deref()),
+            Component::Regreet => self
+                .regreet_form
                 .as_ref()
                 .and_then(|form| form.error.as_deref()),
             Component::Veila => self
                 .veila_form
                 .as_ref()
                 .and_then(|form| form.error.as_deref()),
-            _ => None,
+            Component::Stasis => self
+                .stasis_form
+                .as_ref()
+                .and_then(|form| form.error.as_deref()),
+            Component::Raffi => self
+                .raffi_form
+                .as_ref()
+                .and_then(|form| form.error.as_deref()),
+            Component::Awww => None,
         }
     }
 
@@ -4763,16 +4790,17 @@ impl App {
             return;
         };
         let source = String::from_utf8(editor.draft.clone());
-        let (baseline, error) = match source {
+        let (baseline, values, error) = match source {
             Ok(source) => match StasisConfig::parse(source) {
-                Ok(baseline) => (baseline, None),
-                Err(error) => (
-                    StasisConfig::parse("default:\n").expect("empty Stasis config parses"),
-                    Some(error.to_string()),
-                ),
+                Ok(baseline) => {
+                    let values = baseline.values().clone();
+                    (Some(baseline), values, None)
+                }
+                Err(error) => (None, StasisValues::default(), Some(error.to_string())),
             },
             Err(_) => (
-                StasisConfig::parse("default:\n").expect("empty Stasis config parses"),
+                None,
+                StasisValues::default(),
                 Some("Stasis config is not UTF-8".to_owned()),
             ),
         };
@@ -4780,11 +4808,13 @@ impl App {
             .stasis_form
             .as_ref()
             .and_then(|form| form.selected_profile.clone())
-            .filter(|name| baseline.values().profiles.contains_key(name));
+            .filter(|name| values.profiles.contains_key(name));
+        let profile_name = selected_profile.clone().unwrap_or_default();
         self.stasis_form = Some(StasisForm {
-            values: baseline.values().clone(),
+            values,
             baseline,
             selected_profile,
+            profile_name,
             error,
         });
     }
@@ -4792,14 +4822,6 @@ impl App {
     fn stasis_selected_profile_mut(form: &mut StasisForm) -> Option<&mut StasisProfile> {
         let name = form.selected_profile.clone()?;
         form.values.profiles.get_mut(&name)
-    }
-
-    fn stasis_valid_profile_name(name: &str) -> bool {
-        !name.is_empty()
-            && name != "default"
-            && name.chars().all(|character| {
-                character.is_ascii_alphanumeric() || matches!(character, '_' | '-')
-            })
     }
 
     fn update_stasis_text(&mut self, field: StasisField, value: &str) {
@@ -4949,14 +4971,22 @@ impl App {
         field: StasisActionField,
         value: &str,
     ) {
-        if let Some(form) = &mut self.stasis_form {
+        let result = if let Some(form) = &mut self.stasis_form {
             Self::update_stasis_defaults_action_text(
                 &mut form.values.default,
                 scope,
                 index,
                 field,
                 value,
-            );
+            )
+        } else {
+            Ok(())
+        };
+        if let Err(message) = result {
+            if let Some(form) = &mut self.stasis_form {
+                form.error = Some(message);
+            }
+            return;
         }
         self.render_stasis_draft();
     }
@@ -4967,10 +4997,24 @@ impl App {
         index: usize,
         field: StasisActionField,
         value: &str,
-    ) {
-        if let Some(actions) = scope.actions_mut(defaults)
-            && let Some(action) = actions.get_mut(index)
-        {
+    ) -> Result<(), String> {
+        let Some(actions) = scope.actions_mut(defaults) else {
+            return Ok(());
+        };
+        if field == StasisActionField::Name {
+            let name = value.trim();
+            if !valid_action_name(name) {
+                return Err(format!("invalid action name: {name}"));
+            }
+            if actions
+                .iter()
+                .enumerate()
+                .any(|(other, action)| other != index && action.name == name)
+            {
+                return Err(format!("duplicate action name: {name}"));
+            }
+        }
+        if let Some(action) = actions.get_mut(index) {
             let text = || {
                 let trimmed = value.trim();
                 (!trimmed.is_empty()).then(|| trimmed.to_owned())
@@ -4978,10 +5022,7 @@ impl App {
             let number = || value.trim().parse::<u64>().ok();
             match field {
                 StasisActionField::Name => {
-                    let name = value.trim();
-                    if !name.is_empty() {
-                        action.name = name.to_owned();
-                    }
+                    action.name = value.trim().to_owned();
                 }
                 StasisActionField::Timeout => action.timeout = number(),
                 StasisActionField::Command => action.command = text(),
@@ -4993,6 +5034,7 @@ impl App {
                 }
             }
         }
+        Ok(())
     }
 
     fn stasis_profile_add(&mut self) {
@@ -5010,7 +5052,8 @@ impl App {
                     values: StasisDefaults::default(),
                 },
             );
-            form.selected_profile = Some(name);
+            form.selected_profile = Some(name.clone());
+            form.profile_name = name;
         }
         self.render_stasis_draft();
     }
@@ -5018,9 +5061,11 @@ impl App {
     fn stasis_profile_delete(&mut self, name: &str) {
         if let Some(form) = &mut self.stasis_form
             && form.values.profiles.remove(name).is_some()
-            && form.selected_profile.as_deref() == Some(name)
         {
-            form.selected_profile = form.values.profiles.keys().next().cloned();
+            if form.selected_profile.as_deref() == Some(name) {
+                form.selected_profile = form.values.profiles.keys().next().cloned();
+            }
+            form.profile_name = form.selected_profile.clone().unwrap_or_default();
         }
         self.render_stasis_draft();
     }
@@ -5030,23 +5075,40 @@ impl App {
             && form.values.profiles.contains_key(name)
         {
             form.selected_profile = Some(name.to_owned());
+            form.profile_name = name.to_owned();
         }
     }
 
-    fn stasis_profile_rename(&mut self, value: &str) {
+    fn update_stasis_profile_name(&mut self, value: &str) {
         if let Some(form) = &mut self.stasis_form {
-            let Some(old) = form.selected_profile.clone() else {
+            form.profile_name = value.to_owned();
+        }
+    }
+
+    fn stasis_profile_rename(&mut self) {
+        let Some(form) = &mut self.stasis_form else {
+            return;
+        };
+        let Some(old) = form.selected_profile.clone() else {
+            return;
+        };
+        let name = form.profile_name.trim().to_owned();
+        if !valid_profile_name(&name) {
+            form.error = Some(format!("invalid profile name: {name}"));
+            return;
+        }
+        if name != old && form.values.profiles.contains_key(&name) {
+            form.error = Some(format!("duplicate profile name: {name}"));
+            return;
+        }
+        if name != old {
+            let Some(profile) = form.values.profiles.remove(&old) else {
                 return;
             };
-            let name = value.trim();
-            if Self::stasis_valid_profile_name(name)
-                && (name == old || !form.values.profiles.contains_key(name))
-                && let Some(profile) = form.values.profiles.remove(&old)
-            {
-                form.values.profiles.insert(name.to_owned(), profile);
-                form.selected_profile = Some(name.to_owned());
-            }
+            form.values.profiles.insert(name.clone(), profile);
+            form.selected_profile = Some(name.clone());
         }
+        form.profile_name = name;
         self.render_stasis_draft();
     }
 
@@ -5132,7 +5194,7 @@ impl App {
         field: StasisActionField,
         value: &str,
     ) {
-        if let Some(form) = &mut self.stasis_form
+        let result = if let Some(form) = &mut self.stasis_form
             && let Some(profile) = Self::stasis_selected_profile_mut(form)
         {
             Self::update_stasis_defaults_action_text(
@@ -5141,22 +5203,45 @@ impl App {
                 index,
                 field,
                 value,
-            );
+            )
+        } else {
+            Ok(())
+        };
+        if let Err(message) = result {
+            if let Some(form) = &mut self.stasis_form {
+                form.error = Some(message);
+            }
+            return;
         }
         self.render_stasis_draft();
     }
 
     fn render_stasis_draft(&mut self) {
-        let Some(form) = &self.stasis_form else {
-            return;
+        let result = {
+            let Some(form) = &self.stasis_form else {
+                return;
+            };
+            let Some(baseline) = &form.baseline else {
+                return;
+            };
+            stasis::apply::apply(baseline, &form.values)
         };
-        let Ok(draft) = stasis::apply::apply(&form.baseline, &form.values) else {
-            return;
-        };
-        if let Some(editor) = self.editors.get_mut(&Component::Stasis) {
-            editor.draft = draft.into_bytes();
-            editor.dirty = editor.draft != editor.original;
-            editor.notice = None;
+        match result {
+            Ok(draft) => {
+                if let Some(form) = &mut self.stasis_form {
+                    form.error = None;
+                }
+                if let Some(editor) = self.editors.get_mut(&Component::Stasis) {
+                    editor.draft = draft.into_bytes();
+                    editor.dirty = editor.draft != editor.original;
+                    editor.notice = None;
+                }
+            }
+            Err(error) => {
+                if let Some(form) = &mut self.stasis_form {
+                    form.error = Some(error.to_string());
+                }
+            }
         }
     }
 
@@ -8768,9 +8853,13 @@ impl App {
             items = items.push(
                 row![
                     text(self.tr("stasis-profile-name", &[])),
-                    text_input("e.g. gaming", &name)
-                        .on_input(Message::StasisProfileRename)
+                    text_input("e.g. gaming", &form.profile_name)
+                        .on_input(Message::StasisProfileName)
+                        .on_submit(Message::StasisProfileRename)
                         .width(Fill),
+                    button(text(self.tr("stasis-profile-rename", &[])))
+                        .style(theme::primary_button)
+                        .on_press(Message::StasisProfileRename),
                 ]
                 .spacing(8),
             );

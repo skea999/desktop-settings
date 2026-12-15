@@ -10,6 +10,26 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+/// Whether a RUNE block name is a valid identifier.
+fn valid_block_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || matches!(character, '_' | '-'))
+}
+
+/// Whether an action block name is valid.
+#[must_use]
+pub fn valid_action_name(name: &str) -> bool {
+    valid_block_name(name)
+}
+
+/// Whether a top-level profile name is valid.
+#[must_use]
+pub fn valid_profile_name(name: &str) -> bool {
+    name != "default" && valid_block_name(name)
+}
+
 /// Typed `stasis.rune` view.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
