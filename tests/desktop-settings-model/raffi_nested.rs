@@ -68,3 +68,20 @@ fn reads_and_writes_lists() {
     assert!(rendered.contains("exclude: [clipboard]"), "{rendered}");
     assert!(rendered.contains("entries:"), "{rendered}");
 }
+
+#[test]
+fn nested_and_list_edits_preserve_crlf_line_endings() {
+    let source = "general:\r\n  theme: dark\r\n  theme_colors:\r\n    # keep\r\n    accent: \"#cba6f7\"\r\n  fallbacks:\r\n    - addons.terminal\r\n";
+    let config = RaffiConfig::parse(source).expect("parse CRLF nested Raffi");
+    let mut values = config.values().clone();
+    values.general.theme_colors.as_mut().unwrap().accent = Some("#ff0000".to_owned());
+    values.general.fallbacks = vec![
+        "addons.terminal".to_owned(),
+        "addons.web_searches".to_owned(),
+    ];
+
+    let rendered = apply(&config, &values).expect("apply CRLF nested Raffi");
+
+    let expected = "general:\r\n  theme: dark\r\n  theme_colors:\r\n    # keep\r\n    accent: \"#ff0000\"\r\n  fallbacks: [addons.terminal, addons.web_searches]\r\n";
+    assert_eq!(rendered, expected);
+}

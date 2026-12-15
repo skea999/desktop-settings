@@ -10,6 +10,8 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+use crate::error::Error;
+
 /// Whether a RUNE block name is a valid identifier.
 fn valid_block_name(name: &str) -> bool {
     !name.is_empty()
@@ -126,13 +128,26 @@ impl StasisPattern {
     }
 
     /// Render the RUNE source token.
-    #[must_use]
-    pub fn render_rune(&self) -> String {
+    pub fn render_rune(&self) -> Result<String, Error> {
         match self {
             Self::Literal(value) => crate::lines::render_quoted(value),
-            Self::Regex(value) => format!("r\"{}\"", value.replace('"', "\\\"")),
+            Self::Regex(value) => {
+                validate_regex(value)?;
+                Ok(format!("r\"{value}\""))
+            }
         }
     }
+}
+
+/// Reject regexes the raw RUNE token cannot round-trip safely.
+pub(crate) fn validate_regex(value: &str) -> Result<(), Error> {
+    crate::lines::validate_raw_text(value, "Stasis regex")?;
+    if value.contains('"') {
+        return Err(Error::Invalid(
+            "Stasis regex cannot contain a double quote".to_owned(),
+        ));
+    }
+    Ok(())
 }
 
 impl fmt::Display for StasisPattern {

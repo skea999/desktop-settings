@@ -17,3 +17,9 @@ Missing:
 
 Addon toggles are enable-only per ADR 0006. Launchers need a list editor with
 add/update/delete/move and CLI parity.
+
+Write behavior: YAML scalars that could be read as another type or syntax
+(`true`, `null`, numbers, leading indicators, `#`, whitespace, `foo: bar`) are
+quoted, including flow-list items; quotes, backslashes, newline, tab, and CR
+round-trip through escapes, while other controls and U+2028/U+2029 are
+rejected. CRLF files keep CRLF and mixed/bare-CR files are rejected on edit.

@@ -12,17 +12,79 @@ pub(crate) struct Block {
     pub(crate) indent: usize,
 }
 
+/// Line ending used by a source file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Newline {
+    Lf,
+    CrLf,
+}
+
+impl Newline {
+    fn text(self) -> &'static str {
+        match self {
+            Self::Lf => "\n",
+            Self::CrLf => "\r\n",
+        }
+    }
+}
+
 /// Split into lines and remember whether the source ended with a newline.
 pub(crate) fn split(source: &str) -> (Vec<String>, bool) {
     let trailing = source.ends_with('\n');
     (source.lines().map(str::to_owned).collect(), trailing)
 }
 
+/// Split for editing and detect the original line-ending style.
+///
+/// Mixed or bare-CR endings are rejected instead of being silently rewritten.
+pub(crate) fn split_for_edit(source: &str) -> Result<(Vec<String>, bool, Newline), Error> {
+    let (lines, trailing) = split(source);
+    Ok((lines, trailing, detect_newline(source)?))
+}
+
+fn detect_newline(source: &str) -> Result<Newline, Error> {
+    let bytes = source.as_bytes();
+    let mut detected = None;
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'\r' => {
+                if bytes.get(index + 1) != Some(&b'\n') {
+                    return Err(Error::Invalid(
+                        "unsupported bare carriage return in line endings".to_owned(),
+                    ));
+                }
+                set_newline(&mut detected, Newline::CrLf)?;
+                index += 2;
+            }
+            b'\n' => {
+                set_newline(&mut detected, Newline::Lf)?;
+                index += 1;
+            }
+            _ => index += 1,
+        }
+    }
+    Ok(detected.unwrap_or(Newline::Lf))
+}
+
+fn set_newline(current: &mut Option<Newline>, next: Newline) -> Result<(), Error> {
+    if let Some(previous) = current
+        && *previous != next
+    {
+        return Err(Error::Invalid(
+            "mixed line endings are not supported".to_owned(),
+        ));
+    }
+    *current = Some(next);
+    Ok(())
+}
+
 /// Join lines back into the original shape.
-pub(crate) fn join(lines: &[String], trailing: bool) -> String {
-    let mut joined = lines.join("\n");
+pub(crate) fn join(lines: &[String], trailing: bool, newline: Newline) -> String {
+    let separator = newline.text();
+    let mut joined = lines.join(separator);
     if trailing {
-        joined.push('\n');
+        joined.push_str(separator);
     }
     joined
 }
@@ -161,7 +223,7 @@ pub(crate) fn set_keys(
 ) -> Result<String, Error> {
     let mut source = source.to_owned();
     for (key, rendered) in changes {
-        let (mut lines, trailing) = split(&source);
+        let (mut lines, trailing, newline) = split_for_edit(&source)?;
         let Some(block) = find_block(&lines, header) else {
             return Err(Error::Invalid(format!("missing {header} section")));
         };
@@ -187,43 +249,132 @@ pub(crate) fn set_keys(
             }
             (None, None) => {}
         }
-        source = join(&lines, trailing);
+        source = join(&lines, trailing, newline);
     }
     Ok(source)
 }
 
-/// Unquote a scalar, accepting double quotes and returning the inner text.
+fn is_quoted(text: &str) -> bool {
+    text.len() >= 2
+        && ((text.starts_with('"') && text.ends_with('"'))
+            || (text.starts_with('\'') && text.ends_with('\'')))
+}
+
+/// Decode the escapes supported by quoted RUNE and YAML strings.
+pub(crate) fn decode_escapes(inner: &str) -> Result<String, &'static str> {
+    let mut out = String::with_capacity(inner.len());
+    let mut chars = inner.chars();
+    while let Some(character) = chars.next() {
+        if character != '\\' {
+            out.push(character);
+            continue;
+        }
+        match chars.next() {
+            Some('n') => out.push('\n'),
+            Some('t') => out.push('\t'),
+            Some('r') => out.push('\r'),
+            Some('"') => out.push('"'),
+            Some('\\') => out.push('\\'),
+            Some(other) => {
+                out.push('\\');
+                out.push(other);
+            }
+            None => return Err("trailing escape"),
+        }
+    }
+    Ok(out)
+}
+
+/// Unquote a scalar, accepting double or single quotes and decoding escapes.
 pub(crate) fn unquote(value: &str) -> String {
     let trimmed = value.trim();
     if trimmed.len() >= 2 && trimmed.starts_with('"') && trimmed.ends_with('"') {
-        return trimmed[1..trimmed.len() - 1].to_owned();
+        let inner = &trimmed[1..trimmed.len() - 1];
+        return decode_escapes(inner).unwrap_or_else(|_| inner.to_owned());
     }
     if trimmed.len() >= 2 && trimmed.starts_with('\'') && trimmed.ends_with('\'') {
-        return trimmed[1..trimmed.len() - 1].to_owned();
+        return trimmed[1..trimmed.len() - 1].replace("''", "'");
     }
     trimmed.to_owned()
 }
 
-/// Render a string for RUNE or YAML, quoting only when required.
-pub(crate) fn render_string(value: &str) -> String {
-    let safe = !value.is_empty()
-        && value.chars().all(|character| {
-            character.is_ascii_alphanumeric()
-                || matches!(
-                    character,
-                    ' ' | '/' | '.' | '_' | '-' | ':' | '$' | '%' | '@' | '+'
-                )
-        });
-    if safe {
-        value.to_owned()
+fn forbidden_control(character: char) -> bool {
+    matches!(character, '\u{2028}' | '\u{2029}')
+        || (character.is_control() && !matches!(character, '\n' | '\r' | '\t'))
+}
+
+/// Reject controls that quoted rendering cannot encode safely.
+pub(crate) fn validate_quoted_text(value: &str, context: &str) -> Result<(), Error> {
+    if value.chars().any(forbidden_control) {
+        return Err(Error::Invalid(format!(
+            "{context} contains unsupported control or line-separator characters"
+        )));
+    }
+    Ok(())
+}
+
+/// Reject any control character or line separator for raw tokens.
+pub(crate) fn validate_raw_text(value: &str, context: &str) -> Result<(), Error> {
+    if value
+        .chars()
+        .any(|character| character.is_control() || matches!(character, '\u{2028}' | '\u{2029}'))
+    {
+        return Err(Error::Invalid(format!(
+            "{context} contains control or line-separator characters"
+        )));
+    }
+    Ok(())
+}
+
+fn quoted(value: &str, context: &str) -> Result<String, Error> {
+    validate_quoted_text(value, context)?;
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('"');
+    for character in value.chars() {
+        match character {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            other => out.push(other),
+        }
+    }
+    out.push('"');
+    Ok(out)
+}
+
+fn yaml_plain_safe(value: &str) -> bool {
+    let Some(first) = value.chars().next() else {
+        return false;
+    };
+    if !(first.is_ascii_alphabetic() || matches!(first, '_' | '/')) {
+        return false;
+    }
+    if !value.chars().all(|character| {
+        character.is_ascii_alphanumeric() || matches!(character, '_' | '-' | '.' | '/')
+    }) {
+        return false;
+    }
+    const RESERVED: [&str; 11] = [
+        "true", "false", "null", "yes", "no", "on", "off", "y", "n", "nan", "inf",
+    ];
+    !RESERVED.iter().any(|word| value.eq_ignore_ascii_case(word))
+}
+
+/// Render a string for YAML, quoting whenever the scalar is ambiguous.
+pub(crate) fn render_string(value: &str) -> Result<String, Error> {
+    validate_quoted_text(value, "string value")?;
+    if yaml_plain_safe(value) {
+        Ok(value.to_owned())
     } else {
-        format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
+        quoted(value, "string value")
     }
 }
 
-/// Always-quoted rendering for command strings.
-pub(crate) fn render_quoted(value: &str) -> String {
-    format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
+/// Always-quoted RUNE rendering for command strings.
+pub(crate) fn render_quoted(value: &str) -> Result<String, Error> {
+    quoted(value, "string value")
 }
 
 /// Read one managed scalar from a section.
@@ -263,12 +414,14 @@ pub(crate) fn float_value(raw: Option<String>) -> Result<Option<f64>, Error> {
 
 /// Parse a string scalar, mapping the RUNE `None` sentinel to an absent value.
 pub(crate) fn text_value(raw: Option<String>) -> Option<String> {
-    let text = unquote(&raw?);
-    if text.eq_ignore_ascii_case("none") || text.eq_ignore_ascii_case("null") {
-        None
-    } else {
-        Some(text)
+    let raw = raw?;
+    let trimmed = raw.trim();
+    if !is_quoted(trimmed)
+        && (trimmed.eq_ignore_ascii_case("none") || trimmed.eq_ignore_ascii_case("null"))
+    {
+        return None;
     }
+    Some(unquote(trimmed))
 }
 
 /// Record a changed boolean.
@@ -314,17 +467,18 @@ pub(crate) fn push_text(
     old: Option<&str>,
     new: Option<&str>,
     quoted: bool,
-) {
+) -> Result<(), Error> {
     if old != new {
-        changes.push((
-            key,
-            new.map(|value| {
+        let rendered = new
+            .map(|value| {
                 if quoted {
                     render_quoted(value)
                 } else {
                     render_string(value)
                 }
-            }),
-        ));
+            })
+            .transpose()?;
+        changes.push((key, rendered));
     }
+    Ok(())
 }

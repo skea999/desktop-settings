@@ -1,7 +1,7 @@
 //! Lossless TOML diff/merge shared by typed models.
 
 use serde::{Serialize, de::DeserializeOwned};
-use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, Value};
+use toml_edit::{ArrayOfTables, DocumentMut, InlineTable, Item, Table, TableLike, Value};
 
 use crate::error::Error;
 
@@ -41,6 +41,15 @@ fn serialize<T: Serialize>(values: &T) -> Result<DocumentMut, Error> {
 }
 
 fn merge_table(target: &mut Table, old: &Table, desired: &Table) {
+    merge_table_like(target, old, desired, false);
+}
+
+fn merge_table_like(
+    target: &mut dyn TableLike,
+    old: &dyn TableLike,
+    desired: &dyn TableLike,
+    inline: bool,
+) {
     let removed: Vec<String> = old
         .iter()
         .filter(|(key, _)| !desired.contains_key(key))
@@ -52,12 +61,23 @@ fn merge_table(target: &mut Table, old: &Table, desired: &Table) {
         }
     }
 
-    for (key, desired_item) in desired {
-        match (old.get(key), target.get_mut(key)) {
-            (Some(old_item), Some(target_item)) => merge_item(target_item, old_item, desired_item),
-            _ => {
-                target.insert(key, desired_item.clone());
+    for (key, desired_item) in desired.iter() {
+        if let Some(old_item) = old.get(key) {
+            if items_equal(old_item, desired_item) {
+                continue;
             }
+            if let Some(target_item) = target.get_mut(key) {
+                merge_item(target_item, old_item, desired_item);
+                continue;
+            }
+        }
+        let item = if inline {
+            item_value(desired_item).map(Item::Value)
+        } else {
+            Some(desired_item.clone())
+        };
+        if let Some(item) = item {
+            target.insert(key, item);
         }
     }
 }
@@ -66,33 +86,26 @@ fn merge_table(target: &mut Table, old: &Table, desired: &Table) {
 ///
 /// Unknown keys and comments in the source table survive; the table itself is
 /// pruned only when no entries remain.
-fn clear_removed(target: &mut Table, key: &str, old: &Item) {
-    if let Item::Table(old_table) = old
-        && let Some(Item::Table(target_table)) = target.get_mut(key)
-    {
-        clear_table(target_table, old_table);
-        let empty = target_table.is_empty();
-        if empty {
-            target.remove(key);
-        }
-        return;
+fn clear_removed(target: &mut dyn TableLike, key: &str, old: &Item) {
+    let remove =
+        if let (Some(old_child), Some(target_item)) = (old.as_table_like(), target.get_mut(key)) {
+            if let Some(target_child) = target_item.as_table_like_mut() {
+                clear_table_like(target_child, old_child);
+                target_child.is_empty()
+            } else {
+                true
+            }
+        } else {
+            true
+        };
+    if remove {
+        target.remove(key);
     }
-    target.remove(key);
 }
 
-fn clear_table(target: &mut Table, old: &Table) {
-    for (key, old_item) in old {
-        if let Item::Table(old_table) = old_item
-            && let Some(Item::Table(target_table)) = target.get_mut(key)
-        {
-            clear_table(target_table, old_table);
-            let empty = target_table.is_empty();
-            if empty {
-                target.remove(key);
-            }
-            continue;
-        }
-        target.remove(key);
+fn clear_table_like(target: &mut dyn TableLike, old: &dyn TableLike) {
+    for (key, old_item) in old.iter() {
+        clear_removed(target, key, old_item);
     }
 }
 
@@ -100,11 +113,14 @@ fn merge_item(target: &mut Item, old: &Item, desired: &Item) {
     if items_equal(old, desired) {
         return;
     }
-    if let Item::Table(target_table) = target
-        && let (Item::Table(old_table), Item::Table(desired_table)) = (old, desired)
-    {
-        merge_table(target_table, old_table, desired_table);
-    } else if let Item::ArrayOfTables(target_tables) = target
+    if let (Some(old_table), Some(desired_table)) = (old.as_table_like(), desired.as_table_like()) {
+        let inline = target.is_inline_table();
+        if let Some(target_table) = target.as_table_like_mut() {
+            merge_table_like(target_table, old_table, desired_table, inline);
+            return;
+        }
+    }
+    if let Item::ArrayOfTables(target_tables) = target
         && let (Item::ArrayOfTables(old_tables), Item::ArrayOfTables(desired_tables)) =
             (old, desired)
         && target_tables.len() == old_tables.len()
@@ -113,6 +129,31 @@ fn merge_item(target: &mut Item, old: &Item, desired: &Item) {
     } else {
         replace_item(target, desired);
     }
+}
+
+fn item_value(item: &Item) -> Option<Value> {
+    match item {
+        Item::Value(value) => Some(value.clone()),
+        Item::Table(table) => Some(Value::InlineTable(table_to_inline(table))),
+        Item::ArrayOfTables(tables) => {
+            let mut array = toml_edit::Array::new();
+            for table in tables.iter() {
+                array.push(Value::InlineTable(table_to_inline(table)));
+            }
+            Some(Value::Array(array))
+        }
+        Item::None => None,
+    }
+}
+
+fn table_to_inline(table: &dyn TableLike) -> InlineTable {
+    let mut inline = InlineTable::new();
+    for (key, item) in table.iter() {
+        if let Some(value) = item_value(item) {
+            inline.insert(key, value);
+        }
+    }
+    inline
 }
 
 /// Reconcile array-of-tables entries by stable `name` identity, then index.
@@ -209,8 +250,10 @@ fn table_identity(table: &Table) -> Option<&str> {
 }
 
 fn items_equal(left: &Item, right: &Item) -> bool {
+    if let (Some(left_table), Some(right_table)) = (left.as_table_like(), right.as_table_like()) {
+        return tables_equal(left_table, right_table);
+    }
     match (left, right) {
-        (Item::Table(left), Item::Table(right)) => tables_equal(left, right),
         (Item::ArrayOfTables(left), Item::ArrayOfTables(right)) => {
             left.len() == right.len()
                 && left
@@ -222,7 +265,7 @@ fn items_equal(left: &Item, right: &Item) -> bool {
     }
 }
 
-fn tables_equal(left: &Table, right: &Table) -> bool {
+fn tables_equal(left: &dyn TableLike, right: &dyn TableLike) -> bool {
     left.len() == right.len()
         && left.iter().all(|(key, left_item)| {
             right
@@ -232,10 +275,11 @@ fn tables_equal(left: &Table, right: &Table) -> bool {
 }
 
 fn replace_item(target: &mut Item, desired: &Item) {
-    if let (Some(old_value), Some(new_value)) = (target.as_value(), desired.as_value()) {
-        let mut value = new_value.clone();
-        *value.decor_mut() = old_value.decor().clone();
-        *target = Item::Value(value);
+    if let Some(old_value) = target.as_value()
+        && let Some(mut new_value) = item_value(desired)
+    {
+        *new_value.decor_mut() = old_value.decor().clone();
+        *target = Item::Value(new_value);
     } else {
         *target = desired.clone();
     }

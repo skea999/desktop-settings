@@ -466,3 +466,33 @@ unknown_appearance = "keep"
         )
     );
 }
+
+#[test]
+fn inline_table_edit_merges_managed_key_and_keeps_unknowns_and_comment() {
+    let source = "# keep\nappearance = { font_name = \"Inter\", custom = 1 } # inline note\n";
+    let config = AshellConfig::parse(source).expect("parse inline appearance");
+    let mut values = config.values().clone();
+    values.appearance.as_mut().expect("appearance").font_name = Some("JetBrains Mono".to_owned());
+
+    let rendered = apply(&config, &values).expect("apply inline appearance");
+
+    assert!(rendered.contains("# keep"), "{rendered}");
+    assert!(
+        rendered.contains("font_name = \"JetBrains Mono\""),
+        "{rendered}"
+    );
+    assert!(rendered.contains("custom = 1"), "{rendered}");
+    assert!(rendered.contains("# inline note"), "{rendered}");
+    assert!(!rendered.contains("\"Inter\""), "{rendered}");
+    let reparsed = AshellConfig::parse(&rendered).expect("reparse inline appearance");
+    assert_eq!(
+        reparsed
+            .values()
+            .appearance
+            .as_ref()
+            .unwrap()
+            .font_name
+            .as_deref(),
+        Some("JetBrains Mono")
+    );
+}

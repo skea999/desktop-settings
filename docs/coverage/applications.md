@@ -15,3 +15,6 @@ Implemented:
 
 Out of scope by decision: `[Added Associations]` and
 `[Removed Associations]` are preserved but not edited; no terminal role.
+
+Write behavior: CRLF files keep CRLF and mixed/bare-CR files are rejected on
+edit.

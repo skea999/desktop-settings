@@ -25,10 +25,17 @@ use desktop_settings_model::niri::{self, NiriConfig, NiriValues};
 use desktop_settings_model::raffi::{self, RaffiConfig, RaffiValues};
 use desktop_settings_model::regreet::{self, RegreetConfig, RegreetValues};
 use desktop_settings_model::stasis::{
-    self, StasisAction, StasisConfig, StasisDefaults, StasisPattern, StasisValues,
+    self, StasisAction, StasisConfig, StasisDefaults, StasisPattern, StasisProfile, StasisValues,
     valid_action_name, valid_profile_name,
 };
-use desktop_settings_model::veila::{self, VeilaConfig, VeilaValues};
+use desktop_settings_model::veila::{
+    self, AvatarVisual, BackdropVisual, BatteryVisual, CapsLockVisual, ClockVisual, DateVisual,
+    EyeVisual, GridVisual, InputVisual, KeyboardVisual, LayerVisual, NowPlayingArtworkVisual,
+    NowPlayingTextVisual, NowPlayingVisual, OutputsVisual, PaletteVisual, PlaceholderVisual,
+    PowerButtonVisual, PowerStatusVisual, PowerVisual, RevealVisual, StatusVisual, UsernameVisual,
+    VeilaConfig, VeilaValues, Visuals, WeatherIconVisual, WeatherLocationVisual,
+    WeatherTemperatureVisual, WeatherVisual,
+};
 use toml_edit::{DocumentMut, Item, Table, Value};
 
 /// Headless operations for desktop-settings.
@@ -1761,7 +1768,12 @@ fn set_path(table: &mut Table, parts: &[&str], value: Value) -> Result<(), CliEr
     set_path(child, &parts[1..], value)
 }
 
-fn merge_values<T>(current: &T, patch: &str, label: &str) -> Result<T, CliError>
+fn merge_values<T>(
+    current: &T,
+    patch: &str,
+    label: &str,
+    component: ComponentArg,
+) -> Result<T, CliError>
 where
     T: serde::Serialize + serde::de::DeserializeOwned,
 {
@@ -1773,8 +1785,175 @@ where
     let mut merged = serde_json::to_value(current)
         .map_err(|error| failure(format!("cannot serialize current {label} values: {error}")))?;
     merge_json(&mut merged, &patch);
-    serde_json::from_value(merged)
-        .map_err(|error| failure(format!("invalid {label} values: {error}")))
+    let schema_label = format!("{label} values");
+    validate_merged_keys(component, &merged, &schema_label)?;
+    deserialize_strict(merged, &schema_label)
+}
+
+fn deserialize_strict<T>(value: serde_json::Value, label: &str) -> Result<T, CliError>
+where
+    T: serde::de::DeserializeOwned,
+{
+    let text = serde_json::to_string(&value)
+        .map_err(|error| failure(format!("cannot serialize {label}: {error}")))?;
+    let mut ignored = Vec::new();
+    let parsed: Result<T, _> =
+        serde_ignored::deserialize(&mut serde_json::Deserializer::from_str(&text), |path| {
+            ignored.push(clean_ignored_path(&path.to_string()))
+        });
+    let parsed = parsed.map_err(|error| failure(format!("invalid {label}: {error}")))?;
+    if !ignored.is_empty() {
+        return Err(failure(format!(
+            "unknown key in {label}: {}",
+            ignored.join(", ")
+        )));
+    }
+    Ok(parsed)
+}
+
+fn clean_ignored_path(path: &str) -> String {
+    let mut cleaned = String::new();
+    for segment in path.split('.') {
+        let segment = segment.trim_end_matches('?');
+        if segment.is_empty() {
+            continue;
+        }
+        if !cleaned.is_empty() {
+            cleaned.push('.');
+        }
+        cleaned.push_str(segment);
+    }
+    cleaned
+}
+
+fn joined_path(parent: &str, key: &str) -> String {
+    if parent.is_empty() {
+        key.to_owned()
+    } else {
+        format!("{parent}.{key}")
+    }
+}
+
+fn validate_against_template(
+    value: &serde_json::Value,
+    template: &serde_json::Value,
+    path: &str,
+    label: &str,
+) -> Result<(), CliError> {
+    match (value, template) {
+        (serde_json::Value::Object(object), serde_json::Value::Object(allowed)) => {
+            for (key, child) in object {
+                let Some(expected) = allowed.get(key) else {
+                    return Err(failure(format!(
+                        "unknown key in {label}: {}",
+                        joined_path(path, key)
+                    )));
+                };
+                validate_against_template(child, expected, &joined_path(path, key), label)?;
+            }
+        }
+        (serde_json::Value::Array(items), serde_json::Value::Array(expected))
+            if !expected.is_empty() =>
+        {
+            for (index, item) in items.iter().enumerate() {
+                validate_against_template(item, &expected[0], &format!("{path}[{index}]"), label)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn validate_merged_keys(
+    component: ComponentArg,
+    value: &serde_json::Value,
+    label: &str,
+) -> Result<(), CliError> {
+    match component {
+        ComponentArg::Stasis => validate_stasis_keys(value, label),
+        ComponentArg::Veila => validate_veila_keys(value, label),
+        _ => Ok(()),
+    }
+}
+
+fn validate_stasis_keys(value: &serde_json::Value, label: &str) -> Result<(), CliError> {
+    let defaults = StasisDefaults {
+        actions: vec![StasisAction::default()],
+        ac: Some(vec![StasisAction::default()]),
+        battery: Some(vec![StasisAction::default()]),
+        ..StasisDefaults::default()
+    };
+    let profile = StasisProfile {
+        mode: None,
+        values: defaults.clone(),
+    };
+    let defaults_template = serde_json::to_value(&defaults)
+        .map_err(|error| failure(format!("cannot serialize {label}: {error}")))?;
+    let profile_template = serde_json::to_value(&profile)
+        .map_err(|error| failure(format!("cannot serialize {label}: {error}")))?;
+    if let Some(default) = value.get("default") {
+        validate_against_template(default, &defaults_template, "default", label)?;
+    }
+    if let Some(serde_json::Value::Object(profiles)) = value.get("profiles") {
+        for (name, profile) in profiles {
+            validate_against_template(
+                profile,
+                &profile_template,
+                &format!("profiles.{name}"),
+                label,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn validate_veila_keys(value: &serde_json::Value, label: &str) -> Result<(), CliError> {
+    let power = PowerVisual {
+        suspend: Some(PowerButtonVisual::default()),
+        reboot: Some(PowerButtonVisual::default()),
+        poweroff: Some(PowerButtonVisual::default()),
+    };
+    let weather = WeatherVisual {
+        icon: Some(WeatherIconVisual::default()),
+        temperature: Some(WeatherTemperatureVisual::default()),
+        location: Some(WeatherLocationVisual::default()),
+    };
+    let now_playing = NowPlayingVisual {
+        artwork: Some(NowPlayingArtworkVisual::default()),
+        artist: Some(NowPlayingTextVisual::default()),
+        title: Some(NowPlayingTextVisual::default()),
+        ..NowPlayingVisual::default()
+    };
+    let visuals = Visuals {
+        input: Some(InputVisual::default()),
+        avatar: Some(AvatarVisual::default()),
+        username: Some(UsernameVisual::default()),
+        clock: Some(ClockVisual::default()),
+        date: Some(DateVisual::default()),
+        placeholder: Some(PlaceholderVisual::default()),
+        reveal: Some(RevealVisual::default()),
+        status: Some(StatusVisual::default()),
+        eye: Some(EyeVisual::default()),
+        caps_lock: Some(CapsLockVisual::default()),
+        keyboard: Some(KeyboardVisual::default()),
+        battery: Some(BatteryVisual::default()),
+        power_status: Some(PowerStatusVisual::default()),
+        power: Some(power),
+        grid: Some(GridVisual::default()),
+        weather: Some(weather),
+        backdrop: vec![BackdropVisual::default()],
+        layer: vec![LayerVisual::default()],
+        now_playing: Some(now_playing),
+        outputs: Some(OutputsVisual::default()),
+        palette: Some(PaletteVisual::default()),
+    };
+    let template = VeilaValues {
+        visuals: Some(visuals),
+        ..VeilaValues::default()
+    };
+    let value_template = serde_json::to_value(&template)
+        .map_err(|error| failure(format!("cannot serialize {label}: {error}")))?;
+    validate_against_template(value, &value_template, "", label)
 }
 
 fn merge_json(base: &mut serde_json::Value, patch: &serde_json::Value) {
@@ -1870,58 +2049,52 @@ fn item_command(
             &mut root, component, kind, action, key, index, data, to, profile,
         )?;
     }
+    validate_merged_keys(component, &root, &format!("{} item", component.label()))?;
     let proposed = match component {
         ComponentArg::Ashell => {
-            let values: AshellValues = serde_json::from_value(root)
-                .map_err(|error| failure(format!("invalid ashell item: {error}")))?;
+            let values: AshellValues = deserialize_strict(root, "ashell item")?;
             let baseline = AshellConfig::parse(source).map_err(failure)?;
             ashell::apply::apply(&baseline, &values)
                 .map_err(failure)?
                 .into_bytes()
         }
         ComponentArg::Niri => {
-            let values: NiriValues = serde_json::from_value(root)
-                .map_err(|error| failure(format!("invalid niri item: {error}")))?;
+            let values: NiriValues = deserialize_strict(root, "niri item")?;
             let baseline = NiriConfig::parse(source).map_err(failure)?;
             niri::apply::apply_full(&baseline, &values)
                 .map_err(failure)?
                 .into_bytes()
         }
         ComponentArg::Greetd => {
-            let values: GreetdValues = serde_json::from_value(root)
-                .map_err(|error| failure(format!("invalid greetd item: {error}")))?;
+            let values: GreetdValues = deserialize_strict(root, "greetd item")?;
             let baseline = GreetdConfig::parse(source).map_err(failure)?;
             greetd::apply::apply(&baseline, &values)
                 .map_err(failure)?
                 .into_bytes()
         }
         ComponentArg::Regreet => {
-            let values: RegreetValues = serde_json::from_value(root)
-                .map_err(|error| failure(format!("invalid ReGreet item: {error}")))?;
+            let values: RegreetValues = deserialize_strict(root, "ReGreet item")?;
             let baseline = RegreetConfig::parse(source).map_err(failure)?;
             regreet::apply::apply(&baseline, &values)
                 .map_err(failure)?
                 .into_bytes()
         }
         ComponentArg::Veila => {
-            let values: VeilaValues = serde_json::from_value(root)
-                .map_err(|error| failure(format!("invalid Veila item: {error}")))?;
+            let values: VeilaValues = deserialize_strict(root, "Veila item")?;
             let baseline = VeilaConfig::parse(source).map_err(failure)?;
             veila::apply::apply(&baseline, &values)
                 .map_err(failure)?
                 .into_bytes()
         }
         ComponentArg::Stasis => {
-            let values: StasisValues = serde_json::from_value(root)
-                .map_err(|error| failure(format!("invalid Stasis item: {error}")))?;
+            let values: StasisValues = deserialize_strict(root, "Stasis item")?;
             let baseline = StasisConfig::parse(source).map_err(failure)?;
             stasis::apply::apply(&baseline, &values)
                 .map_err(failure)?
                 .into_bytes()
         }
         ComponentArg::Raffi => {
-            let values: RaffiValues = serde_json::from_value(root)
-                .map_err(|error| failure(format!("invalid Raffi item: {error}")))?;
+            let values: RaffiValues = deserialize_strict(root, "Raffi item")?;
             let baseline = RaffiConfig::parse(source).map_err(failure)?;
             raffi::apply::apply(&baseline, &values)
                 .map_err(failure)?
@@ -3349,49 +3522,50 @@ fn apply_values(
     let next = match component {
         ComponentArg::Ashell => {
             let baseline = AshellConfig::parse(text).map_err(failure)?;
-            let values = merge_values(baseline.values(), data, "ashell")?;
+            let values = merge_values(baseline.values(), data, "ashell", component)?;
             ashell::apply::apply(&baseline, &values)
                 .map_err(failure)?
                 .into_bytes()
         }
         ComponentArg::Niri => {
             let baseline = NiriConfig::parse(text).map_err(failure)?;
-            let values = merge_values(baseline.values(), data, "niri")?;
+            let values = merge_values(baseline.values(), data, "niri", component)?;
             niri::apply::apply_full(&baseline, &values)
                 .map_err(failure)?
                 .into_bytes()
         }
         ComponentArg::Greetd => {
             let baseline = GreetdConfig::parse(text).map_err(failure)?;
-            let values: GreetdValues = merge_values(baseline.values(), data, "greetd")?;
+            let values: GreetdValues = merge_values(baseline.values(), data, "greetd", component)?;
             greetd::apply::apply(&baseline, &values)
                 .map_err(failure)?
                 .into_bytes()
         }
         ComponentArg::Regreet => {
             let baseline = RegreetConfig::parse(text).map_err(failure)?;
-            let values: RegreetValues = merge_values(baseline.values(), data, "ReGreet")?;
+            let values: RegreetValues =
+                merge_values(baseline.values(), data, "ReGreet", component)?;
             regreet::apply::apply(&baseline, &values)
                 .map_err(failure)?
                 .into_bytes()
         }
         ComponentArg::Veila => {
             let baseline = VeilaConfig::parse(text).map_err(failure)?;
-            let values: VeilaValues = merge_values(baseline.values(), data, "Veila")?;
+            let values: VeilaValues = merge_values(baseline.values(), data, "Veila", component)?;
             veila::apply::apply(&baseline, &values)
                 .map_err(failure)?
                 .into_bytes()
         }
         ComponentArg::Stasis => {
             let baseline = StasisConfig::parse(text).map_err(failure)?;
-            let values: StasisValues = merge_values(baseline.values(), data, "Stasis")?;
+            let values: StasisValues = merge_values(baseline.values(), data, "Stasis", component)?;
             stasis::apply::apply(&baseline, &values)
                 .map_err(failure)?
                 .into_bytes()
         }
         ComponentArg::Raffi => {
             let baseline = RaffiConfig::parse(text).map_err(failure)?;
-            let values: RaffiValues = merge_values(baseline.values(), data, "Raffi")?;
+            let values: RaffiValues = merge_values(baseline.values(), data, "Raffi", component)?;
             raffi::apply::apply(&baseline, &values)
                 .map_err(failure)?
                 .into_bytes()

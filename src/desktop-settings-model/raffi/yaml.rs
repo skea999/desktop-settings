@@ -127,26 +127,53 @@ fn find_path(lines_list: &[String], path: &[&str]) -> Option<usize> {
     found
 }
 
+fn split_flow_items(inner: &str) -> Vec<&str> {
+    let mut items = Vec::new();
+    let mut start = 0;
+    let mut quote = None;
+    let mut escaped = false;
+    for (index, character) in inner.char_indices() {
+        match character {
+            '\\' if quote == Some('"') => escaped = !escaped,
+            '"' | '\'' if !escaped => {
+                if quote == Some(character) {
+                    quote = None;
+                } else if quote.is_none() {
+                    quote = Some(character);
+                }
+                escaped = false;
+            }
+            ',' if quote.is_none() => {
+                items.push(inner[start..index].trim());
+                start = index + 1;
+                escaped = false;
+            }
+            _ => escaped = false,
+        }
+    }
+    items.push(inner[start..].trim());
+    items
+}
+
 fn parse_flow(value: &str) -> Vec<String> {
     let trimmed = value.trim();
     let inner = trimmed
         .strip_prefix('[')
         .and_then(|value| value.strip_suffix(']'))
         .unwrap_or(trimmed);
-    inner
-        .split(',')
-        .map(str::trim)
+    split_flow_items(inner)
+        .into_iter()
         .filter(|item| !item.is_empty())
         .map(lines::unquote)
         .collect()
 }
 
-fn render_flow(values: &[String]) -> String {
+fn render_flow(values: &[String]) -> Result<String, Error> {
     let items: Vec<String> = values
         .iter()
         .map(|value| lines::render_string(value))
-        .collect();
-    format!("[{}]", items.join(", "))
+        .collect::<Result<_, _>>()?;
+    Ok(format!("[{}]", items.join(", ")))
 }
 
 /// Read a scalar list, accepting flow lists and block lists.
@@ -179,8 +206,8 @@ pub fn get_list(source: &str, path: &[&str]) -> Vec<String> {
 
 /// Write a scalar list as a flow list, replacing a block list when present.
 pub fn set_list(source: &str, path: &[&str], values: &[String]) -> Result<String, Error> {
-    let rendered = render_flow(values);
-    let (mut lines_list, trailing) = lines::split(source);
+    let rendered = render_flow(values)?;
+    let (mut lines_list, trailing, newline) = lines::split_for_edit(source)?;
     if let Some(index) = find_path(&lines_list, path) {
         let base = lines::indent_of(&lines_list[index]);
         let mut end = index + 1;
@@ -193,7 +220,7 @@ pub fn set_list(source: &str, path: &[&str], values: &[String]) -> Result<String
         }
         lines_list.drain(index + 1..end);
         lines_list[index] = replace_value(&lines_list[index], &rendered);
-        return Ok(lines::join(&lines_list, trailing));
+        return Ok(lines::join(&lines_list, trailing, newline));
     }
     set(source, path, Some(&rendered))
 }
@@ -220,8 +247,8 @@ pub fn set(source: &str, path: &[&str], value: Option<&str>) -> Result<String, E
     if path.is_empty() {
         return Err(Error::Invalid("empty YAML path".to_owned()));
     }
-    let (mut lines_list, trailing) = lines::split(source);
+    let (mut lines_list, trailing, newline) = lines::split_for_edit(source)?;
     let end = lines_list.len();
     set_in_block(&mut lines_list, 0, end, 0, path, value);
-    Ok(lines::join(&lines_list, trailing))
+    Ok(lines::join(&lines_list, trailing, newline))
 }

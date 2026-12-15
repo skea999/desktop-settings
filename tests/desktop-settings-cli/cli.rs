@@ -547,6 +547,250 @@ fn partial_niri_apply_preserves_lists() {
     assert!(rendered.contains("gaps 20"));
 }
 #[test]
+fn apply_rejects_unknown_data_keys_for_typed_components() {
+    let niri = temp_config("strict-apply-niri", b"layout {\n    gaps 8\n}\n");
+    for data in [
+        "{\"layout_gaps\":12,\"layout_gapz\":1}",
+        "{\"layout_border_active_gradient\":{\"from\":\"#000000\",\"to\":\"#ffffff\",\"boogus\":1}}",
+    ] {
+        let output = run(&[
+            "apply",
+            "niri",
+            "--data",
+            data,
+            "--config",
+            niri.to_str().unwrap(),
+        ]);
+        assert_eq!(output.status.code(), Some(2), "{data}: {}", stderr(&output));
+        let error = stderr(&output);
+        assert!(
+            error.contains("gapz") || error.contains("boogus"),
+            "{data}: {error}"
+        );
+    }
+    assert!(fs::read_to_string(&niri).unwrap().contains("gaps 8"));
+    let valid = apply_niri_gaps(&niri);
+    assert!(valid.status.success(), "{}", stderr(&valid));
+    assert!(fs::read_to_string(&niri).unwrap().contains("gaps 20"));
+
+    let ashell = temp_config("strict-apply-ashell", b"language = \"en-US\"\n");
+    let output = run(&[
+        "apply",
+        "ashell",
+        "--data",
+        "{\"appearance\":{\"font_extra\":\"Inter\"}}",
+        "--config",
+        ashell.to_str().unwrap(),
+    ]);
+    assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("appearance.font_extra"),
+        "{}",
+        stderr(&output)
+    );
+    assert!(
+        fs::read_to_string(&ashell)
+            .unwrap()
+            .contains("language = \"en-US\"")
+    );
+
+    let stasis = temp_config(
+        "strict-apply-stasis",
+        b"default:\n  monitor_games true\nend\n\ngaming:\n  mode \"overlay\"\nend\n",
+    );
+    let output = run(&[
+        "apply",
+        "stasis",
+        "--data",
+        "{\"default\":{\"monitor_gamez\":false}}",
+        "--config",
+        stasis.to_str().unwrap(),
+    ]);
+    assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("monitor_gamez"),
+        "{}",
+        stderr(&output)
+    );
+    let output = run(&[
+        "apply",
+        "stasis",
+        "--data",
+        "{\"profiles\":{\"gaming\":{\"bonus\":1}}}",
+        "--config",
+        stasis.to_str().unwrap(),
+    ]);
+    assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+    assert!(stderr(&output).contains("bonus"), "{}", stderr(&output));
+    let output = run(&[
+        "apply",
+        "stasis",
+        "--data",
+        "{\"profiles\":{\"gaming\":{\"actions\":[{\"name\":\"startup\",\"timeout_extra\":1}]}}}",
+        "--config",
+        stasis.to_str().unwrap(),
+    ]);
+    assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("timeout_extra"),
+        "{}",
+        stderr(&output)
+    );
+    let valid = run(&[
+        "apply",
+        "stasis",
+        "--data",
+        "{\"default\":{\"monitor_games\":false}}",
+        "--config",
+        stasis.to_str().unwrap(),
+    ]);
+    assert!(valid.status.success(), "{}", stderr(&valid));
+    assert!(
+        fs::read_to_string(&stasis)
+            .unwrap()
+            .contains("monitor_games false")
+    );
+
+    let veila = temp_config("strict-apply-veila", b"theme = \"normandy\"\n");
+    for data in [
+        "{\"visuals\":{\"input\":{\"hidden_unknown\":1}}}",
+        "{\"visuals\":{\"power\":{\"suspend\":{\"unknown\":1}}}}",
+    ] {
+        let output = run(&[
+            "apply",
+            "veila",
+            "--data",
+            data,
+            "--config",
+            veila.to_str().unwrap(),
+        ]);
+        assert_eq!(output.status.code(), Some(2), "{data}: {}", stderr(&output));
+        let error = stderr(&output);
+        assert!(
+            error.contains("hidden_unknown") || error.contains("unknown"),
+            "{data}: {error}"
+        );
+    }
+    assert!(
+        fs::read_to_string(&veila)
+            .unwrap()
+            .contains("theme = \"normandy\"")
+    );
+    let valid = run(&[
+        "apply",
+        "veila",
+        "--data",
+        "{\"visuals\":{\"input\":{\"placeholder\":\"Password\"}}}",
+        "--config",
+        veila.to_str().unwrap(),
+    ]);
+    assert!(valid.status.success(), "{}", stderr(&valid));
+    assert!(
+        fs::read_to_string(&veila)
+            .unwrap()
+            .contains("placeholder = \"Password\"")
+    );
+}
+
+#[test]
+fn item_update_rejects_unknown_data_keys() {
+    let niri = temp_config("strict-item-niri", b"layout {\n    gaps 8\n}\n");
+    let add = run_item(
+        "niri",
+        "outputs",
+        "add",
+        &["--data", "{\"name\":\"DP-1\",\"scale\":2}"],
+        &niri,
+    );
+    assert!(add.status.success(), "{}", stderr(&add));
+    let bad = run_item(
+        "niri",
+        "outputs",
+        "update",
+        &["--key", "DP-1", "--data", "{\"scale\":3,\"scael\":4}"],
+        &niri,
+    );
+    assert_eq!(bad.status.code(), Some(2), "{}", stderr(&bad));
+    assert!(stderr(&bad).contains("scael"), "{}", stderr(&bad));
+    let rendered = fs::read_to_string(&niri).unwrap();
+    assert!(rendered.contains("scale 2"), "{rendered}");
+    assert!(!rendered.contains("scael"), "{rendered}");
+    let good = run_item(
+        "niri",
+        "outputs",
+        "update",
+        &["--key", "DP-1", "--data", "{\"scale\":3}"],
+        &niri,
+    );
+    assert!(good.status.success(), "{}", stderr(&good));
+    assert!(fs::read_to_string(&niri).unwrap().contains("scale 3"));
+
+    let ashell = temp_config("strict-item-ashell", b"# keep\n[settings]\n");
+    let add = run_item(
+        "ashell",
+        "custom-modules",
+        "add",
+        &["--data", "{\"name\":\"alpha\",\"command\":\"a\"}"],
+        &ashell,
+    );
+    assert!(add.status.success(), "{}", stderr(&add));
+    let bad = run_item(
+        "ashell",
+        "custom-modules",
+        "update",
+        &["--key", "alpha", "--data", "{\"command_extra\":\"b\"}"],
+        &ashell,
+    );
+    assert_eq!(bad.status.code(), Some(2), "{}", stderr(&bad));
+    assert!(stderr(&bad).contains("command_extra"), "{}", stderr(&bad));
+    assert!(
+        fs::read_to_string(&ashell)
+            .unwrap()
+            .contains("command = \"a\"")
+    );
+    let good = run_item(
+        "ashell",
+        "custom-modules",
+        "update",
+        &["--key", "alpha", "--data", "{\"command\":\"b\"}"],
+        &ashell,
+    );
+    assert!(good.status.success(), "{}", stderr(&good));
+    assert!(
+        fs::read_to_string(&ashell)
+            .unwrap()
+            .contains("command = \"b\"")
+    );
+
+    let stasis = temp_config(
+        "strict-item-stasis",
+        b"default:\n  monitor_games true\nend\n\ngaming:\n  mode \"overlay\"\nend\n",
+    );
+    let bad = run_item(
+        "stasis",
+        "profiles",
+        "update",
+        &["--key", "gaming", "--data", "{\"bonus\":1}"],
+        &stasis,
+    );
+    assert_eq!(bad.status.code(), Some(2), "{}", stderr(&bad));
+    assert!(stderr(&bad).contains("bonus"), "{}", stderr(&bad));
+    let good = run_item(
+        "stasis",
+        "profiles",
+        "update",
+        &["--key", "gaming", "--data", "{\"mode\":\"fresh\"}"],
+        &stasis,
+    );
+    assert!(good.status.success(), "{}", stderr(&good));
+    assert!(
+        fs::read_to_string(&stasis)
+            .unwrap()
+            .contains("mode \"fresh\"")
+    );
+}
+
+#[test]
 fn show_ashell_json_can_be_applied_back() {
     let source =
         fs::read(fixture("ashell-validate/fixtures/ashell-full.toml")).expect("read fixture");

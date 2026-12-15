@@ -17,6 +17,9 @@ Implemented groups:
 | `[visuals]` | input, avatar, username, clock, date, placeholder, reveal, status, eye, caps_lock, keyboard, battery, power_status, power (suspend/reboot/poweroff), grid, weather (icon/temperature/location), backdrop rows, layer rows, now_playing (artwork/artist/title), outputs, palette; flattened position fields; GUI plus per-item CLI for `visuals-backdrop`, `visuals-layer` |
 | `[now_playing]` | include_players, exclude_players; GUI rows plus per-item CLI `now-playing-include`, `now-playing-exclude` |
 
+Write behavior: editing a managed key inside a TOML inline table merges the
+key and preserves unknown entries, comments, and decorations.
+
 Deferred / limitations:
 
 - Theme and include files remain read-only; `desktop-settings` edits

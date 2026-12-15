@@ -76,6 +76,22 @@ fn creates_the_section_for_a_missing_file() {
 }
 
 #[test]
+fn apply_preserves_crlf_line_endings() {
+    let source = "# keep\r\n[Default Applications]\r\ntext/html=firefox.desktop\r\napplication/pdf=zathura.desktop;\r\n\r\n[Added Associations]\r\ntext/html=firefox.desktop;\r\n";
+    let config = MimeappsConfig::parse(source).expect("parse CRLF mimeapps");
+    let mut values = config.values().clone();
+    values.defaults.get_mut("text/html").unwrap()[0] = "chromium.desktop".to_owned();
+    values
+        .defaults
+        .insert("image/png".to_owned(), vec!["loupe.desktop".to_owned()]);
+
+    let rendered = apply(&config, &values).expect("apply CRLF mimeapps");
+
+    let expected = "# keep\r\n[Default Applications]\r\ntext/html=chromium.desktop\r\napplication/pdf=zathura.desktop;\r\nimage/png=loupe.desktop\r\n\r\n[Added Associations]\r\ntext/html=firefox.desktop;\r\n";
+    assert_eq!(rendered, expected);
+}
+
+#[test]
 fn validates_desktop_ids() {
     use desktop_settings_model::mimeapps::validate_desktop_id;
 

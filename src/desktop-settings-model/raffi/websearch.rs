@@ -96,63 +96,63 @@ fn apply_field(item: &mut WebSearch, line: &str) {
     }
 }
 
-fn scalar(value: &str) -> String {
+fn scalar(value: &str) -> Result<String, Error> {
     lines::render_string(value)
 }
 
-fn render_block(items: &[WebSearch]) -> Vec<String> {
+fn render_block(items: &[WebSearch]) -> Result<Vec<String>, Error> {
     let mut rendered = vec!["  web_searches:".to_owned()];
     for item in items {
-        rendered.push(format!("    - name: {}", scalar(&item.name)));
-        rendered.push(format!("      keyword: {}", scalar(&item.keyword)));
-        rendered.push(format!("      url: {}", scalar(&item.url)));
+        rendered.push(format!("    - name: {}", scalar(&item.name)?));
+        rendered.push(format!("      keyword: {}", scalar(&item.keyword)?));
+        rendered.push(format!("      url: {}", scalar(&item.url)?));
         if let Some(icon) = &item.icon {
-            rendered.push(format!("      icon: {}", scalar(icon)));
+            rendered.push(format!("      icon: {}", scalar(icon)?));
         }
         if let Some(close) = item.close_on_action {
             rendered.push(format!("      close_on_action: {close}"));
         }
     }
-    rendered
+    Ok(rendered)
 }
 
 /// Replace the whole `addons.web_searches` block. Comments inside the block
 /// are not preserved; comments elsewhere are.
 pub fn replace(source: &str, items: &[WebSearch]) -> Result<String, Error> {
-    let (mut lines_list, trailing) = lines::split(source);
+    let (mut lines_list, trailing, newline) = lines::split_for_edit(source)?;
     let addons = find(&lines_list, 0, lines_list.len(), 0, "addons");
     let Some(addons) = addons else {
         if items.is_empty() {
-            return Ok(lines::join(&lines_list, trailing));
+            return Ok(lines::join(&lines_list, trailing, newline));
         }
         if !lines_list.is_empty() && !lines_list.last().is_some_and(|line| line.trim().is_empty()) {
             lines_list.push(String::new());
         }
         lines_list.push("addons:".to_owned());
-        lines_list.extend(render_block(items));
-        return Ok(lines::join(&lines_list, trailing));
+        lines_list.extend(render_block(items)?);
+        return Ok(lines::join(&lines_list, trailing, newline));
     };
     let addons_end = lines::block_end(&lines_list, addons);
     if let Some(header) = find(&lines_list, addons + 1, addons_end, 1, "web_searches") {
         let end = lines::block_end(&lines_list, header);
         lines_list.drain(header..end);
         if !items.is_empty() {
-            let rendered = render_block(items);
+            let rendered = render_block(items)?;
             for (offset, line) in rendered.into_iter().enumerate() {
                 lines_list.insert(header + offset, line);
             }
         }
-        return Ok(lines::join(&lines_list, trailing));
+        return Ok(lines::join(&lines_list, trailing, newline));
     }
     if items.is_empty() {
-        return Ok(lines::join(&lines_list, trailing));
+        return Ok(lines::join(&lines_list, trailing, newline));
     }
     let mut position = addons_end.min(lines_list.len());
     while position > addons + 1 && lines_list[position - 1].trim().is_empty() {
         position -= 1;
     }
-    for (offset, line) in render_block(items).into_iter().enumerate() {
+    for (offset, line) in render_block(items)?.into_iter().enumerate() {
         lines_list.insert(position + offset, line);
     }
-    Ok(lines::join(&lines_list, trailing))
+    Ok(lines::join(&lines_list, trailing, newline))
 }

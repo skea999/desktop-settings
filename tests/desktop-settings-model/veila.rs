@@ -369,3 +369,30 @@ fn apply_rejects_control_characters_in_strings() {
     let error = apply(&config, &desired).expect_err("control character");
     assert!(matches!(error, Error::Invalid(_)));
 }
+
+#[test]
+fn inline_table_edit_merges_managed_key_and_keeps_unknowns_and_comment() {
+    let source = "# keep\nbackground = { mode = \"solid\", color = \"#101010\", custom = 1 } # inline note\n";
+    let config = VeilaConfig::parse(source).expect("parse inline background");
+    let mut desired = config.values().clone();
+    desired.background.as_mut().expect("background").mode = Some("gradient".to_owned());
+
+    let rendered = apply(&config, &desired).expect("apply inline background");
+
+    assert!(rendered.contains("# keep"), "{rendered}");
+    assert!(rendered.contains("mode = \"gradient\""), "{rendered}");
+    assert!(rendered.contains("color = \"#101010\""), "{rendered}");
+    assert!(rendered.contains("custom = 1"), "{rendered}");
+    assert!(rendered.contains("# inline note"), "{rendered}");
+    let reparsed = VeilaConfig::parse(&rendered).expect("reparse inline background");
+    assert_eq!(
+        reparsed
+            .values()
+            .background
+            .as_ref()
+            .unwrap()
+            .mode
+            .as_deref(),
+        Some("gradient")
+    );
+}

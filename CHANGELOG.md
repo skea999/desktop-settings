@@ -2,6 +2,34 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.53.0] — 2026-12-15 — 2026-12-15
+
+### Security
+
+- RUNE and YAML string renderers escape backslash, quotes, newline, tab, and
+  carriage return for round-trip parsing, and reject NUL, ESC, other C0/C1
+  controls, DEL, and Unicode line/paragraph separators (U+2028/U+2029).
+  Stasis regex tokens keep backslash patterns intact and reject embedded
+  double quotes with a clear error; YAML scalars that are ambiguous
+  (`true`, `null`, numbers, leading indicators, `#`, whitespace, `foo: bar`)
+  are quoted, including flow-list items.
+- `dsctl apply --data` and `dsctl item … update/add` now reject unknown JSON
+  keys with exit code 2 and the ignored key path instead of silently dropping
+  typos; flattened Stasis profiles and Veila visuals are validated against
+  their full typed schemas while on-disk reads remain permissive.
+
+### Fixed
+
+- Stasis RUNE, Raffi YAML, addon, web-search, and mimeapps edits preserve
+  CRLF line endings and reject mixed or bare-CR files instead of silently
+  rewriting them to LF.
+- Stasis profile delete plus add no longer treats unrelated profiles as a
+  rename when bodies differ; only identical-body renames preserve comments and
+  unknown blocks, while replacement inserts a clean profile.
+- Editing a managed key inside a TOML inline table now merges keywise and
+  keeps unknown entries and decorations/comments for Ashell, ReGreet, and
+  Veila instead of replacing the whole table.
+
 ## [0.52.0] — 2026-12-15
 
 ### Fixed

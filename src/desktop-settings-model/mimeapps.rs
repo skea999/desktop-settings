@@ -82,7 +82,7 @@ impl MimeappsConfig {
 
 /// Render only changed default associations into the original file.
 pub fn apply(config: &MimeappsConfig, values: &MimeappsValues) -> Result<String, Error> {
-    let (mut lines, trailing) = lines::split(&config.source);
+    let (mut lines, trailing, newline) = lines::split_for_edit(&config.source)?;
     let keys: Vec<&String> = config
         .values
         .defaults
@@ -128,7 +128,7 @@ pub fn apply(config: &MimeappsConfig, values: &MimeappsValues) -> Result<String,
             (None, None) => {}
         }
     }
-    Ok(lines::join(&lines, trailing))
+    Ok(lines::join(&lines, trailing, newline))
 }
 
 fn find_key(lines: &[String], key: &str) -> Option<usize> {

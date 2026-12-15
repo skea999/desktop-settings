@@ -17,7 +17,7 @@ pub fn apply(config: &RaffiConfig, values: &RaffiValues) -> Result<String, Error
         old.theme.as_deref(),
         new.theme.as_deref(),
         false,
-    );
+    )?;
     lines::push_int(&mut changes, "font_size", old.font_size, new.font_size);
     lines::push_text(
         &mut changes,
@@ -25,7 +25,7 @@ pub fn apply(config: &RaffiConfig, values: &RaffiValues) -> Result<String, Error
         old.font_family.as_deref(),
         new.font_family.as_deref(),
         false,
-    );
+    )?;
     lines::push_int(
         &mut changes,
         "window_width",
@@ -58,7 +58,7 @@ pub fn apply(config: &RaffiConfig, values: &RaffiValues) -> Result<String, Error
         old.launch.as_deref(),
         new.launch.as_deref(),
         false,
-    );
+    )?;
     lines::push_bool(
         &mut changes,
         "raise_running",
@@ -77,21 +77,21 @@ pub fn apply(config: &RaffiConfig, values: &RaffiValues) -> Result<String, Error
         old.sort_mode.as_deref(),
         new.sort_mode.as_deref(),
         false,
-    );
+    )?;
     lines::push_text(
         &mut changes,
         "ui_type",
         old.ui_type.as_deref(),
         new.ui_type.as_deref(),
         false,
-    );
+    )?;
     lines::push_text(
         &mut changes,
         "default_script_shell",
         old.default_script_shell.as_deref(),
         new.default_script_shell.as_deref(),
         false,
-    );
+    )?;
     lines::push_bool(&mut changes, "no_icons", old.no_icons, new.no_icons);
     lines::push_bool(&mut changes, "blur", old.blur, new.blur);
     lines::push_text(
@@ -100,21 +100,21 @@ pub fn apply(config: &RaffiConfig, values: &RaffiValues) -> Result<String, Error
         old.renderer.as_deref(),
         new.renderer.as_deref(),
         false,
-    );
+    )?;
     lines::push_text(
         &mut changes,
         "main_view_chips",
         old.main_view_chips.as_deref(),
         new.main_view_chips.as_deref(),
         false,
-    );
+    )?;
     lines::push_text(
         &mut changes,
         "clipboard_history",
         old.clipboard_history.as_deref(),
         new.clipboard_history.as_deref(),
         false,
-    );
+    )?;
     lines::push_bool(&mut changes, "show_tips", old.show_tips, new.show_tips);
     lines::push_bool(&mut changes, "vim_mode", old.vim_mode, new.vim_mode);
     let mut source = if changes.is_empty() {
@@ -140,7 +140,7 @@ fn apply_text(
     if old == new {
         return Ok(source.to_owned());
     }
-    let rendered = new.map(lines::render_string);
+    let rendered = new.map(lines::render_string).transpose()?;
     yaml::set(source, path, rendered.as_deref())
 }
 

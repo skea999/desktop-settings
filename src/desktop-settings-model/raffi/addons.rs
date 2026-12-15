@@ -76,7 +76,7 @@ pub fn addon_enabled(source: &str, name: &str) -> bool {
 
 /// Set `addons.<name>.enabled`, creating the addon block when necessary.
 pub fn set_addon_enabled(source: &str, name: &str, enabled: bool) -> Result<String, Error> {
-    let (mut lines, trailing) = lines::split(source);
+    let (mut lines, trailing, newline) = lines::split_for_edit(source)?;
     let value = if enabled { "true" } else { "false" };
     let mut addons_start = None;
     let mut addons_end = lines.len();
@@ -97,7 +97,7 @@ pub fn set_addon_enabled(source: &str, name: &str, enabled: bool) -> Result<Stri
         lines.push("addons:".to_owned());
         lines.push(format!("  {name}:"));
         lines.push(format!("    enabled: {value}"));
-        return Ok(lines::join(&lines, trailing));
+        return Ok(lines::join(&lines, trailing, newline));
     };
 
     let mut addon_start = None;
@@ -125,15 +125,15 @@ pub fn set_addon_enabled(source: &str, name: &str, enabled: bool) -> Result<Stri
         {
             if indent(line) == 4 && line.trim_start().starts_with("enabled:") {
                 lines[index] = format!("    enabled: {value}");
-                return Ok(lines::join(&lines, trailing));
+                return Ok(lines::join(&lines, trailing, newline));
             }
         }
         lines.insert(addon_start + 1, format!("    enabled: {value}"));
-        return Ok(lines::join(&lines, trailing));
+        return Ok(lines::join(&lines, trailing, newline));
     }
 
     let insert_at = addons_end;
     lines.insert(insert_at, format!("  {name}:"));
     lines.insert(insert_at + 1, format!("    enabled: {value}"));
-    Ok(lines::join(&lines, trailing))
+    Ok(lines::join(&lines, trailing, newline))
 }

@@ -2,8 +2,11 @@
 
 use desktop_settings_model::Error;
 use desktop_settings_model::stasis::{
-    StasisAction, StasisConfig, StasisPattern, StasisProfile, apply::apply,
+    StasisAction, StasisConfig, StasisDefaults, StasisPattern, StasisProfile, apply::apply,
 };
+
+#[path = "../support/controls.rs"]
+mod controls;
 
 const SAMPLE: &str = "@author \"Test\"\n\ndefault:\n  # keep this comment\n  enable_loginctl_integration false\n  enable_dbus_inhibit true\n  monitor_gamepad true\n  debounce_seconds 5\n  lid_close_action \"hyprlock\"\n  inhibit_apps [\n    \"mpv\"\n    \"vlc\"\n    r\"firefox.*\"\n  ]\n\n  unknown_thing \"keep me\"\n\n  mystery:\n    alpha 1\n    beta \"two\"\n  end\n\n  startup:\n    timeout 0\n    command \"notify-send hi\"\n  end\n\n  lock_screen:\n    timeout 300\n    command \"hyprlock\"\n    notification \"Locking\"\n    notify_seconds_before 10\n  end\n\n  ac:\n    suspend:\n      timeout 300\n      command \"systemctl suspend\"\n    end\n  end\nend\n\ngaming:\n  mode \"overlay\"\n  monitor_games true\n  game_blacklist [ r\"steam.*\" ]\n  suspend:\n    timeout 600\n    command \"systemctl suspend\"\n  end\nend\n";
 
@@ -387,29 +390,200 @@ fn profile_rename_preserves_header_body_comments_and_unknowns() {
     assert_eq!(travel.mode.as_deref(), Some("overlay"));
     assert_eq!(travel.values.monitor_games, Some(true));
     assert!(reparsed.values().profiles.contains_key("work"));
+}
 
-    let mut edited = reparsed.values().clone();
-    let mut travel_edit = edited.profiles.remove("travel").expect("travel profile");
-    travel_edit.values.debounce_seconds = Some(20);
-    edited.profiles.insert("desk".to_owned(), travel_edit);
-    let rendered = apply(&reparsed, &edited).expect("rename and edit profile");
-    assert!(rendered.contains("desk:"));
-    assert!(rendered.contains("# keep profile comment"));
-    assert!(rendered.contains("unknown_key \"keep me\""));
-    assert!(rendered.contains("alpha 1"));
-    assert!(rendered.contains("debounce_seconds 20"));
-    assert!(!rendered.contains("travel:"));
+#[test]
+fn profile_delete_and_unrelated_add_replaces_without_carrying_unknowns() {
+    let source = "default:\n  monitor_games true\nend\n\ngaming:\n  # keep gaming comment\n  mode \"overlay\"\n  unknown_key \"keep me\"\n  mystery:\n    alpha 1\n  end\n  monitor_games true\nend\n";
+    let config = StasisConfig::parse(source).expect("parse delete/add source");
+    let mut values = config.values().clone();
+    values.profiles.remove("gaming");
+    values.profiles.insert(
+        "work".to_owned(),
+        StasisProfile {
+            mode: Some("fresh".to_owned()),
+            values: StasisDefaults {
+                monitor_games: Some(false),
+                ..StasisDefaults::default()
+            },
+        },
+    );
+
+    let rendered = apply(&config, &values).expect("delete and add profiles");
+
+    assert!(rendered.contains("work:"));
+    assert!(rendered.contains("mode \"fresh\""));
+    assert!(rendered.contains("monitor_games false"));
+    assert!(!rendered.contains("gaming:"));
+    assert!(!rendered.contains("keep gaming comment"));
+    assert!(!rendered.contains("unknown_key \"keep me\""));
+    assert!(!rendered.contains("mystery:"));
+    assert!(!rendered.contains("alpha 1"));
+    let reparsed = StasisConfig::parse(&rendered).expect("reparse delete/add");
+    assert!(!reparsed.values().profiles.contains_key("gaming"));
     assert_eq!(
-        StasisConfig::parse(&rendered)
-            .expect("reparse edited rename")
+        reparsed
             .values()
             .profiles
-            .get("desk")
-            .unwrap()
+            .get("work")
+            .expect("new work profile")
             .values
-            .debounce_seconds,
-        Some(20)
+            .monitor_games,
+        Some(false)
     );
+}
+
+#[test]
+fn profile_rename_with_body_edit_does_not_carry_unknowns() {
+    let source = "default:\n  monitor_games true\nend\n\ngaming:\n  # keep gaming comment\n  unknown_key \"keep me\"\n  monitor_games true\nend\n";
+    let config = StasisConfig::parse(source).expect("parse rename/edit source");
+    let mut values = config.values().clone();
+    let mut profile = values.profiles.remove("gaming").expect("gaming profile");
+    profile.values.debounce_seconds = Some(20);
+    values.profiles.insert("desk".to_owned(), profile);
+
+    let rendered = apply(&config, &values).expect("rename with edit");
+
+    assert!(rendered.contains("desk:"));
+    assert!(rendered.contains("debounce_seconds 20"));
+    assert!(!rendered.contains("gaming:"));
+    assert!(!rendered.contains("keep gaming comment"));
+    assert!(!rendered.contains("unknown_key \"keep me\""));
+}
+
+#[test]
+fn apply_preserves_crlf_line_endings() {
+    let source = "default:\r\n  # keep comment\r\n  monitor_games true\r\nend\r\n\r\ngaming:\r\n  mode \"overlay\"\r\nend\r\n";
+    let config = StasisConfig::parse(source).expect("parse CRLF Stasis");
+    let mut values = config.values().clone();
+    values.default.monitor_games = Some(false);
+    values
+        .profiles
+        .get_mut("gaming")
+        .expect("gaming profile")
+        .mode = Some("fresh".to_owned());
+
+    let rendered = apply(&config, &values).expect("apply CRLF Stasis");
+
+    let expected = source
+        .replace("monitor_games true", "monitor_games false")
+        .replace("mode \"overlay\"", "mode \"fresh\"");
+    assert_eq!(rendered, expected);
+    assert!(rendered.lines().all(|line| !line.ends_with('\r')));
+
+    let mut added = config.values().clone();
+    added.profiles.insert(
+        "work".to_owned(),
+        StasisProfile {
+            mode: Some("fresh".to_owned()),
+            values: StasisDefaults::default(),
+        },
+    );
+    let rendered = apply(&config, &added).expect("insert CRLF profile");
+    let expected = format!("{source}\r\nwork:\r\n  mode \"fresh\"\r\nend\r\n");
+    assert_eq!(rendered, expected);
+}
+
+#[test]
+fn quoted_values_escape_controls_and_round_trip_without_injection() {
+    let source = "default:\n  pre_suspend_command \"old\"\n  game_blacklist [ \"seed\" ]\nend\n";
+    let config = StasisConfig::parse(source).expect("parse string source");
+    let mut values = config.values().clone();
+    let tricky = "quote \" slash \\ newline \n tab \t cr \r";
+    values.default.pre_suspend_command = Some(tricky.to_owned());
+    values.default.game_blacklist = Some(vec![
+        StasisPattern::Literal("a\"b\\c\nd\te".to_owned()),
+        StasisPattern::Regex(r"^firefox\d+$".to_owned()),
+    ]);
+    values.default.actions.push(StasisAction {
+        name: "early_dpms".to_owned(),
+        command: Some("echo hi\n  monitor_games true".to_owned()),
+        ..StasisAction::default()
+    });
+
+    let rendered = apply(&config, &values).expect("apply quoted values");
+
+    assert!(
+        rendered.contains(r#"pre_suspend_command "quote \" slash \\ newline \n tab \t cr \r""#),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains(r#"command "echo hi\n  monitor_games true""#),
+        "{rendered}"
+    );
+    assert!(rendered.contains(r"^firefox\d+$"), "{rendered}");
+    assert!(!rendered.contains('\r'), "{rendered}");
+    let reparsed = StasisConfig::parse(&rendered).expect("reparse quoted values");
+    assert_eq!(
+        reparsed.values().default.pre_suspend_command.as_deref(),
+        Some(tricky)
+    );
+    assert_eq!(
+        reparsed.values().default.game_blacklist,
+        values.default.game_blacklist
+    );
+    assert_eq!(reparsed.values().default.monitor_games, None);
+    let action = reparsed
+        .values()
+        .default
+        .actions
+        .iter()
+        .find(|action| action.name == "early_dpms")
+        .expect("inserted action");
+    assert_eq!(
+        action.command.as_deref(),
+        Some("echo hi\n  monitor_games true")
+    );
+}
+
+#[test]
+fn disallowed_controls_and_line_separators_are_rejected() {
+    let source = "default:\n  game_blacklist [ ]\nend\n";
+    let config = StasisConfig::parse(source).expect("parse control source");
+    let base = config.values().clone();
+    for bad in controls::DISALLOWED {
+        let mut scalar = base.clone();
+        scalar.default.pre_suspend_command = Some(bad.to_owned());
+        let error = apply(&config, &scalar).expect_err("control scalar must be rejected");
+        assert!(matches!(error, Error::Invalid(_)), "{bad:?}: {error}");
+
+        let mut literal = base.clone();
+        literal.default.game_blacklist = Some(vec![StasisPattern::Literal(bad.to_owned())]);
+        let error = apply(&config, &literal).expect_err("control literal must be rejected");
+        assert!(matches!(error, Error::Invalid(_)), "{bad:?}: {error}");
+
+        let mut regex = base.clone();
+        regex.default.game_blacklist = Some(vec![StasisPattern::Regex(bad.to_owned())]);
+        let error = apply(&config, &regex).expect_err("control regex must be rejected");
+        assert!(matches!(error, Error::Invalid(_)), "{bad:?}: {error}");
+    }
+    let mut regex_newline = base.clone();
+    regex_newline.default.game_blacklist = Some(vec![StasisPattern::Regex("a\nb".to_owned())]);
+    assert!(apply(&config, &regex_newline).is_err());
+}
+
+#[test]
+fn regex_quote_is_rejected_and_backslash_round_trips() {
+    let source = "default:\n  game_blacklist [ r\"steam.*\" ]\nend\n";
+    let config = StasisConfig::parse(source).expect("parse regex source");
+    let mut values = config.values().clone();
+    values.default.game_blacklist = Some(vec![StasisPattern::Regex(r"a\b\\c".to_owned())]);
+    let rendered = apply(&config, &values).expect("apply backslash regex");
+    let reparsed = StasisConfig::parse(&rendered).expect("reparse backslash regex");
+    assert_eq!(
+        reparsed.values().default.game_blacklist,
+        Some(vec![StasisPattern::Regex(r"a\b\\c".to_owned())])
+    );
+
+    let mut quoted = config.values().clone();
+    quoted.default.game_blacklist = Some(vec![StasisPattern::Regex("a\"b".to_owned())]);
+    let error = apply(&config, &quoted).expect_err("quote regex must be rejected");
+    assert!(matches!(error, Error::Invalid(_)));
+    assert!(error.to_string().contains("double quote"), "{error}");
+
+    let error = StasisConfig::parse("default:\n  game_blacklist [ /a\"b/ ]\nend\n")
+        .expect_err("parsed quote regex must be rejected");
+    assert!(error.to_string().contains("double quote"), "{error}");
 }
 
 #[test]

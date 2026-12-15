@@ -1,10 +1,16 @@
 # Handoff
 
 **Active state:** `state/session-state.json`
-**Release:** `v0.52.0`
+**Release:** `v0.53.0`
 **Changelog:** `CHANGELOG.md`
 
 ## Current position
+
+Unreleased review fixes keep CRLF line endings for Stasis/Raffi/mimeapps,
+escape or reject unsafe RUNE/YAML strings and regex quotes, replace Stasis
+delete+add profiles without carrying unknowns, merge inline TOML tables
+keywise, and reject unknown CLI JSON patch keys with ignored paths. All
+container gates pass.
 
 Unreleased Niri 25.11 work adds layout/rule gradients, animation springs and
 cubic-bezier curves, custom-shader, animations on/off clearing, output custom

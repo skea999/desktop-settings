@@ -94,3 +94,33 @@ fn invalid_toml_is_an_error() {
 
     assert!(matches!(error, Error::Invalid(_)));
 }
+
+#[test]
+fn inline_table_edit_merges_managed_key_and_keeps_unknowns_and_comment() {
+    let source = "# keep\nappearance = { greeting_msg = \"Welcome\", custom = 1 } # inline note\n";
+    let config = RegreetConfig::parse(source).expect("parse inline appearance");
+    let mut values = config.values().clone();
+    values.appearance.as_mut().expect("appearance").greeting_msg = Some("Hello there".to_owned());
+
+    let rendered = apply(&config, &values).expect("apply inline appearance");
+
+    assert!(rendered.contains("# keep"), "{rendered}");
+    assert!(
+        rendered.contains("greeting_msg = \"Hello there\""),
+        "{rendered}"
+    );
+    assert!(rendered.contains("custom = 1"), "{rendered}");
+    assert!(rendered.contains("# inline note"), "{rendered}");
+    assert!(!rendered.contains("\"Welcome\""), "{rendered}");
+    let reparsed = RegreetConfig::parse(&rendered).expect("reparse inline appearance");
+    assert_eq!(
+        reparsed
+            .values()
+            .appearance
+            .as_ref()
+            .unwrap()
+            .greeting_msg
+            .as_deref(),
+        Some("Hello there")
+    );
+}

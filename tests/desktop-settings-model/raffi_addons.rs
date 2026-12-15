@@ -23,3 +23,12 @@ fn creates_the_addons_mapping_when_missing() {
     let rendered = set_addon_enabled("version: 1\n", "apps", true).expect("enable apps");
     assert!(rendered.contains("addons:\n  apps:\n    enabled: true"));
 }
+
+#[test]
+fn addon_toggle_preserves_crlf_line_endings() {
+    let source =
+        "version: 1\r\naddons:\r\n  clipboard:\r\n    enabled: true\r\n    max_items: 20\r\n";
+    let rendered = set_addon_enabled(source, "clipboard", false).expect("disable CRLF addon");
+    let expected = source.replace("enabled: true", "enabled: false");
+    assert_eq!(rendered, expected);
+}

@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::values::{
     StasisAction, StasisDefaults, StasisPattern, StasisProfile, StasisValues, valid_action_name,
-    valid_profile_name,
+    valid_profile_name, validate_regex,
 };
 use crate::error::Error;
 use crate::lines;
@@ -177,15 +177,26 @@ fn collect_array(
     loop {
         let segment = &lines[current][start_col..];
         let mut quote = false;
+        let mut regex = false;
         let mut escaped = false;
         let mut close_at = None;
         let mut cut = segment.len();
         for (offset, character) in segment.char_indices() {
+            if regex {
+                if character == '/' {
+                    regex = false;
+                }
+                continue;
+            }
             match character {
                 '\\' if escaped => escaped = false,
                 '\\' if quote => escaped = true,
                 '"' if !escaped => {
                     quote = !quote;
+                    escaped = false;
+                }
+                '/' if !quote => {
+                    regex = true;
                     escaped = false;
                 }
                 '#' if !quote => {
@@ -253,27 +264,7 @@ fn parse_quoted(text: &str, context: &str) -> Result<String, Error> {
         return Err(invalid(format!("{context}: expected a quoted string")));
     }
     let inner = &text[1..text.len() - 1];
-    let mut out = String::new();
-    let mut chars = inner.chars();
-    while let Some(character) = chars.next() {
-        if character != '\\' {
-            out.push(character);
-            continue;
-        }
-        match chars.next() {
-            Some('n') => out.push('\n'),
-            Some('t') => out.push('\t'),
-            Some('r') => out.push('\r'),
-            Some('"') => out.push('"'),
-            Some('\\') => out.push('\\'),
-            Some(other) => {
-                out.push('\\');
-                out.push(other);
-            }
-            None => return Err(invalid(format!("{context}: trailing escape"))),
-        }
-    }
-    Ok(out)
+    lines::decode_escapes(inner).map_err(|error| invalid(format!("{context}: {error}")))
 }
 
 fn parse_optional_string(raw: &str, context: &str) -> Result<Option<String>, Error> {
@@ -309,6 +300,18 @@ fn parse_u64(raw: &str, context: &str) -> Result<u64, Error> {
         .map_err(|_| invalid(format!("{context}: integer out of range")))
 }
 
+fn find_quoted_end(text: &str) -> Option<usize> {
+    let mut escaped = false;
+    for (index, character) in text.char_indices() {
+        match character {
+            '\\' => escaped = !escaped,
+            '"' if !escaped => return Some(index),
+            _ => escaped = false,
+        }
+    }
+    None
+}
+
 fn parse_patterns(text: &str, context: &str) -> Result<Vec<StasisPattern>, Error> {
     let trimmed = text.trim();
     if !trimmed.starts_with('[') || !trimmed.ends_with(']') {
@@ -324,10 +327,12 @@ fn parse_patterns(text: &str, context: &str) -> Result<Vec<StasisPattern>, Error
             break;
         }
         if let Some(after) = rest.strip_prefix("r\"") {
-            let Some(end) = after.find('"') else {
+            let Some(end) = find_quoted_end(after) else {
                 return Err(invalid(format!("{context}: unterminated regex")));
             };
-            out.push(StasisPattern::Regex(after[..end].to_owned()));
+            let pattern = &after[..end];
+            validate_regex(pattern).map_err(|error| invalid(format!("{context}: {error}")))?;
+            out.push(StasisPattern::Regex(pattern.to_owned()));
             rest = &after[end + 1..];
             continue;
         }
@@ -359,7 +364,9 @@ fn parse_patterns(text: &str, context: &str) -> Result<Vec<StasisPattern>, Error
             let Some(end) = after.find('/') else {
                 return Err(invalid(format!("{context}: unterminated regex")));
             };
-            out.push(StasisPattern::Regex(after[..end].to_owned()));
+            let pattern = &after[..end];
+            validate_regex(pattern).map_err(|error| invalid(format!("{context}: {error}")))?;
+            out.push(StasisPattern::Regex(pattern.to_owned()));
             rest = &after[end + 1..];
             continue;
         }
@@ -809,32 +816,35 @@ pub(crate) fn parse(source: &str) -> Result<StasisValues, Error> {
 // Line-preserving apply
 // ---------------------------------------------------------------------------
 
-fn render_patterns(patterns: &[StasisPattern]) -> String {
+fn render_patterns(patterns: &[StasisPattern]) -> Result<String, Error> {
     if patterns.is_empty() {
-        return "[ ]".to_owned();
+        return Ok("[ ]".to_owned());
     }
     let mut out = String::from("[ ");
     for (index, pattern) in patterns.iter().enumerate() {
         if index > 0 {
             out.push(' ');
         }
-        out.push_str(&pattern.render_rune());
+        out.push_str(&pattern.render_rune()?);
     }
     out.push_str(" ]");
-    out
+    Ok(out)
 }
 
-fn render_multiline_patterns(patterns: &[StasisPattern], key_indent: usize) -> Vec<String> {
+fn render_multiline_patterns(
+    patterns: &[StasisPattern],
+    key_indent: usize,
+) -> Result<Vec<String>, Error> {
     let mut out = vec!["[".to_owned()];
     for pattern in patterns {
         out.push(format!(
             "{}{}",
             " ".repeat(key_indent + 2),
-            pattern.render_rune()
+            pattern.render_rune()?
         ));
     }
     out.push(format!("{}]", " ".repeat(key_indent)));
-    out
+    Ok(out)
 }
 
 fn direct_content_indent(lines: &[String], span: &BlockSpan) -> Option<usize> {
@@ -1014,7 +1024,7 @@ fn set_list_in_block(
             };
             if multiline {
                 let mut replacement = Vec::new();
-                let mut render = render_multiline_patterns(patterns, key_indent);
+                let mut render = render_multiline_patterns(patterns, key_indent)?;
                 render[0] = format!("{prefix}{}", render[0]);
                 if let Some(comment) = tail_comment
                     && let Some(last) = render.last_mut()
@@ -1026,7 +1036,7 @@ fn set_list_in_block(
                 lines.splice(index..=end_line, replacement);
             } else {
                 let old = &line[value_start..];
-                let rendered = render_patterns(patterns);
+                let rendered = render_patterns(patterns)?;
                 let mut value = format!("{prefix}{}", lines::with_comment(&rendered, old));
                 if !value.contains('#')
                     && let Some(comment) = tail_comment
@@ -1045,7 +1055,7 @@ fn set_list_in_block(
             let position = insert_line_position(lines, parent);
             lines.insert(
                 position,
-                format!("{}{key} {}", " ".repeat(indent), render_patterns(patterns)),
+                format!("{}{key} {}", " ".repeat(indent), render_patterns(patterns)?),
             );
         }
         (None, None) => {}
@@ -1053,7 +1063,11 @@ fn set_list_in_block(
     Ok(())
 }
 
-fn render_action_block(action: &StasisAction, indent: usize, step: usize) -> Vec<String> {
+fn render_action_block(
+    action: &StasisAction,
+    indent: usize,
+    step: usize,
+) -> Result<Vec<String>, Error> {
     let mut out = Vec::new();
     let field_indent = " ".repeat(indent + step);
     out.push(format!("{}{}:", " ".repeat(indent), action.name));
@@ -1069,7 +1083,7 @@ fn render_action_block(action: &StasisAction, indent: usize, step: usize) -> Vec
         if let Some(value) = value {
             out.push(format!(
                 "{field_indent}{key} {}",
-                lines::render_quoted(value)
+                lines::render_quoted(value)?
             ));
         }
     }
@@ -1077,58 +1091,42 @@ fn render_action_block(action: &StasisAction, indent: usize, step: usize) -> Vec
         out.push(format!("{field_indent}notify_seconds_before {seconds}"));
     }
     out.push(format!("{}end", " ".repeat(indent)));
-    out
+    Ok(out)
+}
+
+fn rendered_text_change(
+    old: Option<&str>,
+    new: Option<&str>,
+) -> Result<Option<Option<String>>, Error> {
+    if old == new {
+        return Ok(None);
+    }
+    Ok(Some(new.map(lines::render_quoted).transpose()?))
 }
 
 fn action_field_values(
     key: &str,
     old: &StasisAction,
     new: &StasisAction,
-) -> Option<Option<String>> {
+) -> Result<Option<Option<String>>, Error> {
     match key {
         "timeout" => {
-            if old.timeout == new.timeout {
-                None
-            } else {
-                Some(new.timeout.map(|value| value.to_string()))
-            }
+            Ok((old.timeout != new.timeout).then(|| new.timeout.map(|value| value.to_string())))
         }
-        "command" => {
-            if old.command == new.command {
-                None
-            } else {
-                Some(new.command.as_deref().map(lines::render_quoted))
-            }
-        }
+        "command" => rendered_text_change(old.command.as_deref(), new.command.as_deref()),
         "resume_command" => {
-            if old.resume_command == new.resume_command {
-                None
-            } else {
-                Some(new.resume_command.as_deref().map(lines::render_quoted))
-            }
+            rendered_text_change(old.resume_command.as_deref(), new.resume_command.as_deref())
         }
         "notification" => {
-            if old.notification == new.notification {
-                None
-            } else {
-                Some(new.notification.as_deref().map(lines::render_quoted))
-            }
+            rendered_text_change(old.notification.as_deref(), new.notification.as_deref())
         }
-        "notification_icon" => {
-            if old.notification_icon == new.notification_icon {
-                None
-            } else {
-                Some(new.notification_icon.as_deref().map(lines::render_quoted))
-            }
-        }
-        "notify_seconds_before" => {
-            if old.notify_seconds_before == new.notify_seconds_before {
-                None
-            } else {
-                Some(new.notify_seconds_before.map(|value| value.to_string()))
-            }
-        }
-        _ => None,
+        "notification_icon" => rendered_text_change(
+            old.notification_icon.as_deref(),
+            new.notification_icon.as_deref(),
+        ),
+        "notify_seconds_before" => Ok((old.notify_seconds_before != new.notify_seconds_before)
+            .then(|| new.notify_seconds_before.map(|value| value.to_string()))),
+        _ => Ok(None),
     }
 }
 
@@ -1139,7 +1137,7 @@ fn update_action_block(
     new: &StasisAction,
 ) -> Result<(), Error> {
     for key in ACTION_FIELDS {
-        let Some(rendered) = action_field_values(key, old, new) else {
+        let Some(rendered) = action_field_values(key, old, new)? else {
             continue;
         };
         let current = scan_span(lines, block.header)?;
@@ -1155,7 +1153,7 @@ fn insert_action_block(
     step: usize,
 ) -> Result<(), Error> {
     let indent = direct_content_indent(lines, container).unwrap_or(container.indent + step);
-    let rendered = render_action_block(action, indent, step);
+    let rendered = render_action_block(action, indent, step)?;
     let position = insert_line_position(lines, container);
     lines.splice(position..position, rendered);
     Ok(())
@@ -1343,36 +1341,38 @@ fn update_section_values(
         old.low_power_when_idle_timeout,
         new.low_power_when_idle_timeout,
     );
-    let mut text_change = |key: &'static str, old: Option<&str>, new: Option<&str>| {
-        if old != new {
-            scalar_changes.push((key, new.map(lines::render_quoted)));
-        }
-    };
+    let mut text_change =
+        |key: &'static str, old: Option<&str>, new: Option<&str>| -> Result<(), Error> {
+            if let Some(rendered) = rendered_text_change(old, new)? {
+                scalar_changes.push((key, rendered));
+            }
+            Ok(())
+        };
     text_change(
         "pre_suspend_command",
         old.pre_suspend_command.as_deref(),
         new.pre_suspend_command.as_deref(),
-    );
+    )?;
     text_change(
         "prepare_sleep_command",
         old.prepare_sleep_command.as_deref(),
         new.prepare_sleep_command.as_deref(),
-    );
+    )?;
     text_change(
         "lid_close_action",
         old.lid_close_action.as_deref(),
         new.lid_close_action.as_deref(),
-    );
+    )?;
     text_change(
         "lid_open_action",
         old.lid_open_action.as_deref(),
         new.lid_open_action.as_deref(),
-    );
+    )?;
     text_change(
         "notification_icon",
         old.notification_icon.as_deref(),
         new.notification_icon.as_deref(),
-    );
+    )?;
     for (key, rendered) in scalar_changes {
         let section = find_top_block(lines, section_name)?
             .ok_or_else(|| invalid(format!("missing {section_name}: section")))?;
@@ -1462,7 +1462,11 @@ fn update_section_values(
     Ok(())
 }
 
-fn render_section_body(values: &StasisDefaults, indent: usize, step: usize) -> Vec<String> {
+fn render_section_body(
+    values: &StasisDefaults,
+    indent: usize,
+    step: usize,
+) -> Result<Vec<String>, Error> {
     let mut out = Vec::new();
     let line = |key: &str, rendered: String| format!("{}{key} {rendered}", " ".repeat(indent));
     if let Some(value) = values.enable_loginctl_integration {
@@ -1472,10 +1476,10 @@ fn render_section_body(values: &StasisDefaults, indent: usize, step: usize) -> V
         out.push(line("enable_dbus_inhibit", value.to_string()));
     }
     if let Some(value) = &values.pre_suspend_command {
-        out.push(line("pre_suspend_command", lines::render_quoted(value)));
+        out.push(line("pre_suspend_command", lines::render_quoted(value)?));
     }
     if let Some(value) = &values.prepare_sleep_command {
-        out.push(line("prepare_sleep_command", lines::render_quoted(value)));
+        out.push(line("prepare_sleep_command", lines::render_quoted(value)?));
     }
     if let Some(value) = values.monitor_gamepad {
         out.push(line("monitor_gamepad", value.to_string()));
@@ -1496,10 +1500,10 @@ fn render_section_body(values: &StasisDefaults, indent: usize, step: usize) -> V
         out.push(line("debounce_seconds", value.to_string()));
     }
     if let Some(value) = &values.lid_close_action {
-        out.push(line("lid_close_action", lines::render_quoted(value)));
+        out.push(line("lid_close_action", lines::render_quoted(value)?));
     }
     if let Some(value) = &values.lid_open_action {
-        out.push(line("lid_open_action", lines::render_quoted(value)));
+        out.push(line("lid_open_action", lines::render_quoted(value)?));
     }
     if let Some(value) = values.notify_on_unpause {
         out.push(line("notify_on_unpause", value.to_string()));
@@ -1508,7 +1512,7 @@ fn render_section_body(values: &StasisDefaults, indent: usize, step: usize) -> V
         out.push(line("notify_before_action", value.to_string()));
     }
     if let Some(value) = &values.notification_icon {
-        out.push(line("notification_icon", lines::render_quoted(value)));
+        out.push(line("notification_icon", lines::render_quoted(value)?));
     }
     if let Some(value) = values.low_power_when_idle {
         out.push(line("low_power_when_idle", value.to_string()));
@@ -1525,37 +1529,37 @@ fn render_section_body(values: &StasisDefaults, indent: usize, step: usize) -> V
         ("suspend_inhibit_media", &values.suspend_inhibit_media),
     ] {
         if let Some(list) = list {
-            out.push(line(key, render_patterns(list)));
+            out.push(line(key, render_patterns(list)?));
         }
     }
     for action in &values.actions {
-        out.extend(render_action_block(action, indent, step));
+        out.extend(render_action_block(action, indent, step)?);
     }
     for (name, chassis) in [("ac", &values.ac), ("battery", &values.battery)] {
         if let Some(actions) = chassis {
             out.push(format!("{}{name}:", " ".repeat(indent)));
             for action in actions {
                 let action_indent = indent + step;
-                out.extend(render_action_block(action, action_indent, step));
+                out.extend(render_action_block(action, action_indent, step)?);
             }
             out.push(format!("{}end", " ".repeat(indent)));
         }
     }
-    out
+    Ok(out)
 }
 
-fn profile_block(name: &str, profile: &StasisProfile, step: usize) -> Vec<String> {
+fn profile_block(name: &str, profile: &StasisProfile, step: usize) -> Result<Vec<String>, Error> {
     let mut out = vec![format!("{name}:")];
     if let Some(mode) = &profile.mode {
         out.push(format!(
             "{}mode {}",
             " ".repeat(step),
-            lines::render_quoted(mode)
+            lines::render_quoted(mode)?
         ));
     }
-    out.extend(render_section_body(&profile.values, step, step));
+    out.extend(render_section_body(&profile.values, step, step)?);
     out.push("end".to_owned());
-    out
+    Ok(out)
 }
 
 fn insert_top_block(lines: &mut Vec<String>, block: Vec<String>) {
@@ -1585,7 +1589,7 @@ pub(crate) fn apply_values(
             return Err(invalid(format!("invalid profile mode {mode}")));
         }
     }
-    let (mut lines, trailing) = lines::split(source);
+    let (mut lines, trailing, newline) = lines::split_for_edit(source)?;
     let step = detect_indent_step(&lines).unwrap_or(2);
     update_section_values(&mut lines, "default", &old.default, &new.default, step)?;
 
@@ -1600,9 +1604,8 @@ pub(crate) fn apply_values(
         .map(|name| (*name).clone())
         .collect();
     let mut renamed_removed = vec![false; removed.len()];
-    let mut renamed_added = vec![false; added.len()];
     let mut renames: BTreeMap<String, String> = BTreeMap::new();
-    for (added_index, new_name) in added.iter().enumerate() {
+    for new_name in &added {
         let new_profile = &new.profiles[new_name];
         let matched = removed
             .iter()
@@ -1613,28 +1616,9 @@ pub(crate) fn apply_values(
             });
         if let Some(removed_index) = matched {
             renamed_removed[removed_index] = true;
-            renamed_added[added_index] = true;
             renames.insert(removed[removed_index].clone(), new_name.clone());
         }
     }
-    let leftover_removed: Vec<(usize, &String)> = removed
-        .iter()
-        .enumerate()
-        .filter(|(index, _)| !renamed_removed[*index])
-        .collect();
-    let leftover_added: Vec<(usize, &String)> = added
-        .iter()
-        .enumerate()
-        .filter(|(index, _)| !renamed_added[*index])
-        .collect();
-    if let ([(removed_index, old_name)], [(added_index, new_name)]) =
-        (leftover_removed.as_slice(), leftover_added.as_slice())
-    {
-        renamed_removed[*removed_index] = true;
-        renamed_added[*added_index] = true;
-        renames.insert((*old_name).clone(), (*new_name).clone());
-    }
-
     let mut previous: BTreeMap<&str, &StasisProfile> = BTreeMap::new();
     for (name, profile) in &old.profiles {
         if new.profiles.contains_key(name) {
@@ -1681,7 +1665,11 @@ pub(crate) fn apply_values(
                 return Err(invalid(format!("missing profile block {name}")));
             };
             if old_profile.mode != new_profile.mode {
-                let rendered = new_profile.mode.as_deref().map(lines::render_quoted);
+                let rendered = new_profile
+                    .mode
+                    .as_deref()
+                    .map(lines::render_quoted)
+                    .transpose()?;
                 set_scalar_in_block(&mut lines, &section, "mode", rendered.as_deref())?;
             }
             update_section_values(
@@ -1692,11 +1680,11 @@ pub(crate) fn apply_values(
                 step,
             )?;
         } else {
-            let block = profile_block(name, new_profile, step);
+            let block = profile_block(name, new_profile, step)?;
             insert_top_block(&mut lines, block);
         }
     }
-    Ok(lines::join(&lines, trailing))
+    Ok(lines::join(&lines, trailing, newline))
 }
 
 fn detect_indent_step(lines: &[String]) -> Option<usize> {

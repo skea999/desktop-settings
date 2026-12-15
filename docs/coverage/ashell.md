@@ -24,5 +24,8 @@ buttons (keyed by `name`), module layout lists `modules-left`,
 then use the typed model, lossless TOML apply, validation, and backup/atomic
 write. `dsctl apply --data` remains bulk/recovery only.
 
+Write behavior: editing a managed key inside a TOML inline table merges the
+key and preserves unknown entries, comments, and decorations.
+
 Open: upstream `ashell config validate` proposal; until then the standalone
 validator is used.

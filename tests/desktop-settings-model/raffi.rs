@@ -3,6 +3,9 @@
 use desktop_settings_model::Error;
 use desktop_settings_model::raffi::{RaffiConfig, apply::apply};
 
+#[path = "../support/controls.rs"]
+mod controls;
+
 const SAMPLE: &str = "# keep\nversion: 1\n\ngeneral:\n  theme: dark\n  font_size: 20\n  opacity: 0.95\n  show_preview: true\n  launch: auto\n  sort_mode: hybrid\n\naddons:\n  clipboard:\n    enabled: true\n";
 
 #[test]
@@ -75,4 +78,158 @@ fn reads_and_writes_new_general_scalars() {
     let rendered = desktop_settings_model::raffi::apply::apply(&config, &values).unwrap();
     assert!(rendered.contains("ui_type: fuzzel"));
     assert!(rendered.contains("blur: true"));
+}
+
+#[test]
+fn apply_preserves_crlf_line_endings() {
+    let source = "# keep\r\ngeneral:\r\n  theme: dark\r\n  font_size: 20\r\naddons:\r\n  clipboard:\r\n    enabled: true\r\n";
+    let config = RaffiConfig::parse(source).expect("parse CRLF Raffi");
+    let mut values = config.values().clone();
+    values.general.theme = Some("light".to_owned());
+    values.general.font_size = Some(24);
+
+    let rendered = apply(&config, &values).expect("apply CRLF Raffi");
+
+    let expected = source
+        .replace("theme: dark", "theme: light")
+        .replace("font_size: 20", "font_size: 24");
+    assert_eq!(rendered, expected);
+}
+
+#[test]
+fn mixed_and_bare_carriage_return_line_endings_are_rejected() {
+    let mixed = "general:\n  theme: dark\r\n  font_size: 20\n";
+    let config = RaffiConfig::parse(mixed).expect("parse mixed line endings");
+    let mut values = config.values().clone();
+    values.general.font_size = Some(24);
+    let error = apply(&config, &values).expect_err("mixed endings must fail");
+    assert!(matches!(error, Error::Invalid(_)));
+    assert!(error.to_string().contains("mixed line endings"), "{error}");
+
+    let bare = "general:\n  theme: dark\r";
+    let config = RaffiConfig::parse(bare).expect("parse bare CR");
+    let mut values = config.values().clone();
+    values.general.theme = Some("light".to_owned());
+    let error = apply(&config, &values).expect_err("bare CR must fail");
+    assert!(matches!(error, Error::Invalid(_)));
+    assert!(error.to_string().contains("carriage return"), "{error}");
+}
+
+#[test]
+fn yaml_ambiguous_scalars_are_quoted_and_round_trip() {
+    let source = "general:\n  theme: dark\n  font_family: Inter\n";
+    let config = RaffiConfig::parse(source).expect("parse affine Raffi");
+    let tricky_values = [
+        "foo: bar",
+        "true",
+        "False",
+        "null",
+        "~",
+        "123",
+        "1.5",
+        "@at",
+        "%percent",
+        "&anchor",
+        "*alias",
+        "!tag",
+        "|block",
+        ">fold",
+        "'quote",
+        "\"double",
+        "-dash",
+        "?question",
+        ":colon",
+        "hash # comment",
+        " padded ",
+        "line\nbreak",
+        "tab\there",
+        "back\\slash",
+        "quote\"x",
+    ];
+    for tricky in tricky_values {
+        let mut values = config.values().clone();
+        values.general.font_family = Some(tricky.to_owned());
+
+        let rendered = apply(&config, &values).expect("apply ambiguous YAML scalar");
+
+        let line = rendered
+            .lines()
+            .find(|line| line.trim_start().starts_with("font_family:"))
+            .unwrap_or_else(|| panic!("missing font_family for {tricky:?}: {rendered}"));
+        assert!(
+            line.trim_start().starts_with("font_family: \""),
+            "{tricky:?} was not quoted: {line}"
+        );
+        assert_eq!(
+            rendered.lines().count(),
+            source.lines().count(),
+            "value injected a line for {tricky:?}: {rendered}"
+        );
+        let reparsed = RaffiConfig::parse(&rendered).expect("reparse ambiguous scalar");
+        assert_eq!(
+            reparsed.values().general.font_family.as_deref(),
+            Some(tricky),
+            "round-trip failed for {tricky:?}"
+        );
+    }
+}
+
+#[test]
+fn yaml_flow_lists_keep_ambiguous_items_as_strings() {
+    let source = "general:\n  fallbacks: []\n";
+    let config = RaffiConfig::parse(source).expect("parse flow source");
+    let items = vec![
+        "addons.terminal".to_owned(),
+        "foo: bar".to_owned(),
+        "true".to_owned(),
+        "null".to_owned(),
+        "123".to_owned(),
+        "@at".to_owned(),
+        "a, b".to_owned(),
+        "quote\"x".to_owned(),
+        "back\\slash".to_owned(),
+    ];
+    let mut values = config.values().clone();
+    values.general.fallbacks = items.clone();
+
+    let rendered = apply(&config, &values).expect("apply ambiguous flow list");
+
+    assert!(
+        rendered.contains(
+            "fallbacks: [addons.terminal, \"foo: bar\", \"true\", \"null\", \"123\", \"@at\", \"a, b\", \"quote\\\"x\", \"back\\\\slash\"]"
+        ),
+        "{rendered}"
+    );
+    let reparsed = RaffiConfig::parse(&rendered).expect("reparse flow list");
+    assert_eq!(reparsed.values().general.fallbacks, items);
+}
+
+#[test]
+fn yaml_disallowed_controls_and_line_separators_are_rejected() {
+    let source = "general:\n  theme: dark\n  fallbacks: []\n";
+    let config = RaffiConfig::parse(source).expect("parse control source");
+    let base = config.values().clone();
+    for bad in controls::DISALLOWED {
+        let mut scalar = base.clone();
+        scalar.general.font_family = Some(bad.to_owned());
+        let error = apply(&config, &scalar).expect_err("control scalar must fail");
+        assert!(matches!(error, Error::Invalid(_)), "{bad:?}: {error}");
+
+        let mut list = base.clone();
+        list.general.fallbacks = vec![bad.to_owned()];
+        let error = apply(&config, &list).expect_err("control list item must fail");
+        assert!(matches!(error, Error::Invalid(_)), "{bad:?}: {error}");
+
+        let mut web = base.clone();
+        web.web_searches
+            .push(desktop_settings_model::raffi::WebSearch {
+                name: "search".to_owned(),
+                keyword: "k".to_owned(),
+                url: "https://example.test".to_owned(),
+                icon: Some(bad.to_owned()),
+                close_on_action: None,
+            });
+        let error = apply(&config, &web).expect_err("control web-search field must fail");
+        assert!(matches!(error, Error::Invalid(_)), "{bad:?}: {error}");
+    }
 }
