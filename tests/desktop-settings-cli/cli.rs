@@ -35,6 +35,7 @@ fn run_with_home(args: &[&str], home: &std::path::Path) -> Output {
         .env("PATH", fake_bin())
         .env("HOME", home)
         .env("XDG_CONFIG_HOME", home)
+        .env_remove("LC_ALL")
         .env("LC_MESSAGES", "en-US")
         .env("LANG", "en-US")
         .output()
@@ -425,6 +426,71 @@ fn about_reports_the_detected_niri_version() {
     assert!(output.status.success());
     assert!(stdout(&output).contains("niri version: 25.11.0"));
 }
+#[test]
+fn lc_all_precedence_and_explicit_language() {
+    let home = prefs_home("cli-lc-all");
+    let output = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+        .args(["detect"])
+        .env("PATH", fake_bin())
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", &home)
+        .env("LC_ALL", "it_IT.UTF-8")
+        .env("LC_MESSAGES", "en-US")
+        .env("LANG", "en-US")
+        .output()
+        .expect("detect");
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(stdout(&output).contains("disponibile"));
+
+    let explicit = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+        .args(["--lang", "en-US", "detect"])
+        .env("PATH", fake_bin())
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", &home)
+        .env("LC_ALL", "it_IT.UTF-8")
+        .env("LC_MESSAGES", "it_IT.UTF-8")
+        .env("LANG", "it_IT.UTF-8")
+        .output()
+        .expect("detect");
+    assert!(explicit.status.success(), "{}", stderr(&explicit));
+    assert!(!stdout(&explicit).contains("disponibile"));
+}
+
+#[test]
+fn apps_write_rejects_an_oversized_mimeapps_file() {
+    let home = prefs_home("apps-oversized-home");
+    let apps = home.join(".local/share/applications");
+    fs::create_dir_all(&apps).expect("create applications dir");
+    fs::write(
+        apps.join("firefox.desktop"),
+        "[Desktop Entry]\nType=Application\nName=Firefox\nMimeType=text/html;\n",
+    )
+    .expect("write firefox");
+    fs::File::create(home.join("mimeapps.list"))
+        .expect("create mimeapps")
+        .set_len(desktop_settings_core::fs::guard::MAX_CONFIG_BYTES + 1)
+        .expect("extend mimeapps");
+
+    let output = run_with_home(
+        &[
+            "apps",
+            "set",
+            "--role",
+            "browser",
+            "--desktop",
+            "firefox.desktop",
+        ],
+        &home,
+    );
+
+    assert!(!output.status.success());
+    assert!(
+        stderr(&output).contains("larger than 1 MiB"),
+        "{}",
+        stderr(&output)
+    );
+}
+
 #[test]
 fn desktop_settings_lang_env_is_honored() {
     let home = prefs_home("cli-env-lang");
@@ -1142,12 +1208,12 @@ fn greetd_show_set_validate_and_apply() {
 }
 
 #[test]
-fn hidden_privileged_apply_helper_refuses_targets_outside_allowed_root() {
+fn hidden_privileged_apply_helper_requires_a_valid_caller_uid() {
     let path = temp_config(
         "privileged-helper",
         b"[default_session]\ncommand = \"agreety --cmd /bin/sh\"\n",
     );
-    let output = run(&[
+    let args = [
         "privileged-apply",
         "--component",
         "greetd",
@@ -1157,12 +1223,48 @@ fn hidden_privileged_apply_helper_refuses_targets_outside_allowed_root() {
         path.to_str().unwrap(),
         "--proposed",
         path.to_str().unwrap(),
-    ]);
-    assert!(!output.status.success());
+    ];
+    let missing = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+        .args(args)
+        .env_remove("PKEXEC_UID")
+        .output()
+        .expect("run dsctl");
+    assert!(!missing.status.success());
     assert!(
-        stderr(&output).contains("refusing privileged write outside"),
+        stderr(&missing).contains("PKEXEC_UID is missing"),
         "{}",
-        stderr(&output)
+        stderr(&missing)
+    );
+
+    let invalid = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+        .args(args)
+        .env("PKEXEC_UID", "not-a-uid")
+        .output()
+        .expect("run dsctl");
+    assert!(!invalid.status.success());
+    assert!(
+        stderr(&invalid).contains("PKEXEC_UID is invalid"),
+        "{}",
+        stderr(&invalid)
+    );
+
+    #[cfg(unix)]
+    let uid = {
+        use std::os::unix::fs::MetadataExt;
+        fs::metadata(&path).expect("metadata").uid().to_string()
+    };
+    #[cfg(not(unix))]
+    let uid = "0".to_owned();
+    let outside = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+        .args(args)
+        .env("PKEXEC_UID", uid)
+        .output()
+        .expect("run dsctl");
+    assert!(!outside.status.success());
+    assert!(
+        stderr(&outside).contains("refusing privileged write outside"),
+        "{}",
+        stderr(&outside)
     );
 }
 
@@ -1298,15 +1400,83 @@ fn awww_set_changes_the_wallpaper_and_startup_entry() {
         .expect("run dsctl");
     assert!(output.status.success(), "{}", stderr(&output));
 
+    let canonical = fs::canonicalize(&image).expect("canonical image");
     let rendered = fs::read_to_string(&niri).expect("read niri");
-    assert!(rendered.contains(image.to_str().unwrap()), "{rendered}");
+    assert!(rendered.contains(canonical.to_str().unwrap()), "{rendered}");
     let logged = fs::read_to_string(&log).expect("read awww log");
-    assert_eq!(logged.trim(), image.to_str().unwrap());
+    let lines: Vec<&str> = logged.lines().collect();
+    assert_eq!(lines, vec!["img", "--", canonical.to_str().unwrap()]);
 
     let removed = run(&["awww", "--remove", "--config", niri.to_str().unwrap()]);
     assert!(removed.status.success(), "{}", stderr(&removed));
     let rendered = fs::read_to_string(&niri).expect("read niri");
     assert!(!rendered.contains("awww"), "{rendered}");
+}
+
+#[test]
+fn awww_canonicalizes_a_leading_hyphen_filename() {
+    let niri = temp_config(
+        "awww-dash-niri",
+        b"spawn-at-startup \"awww\" \"img\" \"/old.jpg\"\n",
+    );
+    let image_dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("awww-dash")
+        .join(std::process::id().to_string());
+    let _ = fs::remove_dir_all(&image_dir);
+    fs::create_dir_all(&image_dir).expect("create image dir");
+    fs::write(image_dir.join("-wall.png"), b"png").expect("write image");
+    let log = image_dir.join("awww.log");
+    std::fs::create_dir_all(image_dir.join("home")).expect("create home");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+        .current_dir(&image_dir)
+        .args([
+            "awww",
+            "--image=-wall.png",
+            "--config",
+            niri.to_str().unwrap(),
+        ])
+        .env("PATH", fake_bin())
+        .env("HOME", image_dir.join("home"))
+        .env("XDG_CONFIG_HOME", image_dir.join("home"))
+        .env("AWWW_LOG", &log)
+        .env_remove("LC_ALL")
+        .env("LC_MESSAGES", "en-US")
+        .env("LANG", "en-US")
+        .output()
+        .expect("run dsctl");
+    assert!(output.status.success(), "{}", stderr(&output));
+
+    let canonical = fs::canonicalize(image_dir.join("-wall.png")).expect("canonical");
+    let rendered = fs::read_to_string(&niri).expect("read niri");
+    assert!(rendered.contains(canonical.to_str().unwrap()), "{rendered}");
+    let logged = fs::read_to_string(&log).expect("read awww log");
+    let lines: Vec<&str> = logged.lines().collect();
+    assert_eq!(lines, vec!["img", "--", canonical.to_str().unwrap()]);
+}
+
+#[test]
+fn awww_rejects_a_non_regular_image() {
+    let niri = temp_config("awww-directory", b"layout {\n}\n");
+    let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("awww-folder")
+        .join(std::process::id().to_string());
+    fs::create_dir_all(&folder).expect("create folder");
+
+    let output = run(&[
+        "awww",
+        "--image",
+        folder.to_str().unwrap(),
+        "--config",
+        niri.to_str().unwrap(),
+    ]);
+
+    assert!(!output.status.success());
+    assert!(
+        stderr(&output).contains("not a regular file"),
+        "{}",
+        stderr(&output)
+    );
 }
 
 #[test]

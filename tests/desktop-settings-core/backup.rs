@@ -22,6 +22,11 @@ fn backup_name(path: &Path, stamp: &str) -> String {
     )
 }
 
+fn assert_backup(directory: &Path, path: &Path, stamp: &str, present: bool) {
+    let backup = directory.join(backup_name(path, stamp));
+    assert_eq!(backup.is_file(), present, "{}", backup.display());
+}
+
 #[test]
 fn missing_config_has_no_backup() {
     let path = temp::case_dir("backup", "missing").join("config.toml");
@@ -61,26 +66,10 @@ fn prune_keeps_only_the_newest_backups_and_spares_other_files() {
 
     backup::prune(&path, 2).expect("prune backups");
 
-    assert!(
-        directory
-            .join(backup_name(&path, "20260103T000000"))
-            .is_file()
-    );
-    assert!(
-        directory
-            .join(backup_name(&path, "20260104T000000"))
-            .is_file()
-    );
-    assert!(
-        !directory
-            .join(backup_name(&path, "20260101T000000"))
-            .exists()
-    );
-    assert!(
-        !directory
-            .join(backup_name(&path, "20260102T000000"))
-            .exists()
-    );
+    assert_backup(directory, &path, "20260103T000000", true);
+    assert_backup(directory, &path, "20260104T000000", true);
+    assert_backup(directory, &path, "20260101T000000", false);
+    assert_backup(directory, &path, "20260102T000000", false);
     assert!(directory.join("unrelated.toml").is_file());
     assert!(directory.join("config.toml.other").is_file());
 }
@@ -103,6 +92,55 @@ fn prune_with_zero_keep_removes_all_backups() {
 #[test]
 fn default_retention_matches_the_documented_five() {
     assert_eq!(KEEP, 5);
+}
+
+#[test]
+fn prune_only_matches_exact_backup_names_on_regular_files() {
+    let path = config("prune-pattern");
+    let directory = path.parent().unwrap();
+    for stamp in ["20260101T000000", "20260102T000000", "20260103T000000"] {
+        fs::write(directory.join(backup_name(&path, stamp)), stamp).expect("write backup");
+    }
+    let collisions = [
+        "config.toml.desktop-settings-backup-notes",
+        "config.toml.desktop-settings-backup-20260101T00000",
+        "config.toml.desktop-settings-backup-20260101T000000-extra",
+        "config.toml.desktop-settings-backup-20260101T000000-1-extra",
+        "config.toml.desktop-settings-backup-20260101T000000-",
+        "config.toml.desktop-settings-backup-2026010XT000000",
+    ];
+    for name in collisions {
+        fs::write(directory.join(name), "keep").expect("write collision");
+    }
+    let directory_collision = directory.join(backup_name(&path, "20200101T000000"));
+    fs::create_dir(&directory_collision).expect("create backup-named directory");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+
+        let target = directory.join("keep-target");
+        fs::write(&target, "keep").expect("write target");
+        let symlink_collision = directory.join(backup_name(&path, "20200102T000000"));
+        symlink(&target, &symlink_collision).expect("create backup-named symlink");
+    }
+
+    backup::prune(&path, 1).expect("prune backups");
+
+    assert_backup(directory, &path, "20260103T000000", true);
+    assert_backup(directory, &path, "20260101T000000", false);
+    assert_backup(directory, &path, "20260102T000000", false);
+    for name in collisions {
+        assert!(directory.join(name).is_file(), "{name} must survive");
+    }
+    assert!(directory_collision.is_dir());
+    #[cfg(unix)]
+    assert!(
+        fs::symlink_metadata(directory.join(backup_name(&path, "20200102T000000")))
+            .expect("symlink metadata")
+            .file_type()
+            .is_symlink()
+    );
+    assert!(directory.join("keep-target").is_file());
 }
 #[test]
 fn prune_orders_same_second_counters_numerically() {

@@ -41,6 +41,19 @@ fn read_rejects_a_file_larger_than_one_mib() {
 
 #[cfg(unix)]
 #[test]
+fn read_rejects_a_socket_without_blocking() {
+    use std::os::unix::net::UnixListener;
+
+    let path = case("socket").join("config.sock");
+    let _listener = UnixListener::bind(&path).expect("bind socket");
+
+    let error = guard::read(&path).expect_err("socket must be rejected");
+
+    assert!(matches!(error, GuardError::NotRegular { .. }));
+}
+
+#[cfg(unix)]
+#[test]
 fn resolve_target_follows_a_symlink_to_a_regular_file() {
     use std::os::unix::fs::symlink;
 

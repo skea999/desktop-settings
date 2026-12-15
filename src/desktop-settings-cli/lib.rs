@@ -398,10 +398,12 @@ fn execute(cli: Cli) -> Result<ExitCode, CliError> {
         .ok()
         .and_then(|paths| Preferences::load(&paths.preferences).ok())
         .and_then(|preferences| preferences.language);
+    let lc_all = env::var("LC_ALL").ok();
     let lc_messages = env::var("LC_MESSAGES").ok();
     let lang = env::var("LANG").ok();
     let locale = Locale::resolve(
         cli.lang.as_deref().or(stored.as_deref()),
+        lc_all.as_deref(),
         lc_messages.as_deref(),
         lang.as_deref(),
     );
@@ -3270,9 +3272,7 @@ impl ItemKind {
 }
 
 fn awww_set(image: &Path, config: Option<&Path>, overwrite: bool) -> Result<ExitCode, CliError> {
-    if !image.is_file() {
-        return Err(failure(format!("{} is not a file", image.display())));
-    }
+    let image = wallpaper::resolve_image(image).map_err(failure)?;
     let detection = require_awww_with_niri()?;
     let awww = detection
         .awww
@@ -3292,7 +3292,7 @@ fn awww_set(image: &Path, config: Option<&Path>, overwrite: bool) -> Result<Exit
         print_report(&report);
         return Ok(ExitCode::from(1));
     }
-    wallpaper::set(&awww, image).map_err(failure)?;
+    wallpaper::set(&awww, &image).map_err(failure)?;
     apply_proposed(
         ComponentArg::Niri,
         &config_path,
@@ -3625,7 +3625,7 @@ fn apps_path() -> Result<PathBuf, CliError> {
 
 fn load_mimeapps() -> Result<(PathBuf, Vec<u8>, MimeappsConfig), CliError> {
     let path = apps_path()?;
-    let original = std::fs::read(&path).unwrap_or_default();
+    let original = guard::read(&path).map_err(|error| failure(error.to_string()))?;
     let source = String::from_utf8(original.clone())
         .map_err(|error| failure(format!("{path:?} is not UTF-8: {error}")))?;
     let config = MimeappsConfig::parse(source).map_err(failure)?;

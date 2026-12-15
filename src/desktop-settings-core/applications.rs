@@ -1,7 +1,13 @@
 //! Installed desktop entries for default-application choices.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
+
+use crate::fs::guard;
+
+const MAX_SCAN_DEPTH: usize = 16;
+const MAX_SCAN_ENTRIES: usize = 10_000;
 
 /// One visible application from the XDG data directories.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,8 +31,27 @@ impl DesktopApp {
 /// Discover applications from `XDG_DATA_HOME` and `XDG_DATA_DIRS`.
 #[must_use]
 pub fn discover() -> Vec<DesktopApp> {
-    let data_home = data_home();
-    let data_dirs = env_dirs("XDG_DATA_DIRS", &["/usr/local/share", "/usr/share"]);
+    let data_home = std::env::var_os("XDG_DATA_HOME");
+    let data_dirs = std::env::var_os("XDG_DATA_DIRS");
+    discover_from_env_values(
+        home().as_deref(),
+        data_home.as_deref(),
+        data_dirs.as_deref(),
+    )
+}
+
+/// Discover applications from raw XDG environment values.
+///
+/// Relative XDG paths are ignored per the XDG Base Directory specification.
+#[doc(hidden)]
+#[must_use]
+pub fn discover_from_env_values(
+    home: Option<&Path>,
+    data_home: Option<&OsStr>,
+    data_dirs: Option<&OsStr>,
+) -> Vec<DesktopApp> {
+    let data_home = resolve_data_home(data_home, home);
+    let data_dirs = resolve_dirs(data_dirs, &["/usr/local/share", "/usr/share"]);
     discover_in(data_home.as_deref(), &data_dirs)
 }
 
@@ -35,21 +60,48 @@ fn home() -> Option<PathBuf> {
 }
 
 fn data_home() -> Option<PathBuf> {
-    std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .or_else(|| home().map(|home| home.join(".local/share")))
+    let value = std::env::var_os("XDG_DATA_HOME");
+    resolve_data_home(value.as_deref(), home().as_deref())
 }
 
 fn config_home() -> Option<PathBuf> {
-    std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .or_else(|| home().map(|home| home.join(".config")))
+    let value = std::env::var_os("XDG_CONFIG_HOME");
+    let home = home();
+    resolve_config_home(value.as_deref(), home.as_deref())
+}
+
+fn resolve_config_home(value: Option<&OsStr>, home: Option<&Path>) -> Option<PathBuf> {
+    absolute_path(value).or_else(|| home.map(|home| home.join(".config")))
+}
+
+/// Resolve `XDG_DATA_HOME`, accepting only an absolute path.
+#[doc(hidden)]
+#[must_use]
+pub fn resolve_data_home(value: Option<&OsStr>, home: Option<&Path>) -> Option<PathBuf> {
+    absolute_path(value).or_else(|| home.map(|home| home.join(".local/share")))
+}
+
+fn absolute_path(value: Option<&OsStr>) -> Option<PathBuf> {
+    let value = value?;
+    let path = PathBuf::from(value);
+    (path.is_absolute() && !path.as_os_str().is_empty()).then_some(path)
 }
 
 fn env_dirs(variable: &str, defaults: &[&str]) -> Vec<PathBuf> {
-    std::env::var_os(variable)
-        .map(|value| std::env::split_paths(&value).collect())
-        .unwrap_or_else(|| defaults.iter().map(PathBuf::from).collect())
+    let value = std::env::var_os(variable);
+    resolve_dirs(value.as_deref(), defaults)
+}
+
+/// Resolve an XDG directory list, ignoring relative entries.
+#[doc(hidden)]
+#[must_use]
+pub fn resolve_dirs(value: Option<&OsStr>, defaults: &[&str]) -> Vec<PathBuf> {
+    match value {
+        Some(value) if !value.is_empty() => std::env::split_paths(value)
+            .filter(|path| path.is_absolute() && !path.as_os_str().is_empty())
+            .collect(),
+        _ => defaults.iter().map(PathBuf::from).collect(),
+    }
 }
 
 /// Discover applications from explicit roots; the first root wins on duplicate IDs.
@@ -62,21 +114,61 @@ pub fn discover_in(data_home: Option<&Path>, data_dirs: &[PathBuf]) -> Vec<Deskt
     for directory in data_dirs {
         roots.push(directory.join("applications"));
     }
-    let mut found: BTreeMap<String, DesktopApp> = BTreeMap::new();
+    let mut state = ScanState::default();
     for root in roots {
-        scan_root(&root, &root, &mut found);
+        scan_root(&root, &root, &mut state);
     }
-    found.into_values().collect()
+    state.found.into_values().collect()
 }
 
-fn scan_root(root: &Path, directory: &Path, found: &mut BTreeMap<String, DesktopApp>) {
+#[derive(Default)]
+struct ScanState {
+    found: BTreeMap<String, DesktopApp>,
+    visited: HashSet<(u64, u64)>,
+    entries: usize,
+}
+
+fn scan_root(root: &Path, directory: &Path, state: &mut ScanState) {
+    if !mark_visited(directory, state) {
+        return;
+    }
+    scan_dir(root, directory, state, 0);
+}
+
+fn scan_dir(root: &Path, directory: &Path, state: &mut ScanState, depth: usize) {
+    if depth > MAX_SCAN_DEPTH || state.entries >= MAX_SCAN_ENTRIES {
+        return;
+    }
     let Ok(entries) = std::fs::read_dir(directory) else {
         return;
     };
     for entry in entries.flatten() {
+        if state.entries >= MAX_SCAN_ENTRIES {
+            return;
+        }
+        state.entries += 1;
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
         let path = entry.path();
-        if path.is_dir() {
-            scan_root(root, &path, found);
+        if file_type.is_dir() {
+            if entry.metadata().is_ok_and(|metadata| {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::MetadataExt;
+                    mark_dev_ino(metadata.dev(), metadata.ino(), state)
+                }
+                #[cfg(not(unix))]
+                {
+                    let _ = metadata;
+                    true
+                }
+            }) {
+                scan_dir(root, &path, state, depth + 1);
+            }
+            continue;
+        }
+        if !file_type.is_file() {
             continue;
         }
         if path.extension().and_then(|extension| extension.to_str()) != Some("desktop") {
@@ -88,17 +180,46 @@ fn scan_root(root: &Path, directory: &Path, found: &mut BTreeMap<String, Desktop
         let id = relative
             .to_string_lossy()
             .replace(std::path::MAIN_SEPARATOR, "-");
-        if found.contains_key(&id) {
+        if state.found.contains_key(&id) {
             continue;
         }
         if let Some(app) = parse_entry(&path, id) {
-            found.insert(app.id.clone(), app);
+            state.found.insert(app.id.clone(), app);
         }
     }
 }
 
+fn mark_visited(directory: &Path, state: &mut ScanState) -> bool {
+    let Ok(metadata) = std::fs::metadata(directory) else {
+        return false;
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        mark_dev_ino(metadata.dev(), metadata.ino(), state)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = metadata;
+        true
+    }
+}
+
+#[cfg_attr(not(unix), allow(unused_variables))]
+fn mark_dev_ino(dev: u64, ino: u64, state: &mut ScanState) -> bool {
+    #[cfg(unix)]
+    {
+        state.visited.insert((dev, ino))
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
 fn parse_entry(path: &Path, id: String) -> Option<DesktopApp> {
-    let source = std::fs::read_to_string(path).ok()?;
+    let bytes = guard::read_optional(path).ok().flatten()?;
+    let source = String::from_utf8(bytes).ok()?;
     let mut name = None;
     let mut localized = None;
     let mut mime_types = Vec::new();
@@ -161,7 +282,10 @@ pub fn effective_defaults(write_path: &Path) -> desktop_settings_model::mimeapps
 pub fn merge_sources(sources: &[PathBuf]) -> desktop_settings_model::mimeapps::MimeappsValues {
     let mut values = desktop_settings_model::mimeapps::MimeappsValues::default();
     for source in sources {
-        let Ok(text) = std::fs::read_to_string(source) else {
+        let Ok(Some(bytes)) = guard::read_optional(source) else {
+            continue;
+        };
+        let Ok(text) = String::from_utf8(bytes) else {
             continue;
         };
         let Ok(config) = desktop_settings_model::mimeapps::MimeappsConfig::parse(text) else {

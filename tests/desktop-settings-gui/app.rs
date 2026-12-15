@@ -156,6 +156,43 @@ fn explicit_language_selects_the_catalog() {
 }
 
 #[test]
+fn startup_locale_precedence_honors_lc_all() {
+    use desktop_settings_gui::app::resolve_initial_locale;
+    use desktop_settings_i18n::Locale;
+
+    assert_eq!(
+        resolve_initial_locale(
+            None,
+            None,
+            Some("it_IT.UTF-8"),
+            Some("en_US.UTF-8"),
+            Some("en_US.UTF-8"),
+        ),
+        Locale::ItIt
+    );
+    assert_eq!(
+        resolve_initial_locale(
+            Some("en-US"),
+            Some("it-IT"),
+            Some("it_IT.UTF-8"),
+            Some("it_IT.UTF-8"),
+            Some("it_IT.UTF-8"),
+        ),
+        Locale::EnUs
+    );
+    assert_eq!(
+        resolve_initial_locale(
+            None,
+            Some("it-IT"),
+            Some("en_US.UTF-8"),
+            Some("en_US.UTF-8"),
+            Some("en_US.UTF-8"),
+        ),
+        Locale::ItIt
+    );
+}
+
+#[test]
 fn validation_uses_the_detected_validator() {
     let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let fixture = workspace.join("tests/ashell-validate/fixtures/ashell-full.toml");
@@ -2260,8 +2297,9 @@ fn awww_selection_updates_the_niri_startup_entry() {
     let _ = app.update(Message::AwwwApply);
 
     let rendered = std::fs::read_to_string(&niri).unwrap();
+    let canonical = std::fs::canonicalize(&image).unwrap();
     assert!(
-        rendered.contains(&image.display().to_string()),
+        rendered.contains(&canonical.display().to_string()),
         "{rendered}"
     );
     assert!(rendered.contains("awww-daemon"));
@@ -2377,6 +2415,44 @@ fn applications_role_and_type_writes_reach_the_file() {
     let rendered = std::fs::read_to_string(&mimeapps).unwrap();
     assert!(!rendered.contains("text/html"));
     assert!(rendered.contains("application/pdf=zathura.desktop"));
+}
+
+#[test]
+fn applications_write_rejects_an_oversized_mimeapps_file() {
+    let mimeapps = temp_config("apps-oversized", b"");
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .open(&mimeapps)
+        .unwrap();
+    file.set_len(desktop_settings_core::fs::guard::MAX_CONFIG_BYTES + 1)
+        .unwrap();
+    drop(file);
+    let mut app = App::for_test(
+        Args {
+            ashell_config: None,
+            niri_config: None,
+            greetd_config: None,
+            regreet_config: None,
+            veila_config: None,
+            stasis_config: None,
+            raffi_config: None,
+            mimeapps_config: Some(mimeapps.clone()),
+            lang: None,
+        },
+        Detection {
+            niri: Some(PathBuf::from("/bin/niri")),
+            ..Detection::default()
+        },
+    );
+    let _ = app.update(Message::OpenApps);
+    let _ = app.update(Message::AppsSetRole(0, "firefox.desktop".to_owned()));
+
+    let error = app.apps_error().expect("oversized mimeapps error");
+    assert!(error.contains("larger than 1 MiB"), "{error}");
+    assert_eq!(
+        std::fs::metadata(&mimeapps).unwrap().len(),
+        desktop_settings_core::fs::guard::MAX_CONFIG_BYTES + 1
+    );
 }
 
 #[test]

@@ -1,7 +1,7 @@
 //! External-change detection and path checks.
 
-use std::fs;
-use std::io;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 /// Hard cap from DS-072.
@@ -41,25 +41,68 @@ pub fn resolve_target(path: &Path) -> Result<PathBuf, GuardError> {
 
 /// Read a config file, treating a missing file as empty.
 pub fn read(path: &Path) -> Result<Vec<u8>, GuardError> {
-    match fs::metadata(path) {
-        Ok(metadata) => {
-            if !metadata.is_file() {
-                return Err(GuardError::NotRegular {
-                    path: path.to_path_buf(),
-                });
-            }
-            if metadata.len() > MAX_CONFIG_BYTES {
-                return Err(GuardError::TooLarge {
-                    path: path.to_path_buf(),
-                    size: metadata.len(),
-                });
-            }
-            fs::read(path).map_err(|source| GuardError::Io {
-                path: path.to_path_buf(),
-                source,
-            })
-        }
-        Err(source) if source.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+    Ok(read_optional(path)?.unwrap_or_default())
+}
+
+/// Read a bounded regular file, treating a missing file as `None`.
+///
+/// The opened descriptor is checked with fstat and read with a hard cap so a
+/// file that grows or changes between checks cannot exceed 1 MiB.
+pub fn read_optional(path: &Path) -> Result<Option<Vec<u8>>, GuardError> {
+    let Some(file) = open_read(path)? else {
+        return Ok(None);
+    };
+    read_capped_file(path, file).map(Some)
+}
+
+/// Check and read an already opened file without reopening the path.
+pub(crate) fn read_capped_file(path: &Path, mut file: File) -> Result<Vec<u8>, GuardError> {
+    let metadata = file.metadata().map_err(|source| GuardError::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    if !metadata.is_file() {
+        return Err(GuardError::NotRegular {
+            path: path.to_path_buf(),
+        });
+    }
+    if metadata.len() > MAX_CONFIG_BYTES {
+        return Err(GuardError::TooLarge {
+            path: path.to_path_buf(),
+            size: metadata.len(),
+        });
+    }
+    let mut bytes = Vec::new();
+    file.by_ref()
+        .take(MAX_CONFIG_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|source| GuardError::Io {
+            path: path.to_path_buf(),
+            source,
+        })?;
+    if bytes.len() as u64 > MAX_CONFIG_BYTES {
+        return Err(GuardError::TooLarge {
+            path: path.to_path_buf(),
+            size: bytes.len() as u64,
+        });
+    }
+    Ok(bytes)
+}
+
+fn open_read(path: &Path) -> Result<Option<File>, GuardError> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    match options.open(path) {
+        Ok(file) => Ok(Some(file)),
+        Err(source) if source.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(source) if source.raw_os_error() == Some(libc::ENXIO) => Err(GuardError::NotRegular {
+            path: path.to_path_buf(),
+        }),
         Err(source) => Err(GuardError::Io {
             path: path.to_path_buf(),
             source,

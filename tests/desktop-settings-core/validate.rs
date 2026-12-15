@@ -1,7 +1,7 @@
 //! Subprocess validation orchestration with fake validators.
 
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use desktop_settings_core::validate::{
     ValidationError, ValidationLimits, validate_ashell, validate_ashell_with, validate_niri,
@@ -65,6 +65,25 @@ fn timeout_kills_the_validator() {
         .expect_err("validator must time out");
 
     assert!(matches!(error, ValidationError::Timeout { .. }));
+}
+
+#[test]
+fn timeout_does_not_wait_for_background_descendants() {
+    let limits = ValidationLimits {
+        timeout: Duration::from_millis(150),
+        output_limit: 64 * 1024,
+    };
+    let start = Instant::now();
+
+    let error = validate_ashell_with(&fake("ashell-background.sh"), b"", limits)
+        .expect_err("validator must time out");
+
+    assert!(matches!(error, ValidationError::Timeout { .. }));
+    assert!(
+        start.elapsed() < Duration::from_secs(3),
+        "timeout took {:?}",
+        start.elapsed()
+    );
 }
 
 #[test]

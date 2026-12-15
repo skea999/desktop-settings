@@ -1,16 +1,20 @@
 //! Privileged writes for root-owned greeter configs through pkexec.
 //!
 //! The unprivileged process validates the draft, writes it to a private temp
-//! file, and asks pkexec to run the installed helper copy of
+//! directory, and asks pkexec to run the installed helper copy of
 //! `dsctl privileged-apply` at the fixed `/usr/libexec` path. The helper
 //! accepts only the greetd and ReGreet config paths, verifies the original
 //! bytes, validates the draft, backs up, and atomically replaces.
 
+use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::fs::apply::ApplyOutcome;
-use crate::fs::{atomic, backup, guard};
+use crate::fs::guard::{self, MAX_CONFIG_BYTES};
+use crate::fs::private;
+use crate::fs::{atomic, backup};
 use desktop_settings_model::greetd::GreetdConfig;
 use desktop_settings_model::regreet::RegreetConfig;
 
@@ -18,6 +22,8 @@ use desktop_settings_model::regreet::RegreetConfig;
 pub const INSTALLED_HELPER_PATH: &str = "/usr/libexec/desktop-settings-privileged";
 
 const INSTALL_HINT: &str = "install desktop-settings from its release package, or ask an administrator to complete the installation of the root-owned helper and polkit policy";
+
+static UPLOAD_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Fixed installed path of the privileged helper.
 #[must_use]
@@ -129,6 +135,71 @@ pub fn directory_writable(directory: &Path) -> bool {
     }
 }
 
+/// Private upload files owned by the current user and removed on drop.
+#[doc(hidden)]
+pub struct PrivateUpload {
+    directory: PathBuf,
+    original: PathBuf,
+    proposed: PathBuf,
+}
+
+impl PrivateUpload {
+    /// Private staging directory.
+    #[must_use]
+    pub fn directory(&self) -> &Path {
+        &self.directory
+    }
+
+    /// Original config snapshot staged for the helper.
+    #[must_use]
+    pub fn original_path(&self) -> &Path {
+        &self.original
+    }
+
+    /// Proposed config staged for the helper.
+    #[must_use]
+    pub fn proposed_path(&self) -> &Path {
+        &self.proposed
+    }
+}
+
+impl Drop for PrivateUpload {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.directory);
+    }
+}
+
+/// Create a private 0700 staging directory with 0600 original and proposed files.
+#[doc(hidden)]
+pub fn create_private_upload(original: &[u8], proposed: &[u8]) -> Result<PrivateUpload, String> {
+    let base = std::env::temp_dir();
+    for _ in 0..100 {
+        let directory = base.join(format!(
+            "desktop-settings-upload-{}-{}-{}",
+            std::process::id(),
+            now_nonce(),
+            UPLOAD_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        match private::create_dir(&directory) {
+            Ok(()) => {
+                let upload = PrivateUpload {
+                    original: directory.join("original"),
+                    proposed: directory.join("proposed"),
+                    directory,
+                };
+                private::write_file(&upload.original, original)
+                    .map_err(|error| format!("cannot stage original config: {error}"))?;
+                private::write_file(&upload.proposed, proposed)
+                    .map_err(|error| format!("cannot stage proposed config: {error}"))?;
+                return Ok(upload);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(format!("cannot create private staging directory: {error}")),
+        }
+    }
+    Err("cannot allocate a unique staging directory".to_owned())
+}
+
 /// Parent side: apply a validated draft through pkexec.
 pub fn apply_with_pkexec(
     component: PrivilegedComponent,
@@ -139,15 +210,7 @@ pub fn apply_with_pkexec(
 ) -> Result<ApplyOutcome, String> {
     let helper = helper_path();
     validate_helper(helper)?;
-    let dir = std::env::temp_dir();
-    let base = format!("desktop-settings-{}-{}", std::process::id(), now_nonce());
-    let original_path = dir.join(format!("{base}.original"));
-    let proposed_path = dir.join(format!("{base}.proposed"));
-    atomic::write(&original_path, original, 0o600).map_err(|error| error.to_string())?;
-    if let Err(error) = atomic::write(&proposed_path, proposed, 0o600) {
-        let _ = std::fs::remove_file(&original_path);
-        return Err(error.to_string());
-    }
+    let upload = create_private_upload(original, proposed)?;
     let status = Command::new("/usr/bin/pkexec")
         .arg(helper)
         .arg("privileged-apply")
@@ -156,15 +219,13 @@ pub fn apply_with_pkexec(
         .arg("--target")
         .arg(target)
         .arg("--original")
-        .arg(&original_path)
+        .arg(upload.original_path())
         .arg("--proposed")
-        .arg(&proposed_path)
+        .arg(upload.proposed_path())
         .args(overwrite.then_some("--overwrite"))
         .status()
-        .map_err(|error| format!("cannot run pkexec: {error}"));
-    let _ = std::fs::remove_file(&original_path);
-    let _ = std::fs::remove_file(&proposed_path);
-    let status = status?;
+        .map_err(|error| format!("cannot run pkexec: {error}"))?;
+    drop(upload);
     if !status.success() {
         return Err(format!("privileged apply failed with {status}"));
     }
@@ -181,6 +242,14 @@ fn now_nonce() -> u128 {
         .map_or(0, |duration| duration.as_nanos())
 }
 
+fn pkexec_caller_uid() -> Result<u32, String> {
+    let value = std::env::var("PKEXEC_UID")
+        .map_err(|_| "PKEXEC_UID is missing; refusing privileged write".to_owned())?;
+    value
+        .parse::<u32>()
+        .map_err(|_| "PKEXEC_UID is invalid; refusing privileged write".to_owned())
+}
+
 /// Helper side: verify, validate, back up, and atomically write.
 pub fn privileged_apply(
     component: PrivilegedComponent,
@@ -189,6 +258,7 @@ pub fn privileged_apply(
     proposed: &Path,
     overwrite: bool,
 ) -> Result<(), String> {
+    let caller_uid = pkexec_caller_uid()?;
     privileged_apply_in(
         &allowed_root(),
         component,
@@ -196,10 +266,11 @@ pub fn privileged_apply(
         original,
         proposed,
         overwrite,
+        caller_uid,
     )
 }
 
-/// Testable helper with an explicit allowed root.
+/// Testable helper with an explicit allowed root and caller UID.
 #[doc(hidden)]
 pub fn privileged_apply_in(
     root: &Path,
@@ -208,6 +279,7 @@ pub fn privileged_apply_in(
     original: &Path,
     proposed: &Path,
     overwrite: bool,
+    caller_uid: u32,
 ) -> Result<(), String> {
     let expected_target = allowed_target(root, component);
     let target = guard::resolve_target(target).map_err(|error| error.to_string())?;
@@ -217,59 +289,59 @@ pub fn privileged_apply_in(
             expected_target.display()
         ));
     }
-    let original_bytes = read_private_file(original)?;
-    let proposed_bytes = read_private_file(proposed)?;
+    let original_bytes = read_private_file(original, caller_uid)?;
+    let proposed_bytes = read_private_file(proposed, caller_uid)?;
     let current = guard::read(&target).map_err(|error| error.to_string())?;
     if !overwrite && current != original_bytes {
         return Err("configuration changed on disk; reload and retry".to_owned());
     }
     let text = String::from_utf8(proposed_bytes.clone())
-        .map_err(|error| format!("proposed config is not UTF-8: {error}"))?;
-    match component {
-        PrivilegedComponent::Greetd => {
-            GreetdConfig::parse(text).map_err(|error| error.to_string())?;
-        }
-        PrivilegedComponent::Regreet => {
-            RegreetConfig::parse(text).map_err(|error| error.to_string())?;
-        }
-    }
-    let default_mode = match component {
-        PrivilegedComponent::Greetd => 0o644,
-        PrivilegedComponent::Regreet => 0o600,
+        .map_err(|_| "invalid configuration: not UTF-8".to_owned())?;
+    let parsed = match component {
+        PrivilegedComponent::Greetd => GreetdConfig::parse(text).map(|_| ()),
+        PrivilegedComponent::Regreet => RegreetConfig::parse(text).map(|_| ()),
     };
-    let _ = backup::create(&target).map_err(|error| error.to_string())?;
-    atomic::write(&target, &proposed_bytes, default_mode).map_err(|error| error.to_string())?;
+    parsed.map_err(|_| "invalid configuration: parse error".to_owned())?;
+    backup::create(&target).map_err(|error| error.to_string())?;
+    atomic::write(&target, &proposed_bytes, 0o600).map_err(|error| error.to_string())?;
     println!("applied {}", target.display());
     Ok(())
 }
 
-fn read_private_file(path: &Path) -> Result<Vec<u8>, String> {
-    use std::io::Read;
-    let metadata = std::fs::symlink_metadata(path)
+fn read_private_file(path: &Path, caller_uid: u32) -> Result<Vec<u8>, String> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = options.open(path).map_err(|error| {
+        if error.raw_os_error() == Some(libc::ELOOP) {
+            format!("{} is not a regular file", path.display())
+        } else {
+            format!("cannot open {}: {error}", path.display())
+        }
+    })?;
+    let metadata = file
+        .metadata()
         .map_err(|error| format!("cannot inspect {}: {error}", path.display()))?;
     if !metadata.file_type().is_file() {
         return Err(format!("{} is not a regular file", path.display()));
     }
-    if metadata.len() > 1024 * 1024 {
+    if metadata.len() > MAX_CONFIG_BYTES {
         return Err(format!("{} is larger than 1 MiB", path.display()));
     }
     #[cfg(unix)]
-    if let Ok(uid) = std::env::var("PKEXEC_UID")
-        && let Ok(uid) = uid.parse::<u32>()
     {
         use std::os::unix::fs::MetadataExt;
-        if metadata.uid() != uid {
+        if metadata.uid() != caller_uid {
             return Err(format!("{} is not owned by the caller", path.display()));
         }
     }
-    let file = std::fs::File::open(path)
-        .map_err(|error| format!("cannot open {}: {error}", path.display()))?;
-    let mut bytes = Vec::new();
-    file.take(1024 * 1024 + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
-    if bytes.len() > 1024 * 1024 {
-        return Err(format!("{} is larger than 1 MiB", path.display()));
+    #[cfg(not(unix))]
+    {
+        let _ = caller_uid;
     }
-    Ok(bytes)
+    guard::read_capped_file(path, file).map_err(|error| error.to_string())
 }

@@ -2490,6 +2490,13 @@ impl App {
         self.locale
     }
 
+    /// Last Applications error, exposed for tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn apps_error(&self) -> Option<&str> {
+        self.apps_error.as_deref()
+    }
+
     /// Main window id, exposed for tests.
     #[must_use]
     pub fn main_window(&self) -> Option<window::Id> {
@@ -5431,11 +5438,18 @@ impl App {
     fn apply_awww(&mut self) {
         self.awww_notice = None;
         self.awww_error = None;
-        let image = PathBuf::from(self.awww_path.trim());
-        if image.as_os_str().is_empty() || !image.is_file() {
+        let raw_image = PathBuf::from(self.awww_path.trim());
+        if raw_image.as_os_str().is_empty() {
             self.awww_error = Some(self.tr("awww-missing-image", &[]));
             return;
         }
+        let image = match wallpaper::resolve_image(&raw_image) {
+            Ok(image) => image,
+            Err(error) => {
+                self.awww_error = Some(error);
+                return;
+            }
+        };
         let Some(awww) = self.detection.awww.clone() else {
             self.awww_error = Some(self.tr("awww-not-found", &[]));
             return;
@@ -5560,7 +5574,13 @@ impl App {
                 return;
             }
         };
-        let original = std::fs::read(&path).unwrap_or_default();
+        let original = match guard::read(&path) {
+            Ok(original) => original,
+            Err(error) => {
+                self.apps_error = Some(error.to_string());
+                return;
+            }
+        };
         let source = match String::from_utf8(original.clone()) {
             Ok(source) => source,
             Err(_) => {
@@ -16845,13 +16865,32 @@ fn initial_locale(args: &Args) -> Locale {
         .ok()
         .and_then(|paths| Preferences::load(&paths.preferences).ok())
         .and_then(|preferences| preferences.language);
+    let lc_all = env::var("LC_ALL").ok();
     let lc_messages = env::var("LC_MESSAGES").ok();
     let lang = env::var("LANG").ok();
-    args.lang
-        .as_deref()
+    resolve_initial_locale(
+        args.lang.as_deref(),
+        stored.as_deref(),
+        lc_all.as_deref(),
+        lc_messages.as_deref(),
+        lang.as_deref(),
+    )
+}
+
+/// Resolve startup locale from explicit, stored, and environment values.
+#[doc(hidden)]
+#[must_use]
+pub fn resolve_initial_locale(
+    explicit: Option<&str>,
+    stored: Option<&str>,
+    lc_all: Option<&str>,
+    lc_messages: Option<&str>,
+    lang: Option<&str>,
+) -> Locale {
+    explicit
         .and_then(Locale::from_tag)
-        .or_else(|| stored.as_deref().and_then(Locale::from_tag))
-        .unwrap_or_else(|| Locale::resolve(None, lc_messages.as_deref(), lang.as_deref()))
+        .or_else(|| stored.and_then(Locale::from_tag))
+        .unwrap_or_else(|| Locale::resolve(None, lc_all, lc_messages, lang))
 }
 
 fn translator(locale: Locale) -> Translator {

@@ -2,6 +2,31 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.51.0] — 2026-12-15
+
+### Security
+
+- Privileged greeter writes stage uploads in a private `0700` directory with
+  `0600` files and RAII cleanup. The helper requires a valid `PKEXEC_UID`,
+  opens uploads with `O_NOFOLLOW`, verifies regular file, owner, and 1 MiB cap
+  on the opened descriptor, and redacts TOML parse errors. New privileged
+  greetd files use `0600`; existing modes stay unchanged.
+- Validator subprocesses run in their own process group. Timeouts terminate
+  descendants and return without joining blocked output readers; wait errors
+  kill and reap the child.
+- Config, preferences, desktop-entry, and mimeapps reads are bounded to 1 MiB
+  regular files. Application discovery ignores relative XDG environment paths,
+  directory symlinks, loops, and oversized entries. awww calls canonicalize
+  image paths to regular absolute files and pass `--` before the path.
+
+### Fixed
+
+- Backup pruning only matches regular files named
+  `<file>.desktop-settings-backup-YYYYMMDDTHHMMSS[-N]`; prefix-colliding files,
+  directories, and symlinks are preserved.
+- Locale resolution now honors `LC_ALL` before `LC_MESSAGES` and `LANG` in the
+  library, CLI, and GUI startup paths.
+
 ## [0.50.0] — 2026-12-15
 
 ### Security

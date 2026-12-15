@@ -1,9 +1,13 @@
 //! Desktop entry discovery.
 
+use std::ffi::OsStr;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use desktop_settings_core::applications::discover_in;
+use desktop_settings_core::applications::{
+    discover_from_env_values, discover_in, merge_sources, resolve_data_home, resolve_dirs,
+};
+use desktop_settings_core::fs::guard::MAX_CONFIG_BYTES;
 
 fn fixture(name: &str) -> PathBuf {
     let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
@@ -16,6 +20,13 @@ fn fixture(name: &str) -> PathBuf {
 
 fn entry(name: &str, body: &str) -> String {
     format!("[Desktop Entry]\nType=Application\nName={name}\n{body}")
+}
+
+fn discovered_ids(home: &Path) -> Vec<String> {
+    discover_in(Some(home), &[])
+        .into_iter()
+        .map(|app| app.id)
+        .collect()
 }
 
 #[test]
@@ -72,6 +83,107 @@ fn first_data_dir_wins_for_duplicate_ids() {
 
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].name, "User Browser");
+}
+
+#[cfg(unix)]
+#[test]
+fn ignores_directory_symlinks_loops_and_outside_targets() {
+    use std::os::unix::fs::symlink;
+
+    let home = fixture("symlinks");
+    let apps = home.join("applications");
+    fs::write(apps.join("visible.desktop"), entry("Visible", "")).unwrap();
+    let outside = home.join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join("secret.desktop"), entry("Secret", "")).unwrap();
+    symlink(&outside, apps.join("outside")).unwrap();
+    symlink(&apps, apps.join("loop")).unwrap();
+
+    assert_eq!(discovered_ids(&home), vec!["visible.desktop"]);
+}
+
+#[test]
+fn ignores_oversized_desktop_entries() {
+    let home = fixture("oversized-entry");
+    let apps = home.join("applications");
+    fs::write(apps.join("small.desktop"), entry("Small", "")).unwrap();
+    fs::File::create(apps.join("large.desktop"))
+        .unwrap()
+        .set_len(MAX_CONFIG_BYTES + 1)
+        .unwrap();
+
+    assert_eq!(discovered_ids(&home), vec!["small.desktop"]);
+}
+
+#[test]
+fn relative_xdg_paths_are_ignored() {
+    assert_eq!(
+        resolve_data_home(
+            Some(OsStr::new("relative/share")),
+            Some(Path::new("/home/u"))
+        ),
+        Some(PathBuf::from("/home/u/.local/share"))
+    );
+    assert_eq!(
+        resolve_data_home(Some(OsStr::new("relative/share")), None),
+        None
+    );
+    assert_eq!(
+        resolve_dirs(
+            Some(OsStr::new("relative:/opt/share:")),
+            &["/usr/local/share", "/usr/share"],
+        ),
+        vec![PathBuf::from("/opt/share")]
+    );
+    assert_eq!(
+        resolve_dirs(Some(OsStr::new("")), &["/usr/share"]),
+        vec![PathBuf::from("/usr/share")]
+    );
+
+    let home = fixture("relative-xdg");
+    let default_apps = home.join(".local/share/applications");
+    fs::create_dir_all(&default_apps).unwrap();
+    fs::write(default_apps.join("default.desktop"), entry("Default", "")).unwrap();
+    let relative = home.join("relative");
+    fs::create_dir_all(relative.join("applications")).unwrap();
+    fs::write(
+        relative.join("applications/relative.desktop"),
+        entry("Relative", ""),
+    )
+    .unwrap();
+
+    let found = discover_from_env_values(
+        Some(&home),
+        Some(OsStr::new("relative")),
+        Some(OsStr::new("relative")),
+    );
+
+    assert_eq!(
+        found.iter().map(|app| app.id.as_str()).collect::<Vec<_>>(),
+        vec!["default.desktop"]
+    );
+}
+
+#[test]
+fn mimeapps_sources_are_bounded_and_regular_files_only() {
+    let root = fixture("mimeapps-bounds");
+    let oversized = root.join("oversized.list");
+    fs::File::create(&oversized)
+        .unwrap()
+        .set_len(MAX_CONFIG_BYTES + 1)
+        .unwrap();
+    let directory = root.join("directory.list");
+    fs::create_dir(&directory).unwrap();
+    let valid = root.join("valid.list");
+    fs::write(&valid, "[Default Applications]\ntext/html=valid.desktop\n").unwrap();
+
+    let values = merge_sources(&[oversized, directory, valid]);
+
+    assert_eq!(
+        values.defaults.get("text/html").unwrap(),
+        &["valid.desktop"]
+    );
+    assert_eq!(values.defaults.len(), 1);
 }
 
 #[test]

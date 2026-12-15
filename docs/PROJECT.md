@@ -130,7 +130,8 @@ TOML and KDL.
   not dirty, or when a hard validation error exists.
 - **DS-032** Before writing, create a timestamped sibling backup:
   `<file>.desktop-settings-backup-YYYYMMDDTHHMMSS`. Keep the last five backups
-  per file and delete older ones.
+  per file and delete older ones. Rotation matches only regular files with the
+  exact backup suffix (`[-N]` allowed for same-second collisions).
 - **DS-033** Write to a temporary file in the same directory, flush it, preserve
   the existing mode, then rename it over the target. Resolve symlinks and write
   the target, so dotfile symlinks stay intact.
@@ -162,7 +163,8 @@ TOML and KDL.
 
 - **DS-050** All user-visible strings come from Fluent catalogs.
 - **DS-051** Ship `en-US` and `it-IT`. Fall back to `en-US`.
-- **DS-052** The initial language follows `LC_MESSAGES`, `LANG`, then `en-US`.
+- **DS-052** The initial language follows explicit `--lang`, stored
+  preferences, `LC_ALL`, `LC_MESSAGES`, `LANG`, then `en-US`.
 - **DS-053** A language switch is available in Preferences and is stored in
   `~/.config/desktop-settings/preferences.toml`.
 - **DS-054** A test asserts that every key exists in both catalogs.
@@ -224,6 +226,18 @@ TOML and KDL.
 - **DS-078** Every feature, option, and bugfix has at least one automated test.
   A change is not complete until its behavior is covered; tests are never
   skipped.
+- **DS-079** Privileged helper uploads use a private `0700` directory with
+  `0600` files, opened with `O_NOFOLLOW` and checked by `fstat` for regular
+  file, owner, and 1 MiB cap. The helper requires a valid `PKEXEC_UID` and
+  returns generic parse errors without config contents. New privileged files
+  use `0600`.
+- **DS-080** Validators run in their own process group. A timeout terminates
+  the group and returns without waiting for blocked output readers.
+- **DS-081** Bounded regular-file reads apply to configs, preferences, desktop
+  entries, and mimeapps files. Application discovery ignores relative XDG
+  paths, directory symlinks, cycles, and entries over 1 MiB.
+- **DS-082** `awww` image paths are canonicalized to regular absolute files and
+  passed after `--`.
 
 ## 7. Architecture
 

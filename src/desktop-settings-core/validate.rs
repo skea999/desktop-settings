@@ -4,13 +4,15 @@
 //! fixed timeout, and capped output. A non-zero exit is a validation result,
 //! not an orchestration error.
 
-use std::fs::{self, OpenOptions};
-use std::io::{self, Read, Write};
+use std::fs;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
+
+use crate::fs::private;
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -130,58 +132,75 @@ fn run(
 ) -> Result<ValidationReport, ValidationError> {
     let program = PathBuf::from(command.get_program());
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
     let mut child = command
         .spawn()
         .map_err(|source| ValidationError::Spawn { program, source })?;
+    let pid = child.id();
     let stdout = child.stdout.take().expect("stdout was piped by run");
     let stderr = child.stderr.take().expect("stderr was piped by run");
     let stdout_reader = thread::spawn(move || read_capped(stdout, limits.output_limit));
     let stderr_reader = thread::spawn(move || read_capped(stderr, limits.output_limit));
 
-    let status = wait_with_timeout(&mut child, limits.timeout)?;
-    let (stdout, stdout_truncated) = join_reader(stdout_reader)?;
-    let (stderr, stderr_truncated) = join_reader(stderr_reader)?;
-
-    if status.timed_out {
-        return Err(ValidationError::Timeout {
+    match wait_with_timeout(&mut child, pid, limits.timeout)? {
+        WaitOutcome::TimedOut => Err(ValidationError::Timeout {
             timeout: limits.timeout,
-        });
+        }),
+        WaitOutcome::Exited(status) => {
+            let (stdout, stdout_truncated) = join_reader(stdout_reader)?;
+            let (stderr, stderr_truncated) = join_reader(stderr_reader)?;
+            Ok(ValidationReport {
+                exit_code: status.code(),
+                stdout,
+                stderr,
+                truncated: stdout_truncated || stderr_truncated,
+            })
+        }
     }
-    Ok(ValidationReport {
-        exit_code: status.status.code(),
-        stdout,
-        stderr,
-        truncated: stdout_truncated || stderr_truncated,
-    })
 }
 
-struct WaitStatus {
-    status: ExitStatus,
-    timed_out: bool,
+enum WaitOutcome {
+    Exited(ExitStatus),
+    TimedOut,
 }
 
-fn wait_with_timeout(child: &mut Child, timeout: Duration) -> Result<WaitStatus, ValidationError> {
+fn wait_with_timeout(
+    child: &mut Child,
+    pid: u32,
+    timeout: Duration,
+) -> Result<WaitOutcome, ValidationError> {
     let deadline = Instant::now() + timeout;
     loop {
         match child.try_wait() {
-            Ok(Some(status)) => {
-                return Ok(WaitStatus {
-                    status,
-                    timed_out: false,
-                });
-            }
+            Ok(Some(status)) => return Ok(WaitOutcome::Exited(status)),
             Ok(None) if Instant::now() >= deadline => {
-                let _ = child.kill();
-                let status = child.wait().map_err(ValidationError::Io)?;
-                return Ok(WaitStatus {
-                    status,
-                    timed_out: true,
-                });
+                terminate(child, pid);
+                return Ok(WaitOutcome::TimedOut);
             }
             Ok(None) => thread::sleep(Duration::from_millis(10)),
-            Err(source) => return Err(ValidationError::Io(source)),
+            Err(source) => {
+                terminate(child, pid);
+                return Err(ValidationError::Io(source));
+            }
         }
     }
+}
+
+fn terminate(child: &mut Child, pid: u32) {
+    #[cfg(unix)]
+    {
+        if let Ok(raw) = i32::try_from(pid)
+            && let Some(pid) = rustix::process::Pid::from_raw(raw)
+        {
+            let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 fn read_capped(mut reader: impl Read, limit: usize) -> io::Result<(String, bool)> {
@@ -225,10 +244,10 @@ impl TempConfig {
                 std::process::id(),
                 TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
             ));
-            match private_dir(&directory) {
+            match private::create_dir(&directory) {
                 Ok(()) => {
                     let path = directory.join("config");
-                    write_private(&path, content)?;
+                    private::write_file(&path, content).map_err(ValidationError::Temp)?;
                     return Ok(Self { directory, path });
                 }
                 Err(source) if source.kind() == io::ErrorKind::AlreadyExists => continue,
@@ -245,31 +264,6 @@ impl Drop for TempConfig {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.directory);
     }
-}
-
-fn private_dir(path: &Path) -> io::Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        fs::DirBuilder::new().mode(0o700).create(path)
-    }
-    #[cfg(not(unix))]
-    {
-        fs::create_dir(path)
-    }
-}
-
-fn write_private(path: &Path, content: &[u8]) -> Result<(), ValidationError> {
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options.open(path).map_err(ValidationError::Temp)?;
-    file.write_all(content).map_err(ValidationError::Temp)?;
-    Ok(())
 }
 
 /// Failure to run a validator, distinct from a validation rejection.

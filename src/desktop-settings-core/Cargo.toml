@@ -52,6 +52,8 @@ path = "lib.rs"
 
 [dependencies]
 desktop-settings-model.workspace = true
+libc.workspace = true
+rustix.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 toml.workspace = true
@@ -62,3 +64,7 @@ workspace = true
 [[test]]
 name = "applications"
 path = "../../tests/desktop-settings-core/applications.rs"
+
+[[test]]
+name = "wallpaper"
+path = "../../tests/desktop-settings-core/wallpaper.rs"

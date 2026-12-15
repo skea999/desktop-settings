@@ -57,22 +57,34 @@ impl Locale {
         }
     }
 
-    /// Resolve a locale: explicit choice, then `LC_MESSAGES`, then `LANG`.
+    /// Resolve a locale: explicit choice, then `LC_ALL`, `LC_MESSAGES`, `LANG`.
     #[must_use]
-    pub fn resolve(explicit: Option<&str>, lc_messages: Option<&str>, lang: Option<&str>) -> Self {
+    pub fn resolve(
+        explicit: Option<&str>,
+        lc_all: Option<&str>,
+        lc_messages: Option<&str>,
+        lang: Option<&str>,
+    ) -> Self {
         explicit
             .and_then(Self::from_tag)
+            .or_else(|| lc_all.and_then(Self::from_tag))
             .or_else(|| lc_messages.and_then(Self::from_tag))
             .or_else(|| lang.and_then(Self::from_tag))
             .unwrap_or(Self::EnUs)
     }
 
-    /// Resolve from `LC_MESSAGES` and `LANG`.
+    /// Resolve from `LC_ALL`, `LC_MESSAGES`, and `LANG`.
     #[must_use]
     pub fn from_env() -> Self {
+        let lc_all = env::var("LC_ALL").ok();
         let lc_messages = env::var("LC_MESSAGES").ok();
         let lang = env::var("LANG").ok();
-        Self::resolve(None, lc_messages.as_deref(), lang.as_deref())
+        Self::resolve(
+            None,
+            lc_all.as_deref(),
+            lc_messages.as_deref(),
+            lang.as_deref(),
+        )
     }
 }
 

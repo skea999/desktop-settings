@@ -5,7 +5,8 @@ Upstream: current awww. Status: **action-only**.
 awww has no configuration file. Implemented behavior:
 
 - wallpaper picker and direct path entry;
-- runs `awww img`;
+- canonicalizes the image to an absolute regular file and runs
+  `awww img -- <path>`;
 - rewrites every matching `awww img` or legacy `swww img` startup entry;
 - adds `awww-daemon` and the image entry when missing;
 - removal deletes every matching wallpaper and daemon entry;

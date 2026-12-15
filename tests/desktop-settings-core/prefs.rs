@@ -3,6 +3,7 @@
 use std::fs;
 use std::path::PathBuf;
 
+use desktop_settings_core::fs::guard::{GuardError, MAX_CONFIG_BYTES};
 use desktop_settings_core::prefs::{Preferences, PrefsError};
 
 #[path = "../support/temp.rs"]
@@ -94,6 +95,36 @@ fn save_replaces_content_and_leaves_no_temporary_file() {
         entries[0].to_string_lossy(),
         path.file_name().expect("file name").to_string_lossy()
     );
+}
+
+#[test]
+fn load_rejects_a_file_larger_than_one_mib() {
+    let path = fixture_path("too-large");
+    fs::create_dir_all(path.parent().expect("parent")).expect("create parent");
+    fs::File::create(&path)
+        .expect("create file")
+        .set_len(MAX_CONFIG_BYTES + 1)
+        .expect("extend file");
+
+    let error = Preferences::load(&path).expect_err("large preferences must fail");
+
+    assert!(matches!(
+        error,
+        PrefsError::Guard(GuardError::TooLarge { .. })
+    ));
+}
+
+#[test]
+fn load_rejects_a_directory() {
+    let path = fixture_path("directory");
+    fs::create_dir_all(&path).expect("create directory");
+
+    let error = Preferences::load(&path).expect_err("directory must fail");
+
+    assert!(matches!(
+        error,
+        PrefsError::Guard(GuardError::NotRegular { .. })
+    ));
 }
 
 #[test]

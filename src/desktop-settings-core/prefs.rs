@@ -1,12 +1,12 @@
 //! Application preferences, stored under the XDG config directory.
 
-use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 use crate::fs::atomic::{self, AtomicError};
+use crate::fs::guard::{self, GuardError};
 
 /// User preferences that survive restarts.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -19,16 +19,13 @@ pub struct Preferences {
 impl Preferences {
     /// Load preferences from `path`. A missing file loads defaults.
     pub fn load(path: &Path) -> Result<Self, PrefsError> {
-        let contents = match fs::read_to_string(path) {
-            Ok(contents) => contents,
-            Err(source) if source.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
-            Err(source) => {
-                return Err(PrefsError::Read {
-                    path: path.to_path_buf(),
-                    source,
-                });
-            }
+        let Some(bytes) = guard::read_optional(path)? else {
+            return Ok(Self::default());
         };
+        let contents = String::from_utf8(bytes).map_err(|_| PrefsError::Read {
+            path: path.to_path_buf(),
+            source: io::Error::new(io::ErrorKind::InvalidData, "preferences are not UTF-8"),
+        })?;
         toml::from_str(&contents).map_err(|source| PrefsError::Parse {
             path: path.to_path_buf(),
             source,
@@ -48,6 +45,8 @@ impl Preferences {
 pub enum PrefsError {
     #[error("cannot read preferences at {path}: {source}")]
     Read { path: PathBuf, source: io::Error },
+    #[error(transparent)]
+    Guard(#[from] GuardError),
     #[error("cannot parse preferences at {path}: {source}")]
     Parse {
         path: PathBuf,

@@ -2,11 +2,14 @@
 
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, chown, symlink};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
+use desktop_settings_core::fs::guard::MAX_CONFIG_BYTES;
 use desktop_settings_core::privilege::{
-    INSTALLED_HELPER_PATH, PrivilegedComponent, apply_with_pkexec, helper_path,
-    privileged_apply_in, validate_helper,
+    INSTALLED_HELPER_PATH, PrivilegedComponent, apply_with_pkexec, create_private_upload,
+    helper_path, privileged_apply_in, validate_helper,
 };
 
 fn root(name: &str) -> PathBuf {
@@ -32,32 +35,61 @@ fn is_root_owned(path: &Path) -> bool {
         == 0
 }
 
-#[test]
-fn privileged_apply_verifies_validates_and_writes() {
-    let root = root("apply");
+fn owner(path: &Path) -> u32 {
+    fs::metadata(path).expect("metadata").uid()
+}
+
+fn mode(path: &Path) -> u32 {
+    fs::metadata(path).expect("metadata").permissions().mode() & 0o777
+}
+
+fn greetd_document(command: &str) -> String {
+    format!("[default_session]\ncommand = \"{command}\"\nuser = \"greeter\"\n")
+}
+
+struct ApplyFixture {
+    root: PathBuf,
+    target: PathBuf,
+    original: PathBuf,
+    proposed: PathBuf,
+}
+
+fn fixture(name: &str, original_text: &str, proposed_text: &str) -> ApplyFixture {
+    let root = root(name);
     let target = root.join("config.toml");
-    let original_text =
-        "[default_session]\ncommand = \"agreety --cmd /bin/sh\"\nuser = \"greeter\"\n";
-    let proposed_text =
-        "[default_session]\ncommand = \"agreety --cmd /bin/zsh\"\nuser = \"greeter\"\n";
-    fs::write(&target, original_text).expect("write target");
     let original = root.join("original.tmp");
     let proposed = root.join("proposed.tmp");
+    fs::write(&target, original_text).expect("write target");
     fs::write(&original, original_text).expect("write original");
     fs::write(&proposed, proposed_text).expect("write proposed");
+    ApplyFixture {
+        root,
+        target,
+        original,
+        proposed,
+    }
+}
+
+#[test]
+fn privileged_apply_verifies_validates_and_writes() {
+    let original_text = greetd_document("agreety --cmd /bin/sh");
+    let proposed_text = greetd_document("agreety --cmd /bin/zsh");
+    let fixture = fixture("apply", &original_text, &proposed_text);
+    let uid = owner(&fixture.original);
 
     privileged_apply_in(
-        &root,
+        &fixture.root,
         PrivilegedComponent::Greetd,
-        &target,
-        &original,
-        &proposed,
+        &fixture.target,
+        &fixture.original,
+        &fixture.proposed,
         false,
+        uid,
     )
     .expect("privileged apply");
 
-    assert_eq!(fs::read_to_string(&target).unwrap(), proposed_text);
-    let backups = fs::read_dir(&root)
+    assert_eq!(fs::read_to_string(&fixture.target).unwrap(), proposed_text);
+    let backups = fs::read_dir(&fixture.root)
         .unwrap()
         .filter_map(Result::ok)
         .filter(|entry| entry.file_name().to_string_lossy().contains("backup"))
@@ -65,44 +97,231 @@ fn privileged_apply_verifies_validates_and_writes() {
     assert!(backups >= 1, "backup missing");
 
     // External changes are refused.
-    fs::write(&target, "changed\n").expect("change target");
+    fs::write(&fixture.target, "changed\n").expect("change target");
     let error = privileged_apply_in(
-        &root,
+        &fixture.root,
         PrivilegedComponent::Greetd,
-        &target,
-        &original,
-        &proposed,
+        &fixture.target,
+        &fixture.original,
+        &fixture.proposed,
         false,
+        uid,
     )
     .expect_err("external change must fail");
     assert!(error.contains("changed on disk"), "{error}");
 
     // Targets outside the allowed root are refused.
-    let outside = root.join("other.toml");
-    fs::write(&outside, original_text).expect("write outside");
+    let outside = fixture.root.join("other.toml");
+    fs::write(&outside, &original_text).expect("write outside");
     let error = privileged_apply_in(
-        &root,
+        &fixture.root,
         PrivilegedComponent::Greetd,
         &outside,
-        &original,
-        &proposed,
+        &fixture.original,
+        &fixture.proposed,
         false,
+        uid,
     )
     .expect_err("outside target must fail");
     assert!(error.contains("refusing"), "{error}");
 
     // An invalid draft is refused even with overwrite.
-    fs::write(&proposed, "[terminal\n").expect("write invalid");
+    fs::write(&fixture.proposed, "[terminal\n").expect("write invalid");
+    let error = privileged_apply_in(
+        &fixture.root,
+        PrivilegedComponent::Greetd,
+        &fixture.target,
+        &fixture.original,
+        &fixture.proposed,
+        true,
+        uid,
+    )
+    .expect_err("invalid draft must fail");
+    assert_eq!(error, "invalid configuration: parse error");
+}
+
+#[test]
+fn new_privileged_files_use_0600() {
+    for (component, file_name, proposed) in [
+        (
+            PrivilegedComponent::Greetd,
+            "config.toml",
+            greetd_document("agreety --cmd /bin/sh"),
+        ),
+        (
+            PrivilegedComponent::Regreet,
+            "regreet.toml",
+            "[background]\npath = \"/tmp/bg.png\"\n".to_owned(),
+        ),
+    ] {
+        let root = root(component.name());
+        let target = root.join(file_name);
+        let original = root.join("original.tmp");
+        let proposed_path = root.join("proposed.tmp");
+        fs::write(&original, b"").expect("write original");
+        fs::write(&proposed_path, proposed.as_bytes()).expect("write proposed");
+        let uid = owner(&original);
+
+        privileged_apply_in(
+            &root,
+            component,
+            &target,
+            &original,
+            &proposed_path,
+            false,
+            uid,
+        )
+        .expect("privileged apply");
+
+        assert_eq!(mode(&target), 0o600, "{} new file mode", component.name());
+    }
+}
+
+#[test]
+fn existing_privileged_mode_is_preserved() {
+    let original_text = greetd_document("agreety --cmd /bin/sh");
+    let proposed_text = greetd_document("agreety --cmd /bin/zsh");
+    let fixture = fixture("preserve-mode", &original_text, &proposed_text);
+    fs::set_permissions(&fixture.target, fs::Permissions::from_mode(0o640))
+        .expect("set target mode");
+
+    privileged_apply_in(
+        &fixture.root,
+        PrivilegedComponent::Greetd,
+        &fixture.target,
+        &fixture.original,
+        &fixture.proposed,
+        false,
+        owner(&fixture.original),
+    )
+    .expect("privileged apply");
+
+    assert_eq!(mode(&fixture.target), 0o640);
+    assert_eq!(fs::read_to_string(&fixture.target).unwrap(), proposed_text);
+}
+
+#[test]
+fn symlinked_uploads_are_rejected() {
+    let root = root("symlink-upload");
+    let target = root.join("config.toml");
+    let original_text = greetd_document("agreety --cmd /bin/sh");
+    fs::write(&target, &original_text).expect("write target");
+    let real = root.join("real.tmp");
+    let original = root.join("original.tmp");
+    let proposed = root.join("proposed.tmp");
+    fs::write(&real, &original_text).expect("write real");
+    fs::write(&proposed, &original_text).expect("write proposed");
+    symlink(&real, &original).expect("create symlink");
+
     let error = privileged_apply_in(
         &root,
         PrivilegedComponent::Greetd,
         &target,
         &original,
         &proposed,
-        true,
+        false,
+        owner(&real),
     )
-    .expect_err("invalid draft must fail");
-    assert!(!error.is_empty());
+    .expect_err("symlink upload must fail");
+    assert!(error.contains("not a regular file"), "{error}");
+}
+
+#[test]
+fn wrong_owner_is_rejected() {
+    let text = greetd_document("agreety --cmd /bin/sh");
+    let fixture = fixture("wrong-owner", &text, &text);
+    let wrong_uid = owner(&fixture.original).wrapping_add(1);
+
+    let error = privileged_apply_in(
+        &fixture.root,
+        PrivilegedComponent::Greetd,
+        &fixture.target,
+        &fixture.original,
+        &fixture.proposed,
+        false,
+        wrong_uid,
+    )
+    .expect_err("foreign-owned upload must fail");
+    assert!(error.contains("not owned by the caller"), "{error}");
+}
+
+#[test]
+fn oversized_upload_is_rejected() {
+    let root = root("oversized-upload");
+    let target = root.join("config.toml");
+    let original = root.join("original.tmp");
+    let proposed = root.join("proposed.tmp");
+    fs::File::create(&original)
+        .expect("create original")
+        .set_len(MAX_CONFIG_BYTES + 1)
+        .expect("extend original");
+    let proposed_text = greetd_document("agreety --cmd /bin/sh");
+    fs::write(&proposed, &proposed_text).expect("write proposed");
+
+    let error = privileged_apply_in(
+        &root,
+        PrivilegedComponent::Greetd,
+        &target,
+        &original,
+        &proposed,
+        false,
+        owner(&original),
+    )
+    .expect_err("oversized upload must fail");
+    assert!(error.contains("larger than 1 MiB"), "{error}");
+}
+
+#[test]
+fn parse_errors_do_not_echo_config_contents() {
+    let original_text = greetd_document("agreety --cmd /bin/sh");
+    let secret = ["TOP", "SECRET", "TOKEN_123"].concat();
+    let proposed_text = format!("[default_session]\ncommand = \"{secret}\n");
+    let fixture = fixture("redacted-error", &original_text, &proposed_text);
+
+    let error = privileged_apply_in(
+        &fixture.root,
+        PrivilegedComponent::Greetd,
+        &fixture.target,
+        &fixture.original,
+        &fixture.proposed,
+        true,
+        owner(&fixture.original),
+    )
+    .expect_err("invalid config must fail");
+    assert_eq!(error, "invalid configuration: parse error");
+    assert!(!error.contains(secret), "{error}");
+}
+
+#[test]
+fn private_upload_staging_is_private_and_cleaned_up() {
+    let upload = create_private_upload(b"original", b"proposed").expect("create upload");
+    let directory = upload.directory().to_path_buf();
+    assert_eq!(mode(&directory), 0o700);
+    assert_eq!(mode(upload.original_path()), 0o600);
+    assert_eq!(mode(upload.proposed_path()), 0o600);
+    assert_eq!(fs::read(upload.original_path()).unwrap(), b"original");
+    assert_eq!(fs::read(upload.proposed_path()).unwrap(), b"proposed");
+    assert!(directory.starts_with(std::env::temp_dir()));
+
+    drop(upload);
+    assert!(!directory.exists(), "staging directory must be removed");
+}
+
+#[test]
+fn private_upload_staging_is_cleaned_up_on_panic() {
+    let captured = Arc::new(Mutex::new(None::<PathBuf>));
+    let captured_in = Arc::clone(&captured);
+    let result = catch_unwind(AssertUnwindSafe(move || {
+        let upload = create_private_upload(b"original", b"proposed").expect("create upload");
+        *captured_in.lock().expect("lock") = Some(upload.directory().to_path_buf());
+        panic!("simulated panic after staging");
+    }));
+    assert!(result.is_err());
+    let directory = captured.lock().expect("lock").clone().expect("path");
+    assert!(
+        !directory.exists(),
+        "staging directory must be removed on panic"
+    );
 }
 
 #[test]

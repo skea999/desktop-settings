@@ -33,11 +33,43 @@ fn message_ids(catalog: &str) -> BTreeSet<&str> {
 #[test]
 fn explicit_locale_wins() {
     assert_eq!(
-        Locale::resolve(Some("it-IT"), Some("en_US.UTF-8"), Some("en_US.UTF-8")),
+        Locale::resolve(
+            Some("it-IT"),
+            Some("en_US.UTF-8"),
+            Some("en_US.UTF-8"),
+            Some("en_US.UTF-8"),
+        ),
         Locale::ItIt
     );
     assert_eq!(
-        Locale::resolve(Some("en-US"), Some("it_IT.UTF-8"), Some("it_IT.UTF-8")),
+        Locale::resolve(
+            Some("en-US"),
+            Some("it_IT.UTF-8"),
+            Some("it_IT.UTF-8"),
+            Some("it_IT.UTF-8"),
+        ),
+        Locale::EnUs
+    );
+}
+
+#[test]
+fn lc_all_wins_over_lc_messages_and_lang() {
+    assert_eq!(
+        Locale::resolve(
+            None,
+            Some("it_IT.UTF-8"),
+            Some("en_US.UTF-8"),
+            Some("en_US.UTF-8"),
+        ),
+        Locale::ItIt
+    );
+    assert_eq!(
+        Locale::resolve(
+            None,
+            Some("en_US.UTF-8"),
+            Some("it_IT.UTF-8"),
+            Some("it_IT.UTF-8"),
+        ),
         Locale::EnUs
     );
 }
@@ -45,15 +77,22 @@ fn explicit_locale_wins() {
 #[test]
 fn lc_messages_wins_over_lang() {
     assert_eq!(
-        Locale::resolve(None, Some("it_IT.UTF-8"), Some("en_US.UTF-8")),
+        Locale::resolve(None, None, Some("it_IT.UTF-8"), Some("en_US.UTF-8")),
         Locale::ItIt
     );
 }
 
 #[test]
 fn unknown_and_missing_tags_fall_back_to_english() {
-    assert_eq!(Locale::resolve(Some("fr-FR"), None, None), Locale::EnUs);
-    assert_eq!(Locale::resolve(None, None, None), Locale::EnUs);
+    assert_eq!(
+        Locale::resolve(Some("fr-FR"), None, None, None),
+        Locale::EnUs
+    );
+    assert_eq!(Locale::resolve(None, None, None, None), Locale::EnUs);
+    assert_eq!(
+        Locale::resolve(Some("fr-FR"), Some("it_IT.UTF-8"), None, None),
+        Locale::ItIt
+    );
 }
 
 #[test]

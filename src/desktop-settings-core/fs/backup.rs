@@ -49,28 +49,42 @@ pub fn prune(path: &Path, keep: usize) -> Result<(), BackupError> {
             source,
         })?
         .filter_map(|entry| entry.ok())
-        .map(|entry| entry.path())
-        .filter(|entry| {
-            entry
-                .file_name()
-                .is_some_and(|name| name.to_string_lossy().starts_with(&prefix))
+        .filter(|entry| entry.file_type().is_ok_and(|file_type| file_type.is_file()))
+        .filter_map(|entry| {
+            let name = entry.file_name();
+            let key = backup_key(&name.to_string_lossy(), &prefix)?;
+            Some((entry.path(), key))
         })
         .collect::<Vec<_>>();
-    backups.sort_by_key(|backup| backup_key(backup, &prefix));
+    backups.sort_by(|left, right| left.1.cmp(&right.1));
     let remove = backups.len().saturating_sub(keep);
-    for old in backups.into_iter().take(remove) {
+    for (old, _) in backups.into_iter().take(remove) {
         fs::remove_file(&old).map_err(|source| BackupError::Remove { path: old, source })?;
     }
     Ok(())
 }
 
-fn backup_key(path: &Path, prefix: &str) -> (String, u64) {
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let suffix = name.strip_prefix(prefix).unwrap_or("");
-    match suffix.split_once('-') {
-        Some((stamp, counter)) => (stamp.to_owned(), counter.parse().unwrap_or(u64::MAX)),
-        None => (suffix.to_owned(), 0),
+fn backup_key(name: &str, prefix: &str) -> Option<(String, u64)> {
+    let suffix = name.strip_prefix(prefix)?;
+    let stamp = suffix.get(..15)?;
+    let stamp_bytes = stamp.as_bytes();
+    if stamp_bytes[8] != b'T'
+        || !stamp_bytes[..8].iter().all(u8::is_ascii_digit)
+        || !stamp_bytes[9..].iter().all(u8::is_ascii_digit)
+    {
+        return None;
     }
+    let rest = &suffix[15..];
+    let counter = if rest.is_empty() {
+        0
+    } else {
+        let digits = rest.strip_prefix('-')?;
+        if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        digits.parse::<u64>().ok()?
+    };
+    Some((stamp.to_owned(), counter))
 }
 
 fn backup_path(path: &Path, stamp: &str) -> PathBuf {

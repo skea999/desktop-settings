@@ -1,5 +1,13 @@
 #!/bin/sh
+[ "$#" -eq 3 ] || exit 2
 [ "$1" = "img" ] || exit 2
-[ -f "$2" ] || exit 2
-if [ -n "${AWWW_LOG:-}" ]; then printf '%s\n' "$2" >> "$AWWW_LOG"; fi
+[ "$2" = "--" ] || exit 2
+case "$3" in
+/*) ;;
+*) exit 2 ;;
+esac
+[ -f "$3" ] || exit 2
+if [ -n "${AWWW_LOG:-}" ]; then
+  printf '%s\n' "$1" "$2" "$3" >> "$AWWW_LOG"
+fi
 exit 0

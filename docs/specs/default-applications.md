@@ -65,6 +65,11 @@ Only visible `Type=Application` entries are offered. Exclude
 `NoDisplay=true` and `Hidden=true`. Show `Name`; fall back to the first
 localized `Name[...]` value when `Name` is absent.
 
+Relative XDG environment paths are ignored per the XDG Base Directory
+specification. Directory symlinks are not followed, scan cycles are skipped,
+and entries larger than 1 MiB or non-regular files are ignored. Mimeapps read
+sources use the same bounded regular-file reads.
+
 ## 5. Roles
 
 A role owns a fixed set of MIME keys. Writing a role sets every key to the

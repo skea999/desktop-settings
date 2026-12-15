@@ -88,7 +88,8 @@ Three binaries ship: `desktop-settings` (GUI), `dsctl` (headless), and
 ### `desktop-settings-i18n`
 
 - Fluent catalogs compiled in with `include_str!`; no catalogs on disk.
-- Locale resolution from `$LC_MESSAGES`/`$LANG` with `en-US` fallback.
+- Locale resolution from `$LC_ALL`/`$LC_MESSAGES`/`$LANG` with `en-US`
+  fallback.
 - Shared by GUI and CLI; depends on nothing of ours.
 
 ### `desktop-settings-gui`
