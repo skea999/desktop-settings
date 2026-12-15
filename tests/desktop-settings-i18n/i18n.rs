@@ -173,3 +173,20 @@ fn every_gui_catalog_key_exists_in_both_locales() {
         }
     }
 }
+
+#[test]
+fn niri_gradient_spring_and_output_keys_exist_in_both_locales() {
+    let keys = [
+        "niri-animations-on",
+        "niri-animation-damping-ratio",
+        "niri-animation-stiffness",
+        "niri-animation-epsilon",
+        "niri-animation-custom-shader",
+        "niri-layout-border-active-gradient",
+        "niri-layout-insert-hint-gradient",
+        "niri-rule-border-active-gradient",
+        "niri-rule-tab-urgent-gradient",
+        "niri-output-mode-custom",
+    ];
+    assert_keys_in_both_locales(&keys);
+}

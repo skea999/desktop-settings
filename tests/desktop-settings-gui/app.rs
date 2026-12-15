@@ -3327,3 +3327,150 @@ fn niri_output_extras_switch_and_recent_gui_reach_the_file() {
     assert_eq!(values.recent_windows_highlight_padding, Some(20.0));
     assert_eq!(values.recent_windows_previews_max_scale, Some(0.4));
 }
+
+#[test]
+fn niri_gradients_springs_cubic_and_custom_output_gui_reach_file() {
+    let path = temp_niri(
+        "niri-deferred-gui",
+        b"layout {\n    gaps 8\n}\noutput \"eDP-1\" {\n    mode \"1920x1080@100\"\n}\nwindow-rule {\n    match app-id=\"firefox\"\n}\n",
+    );
+    let mut app = niri_app(path.clone());
+    let _ = app.update(Message::SelectComponent(Component::Niri));
+    for (field, value) in [
+        (
+            NiriField::LayoutBorderActiveGradient,
+            "from=\"#ff0000\" to=\"#0000ff\" angle=90 relative-to=\"workspace-view\" in=\"oklch longer hue\"",
+        ),
+        (
+            NiriField::LayoutInsertHintGradient,
+            "from=\"#ff0000\" to=\"#00ff00\" in=\"oklab\"",
+        ),
+        (
+            NiriField::Animation(
+                NiriAnimationKind::WorkspaceSwitch,
+                NiriAnimationField::DampingRatio,
+            ),
+            "0.7",
+        ),
+        (
+            NiriField::Animation(
+                NiriAnimationKind::WorkspaceSwitch,
+                NiriAnimationField::Stiffness,
+            ),
+            "900",
+        ),
+        (
+            NiriField::Animation(
+                NiriAnimationKind::WorkspaceSwitch,
+                NiriAnimationField::Epsilon,
+            ),
+            "0.001",
+        ),
+        (
+            NiriField::Animation(NiriAnimationKind::WindowMovement, NiriAnimationField::Curve),
+            "cubic-bezier(0.1,0.2,0.3,1.0)",
+        ),
+        (
+            NiriField::Animation(
+                NiriAnimationKind::WindowResize,
+                NiriAnimationField::CustomShader,
+            ),
+            "resize.glsl",
+        ),
+        (NiriField::WindowOpenSpringDampingRatio, "0.6"),
+        (NiriField::WindowOpenSpringStiffness, "700"),
+        (NiriField::WindowOpenSpringEpsilon, "0.002"),
+        (NiriField::WindowOpenCustomShader, "open.glsl"),
+        (NiriField::WindowCloseCurve, "linear"),
+    ] {
+        let _ = app.update(Message::NiriText(field, value.to_owned()));
+    }
+    let _ = app.update(Message::NiriWindowRuleText(
+        0,
+        NiriWindowRuleField::BorderActiveGradient,
+        "from=\"#000000\" to=\"#ffffff\" angle=180".to_owned(),
+    ));
+    let _ = app.update(Message::NiriWindowRuleText(
+        0,
+        NiriWindowRuleField::TabIndicatorActiveGradient,
+        "from=\"#111111\" to=\"#222222\" in=\"oklch longer hue\"".to_owned(),
+    ));
+    let _ = app.update(Message::NiriBool(NiriField::WindowOpenOff, true));
+    let _ = app.update(Message::NiriOutputBool(
+        0,
+        NiriOutputField::ModeCustom,
+        true,
+    ));
+    let _ = app.update(Message::Apply(Component::Niri));
+
+    let rendered = std::fs::read_to_string(&path).unwrap();
+    assert!(
+        rendered.contains("mode custom=true \"1920x1080@100\""),
+        "{rendered}"
+    );
+    let parsed = NiriConfig::parse(rendered).expect("parse deferred GUI output");
+    let values = parsed.values();
+    let gradient = values
+        .layout_border_active_gradient
+        .as_ref()
+        .expect("border gradient");
+    assert_eq!(gradient.from.as_deref(), Some("#ff0000"));
+    assert_eq!(gradient.to.as_deref(), Some("#0000ff"));
+    assert_eq!(gradient.angle, Some(90));
+    assert_eq!(gradient.relative_to.as_deref(), Some("workspace-view"));
+    assert_eq!(gradient.in_.as_deref(), Some("oklch longer hue"));
+    assert_eq!(
+        values
+            .layout_insert_hint_gradient
+            .as_ref()
+            .and_then(|gradient| gradient.in_.as_deref()),
+        Some("oklab")
+    );
+    let spring = values
+        .animations_workspace_switch
+        .spring
+        .as_ref()
+        .expect("workspace spring");
+    assert_eq!(spring.damping_ratio, Some(0.7));
+    assert_eq!(spring.stiffness, Some(900));
+    assert_eq!(spring.epsilon, Some(0.001));
+    assert_eq!(
+        values.animations_window_movement.curve.as_deref(),
+        Some("cubic-bezier 0.1 0.2 0.3 1")
+    );
+    assert_eq!(
+        values.animations_window_resize.custom_shader.as_deref(),
+        Some("resize.glsl")
+    );
+    assert_eq!(values.animations_window_open_off, Some(true));
+    assert_eq!(
+        values
+            .animations_window_open_spring
+            .as_ref()
+            .and_then(|spring| spring.damping_ratio),
+        Some(0.6)
+    );
+    assert_eq!(
+        values.animations_window_open_custom_shader.as_deref(),
+        Some("open.glsl")
+    );
+    assert_eq!(
+        values.animations_window_close_curve.as_deref(),
+        Some("linear")
+    );
+    let rule = &values.window_rules[0];
+    assert_eq!(
+        rule.border_active_gradient
+            .as_ref()
+            .and_then(|gradient| gradient.angle),
+        Some(180)
+    );
+    assert_eq!(
+        rule.tab_indicator
+            .as_ref()
+            .and_then(|tab| tab.active_gradient.as_ref())
+            .and_then(|gradient| gradient.in_.as_deref()),
+        Some("oklch longer hue")
+    );
+    assert_eq!(values.outputs[0].mode_custom, Some(true));
+}

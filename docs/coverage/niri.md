@@ -6,17 +6,21 @@ the explicit deferred list remains preserved untouched).
 Implemented groups:
 
 - **layout:** gaps, struts, border/focus-ring off/on, width and
-  active/inactive/urgent colours, shadow off/on with offset/softness/spread/
-  draw-behind-window/colour/inactive-colour, tab-indicator off/on, flags, gap,
-  width, length, position, gaps-between-tabs, corner radius and colours,
-  insert-hint off/on and colour, preset column widths, default column width,
+  active/inactive/urgent colours and inline gradients, shadow off/on with
+  offset/softness/spread/draw-behind-window/colour/inactive-colour,
+  tab-indicator off/on, flags, gap, width, length, position, gaps-between-tabs,
+  corner radius and colours plus active/inactive/urgent gradients, insert-hint
+  off/on, colour and gradient, preset column widths, default column width,
   preset window heights, center-focused-column, always-center-single-column,
   empty-workspace-above-first, default-column-display and background-color.
-- **animations:** global off/slowdown, window-open/close duration/curve, and
-  workspace-switch, horizontal-view-movement, window-movement, window-resize,
+- **animations:** global off/on/slowdown, window-open/close off/easing/spring
+  and custom-shader, and workspace-switch, horizontal-view-movement,
+  window-movement, window-resize (with custom-shader),
   config-notification-open-close, exit-confirmation-open-close,
-  screenshot-ui-open, overview-open-close and recent-windows-close with off,
-  duration-ms and curve.
+  screenshot-ui-open, overview-open-close and recent-windows-close with
+  off/easing/spring. Curves include linear/ease-out-quad/ease-out-cubic/
+  ease-out-expo and four-argument cubic-bezier; springs include damping-ratio,
+  stiffness and epsilon with upstream ranges. Top-level `on` clears `off`.
 - **input:** keyboard xkb layout/rules/model/variant/options/file, repeat-delay,
   repeat-rate, track-layout, numlock; full touchpad and mouse libinput fields
   (off, tap, natural-scroll, dwt/dwtp, drag/drag-lock, accel speed/profile,
@@ -26,8 +30,9 @@ Implemented groups:
   (presence + mode), trackpoint, trackball, tablet calibration/map/left-handed,
   touch extras, disable-power-key-handling, workspace-auto-back-and-forth and
   mod keys.
-- **outputs:** name, off, mode, scale, position, transform, variable-refresh-rate,
-  focus-at-startup, background-color, backdrop-color, hot-corners and modeline.
+- **outputs:** name, off, mode and custom mode flag, scale, position, transform,
+  variable-refresh-rate, focus-at-startup, background-color, backdrop-color,
+  hot-corners and modeline.
 - **cursor:** xcursor-size/xcursor-theme, hide-when-typing and
   hide-after-inactive-ms.
 - **misc:** screenshot-path, hotkey-overlay skip-at-startup/hide-not-bound,
@@ -39,8 +44,8 @@ Implemented groups:
   highlight active/urgent colour, padding, corner-radius, previews max-height
   and max-scale.
 - **window rules:** app-id/title and boolean match predicates, excludes, open
-  behavior, sizes, border, focus-ring, tab-indicator colours (gradient
-  overrides preserved), draw-border-with-background, corner radius/clip,
+  behavior, sizes, border, focus-ring and tab-indicator colours and gradient
+  overrides, draw-border-with-background, corner radius/clip,
   float/block-out/VRR, default column display/floating position, scroll factor,
   tiled state, defaults, opacity, shadow incl. offset. Rule identity includes
   every match predicate and excludes; only byte-identical duplicate identities
@@ -50,19 +55,31 @@ Implemented groups:
   at-startup and excludes; only byte-identical duplicate identities are
   rejected.
 - **touchscreen:** off, map-to-output and calibration-matrix (same schema as
-  upstream `Touch`, never touchpad fields).
+  upstream `Touch`, never touchpad fields); map-to-output is available in
+  model, CLI scalar set, and GUI, and matrices stay six finite values.
 - **debug:** 17 flags, preview-render, DRM device paths and ignore list.
 
 Deferred / preserved untouched explicitly:
 
 | Group | Deferred items |
 |---|---|
-| layout | border/focus-ring/tab-indicator/insert-hint gradients; per-output `layout {}` and per-workspace `layout {}` override blocks |
-| animations | spring parameters (`spring damping-ratio= stiffness= epsilon=`) are preserved untouched, but combining spring with curve/duration-ms edits is rejected; `custom-shader`, extra cubic-bezier control-point arguments (multi-argument curve forms stay unmanaged); `vertical-view-movement` does not exist in upstream 25.11 |
+| layout | per-output `layout {}` and per-workspace `layout {}` override blocks |
+| animations | `vertical-view-movement` does not exist in upstream 25.11 |
 | input | scroll-factor split horizontal=/vertical= property forms are preserved untouched (scalar base is editable) |
 | recent-windows | `binds {}` and bind filter/scope properties |
 | output | output `layout {}` override blocks |
-| rules | gradient colour overrides (solid colours editable); unknown match predicates keep the rule unmanaged and untouched |
+| rules | unknown match predicates keep the rule unmanaged and untouched |
+
+Gradients are inline property nodes (`from`, `to`, `angle`, `relative-to`,
+`in`) with no child stops; gradient nodes that use children or invalid property
+forms are left untouched as unmanaged. Layer rules have no gradient slots.
+Window-rule gradient overrides are editable through typed JSON and GUI fields.
+
+Modelines keep their fixed 11-argument shape: per-item `output-modeline add`
+accepts a full 11-token JSON array (or 11-token string) only when no modeline is
+set, `delete` is rejected with a fixed-length error, and `update`/`move` edit
+individual tokens. Ordering validation (`hdisplay < hsync-start < hsync-end <
+htotal` and vertical equivalents) rejects malformed modelines before write.
 
 Rule order is editable: per-item `item niri window-rules|layer-rules move` reorders
 the matching KDL nodes while leaving unmanaged rules and unknown child nodes in
@@ -74,6 +91,11 @@ ambiguity.
 All managed groups have CLI parity (`set` scalar paths and per-item `item`
 commands for outputs, environment, spawn, binds, workspaces, window rules, layer
 rules, rule excludes, preset column widths/heights, switch-event commands,
-output hot corners/modeline, and tablet/touch calibration matrices). GUI forms
-cover every new scalar group, and model, CLI, GUI and i18n tests assert parsed
-values.
+output hot corners/modeline, and tablet/touch calibration matrices). Gradient
+slots use nested scalar paths (`layout.border.active-gradient.from` and
+siblings, or a full inline spec at the slot path); animation springs use
+`animations.<group>.spring.{damping-ratio,stiffness,epsilon}`; curve paths
+accept cubic-bezier arguments; and output custom mode uses the per-output
+`mode_custom` JSON field. GUI forms cover every new group (gradient property
+fields, spring fields, cubic-bezier text, custom-shader, custom output mode,
+and animations on), and model, CLI, GUI and i18n tests assert parsed values.

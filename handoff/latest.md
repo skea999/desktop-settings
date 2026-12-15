@@ -1,10 +1,14 @@
 # Handoff
 
 **Active state:** `state/session-state.json`
-**Release:** `v0.46.0`
+**Release:** `v0.47.0`
 **Changelog:** `CHANGELOG.md`
 
 ## Current position
+
+Unreleased Niri 25.11 work adds layout/rule gradients, animation springs and
+cubic-bezier curves, custom-shader, animations on/off clearing, output custom
+mode, and fixed-length modeline per-item handling; all container gates pass.
 
 All backlogged integrations are implemented and released:
 
@@ -38,8 +42,8 @@ Release tarball and sha256 are published per tag; Nix runs only on tags.
 ## Next work
 
 - Raffi launchers are explicitly deferred backlog.
-- Raffi web searches are implemented; launchers remain deferred.
-- Complete partial integrations using `docs/coverage/`.
+- Complete partial integrations using `docs/coverage/` (Niri per-output
+  layout overrides and recent-windows binds remain deferred).
 - PII scan covers email and phone.
 - Duplicate audit: `docs/coverage/dependency-duplicates.md`; gate scoped to the shipped musl target.
 - `/etc/greetd` writes use the pkexec helper when the directory is not writable.

@@ -16,12 +16,18 @@ pub struct NiriValues {
     pub layout_border_active_color: Option<String>,
     pub layout_border_inactive_color: Option<String>,
     pub layout_border_urgent_color: Option<String>,
+    pub layout_border_active_gradient: Option<NiriGradient>,
+    pub layout_border_inactive_gradient: Option<NiriGradient>,
+    pub layout_border_urgent_gradient: Option<NiriGradient>,
     pub layout_focus_ring_width: Option<f64>,
     pub layout_focus_ring_off: Option<bool>,
     pub layout_focus_ring_on: Option<bool>,
     pub layout_focus_ring_active_color: Option<String>,
     pub layout_focus_ring_inactive_color: Option<String>,
     pub layout_focus_ring_urgent_color: Option<String>,
+    pub layout_focus_ring_active_gradient: Option<NiriGradient>,
+    pub layout_focus_ring_inactive_gradient: Option<NiriGradient>,
+    pub layout_focus_ring_urgent_gradient: Option<NiriGradient>,
     pub layout_shadow_off: Option<bool>,
     pub layout_shadow_on: Option<bool>,
     pub layout_shadow_offset_x: Option<f64>,
@@ -44,9 +50,13 @@ pub struct NiriValues {
     pub layout_tab_indicator_active_color: Option<String>,
     pub layout_tab_indicator_inactive_color: Option<String>,
     pub layout_tab_indicator_urgent_color: Option<String>,
+    pub layout_tab_indicator_active_gradient: Option<NiriGradient>,
+    pub layout_tab_indicator_inactive_gradient: Option<NiriGradient>,
+    pub layout_tab_indicator_urgent_gradient: Option<NiriGradient>,
     pub layout_insert_hint_off: Option<bool>,
     pub layout_insert_hint_on: Option<bool>,
     pub layout_insert_hint_color: Option<String>,
+    pub layout_insert_hint_gradient: Option<NiriGradient>,
     pub layout_preset_column_widths: Option<Vec<String>>,
     pub layout_default_column_width: Option<NiriRuleSize>,
     pub layout_preset_window_heights: Option<Vec<String>>,
@@ -56,11 +66,18 @@ pub struct NiriValues {
     pub layout_default_column_display: Option<String>,
     pub layout_background_color: Option<String>,
     pub animations_off: Option<bool>,
+    pub animations_on: Option<bool>,
     pub animations_slowdown: Option<f64>,
+    pub animations_window_open_off: Option<bool>,
     pub animations_window_open_ms: Option<u32>,
     pub animations_window_open_curve: Option<String>,
+    pub animations_window_open_spring: Option<NiriSpring>,
+    pub animations_window_open_custom_shader: Option<String>,
+    pub animations_window_close_off: Option<bool>,
     pub animations_window_close_ms: Option<u32>,
     pub animations_window_close_curve: Option<String>,
+    pub animations_window_close_spring: Option<NiriSpring>,
+    pub animations_window_close_custom_shader: Option<String>,
     pub animations_workspace_switch: NiriAnimation,
     pub animations_horizontal_view_movement: NiriAnimation,
     pub animations_window_movement: NiriAnimation,
@@ -203,10 +220,16 @@ pub struct NiriWindowRule {
     pub border_active_color: Option<String>,
     pub border_inactive_color: Option<String>,
     pub border_urgent_color: Option<String>,
+    pub border_active_gradient: Option<NiriGradient>,
+    pub border_inactive_gradient: Option<NiriGradient>,
+    pub border_urgent_gradient: Option<NiriGradient>,
     pub focus_ring_width: Option<f64>,
     pub focus_ring_active_color: Option<String>,
     pub focus_ring_inactive_color: Option<String>,
     pub focus_ring_urgent_color: Option<String>,
+    pub focus_ring_active_gradient: Option<NiriGradient>,
+    pub focus_ring_inactive_gradient: Option<NiriGradient>,
+    pub focus_ring_urgent_gradient: Option<NiriGradient>,
     pub tab_indicator: Option<NiriTabIndicatorRule>,
     pub draw_border_with_background: Option<bool>,
     pub default_column_width: Option<NiriRuleSize>,
@@ -238,6 +261,9 @@ pub struct NiriTabIndicatorRule {
     pub active_color: Option<String>,
     pub inactive_color: Option<String>,
     pub urgent_color: Option<String>,
+    pub active_gradient: Option<NiriGradient>,
+    pub inactive_gradient: Option<NiriGradient>,
+    pub urgent_gradient: Option<NiriGradient>,
 }
 
 /// Window-rule floating position.
@@ -268,6 +294,29 @@ pub struct NiriAnimation {
     pub off: Option<bool>,
     pub duration_ms: Option<u32>,
     pub curve: Option<String>,
+    pub spring: Option<NiriSpring>,
+    pub custom_shader: Option<String>,
+}
+
+/// Spring timing parameters for one animation group.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NiriSpring {
+    pub damping_ratio: Option<f64>,
+    pub stiffness: Option<u32>,
+    pub epsilon: Option<f64>,
+}
+
+/// Inline gradient node properties shared by layout and window-rule slots.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NiriGradient {
+    pub from: Option<String>,
+    pub to: Option<String>,
+    pub angle: Option<i16>,
+    pub relative_to: Option<String>,
+    #[serde(rename = "in", alias = "in_")]
+    pub in_: Option<String>,
 }
 
 /// Switch-event spawn bindings.
@@ -501,11 +550,15 @@ pub struct NiriEnvVar {
 }
 
 /// One managed Niri output.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct NiriOutput {
     pub name: String,
     pub mode: Option<String>,
+    #[serde(alias = "custom")]
+    pub mode_custom: Option<bool>,
+    #[serde(skip)]
+    pub custom: Option<bool>,
     pub scale: Option<f64>,
     pub position: Option<NiriPosition>,
     pub transform: Option<String>,
@@ -516,6 +569,34 @@ pub struct NiriOutput {
     pub backdrop_color: Option<String>,
     pub hot_corners: Option<NiriHotCorners>,
     pub modeline: Option<Vec<String>>,
+}
+
+impl NiriOutput {
+    /// True when either custom-mode field requests custom mode.
+    #[must_use]
+    pub fn mode_is_custom(&self) -> bool {
+        let requested = self.mode_custom == Some(true) || self.custom == Some(true);
+        let disabled = self.mode_custom == Some(false) || self.custom == Some(false);
+        requested && !disabled
+    }
+}
+
+impl PartialEq for NiriOutput {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name
+            && self.mode == other.mode
+            && self.mode_is_custom() == other.mode_is_custom()
+            && self.scale == other.scale
+            && self.position == other.position
+            && self.transform == other.transform
+            && self.variable_refresh_rate == other.variable_refresh_rate
+            && self.off == other.off
+            && self.focus_at_startup == other.focus_at_startup
+            && self.background_color == other.background_color
+            && self.backdrop_color == other.backdrop_color
+            && self.hot_corners == other.hot_corners
+            && self.modeline == other.modeline
+    }
 }
 
 /// Physical position of an output in the layout.

@@ -660,6 +660,8 @@ pub enum NiriEnvField {
 pub enum NiriOutputField {
     Name,
     Mode,
+    ModeCustom,
+    Custom,
     Scale,
     X,
     Y,
@@ -679,6 +681,8 @@ pub enum NiriAnimationKind {
     WorkspaceSwitch,
     HorizontalViewMovement,
     WindowMovement,
+    WindowOpen,
+    WindowClose,
     WindowResize,
     ConfigNotification,
     ExitConfirmation,
@@ -693,6 +697,10 @@ pub enum NiriAnimationField {
     Off,
     DurationMs,
     Curve,
+    DampingRatio,
+    Stiffness,
+    Epsilon,
+    CustomShader,
 }
 
 #[doc(hidden)]
@@ -710,11 +718,17 @@ pub enum NiriField {
     LayoutBorderActiveColor,
     LayoutBorderInactiveColor,
     LayoutBorderUrgentColor,
+    LayoutBorderActiveGradient,
+    LayoutBorderInactiveGradient,
+    LayoutBorderUrgentGradient,
     LayoutFocusRingOff,
     LayoutFocusRingOn,
     LayoutFocusRingActiveColor,
     LayoutFocusRingInactiveColor,
     LayoutFocusRingUrgentColor,
+    LayoutFocusRingActiveGradient,
+    LayoutFocusRingInactiveGradient,
+    LayoutFocusRingUrgentGradient,
     LayoutShadowOff,
     LayoutShadowOn,
     LayoutShadowOffsetX,
@@ -737,9 +751,13 @@ pub enum NiriField {
     LayoutTabIndicatorActiveColor,
     LayoutTabIndicatorInactiveColor,
     LayoutTabIndicatorUrgentColor,
+    LayoutTabIndicatorActiveGradient,
+    LayoutTabIndicatorInactiveGradient,
+    LayoutTabIndicatorUrgentGradient,
     LayoutInsertHintOff,
     LayoutInsertHintOn,
     LayoutInsertHintColor,
+    LayoutInsertHintGradient,
     LayoutPresetColumnWidths,
     LayoutDefaultColumnWidth,
     LayoutPresetWindowHeights,
@@ -749,11 +767,22 @@ pub enum NiriField {
     LayoutDefaultColumnDisplay,
     LayoutBackgroundColor,
     AnimationsOff,
+    AnimationsOn,
     AnimationsSlowdown,
+    WindowOpenOff,
     WindowOpenMs,
     WindowOpenCurve,
+    WindowOpenSpringDampingRatio,
+    WindowOpenSpringStiffness,
+    WindowOpenSpringEpsilon,
+    WindowOpenCustomShader,
+    WindowCloseOff,
     WindowCloseMs,
     WindowCloseCurve,
+    WindowCloseSpringDampingRatio,
+    WindowCloseSpringStiffness,
+    WindowCloseSpringEpsilon,
+    WindowCloseCustomShader,
     Animation(NiriAnimationKind, NiriAnimationField),
     KeyboardLayout,
     KeyboardXkbRules,
@@ -877,11 +906,6 @@ pub enum NiriField {
 impl NiriField {
     fn options(self) -> Option<&'static [&'static str]> {
         match self {
-            Self::WindowOpenCurve
-            | Self::WindowCloseCurve
-            | Self::Animation(_, NiriAnimationField::Curve) => {
-                Some(&["ease-out-quad", "ease-out-cubic", "ease-out-expo", "linear"])
-            }
             Self::KeyboardTrackLayout => Some(&["global", "window"]),
             Self::TouchpadAccelProfile | Self::MouseAccelProfile => Some(&["adaptive", "flat"]),
             Self::LayoutCenterFocusedColumn => Some(&["never", "always", "on-overflow"]),
@@ -972,8 +996,37 @@ impl NiriField {
             }
             Self::RecentWindowsPreviewsMaxHeight => "pixels, e.g. 480",
             Self::RecentWindowsPreviewsMaxScale => "0.0 to 1.0, e.g. 0.5",
+            Self::LayoutBorderActiveGradient
+            | Self::LayoutBorderInactiveGradient
+            | Self::LayoutBorderUrgentGradient
+            | Self::LayoutFocusRingActiveGradient
+            | Self::LayoutFocusRingInactiveGradient
+            | Self::LayoutFocusRingUrgentGradient
+            | Self::LayoutTabIndicatorActiveGradient
+            | Self::LayoutTabIndicatorInactiveGradient
+            | Self::LayoutTabIndicatorUrgentGradient
+            | Self::LayoutInsertHintGradient => {
+                "from=\"#000000\" to=\"#ffffff\" angle=180 relative-to=\"window\" in=\"srgb\""
+            }
+            Self::WindowOpenCurve
+            | Self::WindowCloseCurve
+            | Self::Animation(_, NiriAnimationField::Curve) => {
+                "linear, ease-out-quad, or cubic-bezier 0.1 0 0.9 1"
+            }
+            Self::WindowOpenCustomShader
+            | Self::WindowCloseCustomShader
+            | Self::Animation(_, NiriAnimationField::CustomShader) => "shader path or name",
+            Self::WindowOpenSpringDampingRatio | Self::WindowCloseSpringDampingRatio => {
+                "0.1 to 10.0, e.g. 1.0"
+            }
+            Self::WindowOpenSpringStiffness | Self::WindowCloseSpringStiffness => ">= 1, e.g. 1000",
+            Self::WindowOpenSpringEpsilon | Self::WindowCloseSpringEpsilon => {
+                "0.00001 to 0.1, e.g. 0.0001"
+            }
             Self::Animation(_, NiriAnimationField::DurationMs) => "milliseconds, e.g. 150",
-            Self::Animation(_, NiriAnimationField::Curve) => "e.g. ease-out-quad",
+            Self::Animation(_, NiriAnimationField::DampingRatio) => "0.1 to 10.0, e.g. 1.0",
+            Self::Animation(_, NiriAnimationField::Stiffness) => ">= 1, e.g. 1000",
+            Self::Animation(_, NiriAnimationField::Epsilon) => "0.00001 to 0.1, e.g. 0.0001",
             _ => "",
         }
     }
@@ -1001,6 +1054,7 @@ impl NiriOutputField {
         match self {
             Self::Name => "e.g. eDP-1",
             Self::Mode => "e.g. 1920x1080@60",
+            Self::ModeCustom | Self::Custom => "custom mode requires WxH@refresh",
             Self::Scale => "e.g. 1.5",
             Self::X | Self::Y => "pixels, e.g. 0",
             Self::BackgroundColor | Self::BackdropColor => "e.g. #001100",
@@ -1055,13 +1109,22 @@ pub enum NiriWindowRuleField {
     BorderActiveColor,
     BorderInactiveColor,
     BorderUrgentColor,
+    BorderActiveGradient,
+    BorderInactiveGradient,
+    BorderUrgentGradient,
     FocusRingWidth,
     FocusRingActiveColor,
     FocusRingInactiveColor,
     FocusRingUrgentColor,
+    FocusRingActiveGradient,
+    FocusRingInactiveGradient,
+    FocusRingUrgentGradient,
     TabIndicatorActiveColor,
     TabIndicatorInactiveColor,
     TabIndicatorUrgentColor,
+    TabIndicatorActiveGradient,
+    TabIndicatorInactiveGradient,
+    TabIndicatorUrgentGradient,
     DrawBorderWithBackground,
     DefaultColumnWidth,
     DefaultWindowHeight,
@@ -1140,6 +1203,17 @@ impl NiriWindowRuleField {
             | Self::FocusRingActiveColor
             | Self::FocusRingInactiveColor
             | Self::FocusRingUrgentColor => "e.g. #ff0000",
+            Self::BorderActiveGradient
+            | Self::BorderInactiveGradient
+            | Self::BorderUrgentGradient
+            | Self::FocusRingActiveGradient
+            | Self::FocusRingInactiveGradient
+            | Self::FocusRingUrgentGradient
+            | Self::TabIndicatorActiveGradient
+            | Self::TabIndicatorInactiveGradient
+            | Self::TabIndicatorUrgentGradient => {
+                "from=\"#000000\" to=\"#ffffff\" angle=180 relative-to=\"window\" in=\"srgb\""
+            }
             Self::TabIndicatorActiveColor
             | Self::TabIndicatorInactiveColor
             | Self::TabIndicatorUrgentColor => "e.g. #ff0000",
@@ -2985,7 +3059,17 @@ impl App {
                     "animations_window_open_ms"
                 )
             }
-            NiriField::WindowOpenCurve => values.animations_window_open_curve = string(),
+            NiriField::WindowOpenCurve => {
+                values.animations_window_open_curve =
+                    match parse_curve_field(value, "window-open.curve") {
+                        Ok(curve) => curve,
+                        Err(message) => {
+                            *error = Some(message);
+                            return;
+                        }
+                    };
+            }
+            NiriField::WindowOpenOff | NiriField::WindowCloseOff => {}
             NiriField::WindowCloseMs => {
                 values.animations_window_close_ms = parsed_value!(
                     error,
@@ -2994,7 +3078,100 @@ impl App {
                     "animations_window_close_ms"
                 )
             }
-            NiriField::WindowCloseCurve => values.animations_window_close_curve = string(),
+            NiriField::WindowCloseCurve => {
+                values.animations_window_close_curve =
+                    match parse_curve_field(value, "window-close.curve") {
+                        Ok(curve) => curve,
+                        Err(message) => {
+                            *error = Some(message);
+                            return;
+                        }
+                    };
+            }
+            NiriField::WindowOpenSpringDampingRatio => {
+                values.animations_window_open_ms = None;
+                values.animations_window_open_curve = None;
+                values
+                    .animations_window_open_spring
+                    .get_or_insert_with(niri::NiriSpring::template)
+                    .damping_ratio = parsed_value!(
+                    error,
+                    parse_optional_f64,
+                    value,
+                    "window-open.spring.damping-ratio"
+                );
+            }
+            NiriField::WindowOpenSpringStiffness => {
+                values.animations_window_open_ms = None;
+                values.animations_window_open_curve = None;
+                values
+                    .animations_window_open_spring
+                    .get_or_insert_with(niri::NiriSpring::template)
+                    .stiffness = parsed_value!(
+                    error,
+                    parse_optional_u32,
+                    value,
+                    "window-open.spring.stiffness"
+                );
+            }
+            NiriField::WindowOpenSpringEpsilon => {
+                values.animations_window_open_ms = None;
+                values.animations_window_open_curve = None;
+                values
+                    .animations_window_open_spring
+                    .get_or_insert_with(niri::NiriSpring::template)
+                    .epsilon = parsed_value!(
+                    error,
+                    parse_optional_f64,
+                    value,
+                    "window-open.spring.epsilon"
+                );
+            }
+            NiriField::WindowOpenCustomShader => {
+                values.animations_window_open_custom_shader = string();
+            }
+            NiriField::WindowCloseSpringDampingRatio => {
+                values.animations_window_close_ms = None;
+                values.animations_window_close_curve = None;
+                values
+                    .animations_window_close_spring
+                    .get_or_insert_with(niri::NiriSpring::template)
+                    .damping_ratio = parsed_value!(
+                    error,
+                    parse_optional_f64,
+                    value,
+                    "window-close.spring.damping-ratio"
+                );
+            }
+            NiriField::WindowCloseSpringStiffness => {
+                values.animations_window_close_ms = None;
+                values.animations_window_close_curve = None;
+                values
+                    .animations_window_close_spring
+                    .get_or_insert_with(niri::NiriSpring::template)
+                    .stiffness = parsed_value!(
+                    error,
+                    parse_optional_u32,
+                    value,
+                    "window-close.spring.stiffness"
+                );
+            }
+            NiriField::WindowCloseSpringEpsilon => {
+                values.animations_window_close_ms = None;
+                values.animations_window_close_curve = None;
+                values
+                    .animations_window_close_spring
+                    .get_or_insert_with(niri::NiriSpring::template)
+                    .epsilon = parsed_value!(
+                    error,
+                    parse_optional_f64,
+                    value,
+                    "window-close.spring.epsilon"
+                );
+            }
+            NiriField::WindowCloseCustomShader => {
+                values.animations_window_close_custom_shader = string();
+            }
             NiriField::KeyboardLayout => values.keyboard_layout = string(),
             NiriField::KeyboardRepeatDelay => {
                 values.keyboard_repeat_delay =
@@ -3232,24 +3409,201 @@ impl App {
                 values.layout_default_column_display = string();
             }
             NiriField::LayoutBackgroundColor => values.layout_background_color = string(),
-            NiriField::Animation(kind, field) => {
-                if let Some(animation) = niri_animation_mut(values, kind) {
-                    match field {
-                        NiriAnimationField::DurationMs => {
-                            animation.duration_ms = parsed_value!(
-                                error,
-                                parse_optional_u32,
-                                value,
-                                "animation.duration-ms"
-                            );
+            NiriField::Animation(kind, field) => match kind {
+                NiriAnimationKind::WindowOpen => match field {
+                    NiriAnimationField::DurationMs => {
+                        values.animations_window_open_ms = parsed_value!(
+                            error,
+                            parse_optional_u32,
+                            value,
+                            "animation.duration-ms"
+                        );
+                    }
+                    NiriAnimationField::Curve => {
+                        values.animations_window_open_curve =
+                            match parse_curve_field(value, "animation.curve") {
+                                Ok(curve) => curve,
+                                Err(message) => {
+                                    *error = Some(message);
+                                    return;
+                                }
+                            };
+                    }
+                    NiriAnimationField::DampingRatio => {
+                        values.animations_window_open_ms = None;
+                        values.animations_window_open_curve = None;
+                        values
+                            .animations_window_open_spring
+                            .get_or_insert_with(niri::NiriSpring::template)
+                            .damping_ratio = parsed_value!(
+                            error,
+                            parse_optional_f64,
+                            value,
+                            "animation.spring.damping-ratio"
+                        );
+                    }
+                    NiriAnimationField::Stiffness => {
+                        values.animations_window_open_ms = None;
+                        values.animations_window_open_curve = None;
+                        values
+                            .animations_window_open_spring
+                            .get_or_insert_with(niri::NiriSpring::template)
+                            .stiffness = parsed_value!(
+                            error,
+                            parse_optional_u32,
+                            value,
+                            "animation.spring.stiffness"
+                        );
+                    }
+                    NiriAnimationField::Epsilon => {
+                        values.animations_window_open_ms = None;
+                        values.animations_window_open_curve = None;
+                        values
+                            .animations_window_open_spring
+                            .get_or_insert_with(niri::NiriSpring::template)
+                            .epsilon = parsed_value!(
+                            error,
+                            parse_optional_f64,
+                            value,
+                            "animation.spring.epsilon"
+                        );
+                    }
+                    NiriAnimationField::CustomShader => {
+                        values.animations_window_open_custom_shader = string();
+                    }
+                    NiriAnimationField::Off => {}
+                },
+                NiriAnimationKind::WindowClose => match field {
+                    NiriAnimationField::DurationMs => {
+                        values.animations_window_close_ms = parsed_value!(
+                            error,
+                            parse_optional_u32,
+                            value,
+                            "animation.duration-ms"
+                        );
+                    }
+                    NiriAnimationField::Curve => {
+                        values.animations_window_close_curve =
+                            match parse_curve_field(value, "animation.curve") {
+                                Ok(curve) => curve,
+                                Err(message) => {
+                                    *error = Some(message);
+                                    return;
+                                }
+                            };
+                    }
+                    NiriAnimationField::DampingRatio => {
+                        values.animations_window_close_ms = None;
+                        values.animations_window_close_curve = None;
+                        values
+                            .animations_window_close_spring
+                            .get_or_insert_with(niri::NiriSpring::template)
+                            .damping_ratio = parsed_value!(
+                            error,
+                            parse_optional_f64,
+                            value,
+                            "animation.spring.damping-ratio"
+                        );
+                    }
+                    NiriAnimationField::Stiffness => {
+                        values.animations_window_close_ms = None;
+                        values.animations_window_close_curve = None;
+                        values
+                            .animations_window_close_spring
+                            .get_or_insert_with(niri::NiriSpring::template)
+                            .stiffness = parsed_value!(
+                            error,
+                            parse_optional_u32,
+                            value,
+                            "animation.spring.stiffness"
+                        );
+                    }
+                    NiriAnimationField::Epsilon => {
+                        values.animations_window_close_ms = None;
+                        values.animations_window_close_curve = None;
+                        values
+                            .animations_window_close_spring
+                            .get_or_insert_with(niri::NiriSpring::template)
+                            .epsilon = parsed_value!(
+                            error,
+                            parse_optional_f64,
+                            value,
+                            "animation.spring.epsilon"
+                        );
+                    }
+                    NiriAnimationField::CustomShader => {
+                        values.animations_window_close_custom_shader = string();
+                    }
+                    NiriAnimationField::Off => {}
+                },
+                _ => {
+                    if let Some(animation) = niri_animation_mut(values, kind) {
+                        match field {
+                            NiriAnimationField::DurationMs => {
+                                animation.duration_ms = parsed_value!(
+                                    error,
+                                    parse_optional_u32,
+                                    value,
+                                    "animation.duration-ms"
+                                );
+                            }
+                            NiriAnimationField::Curve => {
+                                animation.curve = match parse_curve_field(value, "animation.curve")
+                                {
+                                    Ok(curve) => curve,
+                                    Err(message) => {
+                                        *error = Some(message);
+                                        return;
+                                    }
+                                };
+                            }
+                            NiriAnimationField::DampingRatio => {
+                                animation.duration_ms = None;
+                                animation.curve = None;
+                                animation
+                                    .spring
+                                    .get_or_insert_with(niri::NiriSpring::template)
+                                    .damping_ratio = parsed_value!(
+                                    error,
+                                    parse_optional_f64,
+                                    value,
+                                    "animation.spring.damping-ratio"
+                                );
+                            }
+                            NiriAnimationField::Stiffness => {
+                                animation.duration_ms = None;
+                                animation.curve = None;
+                                animation
+                                    .spring
+                                    .get_or_insert_with(niri::NiriSpring::template)
+                                    .stiffness = parsed_value!(
+                                    error,
+                                    parse_optional_u32,
+                                    value,
+                                    "animation.spring.stiffness"
+                                );
+                            }
+                            NiriAnimationField::Epsilon => {
+                                animation.duration_ms = None;
+                                animation.curve = None;
+                                animation
+                                    .spring
+                                    .get_or_insert_with(niri::NiriSpring::template)
+                                    .epsilon = parsed_value!(
+                                    error,
+                                    parse_optional_f64,
+                                    value,
+                                    "animation.spring.epsilon"
+                                );
+                            }
+                            NiriAnimationField::CustomShader => {
+                                animation.custom_shader = string();
+                            }
+                            NiriAnimationField::Off => {}
                         }
-                        NiriAnimationField::Curve => {
-                            animation.curve = string();
-                        }
-                        NiriAnimationField::Off => {}
                     }
                 }
-            }
+            },
             NiriField::KeyboardXkbRules => values.keyboard_xkb_rules = string(),
             NiriField::KeyboardXkbModel => values.keyboard_xkb_model = string(),
             NiriField::KeyboardXkbVariant => values.keyboard_xkb_variant = string(),
@@ -3387,7 +3741,33 @@ impl App {
                     "recent_windows_previews_max_scale"
                 );
             }
-            NiriField::AnimationsOff
+            NiriField::LayoutBorderActiveGradient
+            | NiriField::LayoutBorderInactiveGradient
+            | NiriField::LayoutBorderUrgentGradient
+            | NiriField::LayoutFocusRingActiveGradient
+            | NiriField::LayoutFocusRingInactiveGradient
+            | NiriField::LayoutFocusRingUrgentGradient
+            | NiriField::LayoutTabIndicatorActiveGradient
+            | NiriField::LayoutTabIndicatorInactiveGradient
+            | NiriField::LayoutTabIndicatorUrgentGradient
+            | NiriField::LayoutInsertHintGradient => {
+                let Some(target) = niri_gradient_mut(values, field) else {
+                    return;
+                };
+                if value.trim().is_empty() {
+                    *target = None;
+                } else {
+                    match niri::NiriGradient::parse_spec(value) {
+                        Ok(gradient) => *target = Some(gradient),
+                        Err(message) => {
+                            *error = Some(message);
+                            return;
+                        }
+                    }
+                }
+            }
+            NiriField::AnimationsOn
+            | NiriField::AnimationsOff
             | NiriField::KeyboardNumlock
             | NiriField::TouchpadTap
             | NiriField::TouchpadNaturalScroll
@@ -3428,7 +3808,20 @@ impl App {
         };
         let values = &mut form.values;
         match field {
-            NiriField::AnimationsOff => values.animations_off = Some(value),
+            NiriField::AnimationsOff => {
+                values.animations_off = Some(value);
+                if value {
+                    values.animations_on = None;
+                }
+            }
+            NiriField::AnimationsOn => {
+                values.animations_on = Some(value);
+                if value {
+                    values.animations_off = None;
+                }
+            }
+            NiriField::WindowOpenOff => values.animations_window_open_off = Some(value),
+            NiriField::WindowCloseOff => values.animations_window_close_off = Some(value),
             NiriField::KeyboardNumlock => values.keyboard_numlock = Some(value),
             NiriField::TouchpadTap => values.touchpad_tap = Some(value),
             NiriField::TouchpadNaturalScroll => values.touchpad_natural_scroll = Some(value),
@@ -3507,6 +3900,12 @@ impl App {
             }
             NiriField::LayoutEmptyWorkspaceAboveFirst => {
                 values.layout_empty_workspace_above_first = Some(value);
+            }
+            NiriField::Animation(NiriAnimationKind::WindowOpen, NiriAnimationField::Off) => {
+                values.animations_window_open_off = Some(value);
+            }
+            NiriField::Animation(NiriAnimationKind::WindowClose, NiriAnimationField::Off) => {
+                values.animations_window_close_off = Some(value);
             }
             NiriField::Animation(kind, NiriAnimationField::Off) => {
                 if let Some(animation) = niri_animation_mut(values, kind) {
@@ -6755,6 +7154,53 @@ impl App {
                 NiriWindowRuleField::ShadowColor => {
                     rule.shadow.get_or_insert_with(Default::default).color = text;
                 }
+                NiriWindowRuleField::BorderActiveGradient
+                | NiriWindowRuleField::BorderInactiveGradient
+                | NiriWindowRuleField::BorderUrgentGradient
+                | NiriWindowRuleField::FocusRingActiveGradient
+                | NiriWindowRuleField::FocusRingInactiveGradient
+                | NiriWindowRuleField::FocusRingUrgentGradient
+                | NiriWindowRuleField::TabIndicatorActiveGradient
+                | NiriWindowRuleField::TabIndicatorInactiveGradient
+                | NiriWindowRuleField::TabIndicatorUrgentGradient => {
+                    let parsed = match parse_gradient_field(value) {
+                        Ok(parsed) => parsed,
+                        Err(message) => {
+                            *error = Some(message);
+                            return;
+                        }
+                    };
+                    match field {
+                        NiriWindowRuleField::BorderActiveGradient => {
+                            rule.border_active_gradient = parsed;
+                        }
+                        NiriWindowRuleField::BorderInactiveGradient => {
+                            rule.border_inactive_gradient = parsed;
+                        }
+                        NiriWindowRuleField::BorderUrgentGradient => {
+                            rule.border_urgent_gradient = parsed;
+                        }
+                        NiriWindowRuleField::FocusRingActiveGradient => {
+                            rule.focus_ring_active_gradient = parsed;
+                        }
+                        NiriWindowRuleField::FocusRingInactiveGradient => {
+                            rule.focus_ring_inactive_gradient = parsed;
+                        }
+                        NiriWindowRuleField::FocusRingUrgentGradient => {
+                            rule.focus_ring_urgent_gradient = parsed;
+                        }
+                        NiriWindowRuleField::TabIndicatorActiveGradient => {
+                            set_rule_tab_gradient(rule, parsed, 0);
+                        }
+                        NiriWindowRuleField::TabIndicatorInactiveGradient => {
+                            set_rule_tab_gradient(rule, parsed, 1);
+                        }
+                        NiriWindowRuleField::TabIndicatorUrgentGradient => {
+                            set_rule_tab_gradient(rule, parsed, 2);
+                        }
+                        _ => {}
+                    }
+                }
                 _ => {}
             }
             if rule
@@ -7120,6 +7566,7 @@ impl App {
         match field {
             NiriOutputField::Name => output.name = value.to_owned(),
             NiriOutputField::Mode => output.mode = string(),
+            NiriOutputField::ModeCustom | NiriOutputField::Custom => {}
             NiriOutputField::Scale => {
                 output.scale = parsed_value!(error, parse_optional_f64, value, "output.scale");
             }
@@ -7190,6 +7637,9 @@ impl App {
         match field {
             NiriOutputField::Off => output.off = Some(value),
             NiriOutputField::FocusAtStartup => output.focus_at_startup = Some(value),
+            NiriOutputField::ModeCustom | NiriOutputField::Custom => {
+                output.mode_custom = Some(value);
+            }
             _ => {}
         }
         self.render_niri_draft();
@@ -7587,6 +8037,11 @@ impl App {
                     "niri-output-focus-at-startup",
                     output.focus_at_startup.unwrap_or(false),
                     NiriOutputField::FocusAtStartup,
+                ),
+                (
+                    "niri-output-mode-custom",
+                    output.mode_custom.unwrap_or(false),
+                    NiriOutputField::ModeCustom,
                 ),
             ] {
                 items = items.push(
@@ -11397,6 +11852,11 @@ impl App {
                 .label(self.tr("niri-animations-off", &[]))
                 .on_toggle(|value| Message::NiriBool(NiriField::AnimationsOff, value)),
         );
+        items = items.push(
+            checkbox(values.animations_on.unwrap_or(false))
+                .label(self.tr("niri-animations-on", &[]))
+                .on_toggle(|value| Message::NiriBool(NiriField::AnimationsOn, value)),
+        );
         for (label, value, field) in [
             (
                 "niri-animations-slowdown",
@@ -11429,8 +11889,102 @@ impl App {
                     .unwrap_or_default(),
                 NiriField::WindowCloseCurve,
             ),
+            (
+                "niri-window-open-custom-shader",
+                values
+                    .animations_window_open_custom_shader
+                    .clone()
+                    .unwrap_or_default(),
+                NiriField::WindowOpenCustomShader,
+            ),
+            (
+                "niri-window-open-spring-damping",
+                number_text(
+                    values
+                        .animations_window_open_spring
+                        .as_ref()
+                        .and_then(|spring| spring.damping_ratio),
+                ),
+                NiriField::WindowOpenSpringDampingRatio,
+            ),
+            (
+                "niri-window-open-spring-stiffness",
+                number_text(
+                    values
+                        .animations_window_open_spring
+                        .as_ref()
+                        .and_then(|spring| spring.stiffness),
+                ),
+                NiriField::WindowOpenSpringStiffness,
+            ),
+            (
+                "niri-window-open-spring-epsilon",
+                number_text(
+                    values
+                        .animations_window_open_spring
+                        .as_ref()
+                        .and_then(|spring| spring.epsilon),
+                ),
+                NiriField::WindowOpenSpringEpsilon,
+            ),
+            (
+                "niri-window-close-custom-shader",
+                values
+                    .animations_window_close_custom_shader
+                    .clone()
+                    .unwrap_or_default(),
+                NiriField::WindowCloseCustomShader,
+            ),
+            (
+                "niri-window-close-spring-damping",
+                number_text(
+                    values
+                        .animations_window_close_spring
+                        .as_ref()
+                        .and_then(|spring| spring.damping_ratio),
+                ),
+                NiriField::WindowCloseSpringDampingRatio,
+            ),
+            (
+                "niri-window-close-spring-stiffness",
+                number_text(
+                    values
+                        .animations_window_close_spring
+                        .as_ref()
+                        .and_then(|spring| spring.stiffness),
+                ),
+                NiriField::WindowCloseSpringStiffness,
+            ),
+            (
+                "niri-window-close-spring-epsilon",
+                number_text(
+                    values
+                        .animations_window_close_spring
+                        .as_ref()
+                        .and_then(|spring| spring.epsilon),
+                ),
+                NiriField::WindowCloseSpringEpsilon,
+            ),
         ] {
             items = items.push(self.niri_text_field(label, value, field));
+        }
+        for (label, checked, field) in [
+            (
+                "niri-window-open-off",
+                values.animations_window_open_off.unwrap_or(false),
+                NiriField::WindowOpenOff,
+            ),
+            (
+                "niri-window-close-off",
+                values.animations_window_close_off.unwrap_or(false),
+                NiriField::WindowCloseOff,
+            ),
+        ] {
+            items = items.push(
+                checkbox(checked)
+                    .label(self.tr(label, &[]))
+                    .on_toggle(move |value| Message::NiriBool(field, value)),
+            );
         }
 
         items = items.push(text(self.tr("niri-input", &[])).size(20));
@@ -11764,6 +12318,21 @@ impl App {
                 NiriField::LayoutBorderUrgentColor,
             ),
             (
+                "niri-layout-border-active-gradient",
+                gradient_text(values.layout_border_active_gradient.as_ref()),
+                NiriField::LayoutBorderActiveGradient,
+            ),
+            (
+                "niri-layout-border-inactive-gradient",
+                gradient_text(values.layout_border_inactive_gradient.as_ref()),
+                NiriField::LayoutBorderInactiveGradient,
+            ),
+            (
+                "niri-layout-border-urgent-gradient",
+                gradient_text(values.layout_border_urgent_gradient.as_ref()),
+                NiriField::LayoutBorderUrgentGradient,
+            ),
+            (
                 "niri-layout-focus-ring-active-color",
                 values
                     .layout_focus_ring_active_color
@@ -11786,6 +12355,21 @@ impl App {
                     .clone()
                     .unwrap_or_default(),
                 NiriField::LayoutFocusRingUrgentColor,
+            ),
+            (
+                "niri-layout-focus-ring-active-gradient",
+                gradient_text(values.layout_focus_ring_active_gradient.as_ref()),
+                NiriField::LayoutFocusRingActiveGradient,
+            ),
+            (
+                "niri-layout-focus-ring-inactive-gradient",
+                gradient_text(values.layout_focus_ring_inactive_gradient.as_ref()),
+                NiriField::LayoutFocusRingInactiveGradient,
+            ),
+            (
+                "niri-layout-focus-ring-urgent-gradient",
+                gradient_text(values.layout_focus_ring_urgent_gradient.as_ref()),
+                NiriField::LayoutFocusRingUrgentGradient,
             ),
             (
                 "niri-layout-shadow-offset-x",
@@ -11878,9 +12462,29 @@ impl App {
                 NiriField::LayoutTabIndicatorUrgentColor,
             ),
             (
+                "niri-layout-tab-active-gradient",
+                gradient_text(values.layout_tab_indicator_active_gradient.as_ref()),
+                NiriField::LayoutTabIndicatorActiveGradient,
+            ),
+            (
+                "niri-layout-tab-inactive-gradient",
+                gradient_text(values.layout_tab_indicator_inactive_gradient.as_ref()),
+                NiriField::LayoutTabIndicatorInactiveGradient,
+            ),
+            (
+                "niri-layout-tab-urgent-gradient",
+                gradient_text(values.layout_tab_indicator_urgent_gradient.as_ref()),
+                NiriField::LayoutTabIndicatorUrgentGradient,
+            ),
+            (
                 "niri-layout-insert-hint-color",
                 values.layout_insert_hint_color.clone().unwrap_or_default(),
                 NiriField::LayoutInsertHintColor,
+            ),
+            (
+                "niri-layout-insert-hint-gradient",
+                gradient_text(values.layout_insert_hint_gradient.as_ref()),
+                NiriField::LayoutInsertHintGradient,
             ),
             (
                 "niri-layout-preset-column-widths",
@@ -12086,11 +12690,43 @@ impl App {
                     animation.curve.clone().unwrap_or_default(),
                     NiriAnimationField::Curve,
                 ),
+                (
+                    "niri-animation-damping-ratio",
+                    number_text(
+                        animation
+                            .spring
+                            .as_ref()
+                            .and_then(|spring| spring.damping_ratio),
+                    ),
+                    NiriAnimationField::DampingRatio,
+                ),
+                (
+                    "niri-animation-stiffness",
+                    number_text(
+                        animation
+                            .spring
+                            .as_ref()
+                            .and_then(|spring| spring.stiffness),
+                    ),
+                    NiriAnimationField::Stiffness,
+                ),
+                (
+                    "niri-animation-epsilon",
+                    number_text(animation.spring.as_ref().and_then(|spring| spring.epsilon)),
+                    NiriAnimationField::Epsilon,
+                ),
             ] {
                 items = items.push(self.niri_text_field(
                     label,
                     value,
                     NiriField::Animation(kind, field),
+                ));
+            }
+            if kind == NiriAnimationKind::WindowResize {
+                items = items.push(self.niri_text_field(
+                    "niri-animation-custom-shader",
+                    animation.custom_shader.clone().unwrap_or_default(),
+                    NiriField::Animation(kind, NiriAnimationField::CustomShader),
                 ));
             }
         }
@@ -12695,6 +13331,21 @@ impl App {
                     NiriWindowRuleField::BorderUrgentColor,
                 ),
                 (
+                    "niri-rule-border-active-gradient",
+                    gradient_text(rule.border_active_gradient.as_ref()),
+                    NiriWindowRuleField::BorderActiveGradient,
+                ),
+                (
+                    "niri-rule-border-inactive-gradient",
+                    gradient_text(rule.border_inactive_gradient.as_ref()),
+                    NiriWindowRuleField::BorderInactiveGradient,
+                ),
+                (
+                    "niri-rule-border-urgent-gradient",
+                    gradient_text(rule.border_urgent_gradient.as_ref()),
+                    NiriWindowRuleField::BorderUrgentGradient,
+                ),
+                (
                     "niri-rule-focus-width",
                     number_text(rule.focus_ring_width),
                     NiriWindowRuleField::FocusRingWidth,
@@ -12713,6 +13364,21 @@ impl App {
                     "niri-rule-focus-urgent-color",
                     rule.focus_ring_urgent_color.clone().unwrap_or_default(),
                     NiriWindowRuleField::FocusRingUrgentColor,
+                ),
+                (
+                    "niri-rule-focus-active-gradient",
+                    gradient_text(rule.focus_ring_active_gradient.as_ref()),
+                    NiriWindowRuleField::FocusRingActiveGradient,
+                ),
+                (
+                    "niri-rule-focus-inactive-gradient",
+                    gradient_text(rule.focus_ring_inactive_gradient.as_ref()),
+                    NiriWindowRuleField::FocusRingInactiveGradient,
+                ),
+                (
+                    "niri-rule-focus-urgent-gradient",
+                    gradient_text(rule.focus_ring_urgent_gradient.as_ref()),
+                    NiriWindowRuleField::FocusRingUrgentGradient,
                 ),
                 (
                     "niri-rule-tab-active",
@@ -12737,6 +13403,33 @@ impl App {
                         .and_then(|tab| tab.urgent_color.clone())
                         .unwrap_or_default(),
                     NiriWindowRuleField::TabIndicatorUrgentColor,
+                ),
+                (
+                    "niri-rule-tab-active-gradient",
+                    gradient_text(
+                        rule.tab_indicator
+                            .as_ref()
+                            .and_then(|tab| tab.active_gradient.as_ref()),
+                    ),
+                    NiriWindowRuleField::TabIndicatorActiveGradient,
+                ),
+                (
+                    "niri-rule-tab-inactive-gradient",
+                    gradient_text(
+                        rule.tab_indicator
+                            .as_ref()
+                            .and_then(|tab| tab.inactive_gradient.as_ref()),
+                    ),
+                    NiriWindowRuleField::TabIndicatorInactiveGradient,
+                ),
+                (
+                    "niri-rule-tab-urgent-gradient",
+                    gradient_text(
+                        rule.tab_indicator
+                            .as_ref()
+                            .and_then(|tab| tab.urgent_gradient.as_ref()),
+                    ),
+                    NiriWindowRuleField::TabIndicatorUrgentGradient,
                 ),
                 (
                     "niri-rule-default-column",
@@ -15701,11 +16394,101 @@ fn split_list(value: &str) -> Vec<String> {
         .collect()
 }
 
+fn parse_curve_field(value: &str, name: &str) -> Result<Option<String>, String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    niri::normalize_curve(trimmed)
+        .map(Some)
+        .map_err(|message| format!("{name}: {message}"))
+}
+
+fn parse_gradient_field(value: &str) -> Result<Option<niri::NiriGradient>, String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    niri::NiriGradient::parse_spec(trimmed).map(Some)
+}
+
+fn gradient_text(gradient: Option<&niri::NiriGradient>) -> String {
+    gradient.map(niri::NiriGradient::spec).unwrap_or_default()
+}
+
+fn niri_gradient_mut(
+    values: &mut NiriValues,
+    field: NiriField,
+) -> Option<&mut Option<niri::NiriGradient>> {
+    match field {
+        NiriField::LayoutBorderActiveGradient => Some(&mut values.layout_border_active_gradient),
+        NiriField::LayoutBorderInactiveGradient => {
+            Some(&mut values.layout_border_inactive_gradient)
+        }
+        NiriField::LayoutBorderUrgentGradient => Some(&mut values.layout_border_urgent_gradient),
+        NiriField::LayoutFocusRingActiveGradient => {
+            Some(&mut values.layout_focus_ring_active_gradient)
+        }
+        NiriField::LayoutFocusRingInactiveGradient => {
+            Some(&mut values.layout_focus_ring_inactive_gradient)
+        }
+        NiriField::LayoutFocusRingUrgentGradient => {
+            Some(&mut values.layout_focus_ring_urgent_gradient)
+        }
+        NiriField::LayoutTabIndicatorActiveGradient => {
+            Some(&mut values.layout_tab_indicator_active_gradient)
+        }
+        NiriField::LayoutTabIndicatorInactiveGradient => {
+            Some(&mut values.layout_tab_indicator_inactive_gradient)
+        }
+        NiriField::LayoutTabIndicatorUrgentGradient => {
+            Some(&mut values.layout_tab_indicator_urgent_gradient)
+        }
+        NiriField::LayoutInsertHintGradient => Some(&mut values.layout_insert_hint_gradient),
+        _ => None,
+    }
+}
+
+fn set_rule_tab_gradient(
+    rule: &mut NiriWindowRule,
+    gradient: Option<niri::NiriGradient>,
+    slot: usize,
+) {
+    if gradient.is_none() {
+        if let Some(tab) = &mut rule.tab_indicator {
+            match slot {
+                0 => tab.active_gradient = None,
+                1 => tab.inactive_gradient = None,
+                2 => tab.urgent_gradient = None,
+                _ => {}
+            }
+            if tab.active_color.is_none()
+                && tab.inactive_color.is_none()
+                && tab.urgent_color.is_none()
+                && tab.active_gradient.is_none()
+                && tab.inactive_gradient.is_none()
+                && tab.urgent_gradient.is_none()
+            {
+                rule.tab_indicator = None;
+            }
+        }
+        return;
+    }
+    let tab = rule.tab_indicator.get_or_insert_with(Default::default);
+    match slot {
+        0 => tab.active_gradient = gradient,
+        1 => tab.inactive_gradient = gradient,
+        2 => tab.urgent_gradient = gradient,
+        _ => {}
+    }
+}
+
 fn niri_animation_mut(
     values: &mut NiriValues,
     kind: NiriAnimationKind,
 ) -> Option<&mut NiriAnimation> {
     match kind {
+        NiriAnimationKind::WindowOpen | NiriAnimationKind::WindowClose => None,
         NiriAnimationKind::WorkspaceSwitch => Some(&mut values.animations_workspace_switch),
         NiriAnimationKind::HorizontalViewMovement => {
             Some(&mut values.animations_horizontal_view_movement)

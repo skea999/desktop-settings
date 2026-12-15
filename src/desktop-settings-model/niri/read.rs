@@ -4,10 +4,10 @@ use kdl::{KdlDocument, KdlEntry, KdlNode, KdlValue};
 
 use super::values::{
     NiriAnimation, NiriBindAction, NiriDebug, NiriEdgeGesture, NiriEnvVar, NiriFloatingPosition,
-    NiriGestures, NiriHotCorners, NiriKeybind, NiriLayerRule, NiriOutput, NiriPosition,
-    NiriRuleMatch, NiriRuleShadow, NiriRuleShadowOffset, NiriRuleSize, NiriSpawn, NiriStruts,
-    NiriSwitchEvents, NiriTabIndicatorRule, NiriTablet, NiriTouch, NiriTrackpoint, NiriValues,
-    NiriVrr, NiriWindowRule, NiriWorkspace,
+    NiriGestures, NiriGradient, NiriHotCorners, NiriKeybind, NiriLayerRule, NiriOutput,
+    NiriPosition, NiriRuleMatch, NiriRuleShadow, NiriRuleShadowOffset, NiriRuleSize, NiriSpawn,
+    NiriSpring, NiriStruts, NiriSwitchEvents, NiriTabIndicatorRule, NiriTablet, NiriTouch,
+    NiriTrackpoint, NiriValues, NiriVrr, NiriWindowRule, NiriWorkspace,
 };
 use crate::error::Error;
 
@@ -53,6 +53,12 @@ impl NiriConfig {
 }
 
 fn parse_values(doc: &KdlDocument) -> NiriValues {
+    let animations_on = child(doc, "animations", "on")
+        .map(|node| flag(Some(node)))
+        .unwrap_or(None);
+    let animations_off = flag(child(doc, "animations", "off"));
+    let window_open = animation(doc, "window-open");
+    let window_close = animation(doc, "window-close");
     NiriValues {
         layout_gaps: number(child(doc, "layout", "gaps")),
         layout_border_width: number(nested(doc, "layout", "border", "width")),
@@ -61,6 +67,14 @@ fn parse_values(doc: &KdlDocument) -> NiriValues {
         layout_border_active_color: string(nested(doc, "layout", "border", "active-color")),
         layout_border_inactive_color: string(nested(doc, "layout", "border", "inactive-color")),
         layout_border_urgent_color: string(nested(doc, "layout", "border", "urgent-color")),
+        layout_border_active_gradient: gradient(nested(doc, "layout", "border", "active-gradient")),
+        layout_border_inactive_gradient: gradient(nested(
+            doc,
+            "layout",
+            "border",
+            "inactive-gradient",
+        )),
+        layout_border_urgent_gradient: gradient(nested(doc, "layout", "border", "urgent-gradient")),
         layout_focus_ring_width: number(nested(doc, "layout", "focus-ring", "width")),
         layout_focus_ring_off: flag(nested(doc, "layout", "focus-ring", "off")),
         layout_focus_ring_on: flag(nested(doc, "layout", "focus-ring", "on")),
@@ -72,6 +86,24 @@ fn parse_values(doc: &KdlDocument) -> NiriValues {
             "inactive-color",
         )),
         layout_focus_ring_urgent_color: string(nested(doc, "layout", "focus-ring", "urgent-color")),
+        layout_focus_ring_active_gradient: gradient(nested(
+            doc,
+            "layout",
+            "focus-ring",
+            "active-gradient",
+        )),
+        layout_focus_ring_inactive_gradient: gradient(nested(
+            doc,
+            "layout",
+            "focus-ring",
+            "inactive-gradient",
+        )),
+        layout_focus_ring_urgent_gradient: gradient(nested(
+            doc,
+            "layout",
+            "focus-ring",
+            "urgent-gradient",
+        )),
         layout_shadow_off: flag(nested(doc, "layout", "shadow", "off")),
         layout_shadow_on: flag(nested(doc, "layout", "shadow", "on")),
         layout_shadow_offset_x: property_number(nested(doc, "layout", "shadow", "offset"), "x"),
@@ -137,9 +169,28 @@ fn parse_values(doc: &KdlDocument) -> NiriValues {
             "tab-indicator",
             "urgent-color",
         )),
+        layout_tab_indicator_active_gradient: gradient(nested(
+            doc,
+            "layout",
+            "tab-indicator",
+            "active-gradient",
+        )),
+        layout_tab_indicator_inactive_gradient: gradient(nested(
+            doc,
+            "layout",
+            "tab-indicator",
+            "inactive-gradient",
+        )),
+        layout_tab_indicator_urgent_gradient: gradient(nested(
+            doc,
+            "layout",
+            "tab-indicator",
+            "urgent-gradient",
+        )),
         layout_insert_hint_off: flag(nested(doc, "layout", "insert-hint", "off")),
         layout_insert_hint_on: flag(nested(doc, "layout", "insert-hint", "on")),
         layout_insert_hint_color: string(nested(doc, "layout", "insert-hint", "color")),
+        layout_insert_hint_gradient: gradient(nested(doc, "layout", "insert-hint", "gradient")),
         layout_preset_column_widths: preset_sizes(doc, "preset-column-widths"),
         layout_default_column_width: child(doc, "layout", "default-column-width")
             .map(rule_size_node),
@@ -157,22 +208,19 @@ fn parse_values(doc: &KdlDocument) -> NiriValues {
         )),
         layout_default_column_display: string(child(doc, "layout", "default-column-display")),
         layout_background_color: string(child(doc, "layout", "background-color")),
-        animations_off: flag(child(doc, "animations", "off")),
+        animations_off,
+        animations_on,
         animations_slowdown: number(child(doc, "animations", "slowdown")),
-        animations_window_open_ms: u32_value(nested(
-            doc,
-            "animations",
-            "window-open",
-            "duration-ms",
-        )),
-        animations_window_open_curve: string(nested(doc, "animations", "window-open", "curve")),
-        animations_window_close_ms: u32_value(nested(
-            doc,
-            "animations",
-            "window-close",
-            "duration-ms",
-        )),
-        animations_window_close_curve: string(nested(doc, "animations", "window-close", "curve")),
+        animations_window_open_off: window_open.off,
+        animations_window_open_ms: window_open.duration_ms,
+        animations_window_open_curve: window_open.curve,
+        animations_window_open_spring: window_open.spring,
+        animations_window_open_custom_shader: window_open.custom_shader,
+        animations_window_close_off: window_close.off,
+        animations_window_close_ms: window_close.duration_ms,
+        animations_window_close_curve: window_close.curve,
+        animations_window_close_spring: window_close.spring,
+        animations_window_close_custom_shader: window_close.custom_shader,
         animations_workspace_switch: animation(doc, "workspace-switch"),
         animations_horizontal_view_movement: animation(doc, "horizontal-view-movement"),
         animations_window_movement: animation(doc, "window-movement"),
@@ -350,8 +398,88 @@ fn animation(doc: &KdlDocument, name: &str) -> NiriAnimation {
                 .and_then(|node| node.children().and_then(|children| children.get("off"))),
         ),
         duration_ms: u32_value(nested(doc, "animations", name, "duration-ms")),
-        curve: string(nested(doc, "animations", name, "curve")),
+        curve: curve_node(nested(doc, "animations", name, "curve")),
+        spring: spring_node(nested(doc, "animations", name, "spring")),
+        custom_shader: string(nested(doc, "animations", name, "custom-shader")),
     }
+}
+
+fn curve_node(node: Option<&KdlNode>) -> Option<String> {
+    let node = node?;
+    let mut tokens = Vec::new();
+    for entry in node.entries() {
+        if entry.name().is_some() {
+            return None;
+        }
+        let text = match entry.value() {
+            KdlValue::String(value) => value.clone(),
+            KdlValue::Float(value) => value.to_string(),
+            KdlValue::Integer(value) => value.to_string(),
+            KdlValue::Bool(_) | KdlValue::Null => return None,
+        };
+        tokens.push(text);
+    }
+    super::normalize_curve_tokens(&tokens).ok()
+}
+
+fn spring_node(node: Option<&KdlNode>) -> Option<NiriSpring> {
+    let node = node?;
+    let mut spring = NiriSpring::default();
+    for entry in node.entries() {
+        let Some(name) = entry.name() else {
+            continue;
+        };
+        match name.value() {
+            "damping-ratio" => spring.damping_ratio = entry_number(entry),
+            "stiffness" => {
+                spring.stiffness = entry
+                    .value()
+                    .as_integer()
+                    .and_then(|value| u32::try_from(value).ok());
+            }
+            "epsilon" => spring.epsilon = entry_number(entry),
+            _ => {}
+        }
+    }
+    Some(spring)
+}
+
+fn property_bool(node: Option<&KdlNode>, name: &str) -> Option<bool> {
+    let node = node?;
+    node.entries().iter().find_map(|entry| {
+        (entry.name().is_some_and(|key| key.value() == name))
+            .then(|| entry.value().as_bool())
+            .flatten()
+    })
+}
+
+fn gradient(node: Option<&KdlNode>) -> Option<NiriGradient> {
+    let node = node?;
+    if node
+        .children()
+        .is_some_and(|children| !children.nodes().is_empty())
+    {
+        return None;
+    }
+    let mut gradient = NiriGradient::default();
+    for entry in node.entries() {
+        let name = entry.name()?;
+        match name.value() {
+            "from" => gradient.from = Some(entry.value().as_string()?.to_owned()),
+            "to" => gradient.to = Some(entry.value().as_string()?.to_owned()),
+            "angle" => {
+                let value = entry.value().as_integer()?;
+                gradient.angle = Some(i16::try_from(value).ok()?);
+            }
+            "relative-to" => {
+                gradient.relative_to = Some(entry.value().as_string()?.to_owned());
+            }
+            "in" => gradient.in_ = Some(entry.value().as_string()?.to_owned()),
+            _ => {}
+        }
+    }
+    super::validate_gradient(&gradient, "gradient").ok()?;
+    Some(gradient)
 }
 
 fn preset_sizes(doc: &KdlDocument, name: &str) -> Option<Vec<String>> {
@@ -466,6 +594,15 @@ fn tab_indicator(node: &KdlNode) -> Option<NiriTabIndicatorRule> {
         urgent_color: children
             .as_ref()
             .and_then(|group| string(group.get("urgent-color"))),
+        active_gradient: children
+            .as_ref()
+            .and_then(|group| gradient(group.get("active-gradient"))),
+        inactive_gradient: children
+            .as_ref()
+            .and_then(|group| gradient(group.get("inactive-gradient"))),
+        urgent_gradient: children
+            .as_ref()
+            .and_then(|group| gradient(group.get("urgent-gradient"))),
     })
 }
 
@@ -560,10 +697,20 @@ fn window_rules(doc: &KdlDocument) -> Vec<NiriWindowRule> {
                 border_active_color: group_string(node, "border", "active-color"),
                 border_inactive_color: group_string(node, "border", "inactive-color"),
                 border_urgent_color: group_string(node, "border", "urgent-color"),
+                border_active_gradient: group_gradient(node, "border", "active-gradient"),
+                border_inactive_gradient: group_gradient(node, "border", "inactive-gradient"),
+                border_urgent_gradient: group_gradient(node, "border", "urgent-gradient"),
                 focus_ring_width: group_number(node, "focus-ring", "width"),
                 focus_ring_active_color: group_string(node, "focus-ring", "active-color"),
                 focus_ring_inactive_color: group_string(node, "focus-ring", "inactive-color"),
                 focus_ring_urgent_color: group_string(node, "focus-ring", "urgent-color"),
+                focus_ring_active_gradient: group_gradient(node, "focus-ring", "active-gradient"),
+                focus_ring_inactive_gradient: group_gradient(
+                    node,
+                    "focus-ring",
+                    "inactive-gradient",
+                ),
+                focus_ring_urgent_gradient: group_gradient(node, "focus-ring", "urgent-gradient"),
                 tab_indicator: tab_indicator(node),
                 draw_border_with_background: flag("draw-border-with-background"),
                 default_column_width: rule_size(node, "default-column-width"),
@@ -689,6 +836,10 @@ fn group_number(node: &KdlNode, group: &str, key: &str) -> Option<f64> {
 
 fn group_string(node: &KdlNode, group: &str, key: &str) -> Option<String> {
     string(group_node(node, group, key))
+}
+
+fn group_gradient(node: &KdlNode, group: &str, key: &str) -> Option<NiriGradient> {
+    gradient(group_node(node, group, key))
 }
 
 fn workspaces(doc: &KdlDocument) -> Vec<NiriWorkspace> {
@@ -862,9 +1013,12 @@ fn outputs(doc: &KdlDocument) -> Vec<NiriOutput> {
             let modeline = children
                 .and_then(|children| children.get("modeline"))
                 .map(modeline_tokens);
+            let mode_node = children.and_then(|children| children.get("mode"));
             Some(NiriOutput {
                 name,
-                mode: string(children.and_then(|children| children.get("mode"))),
+                mode: string(mode_node),
+                mode_custom: property_bool(mode_node, "custom"),
+                custom: property_bool(mode_node, "custom").filter(|value| *value),
                 scale: number(children.and_then(|children| children.get("scale"))),
                 position,
                 transform: string(children.and_then(|children| children.get("transform"))),

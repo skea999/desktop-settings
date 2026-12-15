@@ -7,10 +7,10 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use super::values::{
     NiriAnimation, NiriBindAction, NiriDebug, NiriEdgeGesture, NiriEnvVar, NiriFloatingPosition,
-    NiriGestures, NiriHotCorners, NiriKeybind, NiriLayerRule, NiriOutput, NiriPosition,
-    NiriRuleMatch, NiriRuleShadow, NiriRuleShadowOffset, NiriRuleSize, NiriSpawn, NiriStruts,
-    NiriSwitchEvents, NiriTabIndicatorRule, NiriTablet, NiriTouch, NiriTrackpoint, NiriValues,
-    NiriVrr, NiriWindowRule, NiriWorkspace,
+    NiriGestures, NiriGradient, NiriHotCorners, NiriKeybind, NiriLayerRule, NiriOutput,
+    NiriPosition, NiriRuleMatch, NiriRuleShadow, NiriRuleShadowOffset, NiriRuleSize, NiriSpawn,
+    NiriSpring, NiriStruts, NiriSwitchEvents, NiriTabIndicatorRule, NiriTablet, NiriTouch,
+    NiriTrackpoint, NiriValues, NiriVrr, NiriWindowRule, NiriWorkspace,
 };
 use crate::error::Error;
 
@@ -20,7 +20,6 @@ pub fn apply(config: &NiriConfig, values: &NiriValues) -> Result<String, Error> 
         return Ok(config.source.clone());
     }
     validate(values, &config.values)?;
-    check_animation_conflicts(&config.document, &config.values, values)?;
 
     let mut document = config.document.clone();
     apply_scalars(&mut document, &config.values, values);
@@ -109,129 +108,6 @@ fn normalize_node_formats(document: &mut KdlDocument) {
     }
 }
 
-fn check_animation_conflicts(
-    document: &KdlDocument,
-    current: &NiriValues,
-    desired: &NiriValues,
-) -> Result<(), Error> {
-    let animations = document.get("animations").and_then(|node| node.children());
-    let Some(animations) = animations else {
-        return Ok(());
-    };
-    let groups = [
-        (
-            "window-open",
-            current.animations_window_open_ms,
-            current.animations_window_open_curve.as_deref(),
-            desired.animations_window_open_ms,
-            desired.animations_window_open_curve.as_deref(),
-        ),
-        (
-            "window-close",
-            current.animations_window_close_ms,
-            current.animations_window_close_curve.as_deref(),
-            desired.animations_window_close_ms,
-            desired.animations_window_close_curve.as_deref(),
-        ),
-        (
-            "workspace-switch",
-            current.animations_workspace_switch.duration_ms,
-            current.animations_workspace_switch.curve.as_deref(),
-            desired.animations_workspace_switch.duration_ms,
-            desired.animations_workspace_switch.curve.as_deref(),
-        ),
-        (
-            "horizontal-view-movement",
-            current.animations_horizontal_view_movement.duration_ms,
-            current.animations_horizontal_view_movement.curve.as_deref(),
-            desired.animations_horizontal_view_movement.duration_ms,
-            desired.animations_horizontal_view_movement.curve.as_deref(),
-        ),
-        (
-            "window-movement",
-            current.animations_window_movement.duration_ms,
-            current.animations_window_movement.curve.as_deref(),
-            desired.animations_window_movement.duration_ms,
-            desired.animations_window_movement.curve.as_deref(),
-        ),
-        (
-            "window-resize",
-            current.animations_window_resize.duration_ms,
-            current.animations_window_resize.curve.as_deref(),
-            desired.animations_window_resize.duration_ms,
-            desired.animations_window_resize.curve.as_deref(),
-        ),
-        (
-            "config-notification-open-close",
-            current
-                .animations_config_notification_open_close
-                .duration_ms,
-            current
-                .animations_config_notification_open_close
-                .curve
-                .as_deref(),
-            desired
-                .animations_config_notification_open_close
-                .duration_ms,
-            desired
-                .animations_config_notification_open_close
-                .curve
-                .as_deref(),
-        ),
-        (
-            "exit-confirmation-open-close",
-            current.animations_exit_confirmation_open_close.duration_ms,
-            current
-                .animations_exit_confirmation_open_close
-                .curve
-                .as_deref(),
-            desired.animations_exit_confirmation_open_close.duration_ms,
-            desired
-                .animations_exit_confirmation_open_close
-                .curve
-                .as_deref(),
-        ),
-        (
-            "screenshot-ui-open",
-            current.animations_screenshot_ui_open.duration_ms,
-            current.animations_screenshot_ui_open.curve.as_deref(),
-            desired.animations_screenshot_ui_open.duration_ms,
-            desired.animations_screenshot_ui_open.curve.as_deref(),
-        ),
-        (
-            "overview-open-close",
-            current.animations_overview_open_close.duration_ms,
-            current.animations_overview_open_close.curve.as_deref(),
-            desired.animations_overview_open_close.duration_ms,
-            desired.animations_overview_open_close.curve.as_deref(),
-        ),
-        (
-            "recent-windows-close",
-            current.animations_recent_windows_close.duration_ms,
-            current.animations_recent_windows_close.curve.as_deref(),
-            desired.animations_recent_windows_close.duration_ms,
-            desired.animations_recent_windows_close.curve.as_deref(),
-        ),
-    ];
-    for (name, current_ms, current_curve, desired_ms, desired_curve) in groups {
-        let has_spring = animations.get(name).is_some_and(|node| {
-            node.children()
-                .is_some_and(|children| children.get("spring").is_some())
-        });
-        if !has_spring {
-            continue;
-        }
-        let curve_conflict = desired_curve.is_some() && desired_curve != current_curve;
-        let duration_conflict = desired_ms.is_some() && desired_ms != current_ms;
-        if curve_conflict || duration_conflict {
-            return Err(Error::Invalid(format!(
-                "animation {name} uses spring and cannot mix curve or duration-ms"
-            )));
-        }
-    }
-    Ok(())
-}
-
 fn apply_scalars(document: &mut KdlDocument, current: &NiriValues, desired: &NiriValues) {
     if differs(desired.layout_gaps, current.layout_gaps) {
         set_number(
@@ -240,64 +116,27 @@ fn apply_scalars(document: &mut KdlDocument, current: &NiriValues, desired: &Nir
             desired.layout_gaps.expect("checked"),
         );
     }
-    if differs(desired.animations_off, current.animations_off) {
+    let animations_on = desired.animations_on == Some(true);
+    if differs(desired.animations_on, current.animations_on) {
+        set_flag(document, &["animations", "on"], animations_on);
+    }
+    if animations_on {
+        remove_path(document, &["animations", "off"]);
+    } else if differs(desired.animations_off, current.animations_off) {
         set_flag(
             document,
             &["animations", "off"],
             desired.animations_off == Some(true),
         );
+        if desired.animations_off == Some(true) {
+            remove_path(document, &["animations", "on"]);
+        }
     }
     if differs(desired.animations_slowdown, current.animations_slowdown) {
         set_number(
             document,
             &["animations", "slowdown"],
             desired.animations_slowdown.expect("checked"),
-        );
-    }
-    if differs(
-        desired.animations_window_open_ms,
-        current.animations_window_open_ms,
-    ) {
-        set_integer(
-            document,
-            &["animations", "window-open", "duration-ms"],
-            desired.animations_window_open_ms.expect("checked"),
-        );
-    }
-    if differs_ref(
-        desired.animations_window_open_curve.as_deref(),
-        current.animations_window_open_curve.as_deref(),
-    ) {
-        set_string(
-            document,
-            &["animations", "window-open", "curve"],
-            desired
-                .animations_window_open_curve
-                .as_deref()
-                .expect("checked"),
-        );
-    }
-    if differs(
-        desired.animations_window_close_ms,
-        current.animations_window_close_ms,
-    ) {
-        set_integer(
-            document,
-            &["animations", "window-close", "duration-ms"],
-            desired.animations_window_close_ms.expect("checked"),
-        );
-    }
-    if differs_ref(
-        desired.animations_window_close_curve.as_deref(),
-        current.animations_window_close_curve.as_deref(),
-    ) {
-        set_string(
-            document,
-            &["animations", "window-close", "curve"],
-            desired
-                .animations_window_close_curve
-                .as_deref()
-                .expect("checked"),
         );
     }
     if differs(
@@ -815,6 +654,60 @@ fn apply_layout_extras(document: &mut KdlDocument, current: &NiriValues, desired
             ),
         );
     }
+    for (path, current_gradient, desired_gradient) in [
+        (
+            &["layout", "border", "active-gradient"][..],
+            current.layout_border_active_gradient.as_ref(),
+            desired.layout_border_active_gradient.as_ref(),
+        ),
+        (
+            &["layout", "border", "inactive-gradient"][..],
+            current.layout_border_inactive_gradient.as_ref(),
+            desired.layout_border_inactive_gradient.as_ref(),
+        ),
+        (
+            &["layout", "border", "urgent-gradient"][..],
+            current.layout_border_urgent_gradient.as_ref(),
+            desired.layout_border_urgent_gradient.as_ref(),
+        ),
+        (
+            &["layout", "focus-ring", "active-gradient"][..],
+            current.layout_focus_ring_active_gradient.as_ref(),
+            desired.layout_focus_ring_active_gradient.as_ref(),
+        ),
+        (
+            &["layout", "focus-ring", "inactive-gradient"][..],
+            current.layout_focus_ring_inactive_gradient.as_ref(),
+            desired.layout_focus_ring_inactive_gradient.as_ref(),
+        ),
+        (
+            &["layout", "focus-ring", "urgent-gradient"][..],
+            current.layout_focus_ring_urgent_gradient.as_ref(),
+            desired.layout_focus_ring_urgent_gradient.as_ref(),
+        ),
+        (
+            &["layout", "tab-indicator", "active-gradient"][..],
+            current.layout_tab_indicator_active_gradient.as_ref(),
+            desired.layout_tab_indicator_active_gradient.as_ref(),
+        ),
+        (
+            &["layout", "tab-indicator", "inactive-gradient"][..],
+            current.layout_tab_indicator_inactive_gradient.as_ref(),
+            desired.layout_tab_indicator_inactive_gradient.as_ref(),
+        ),
+        (
+            &["layout", "tab-indicator", "urgent-gradient"][..],
+            current.layout_tab_indicator_urgent_gradient.as_ref(),
+            desired.layout_tab_indicator_urgent_gradient.as_ref(),
+        ),
+        (
+            &["layout", "insert-hint", "gradient"][..],
+            current.layout_insert_hint_gradient.as_ref(),
+            desired.layout_insert_hint_gradient.as_ref(),
+        ),
+    ] {
+        apply_gradient_at(document, path, current_gradient, desired_gradient);
+    }
     if desired.layout_preset_column_widths != current.layout_preset_column_widths {
         apply_preset_sizes(
             document,
@@ -938,6 +831,105 @@ fn apply_animation_extras(document: &mut KdlDocument, current: &NiriValues, desi
             apply_animation(document, group, current_value, desired_value);
         }
     }
+    let current_open = NiriAnimation {
+        off: current.animations_window_open_off,
+        duration_ms: current.animations_window_open_ms,
+        curve: current.animations_window_open_curve.clone(),
+        spring: current.animations_window_open_spring.clone(),
+        custom_shader: current.animations_window_open_custom_shader.clone(),
+    };
+    let desired_open = NiriAnimation {
+        off: desired.animations_window_open_off,
+        duration_ms: desired.animations_window_open_ms,
+        curve: desired.animations_window_open_curve.clone(),
+        spring: desired.animations_window_open_spring.clone(),
+        custom_shader: desired.animations_window_open_custom_shader.clone(),
+    };
+    if current_open != desired_open {
+        apply_animation(document, "window-open", &current_open, &desired_open);
+    }
+    let current_close = NiriAnimation {
+        off: current.animations_window_close_off,
+        duration_ms: current.animations_window_close_ms,
+        curve: current.animations_window_close_curve.clone(),
+        spring: current.animations_window_close_spring.clone(),
+        custom_shader: current.animations_window_close_custom_shader.clone(),
+    };
+    let desired_close = NiriAnimation {
+        off: desired.animations_window_close_off,
+        duration_ms: desired.animations_window_close_ms,
+        curve: desired.animations_window_close_curve.clone(),
+        spring: desired.animations_window_close_spring.clone(),
+        custom_shader: desired.animations_window_close_custom_shader.clone(),
+    };
+    if current_close != desired_close {
+        apply_animation(document, "window-close", &current_close, &desired_close);
+    }
+}
+
+fn apply_gradient_at(
+    document: &mut KdlDocument,
+    path: &[&str],
+    current: Option<&NiriGradient>,
+    desired: Option<&NiriGradient>,
+) {
+    if current == desired {
+        return;
+    }
+    match desired {
+        None => remove_path(document, path),
+        Some(desired) => {
+            let node = ensure_path(document, path);
+            let node_existed = current.is_some();
+            if !node_existed {
+                node.entries_mut().clear();
+                if let Some(children) = node.children_mut() {
+                    children.nodes_mut().clear();
+                }
+            }
+            update_gradient_node(node, current, desired);
+        }
+    }
+}
+
+fn update_gradient_node(
+    node: &mut KdlNode,
+    current: Option<&NiriGradient>,
+    desired: &NiriGradient,
+) {
+    let current = current.cloned().unwrap_or_default();
+    for (key, old, new) in [
+        ("from", current.from.as_deref(), desired.from.as_deref()),
+        ("to", current.to.as_deref(), desired.to.as_deref()),
+    ] {
+        if old != new {
+            match new {
+                Some(value) => set_property(node, key, KdlValue::String(value.to_owned())),
+                None => remove_property(node, key),
+            }
+        }
+    }
+    if current.angle != desired.angle {
+        match desired.angle {
+            Some(angle) => set_property(node, "angle", KdlValue::Integer(i128::from(angle))),
+            None => remove_property(node, "angle"),
+        }
+    }
+    for (key, old, new) in [
+        (
+            "relative-to",
+            current.relative_to.as_deref(),
+            desired.relative_to.as_deref(),
+        ),
+        ("in", current.in_.as_deref(), desired.in_.as_deref()),
+    ] {
+        if old != new {
+            match new {
+                Some(value) => set_property(node, key, KdlValue::String(value.to_owned())),
+                None => remove_property(node, key),
+            }
+        }
+    }
 }
 
 fn apply_animation(
@@ -953,19 +945,81 @@ fn apply_animation(
             desired.off == Some(true),
         );
     }
-    if differs(desired.duration_ms, current.duration_ms) {
-        set_integer(
-            document,
-            &["animations", group, "duration-ms"],
-            desired.duration_ms.expect("checked"),
-        );
+    if current.spring != desired.spring {
+        match &desired.spring {
+            Some(spring) => {
+                remove_path(document, &["animations", group, "duration-ms"]);
+                remove_path(document, &["animations", group, "curve"]);
+                let node = ensure_path(document, &["animations", group, "spring"]);
+                let old = current.spring.clone().unwrap_or_default();
+                update_spring_node(node, &old, spring);
+            }
+            None => remove_path(document, &["animations", group, "spring"]),
+        }
     }
-    if differs_ref(desired.curve.as_deref(), current.curve.as_deref()) {
-        set_string(
-            document,
-            &["animations", group, "curve"],
-            desired.curve.as_deref().expect("checked"),
-        );
+    if desired.spring.is_none() {
+        if differs(desired.duration_ms, current.duration_ms) {
+            set_integer(
+                document,
+                &["animations", group, "duration-ms"],
+                desired.duration_ms.expect("checked"),
+            );
+        }
+        if differs_ref(desired.curve.as_deref(), current.curve.as_deref()) {
+            set_curve_at(
+                document,
+                &["animations", group, "curve"],
+                desired.curve.as_deref().expect("checked"),
+            );
+        }
+    }
+    if differs_ref(
+        desired.custom_shader.as_deref(),
+        current.custom_shader.as_deref(),
+    ) {
+        match desired.custom_shader.as_deref() {
+            Some(value) => set_string(document, &["animations", group, "custom-shader"], value),
+            None => remove_path(document, &["animations", group, "custom-shader"]),
+        }
+    }
+}
+
+fn update_spring_node(node: &mut KdlNode, current: &NiriSpring, desired: &NiriSpring) {
+    if current.damping_ratio != desired.damping_ratio {
+        match desired.damping_ratio {
+            Some(value) => set_property(node, "damping-ratio", KdlValue::Float(value)),
+            None => remove_property(node, "damping-ratio"),
+        }
+    }
+    if current.stiffness != desired.stiffness {
+        match desired.stiffness {
+            Some(value) => set_property(node, "stiffness", KdlValue::Integer(i128::from(value))),
+            None => remove_property(node, "stiffness"),
+        }
+    }
+    if current.epsilon != desired.epsilon {
+        match desired.epsilon {
+            Some(value) => set_property(node, "epsilon", KdlValue::Float(value)),
+            None => remove_property(node, "epsilon"),
+        }
+    }
+}
+
+fn set_curve_at(document: &mut KdlDocument, path: &[&str], curve: &str) {
+    let node = ensure_path(document, path);
+    let (name, numbers) = super::curve_arguments(curve).expect("validated curve");
+    node.entries_mut().clear();
+    let name_value = KdlValue::String(name);
+    node.push(name_value.clone());
+    if let Some(entry) = node.entries_mut().last_mut() {
+        update_entry(entry, name_value);
+    }
+    for number in numbers {
+        let value = KdlValue::Float(number);
+        node.push(value.clone());
+        if let Some(entry) = node.entries_mut().last_mut() {
+            update_entry(entry, value);
+        }
     }
 }
 
@@ -1346,9 +1400,35 @@ fn apply_outputs(document: &mut KdlDocument, current: &[NiriOutput], desired: &[
     for output in desired {
         let previous = current.iter().find(|item| item.name == output.name);
         let node = ensure_output(document, &output.name);
-        if previous.map_or(output.mode.is_some(), |item| item.mode != output.mode) {
+        if previous.map_or(
+            output.mode.is_some() || output.mode_custom.is_some() || output.custom.is_some(),
+            |item| item.mode != output.mode || item.mode_is_custom() != output.mode_is_custom(),
+        ) {
             match &output.mode {
-                Some(mode) => set_child_string(node, "mode", mode),
+                Some(mode) => {
+                    let children = node.ensure_children();
+                    let mode_node = ensure_child(children, "mode");
+                    let other_props: Vec<KdlEntry> = mode_node
+                        .entries()
+                        .iter()
+                        .filter(|entry| entry.name().is_some_and(|name| name.value() != "custom"))
+                        .cloned()
+                        .collect();
+                    mode_node.entries_mut().clear();
+                    if output.mode_is_custom() {
+                        let mut entry = KdlEntry::new_prop("custom", KdlValue::Bool(true));
+                        update_entry(&mut entry, KdlValue::Bool(true));
+                        mode_node.push(entry);
+                    }
+                    let value = KdlValue::String(mode.clone());
+                    mode_node.push(value.clone());
+                    if let Some(entry) = mode_node.entries_mut().last_mut() {
+                        update_entry(entry, value);
+                    }
+                    for entry in other_props {
+                        mode_node.push(entry);
+                    }
+                }
                 None => remove_child(node, "mode"),
             }
         }
@@ -1987,6 +2067,7 @@ fn differs_ref<T: PartialEq + ?Sized>(desired: Option<&T>, current: Option<&T>) 
 fn validate(values: &NiriValues, current: &NiriValues) -> Result<(), Error> {
     validate_rules(values, current)?;
     validate_strings(values)?;
+    validate_gradients(values)?;
     validate_exclusivity(values)?;
     check_number(values.layout_gaps, 0.0, 65535.0, "layout.gaps")?;
     check_number(
@@ -2046,16 +2127,6 @@ fn validate(values: &NiriValues, current: &NiriValues) -> Result<(), Error> {
         "keyboard.repeat-rate",
     )?;
     check_optional_string(
-        values.animations_window_open_curve.as_deref(),
-        64,
-        "window-open.curve",
-    )?;
-    check_optional_string(
-        values.animations_window_close_curve.as_deref(),
-        64,
-        "window-close.curve",
-    )?;
-    check_optional_string(
         values.touchpad_accel_profile.as_deref(),
         32,
         "touchpad.accel-profile",
@@ -2077,6 +2148,7 @@ fn validate(values: &NiriValues, current: &NiriValues) -> Result<(), Error> {
     for output in &values.outputs {
         check_name(&output.name, 128, "output name")?;
         check_optional_string(output.mode.as_deref(), 128, "output.mode")?;
+        validate_output_mode(output)?;
         check_optional_string(output.transform.as_deref(), 32, "output.transform")?;
         check_number(output.scale, 0.0, 10.0, "output.scale")?;
     }
@@ -2489,77 +2561,252 @@ fn validate_matrix(matrix: Option<&[f64]>, name: &str) -> Result<(), Error> {
 }
 
 fn validate_animations(values: &NiriValues) -> Result<(), Error> {
-    check_optional_string(
-        values.animations_window_open_curve.as_deref(),
-        64,
-        "window-open.curve",
-    )?;
-    check_optional_string(
-        values.animations_window_close_curve.as_deref(),
-        64,
-        "window-close.curve",
-    )?;
-    for (curve, name) in [
+    for (name, animation, allow_custom_shader) in [
         (
-            values.animations_window_open_curve.as_deref(),
-            "window-open.curve",
+            "workspace-switch",
+            &values.animations_workspace_switch,
+            false,
         ),
         (
-            values.animations_window_close_curve.as_deref(),
-            "window-close.curve",
+            "horizontal-view-movement",
+            &values.animations_horizontal_view_movement,
+            false,
+        ),
+        ("window-movement", &values.animations_window_movement, false),
+        ("window-resize", &values.animations_window_resize, true),
+        (
+            "config-notification-open-close",
+            &values.animations_config_notification_open_close,
+            false,
         ),
         (
-            values.animations_workspace_switch.curve.as_deref(),
-            "workspace-switch.curve",
+            "exit-confirmation-open-close",
+            &values.animations_exit_confirmation_open_close,
+            false,
         ),
         (
-            values.animations_horizontal_view_movement.curve.as_deref(),
-            "horizontal-view-movement.curve",
+            "screenshot-ui-open",
+            &values.animations_screenshot_ui_open,
+            false,
         ),
         (
-            values.animations_window_movement.curve.as_deref(),
-            "window-movement.curve",
+            "overview-open-close",
+            &values.animations_overview_open_close,
+            false,
         ),
         (
-            values.animations_window_resize.curve.as_deref(),
-            "window-resize.curve",
-        ),
-        (
-            values
-                .animations_config_notification_open_close
-                .curve
-                .as_deref(),
-            "config-notification-open-close.curve",
-        ),
-        (
-            values
-                .animations_exit_confirmation_open_close
-                .curve
-                .as_deref(),
-            "exit-confirmation-open-close.curve",
-        ),
-        (
-            values.animations_screenshot_ui_open.curve.as_deref(),
-            "screenshot-ui-open.curve",
-        ),
-        (
-            values.animations_overview_open_close.curve.as_deref(),
-            "overview-open-close.curve",
-        ),
-        (
-            values.animations_recent_windows_close.curve.as_deref(),
-            "recent-windows-close.curve",
+            "recent-windows-close",
+            &values.animations_recent_windows_close,
+            false,
         ),
     ] {
-        if let Some(curve) = curve
-            && !matches!(
-                curve,
-                "linear" | "ease-out-quad" | "ease-out-cubic" | "ease-out-expo"
-            )
-        {
+        validate_animation_group(name, animation, allow_custom_shader)?;
+    }
+    let window_open = NiriAnimation {
+        off: values.animations_window_open_off,
+        duration_ms: values.animations_window_open_ms,
+        curve: values.animations_window_open_curve.clone(),
+        spring: values.animations_window_open_spring.clone(),
+        custom_shader: values.animations_window_open_custom_shader.clone(),
+    };
+    validate_animation_group("window-open", &window_open, true)?;
+    let window_close = NiriAnimation {
+        off: values.animations_window_close_off,
+        duration_ms: values.animations_window_close_ms,
+        curve: values.animations_window_close_curve.clone(),
+        spring: values.animations_window_close_spring.clone(),
+        custom_shader: values.animations_window_close_custom_shader.clone(),
+    };
+    validate_animation_group("window-close", &window_close, true)?;
+    Ok(())
+}
+
+fn validate_animation_group(
+    name: &str,
+    animation: &NiriAnimation,
+    allow_custom_shader: bool,
+) -> Result<(), Error> {
+    if animation.spring.is_some() && (animation.duration_ms.is_some() || animation.curve.is_some())
+    {
+        return Err(Error::Invalid(format!(
+            "animation {name} cannot mix spring and easing parameters"
+        )));
+    }
+    if let Some(curve) = &animation.curve {
+        super::validate_curve(curve, &format!("animation {name}")).map_err(Error::Invalid)?;
+    }
+    if let Some(spring) = &animation.spring {
+        validate_spring(spring, &format!("animation {name}.spring"))?;
+    }
+    if let Some(shader) = &animation.custom_shader {
+        if !allow_custom_shader {
             return Err(Error::Invalid(format!(
-                "{name} must be linear, ease-out-quad, ease-out-cubic or ease-out-expo"
+                "animation {name} does not support custom-shader"
             )));
+        }
+        check_string(shader, 4096, &format!("animation {name}.custom-shader"))?;
+    }
+    Ok(())
+}
+
+fn validate_spring(spring: &NiriSpring, name: &str) -> Result<(), Error> {
+    let damping = spring
+        .damping_ratio
+        .ok_or_else(|| Error::Invalid(format!("{name}.damping-ratio is required")))?;
+    if !damping.is_finite() || !(0.1..=10.0).contains(&damping) {
+        return Err(Error::Invalid(format!(
+            "{name}.damping-ratio must be between 0.1 and 10"
+        )));
+    }
+    let stiffness = spring
+        .stiffness
+        .ok_or_else(|| Error::Invalid(format!("{name}.stiffness is required")))?;
+    if stiffness < 1 {
+        return Err(Error::Invalid(format!("{name}.stiffness must be >= 1")));
+    }
+    let epsilon = spring
+        .epsilon
+        .ok_or_else(|| Error::Invalid(format!("{name}.epsilon is required")))?;
+    if !epsilon.is_finite() || !(0.00001..=0.1).contains(&epsilon) {
+        return Err(Error::Invalid(format!(
+            "{name}.epsilon must be between 0.00001 and 0.1"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_gradients(values: &NiriValues) -> Result<(), Error> {
+    let layout_slots = [
+        (
+            "layout.border.active-gradient",
+            &values.layout_border_active_gradient,
+        ),
+        (
+            "layout.border.inactive-gradient",
+            &values.layout_border_inactive_gradient,
+        ),
+        (
+            "layout.border.urgent-gradient",
+            &values.layout_border_urgent_gradient,
+        ),
+        (
+            "layout.focus-ring.active-gradient",
+            &values.layout_focus_ring_active_gradient,
+        ),
+        (
+            "layout.focus-ring.inactive-gradient",
+            &values.layout_focus_ring_inactive_gradient,
+        ),
+        (
+            "layout.focus-ring.urgent-gradient",
+            &values.layout_focus_ring_urgent_gradient,
+        ),
+        (
+            "layout.tab-indicator.active-gradient",
+            &values.layout_tab_indicator_active_gradient,
+        ),
+        (
+            "layout.tab-indicator.inactive-gradient",
+            &values.layout_tab_indicator_inactive_gradient,
+        ),
+        (
+            "layout.tab-indicator.urgent-gradient",
+            &values.layout_tab_indicator_urgent_gradient,
+        ),
+        (
+            "layout.insert-hint.gradient",
+            &values.layout_insert_hint_gradient,
+        ),
+    ];
+    for (name, gradient) in layout_slots {
+        if let Some(gradient) = gradient {
+            super::validate_gradient(gradient, name).map_err(Error::Invalid)?;
+        }
+    }
+    for (index, rule) in values.window_rules.iter().enumerate() {
+        for (name, gradient) in [
+            ("border.active-gradient", &rule.border_active_gradient),
+            ("border.inactive-gradient", &rule.border_inactive_gradient),
+            ("border.urgent-gradient", &rule.border_urgent_gradient),
+            (
+                "focus-ring.active-gradient",
+                &rule.focus_ring_active_gradient,
+            ),
+            (
+                "focus-ring.inactive-gradient",
+                &rule.focus_ring_inactive_gradient,
+            ),
+            (
+                "focus-ring.urgent-gradient",
+                &rule.focus_ring_urgent_gradient,
+            ),
+        ] {
+            if let Some(gradient) = gradient {
+                super::validate_gradient(gradient, &format!("window-rule[{index}].{name}"))
+                    .map_err(Error::Invalid)?;
+            }
+        }
+        if let Some(tab) = &rule.tab_indicator {
+            for (name, gradient) in [
+                ("active-gradient", &tab.active_gradient),
+                ("inactive-gradient", &tab.inactive_gradient),
+                ("urgent-gradient", &tab.urgent_gradient),
+            ] {
+                if let Some(gradient) = gradient {
+                    super::validate_gradient(
+                        gradient,
+                        &format!("window-rule[{index}].tab-indicator.{name}"),
+                    )
+                    .map_err(Error::Invalid)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_output_mode(output: &NiriOutput) -> Result<(), Error> {
+    let custom = output.mode_is_custom();
+    let Some(mode) = output.mode.as_deref() else {
+        if custom {
+            return Err(Error::Invalid(
+                "output custom mode requires a mode with refresh rate".into(),
+            ));
+        }
+        return Ok(());
+    };
+    let Some((width, rest)) = mode.split_once('x') else {
+        return Err(Error::Invalid("output.mode needs WxH syntax".into()));
+    };
+    let (height, refresh) = match rest.split_once('@') {
+        Some((height, refresh)) => (height, Some(refresh)),
+        None => (rest, None),
+    };
+    width
+        .parse::<u16>()
+        .map_err(|_| Error::Invalid("output.mode width is invalid".into()))?;
+    height
+        .parse::<u16>()
+        .map_err(|_| Error::Invalid("output.mode height is invalid".into()))?;
+    let refresh = refresh
+        .map(|value| {
+            value
+                .parse::<f64>()
+                .ok()
+                .filter(|value| value.is_finite())
+                .ok_or_else(|| Error::Invalid("output.mode refresh rate is invalid".into()))
+        })
+        .transpose()?;
+    if custom {
+        let Some(refresh) = refresh else {
+            return Err(Error::Invalid(
+                "output custom mode requires a refresh rate".into(),
+            ));
+        };
+        if refresh <= 0.0 {
+            return Err(Error::Invalid(
+                "output custom mode refresh rate must be > 0".into(),
+            ));
         }
     }
     Ok(())
@@ -4159,6 +4406,46 @@ fn apply_rule_border_group(
     }
 }
 
+fn apply_rule_gradient_group(
+    children: &mut KdlDocument,
+    group: &str,
+    current: [Option<&NiriGradient>; 3],
+    desired: [Option<&NiriGradient>; 3],
+) {
+    if current == desired {
+        return;
+    }
+    let keys = ["active-gradient", "inactive-gradient", "urgent-gradient"];
+    for (index, key) in keys.iter().enumerate() {
+        if current[index] == desired[index] {
+            continue;
+        }
+        match desired[index] {
+            Some(desired_gradient) => {
+                let group_node = ensure_child(children, group);
+                let inner = group_node.ensure_children();
+                let node = ensure_child(inner, key);
+                if current[index].is_none() {
+                    node.entries_mut().clear();
+                    if let Some(children) = node.children_mut() {
+                        children.nodes_mut().clear();
+                    }
+                }
+                update_gradient_node(node, current[index], desired_gradient);
+            }
+            None => {
+                if let Some(inner) = children
+                    .get_mut(group)
+                    .and_then(|node| node.children_mut().as_mut())
+                {
+                    inner.nodes_mut().retain(|node| node.name().value() != *key);
+                }
+            }
+        }
+    }
+    cleanup_rule_group(children, group);
+}
+
 fn apply_rule_scroll_factor(
     children: &mut KdlDocument,
     current: Option<f64>,
@@ -4266,6 +4553,66 @@ fn apply_window_rule_fields(
         children,
         current.tab_indicator.as_ref(),
         desired.tab_indicator.as_ref(),
+    );
+    apply_rule_gradient_group(
+        children,
+        "border",
+        [
+            current.border_active_gradient.as_ref(),
+            current.border_inactive_gradient.as_ref(),
+            current.border_urgent_gradient.as_ref(),
+        ],
+        [
+            desired.border_active_gradient.as_ref(),
+            desired.border_inactive_gradient.as_ref(),
+            desired.border_urgent_gradient.as_ref(),
+        ],
+    );
+    apply_rule_gradient_group(
+        children,
+        "focus-ring",
+        [
+            current.focus_ring_active_gradient.as_ref(),
+            current.focus_ring_inactive_gradient.as_ref(),
+            current.focus_ring_urgent_gradient.as_ref(),
+        ],
+        [
+            desired.focus_ring_active_gradient.as_ref(),
+            desired.focus_ring_inactive_gradient.as_ref(),
+            desired.focus_ring_urgent_gradient.as_ref(),
+        ],
+    );
+    apply_rule_gradient_group(
+        children,
+        "tab-indicator",
+        [
+            current
+                .tab_indicator
+                .as_ref()
+                .and_then(|tab| tab.active_gradient.as_ref()),
+            current
+                .tab_indicator
+                .as_ref()
+                .and_then(|tab| tab.inactive_gradient.as_ref()),
+            current
+                .tab_indicator
+                .as_ref()
+                .and_then(|tab| tab.urgent_gradient.as_ref()),
+        ],
+        [
+            desired
+                .tab_indicator
+                .as_ref()
+                .and_then(|tab| tab.active_gradient.as_ref()),
+            desired
+                .tab_indicator
+                .as_ref()
+                .and_then(|tab| tab.inactive_gradient.as_ref()),
+            desired
+                .tab_indicator
+                .as_ref()
+                .and_then(|tab| tab.urgent_gradient.as_ref()),
+        ],
     );
     apply_floating_position(
         children,

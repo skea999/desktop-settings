@@ -3,9 +3,10 @@
 use desktop_settings_model::Error;
 use desktop_settings_model::niri::{
     NiriAnimation, NiriBindAction, NiriConfig, NiriEdgeGesture, NiriEnvVar, NiriFloatingPosition,
-    NiriGestures, NiriHotCorners, NiriKeybind, NiriLayerRule, NiriOutput, NiriPosition,
-    NiriRuleMatch, NiriRuleShadow, NiriRuleShadowOffset, NiriRuleSize, NiriSpawn,
-    NiriTabIndicatorRule, NiriValues, NiriVrr, NiriWindowRule, NiriWorkspace, apply::apply,
+    NiriGestures, NiriGradient, NiriHotCorners, NiriKeybind, NiriLayerRule, NiriOutput,
+    NiriPosition, NiriRuleMatch, NiriRuleShadow, NiriRuleShadowOffset, NiriRuleSize, NiriSpawn,
+    NiriSpring, NiriTabIndicatorRule, NiriValues, NiriVrr, NiriWindowRule, NiriWorkspace,
+    apply::apply,
 };
 
 const FULL: &str = include_str!("fixtures/niri-full.kdl");
@@ -1254,7 +1255,10 @@ animations {
 "##;
     let config = NiriConfig::parse(source).expect("parse multi-arg forms");
     assert_eq!(config.values().window_rules[0].border_active_color, None);
-    assert_eq!(config.values().animations_window_open_curve, None);
+    assert_eq!(
+        config.values().animations_window_open_curve.as_deref(),
+        Some("cubic-bezier 0.1 0.2 0.3 1")
+    );
 
     let mut desired = config.values().clone();
     desired.window_rules[0].opacity = Some(0.7);
@@ -1782,6 +1786,7 @@ fn created_rule_with_every_new_field_round_trips() {
             active_color: Some("#ff0000".to_owned()),
             inactive_color: Some("#00ff00".to_owned()),
             urgent_color: Some("#0000ff".to_owned()),
+            ..NiriTabIndicatorRule::default()
         }),
         draw_border_with_background: Some(true),
         default_column_display: Some("tabbed".to_owned()),
@@ -2238,4 +2243,479 @@ fn keybind_apply_preserves_unchanged_binds_and_action_properties() {
         reparsed.values().keybinds[1].actions[0].args,
         ["b".to_owned()]
     );
+}
+
+#[test]
+fn gradients_round_trip_and_preserve_unmodeled_nodes() {
+    let source = r##"// keep top comment
+layout {
+    gaps 8
+    border {
+        width 2
+        // keep gradient comment
+        active-gradient from="#101010" to="#202020" angle=90 relative-to="workspace-view" in="oklch longer hue"
+        inactive-gradient from="#000000" to="#ffffff" unknown-prop="keep"
+    }
+    focus-ring {
+        urgent-gradient from="#111111" to="#222222" {
+            stop 0.5 "#333333"
+        }
+    }
+    tab-indicator {
+        active-gradient from="#123456" to="#abcdef" angle=-45 in="srgb-linear"
+    }
+    insert-hint {
+        gradient from="#ff0000" to="#00ff00" relative-to="window" in="oklab"
+    }
+}
+window-rule {
+    match app-id="firefox"
+    border {
+        active-gradient from="#000000" to="#ffffff" angle=180
+    }
+    focus-ring {
+        urgent-gradient from="#111111" to="#222222" in="oklch increasing hue"
+    }
+    tab-indicator {
+        inactive-gradient from="#333333" to="#444444" relative-to="workspace-view"
+    }
+}
+"##;
+    let config = NiriConfig::parse(source).expect("parse gradients");
+    let values = config.values();
+    let active = values
+        .layout_border_active_gradient
+        .as_ref()
+        .expect("layout border active gradient");
+    assert_eq!(active.from.as_deref(), Some("#101010"));
+    assert_eq!(active.to.as_deref(), Some("#202020"));
+    assert_eq!(active.angle, Some(90));
+    assert_eq!(active.relative_to.as_deref(), Some("workspace-view"));
+    assert_eq!(active.in_.as_deref(), Some("oklch longer hue"));
+    assert!(values.layout_focus_ring_urgent_gradient.is_none());
+    assert!(
+        values
+            .layout_tab_indicator_active_gradient
+            .as_ref()
+            .is_some_and(|gradient| gradient.angle == Some(-45))
+    );
+    assert_eq!(
+        values
+            .layout_insert_hint_gradient
+            .as_ref()
+            .and_then(|gradient| gradient.in_.as_deref()),
+        Some("oklab")
+    );
+    let rule = &values.window_rules[0];
+    assert_eq!(
+        rule.border_active_gradient
+            .as_ref()
+            .and_then(|gradient| gradient.angle),
+        Some(180)
+    );
+    assert_eq!(
+        rule.focus_ring_urgent_gradient
+            .as_ref()
+            .and_then(|gradient| gradient.in_.as_deref()),
+        Some("oklch increasing hue")
+    );
+    assert_eq!(
+        rule.tab_indicator
+            .as_ref()
+            .and_then(|tab| tab.inactive_gradient.as_ref())
+            .and_then(|gradient| gradient.relative_to.as_deref()),
+        Some("workspace-view")
+    );
+
+    let mut desired = config.values().clone();
+    desired.layout_gaps = Some(12.0);
+    desired.layout_border_active_gradient = Some(NiriGradient {
+        from: Some("#00ff00".to_owned()),
+        to: Some("#0000ff".to_owned()),
+        angle: Some(45),
+        relative_to: Some("window".to_owned()),
+        in_: Some("oklch decreasing hue".to_owned()),
+    });
+    desired
+        .layout_border_inactive_gradient
+        .as_mut()
+        .expect("inactive")
+        .from = Some("#222222".to_owned());
+    desired.layout_tab_indicator_inactive_gradient = Some(NiriGradient {
+        from: Some("#444444".to_owned()),
+        to: Some("#555555".to_owned()),
+        ..NiriGradient::default()
+    });
+    desired.window_rules[0].border_active_gradient = Some(NiriGradient {
+        from: Some("#abcdef".to_owned()),
+        to: Some("#123456".to_owned()),
+        angle: Some(270),
+        relative_to: Some("workspace-view".to_owned()),
+        in_: Some("srgb".to_owned()),
+    });
+    desired.window_rules[0]
+        .tab_indicator
+        .as_mut()
+        .expect("tab indicator")
+        .urgent_gradient = Some(NiriGradient {
+        from: Some("#111111".to_owned()),
+        to: Some("#eeeeee".to_owned()),
+        ..NiriGradient::default()
+    });
+
+    let rendered = apply(&config, &desired).expect("apply gradients");
+    assert!(rendered.contains("// keep top comment"), "{rendered}");
+    assert!(rendered.contains("// keep gradient comment"), "{rendered}");
+    assert!(rendered.contains("unknown-prop=\"keep\""), "{rendered}");
+    assert!(rendered.contains("stop 0.5 \"#333333\""), "{rendered}");
+    assert!(
+        rendered.contains("active-gradient from=\"#00ff00\" to=\"#0000ff\""),
+        "{rendered}"
+    );
+    assert!(!rendered.contains("active-gradient {\n"), "{rendered}");
+    let reparsed = NiriConfig::parse(&rendered).expect("reparse gradients");
+    assert_eq!(reparsed.values(), &desired);
+}
+
+#[test]
+fn gradient_validation_rejects_bad_properties_and_new_gradients_are_inline() {
+    let config = NiriConfig::parse("layout {\n    gaps 8\n}\n").expect("parse empty");
+    let invalid = [
+        NiriGradient {
+            from: None,
+            to: Some("#ffffff".to_owned()),
+            ..NiriGradient::default()
+        },
+        NiriGradient {
+            from: Some(String::new()),
+            to: Some("#ffffff".to_owned()),
+            ..NiriGradient::default()
+        },
+        NiriGradient {
+            from: Some("#000000".to_owned()),
+            to: Some("#ffffff".to_owned()),
+            relative_to: Some("window-edge".to_owned()),
+            ..NiriGradient::default()
+        },
+        NiriGradient {
+            from: Some("#000000".to_owned()),
+            to: Some("#ffffff".to_owned()),
+            in_: Some("srgb shorter hue".to_owned()),
+            ..NiriGradient::default()
+        },
+        NiriGradient {
+            from: Some("#000000".to_owned()),
+            to: Some("#ffffff".to_owned()),
+            in_: Some("oklch shorter".to_owned()),
+            ..NiriGradient::default()
+        },
+        NiriGradient {
+            from: Some("#000000".to_owned()),
+            to: Some("#ffffff".to_owned()),
+            in_: Some("oklch shorter h".to_owned()),
+            ..NiriGradient::default()
+        },
+        NiriGradient {
+            from: Some("#000000".to_owned()),
+            to: Some("#ffffff".to_owned()),
+            in_: Some("oklch a hue".to_owned()),
+            ..NiriGradient::default()
+        },
+    ];
+    for gradient in invalid {
+        let mut values = config.values().clone();
+        values.layout_border_active_gradient = Some(gradient);
+        assert!(matches!(apply(&config, &values), Err(Error::Invalid(_))));
+    }
+    let values = NiriValues {
+        layout_border_active_gradient: Some(NiriGradient {
+            from: Some("#000000".to_owned()),
+            to: Some("#ffffff".to_owned()),
+            ..NiriGradient::default()
+        }),
+        ..NiriValues::default()
+    };
+    let rendered = apply(&config, &values).expect("apply new gradient");
+    assert!(
+        rendered.contains("active-gradient from=\"#000000\" to=\"#ffffff\""),
+        "{rendered}"
+    );
+    assert!(
+        NiriConfig::parse(&rendered)
+            .expect("reparse")
+            .values()
+            .layout_border_active_gradient
+            .is_some()
+    );
+}
+
+#[test]
+fn spring_cubic_bezier_custom_shader_and_animations_on_round_trip() {
+    let source = r#"animations {
+    off
+    workspace-switch {
+        // keep spring comment
+        spring damping-ratio=1.0 stiffness=1000 epsilon=0.0001
+    }
+    window-open {
+        spring damping-ratio=0.6 stiffness=900 epsilon=0.001
+        custom-shader "open.glsl"
+    }
+    window-close {
+        duration-ms 140
+        curve "cubic-bezier" 0.1 0.2 0.3 1.0
+        custom-shader "close.glsl"
+    }
+    window-resize {
+        duration-ms 160
+        curve "ease-out-cubic"
+        custom-shader "resize.glsl"
+    }
+}
+"#;
+    let config = NiriConfig::parse(source).expect("parse animation extras");
+    let values = config.values();
+    assert_eq!(values.animations_off, Some(true));
+    let spring = values
+        .animations_workspace_switch
+        .spring
+        .as_ref()
+        .expect("workspace spring");
+    assert_eq!(spring.damping_ratio, Some(1.0));
+    assert_eq!(spring.stiffness, Some(1000));
+    assert_eq!(spring.epsilon, Some(0.0001));
+    assert!(values.animations_workspace_switch.duration_ms.is_none());
+    assert_eq!(
+        values.animations_window_open_custom_shader.as_deref(),
+        Some("open.glsl")
+    );
+    assert_eq!(
+        values
+            .animations_window_open_spring
+            .as_ref()
+            .and_then(|spring| spring.damping_ratio),
+        Some(0.6)
+    );
+    assert_eq!(
+        values.animations_window_close_curve.as_deref(),
+        Some("cubic-bezier 0.1 0.2 0.3 1")
+    );
+    assert_eq!(
+        values.animations_window_close_custom_shader.as_deref(),
+        Some("close.glsl")
+    );
+    assert_eq!(
+        values.animations_window_resize.custom_shader.as_deref(),
+        Some("resize.glsl")
+    );
+
+    let mut desired = config.values().clone();
+    desired
+        .animations_workspace_switch
+        .spring
+        .as_mut()
+        .expect("spring")
+        .damping_ratio = Some(0.8);
+    desired
+        .animations_workspace_switch
+        .spring
+        .as_mut()
+        .expect("spring")
+        .epsilon = Some(0.001);
+    desired
+        .animations_workspace_switch
+        .spring
+        .as_mut()
+        .expect("spring")
+        .stiffness = Some(800);
+    desired.animations_window_close_curve = Some("cubic-bezier 0.25 0.1 0.25 1".to_owned());
+    desired.animations_window_resize.custom_shader = Some("new.glsl".to_owned());
+    desired.animations_on = Some(true);
+    desired.animations_off = None;
+
+    let rendered = apply(&config, &desired).expect("apply animation extras");
+    assert!(rendered.contains("// keep spring comment"), "{rendered}");
+    assert!(rendered.contains("spring damping-ratio=0.8"), "{rendered}");
+    assert!(
+        rendered.contains("curve \"cubic-bezier\" 0.25 0.1 0.25 1.0"),
+        "{rendered}"
+    );
+    assert!(!rendered.contains("    off\n"), "{rendered}");
+    assert!(rendered.contains("    on\n"), "{rendered}");
+    let reparsed = NiriConfig::parse(&rendered).expect("reparse animation extras");
+    assert_eq!(reparsed.values(), &desired);
+}
+
+#[test]
+fn spring_and_easing_can_switch_when_exclusive_values_are_cleared() {
+    let config = NiriConfig::parse(
+        "animations {\n    window-movement {\n        duration-ms 120\n        curve \"linear\"\n    }\n}\n",
+    )
+    .expect("parse easing");
+    let mut desired = config.values().clone();
+    desired.animations_window_movement.duration_ms = None;
+    desired.animations_window_movement.curve = None;
+    desired.animations_window_movement.spring = Some(NiriSpring {
+        damping_ratio: Some(0.7),
+        stiffness: Some(850),
+        epsilon: Some(0.002),
+    });
+    let rendered = apply(&config, &desired).expect("switch to spring");
+    let reparsed = NiriConfig::parse(&rendered).expect("reparse spring");
+    assert_eq!(reparsed.values(), &desired);
+    assert!(!rendered.contains("duration-ms 120"), "{rendered}");
+    assert!(!rendered.contains("curve \"linear\""), "{rendered}");
+
+    let mut back = reparsed.values().clone();
+    back.animations_window_movement.spring = None;
+    back.animations_window_movement.duration_ms = Some(200);
+    back.animations_window_movement.curve = Some("ease-out-cubic".to_owned());
+    let rendered = apply(&reparsed, &back).expect("switch to easing");
+    let reparsed = NiriConfig::parse(&rendered).expect("reparse easing");
+    assert_eq!(reparsed.values(), &back);
+    assert!(!rendered.contains("spring"), "{rendered}");
+}
+
+#[test]
+fn animation_validation_rejects_bad_springs_and_curves() {
+    let config = NiriConfig::parse("").expect("empty");
+    let valid_spring = NiriSpring {
+        damping_ratio: Some(1.0),
+        stiffness: Some(1000),
+        epsilon: Some(0.0001),
+    };
+    let mut bad_springs = Vec::new();
+    for damping_ratio in [Some(0.05), Some(10.1), Some(f64::NAN), None] {
+        bad_springs.push(NiriSpring {
+            damping_ratio,
+            ..valid_spring.clone()
+        });
+    }
+    for stiffness in [Some(0), None] {
+        bad_springs.push(NiriSpring {
+            stiffness,
+            ..valid_spring.clone()
+        });
+    }
+    for epsilon in [Some(0.000001), Some(0.2), Some(f64::INFINITY), None] {
+        bad_springs.push(NiriSpring {
+            epsilon,
+            ..valid_spring.clone()
+        });
+    }
+    for spring in bad_springs {
+        let values = NiriValues {
+            animations_overview_open_close: NiriAnimation {
+                spring: Some(spring),
+                ..NiriAnimation::default()
+            },
+            ..NiriValues::default()
+        };
+        assert!(matches!(apply(&config, &values), Err(Error::Invalid(_))));
+    }
+    for curve in [
+        "cubic-bezier",
+        "cubic-bezier 0.1 0.2 0.3",
+        "cubic-bezier 0.1 0.2 0.3 1 0.5",
+        "cubic-bezier 1.1 0.2 0.3 1",
+        "cubic-bezier 0.1 0.2 -0.1 1",
+        "cubic-bezier 0.1 NaN 0.3 1",
+        "bounce",
+    ] {
+        let values = NiriValues {
+            animations_window_open_curve: Some(curve.to_owned()),
+            ..NiriValues::default()
+        };
+        assert!(
+            matches!(apply(&config, &values), Err(Error::Invalid(_))),
+            "accepted curve {curve}"
+        );
+    }
+    let mixed = NiriValues {
+        animations_overview_open_close: NiriAnimation {
+            duration_ms: Some(150),
+            spring: Some(valid_spring.clone()),
+            ..NiriAnimation::default()
+        },
+        ..NiriValues::default()
+    };
+    assert!(matches!(apply(&config, &mixed), Err(Error::Invalid(_))));
+    let mixed_open = NiriValues {
+        animations_window_open_ms: Some(150),
+        animations_window_open_spring: Some(valid_spring),
+        ..NiriValues::default()
+    };
+    assert!(matches!(
+        apply(&config, &mixed_open),
+        Err(Error::Invalid(_))
+    ));
+    let bad_shader = NiriValues {
+        animations_workspace_switch: NiriAnimation {
+            custom_shader: Some("shader.glsl".to_owned()),
+            ..NiriAnimation::default()
+        },
+        ..NiriValues::default()
+    };
+    assert!(matches!(
+        apply(&config, &bad_shader),
+        Err(Error::Invalid(_))
+    ));
+}
+
+#[test]
+fn output_mode_custom_round_trip_and_validation() {
+    let source = "output \"eDP-1\" {\n    mode custom=true \"1920x1080@100\"\n}\n";
+    let config = NiriConfig::parse(source).expect("parse custom mode");
+    let output = &config.values().outputs[0];
+    assert_eq!(output.mode.as_deref(), Some("1920x1080@100"));
+    assert_eq!(output.mode_custom, Some(true));
+    assert_eq!(apply(&config, config.values()).expect("unchanged"), source);
+
+    let created = apply(
+        &config,
+        &NiriValues {
+            outputs: vec![NiriOutput {
+                name: "HDMI-A-1".to_owned(),
+                mode: Some("2560x1440@143.912".to_owned()),
+                mode_custom: Some(true),
+                ..NiriOutput::default()
+            }],
+            ..NiriValues::default()
+        },
+    )
+    .expect("create custom output");
+    assert!(
+        created.contains("mode custom=true \"2560x1440@143.912\""),
+        "{created}"
+    );
+    let reparsed = NiriConfig::parse(&created).expect("reparse custom output");
+    assert_eq!(reparsed.values().outputs[0].mode_custom, Some(true));
+
+    let mut plain = config.values().clone();
+    plain.outputs[0].mode = Some("1920x1080".to_owned());
+    plain.outputs[0].mode_custom = Some(false);
+    let rendered = apply(&config, &plain).expect("plain mode");
+    assert!(rendered.contains("mode \"1920x1080\""), "{rendered}");
+    assert!(!rendered.contains("custom=true"), "{rendered}");
+
+    for (mode, custom) in [
+        (None, Some(true)),
+        (Some("1920x1080".to_owned()), Some(true)),
+        (Some("1920x1080@".to_owned()), Some(true)),
+        (Some("1920x1080@0".to_owned()), Some(true)),
+        (Some("1920x1080@-1".to_owned()), Some(true)),
+        (Some("1920x1080@NaN".to_owned()), Some(true)),
+        (Some("bad".to_owned()), Some(false)),
+    ] {
+        let values = NiriValues {
+            outputs: vec![NiriOutput {
+                name: "eDP-1".to_owned(),
+                mode,
+                mode_custom: custom,
+                ..NiriOutput::default()
+            }],
+            ..NiriValues::default()
+        };
+        assert!(matches!(apply(&config, &values), Err(Error::Invalid(_))));
+    }
 }

@@ -2,6 +2,29 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.47.0] — 2026-12-15
+
+### Added
+
+- Niri 25.11 layout gradients on border, focus-ring, tab-indicator and
+  insert-hint slots plus window-rule border/focus-ring/tab-indicator gradient
+  overrides: typed inline-property model, lossless read/apply, validation of
+  angle/relative-to/interpolation (including oklch hue forms), GUI fields, CLI
+  scalar paths and per-item rule updates. Unmodeled gradients (children/stops
+  or unknown forms) stay untouched; layer rules remain gradient-free.
+- Niri animation spring timing (`damping-ratio`, `stiffness`, `epsilon`) for
+  every animation group including window-open/close/resize, cubic-bezier
+  curve arguments (`x1 y1 x2 y2`) with range/finite validation, window
+  open/close/resize `custom-shader`, and top-level animations `on` clearing
+  `off`. Existing spring groups parse and edit instead of being unmanaged;
+  mixed spring/easing states are rejected.
+- Niri output mode `custom=true` with refresh-required validation and
+  `mode custom=true "WxH@R"` emission; output GUI/CLI updates preserve plain
+  modes.
+- Niri per-item modeline add now accepts full 11-argument payloads and delete
+  is rejected clearly instead of writing invalid fixed-length modelines;
+  update/move keep working.
+
 ## [0.46.0] — 2026-12-15
 
 ### Added

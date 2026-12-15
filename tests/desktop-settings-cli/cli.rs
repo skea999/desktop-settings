@@ -3796,3 +3796,270 @@ fn niri_calibration_matrix_items_require_six_finite_values() {
     );
     assert_eq!(delete.status.code(), Some(2));
 }
+
+#[test]
+fn niri_gradients_springs_cubic_shader_and_output_mode_cli() {
+    use desktop_settings_model::niri::NiriConfig;
+
+    let source = b"layout {\n    gaps 8\n}\nanimations {\n    off\n}\noutput \"eDP-1\" {\n}\n";
+    let path = temp_config("niri-deferred-cli", source);
+    let cases = [
+        ("layout.border.active-gradient.from", "\"#ff0000\""),
+        ("layout.border.active-gradient.to", "\"#0000ff\""),
+        ("layout.border.active-gradient.angle", "90"),
+        (
+            "layout.border.active-gradient.relative-to",
+            "\"workspace-view\"",
+        ),
+        ("layout.border.active-gradient.in", "\"oklch longer hue\""),
+        ("layout.focus-ring.inactive-gradient.from", "\"#111111\""),
+        ("layout.focus-ring.inactive-gradient.to", "\"#222222\""),
+        ("layout.tab-indicator.active-gradient.from", "\"#123456\""),
+        ("layout.tab-indicator.active-gradient.to", "\"#abcdef\""),
+        (
+            "layout.insert-hint.gradient",
+            "from=\"#ff0000\" to=\"#00ff00\" in=\"oklab\"",
+        ),
+        ("animations.workspace-switch.spring.damping-ratio", "0.8"),
+        ("animations.workspace-switch.spring.stiffness", "900"),
+        ("animations.workspace-switch.spring.epsilon", "0.001"),
+        ("animations.window-open.spring.damping-ratio", "0.6"),
+        ("animations.window-open.spring.stiffness", "700"),
+        ("animations.window-open.spring.epsilon", "0.002"),
+        ("animations.window-open.custom-shader", "\"open.glsl\""),
+        (
+            "animations.window-close.curve",
+            "\"cubic-bezier\" 0.1 0.2 0.3 1.0",
+        ),
+        ("animations.window-resize.custom-shader", "\"resize.glsl\""),
+        ("animations.on", "true"),
+    ];
+    for (key, value) in cases {
+        let output = run(&[
+            "set",
+            "niri",
+            "--path",
+            key,
+            "--value",
+            value,
+            "--config",
+            path.to_str().unwrap(),
+        ]);
+        assert!(output.status.success(), "path {key}: {}", stderr(&output));
+    }
+    let mode = run_item(
+        "niri",
+        "outputs",
+        "update",
+        &[
+            "--key",
+            "eDP-1",
+            "--data",
+            "{\"mode\":\"1920x1080@100\",\"mode_custom\":true}",
+        ],
+        &path,
+    );
+    assert!(mode.status.success(), "{}", stderr(&mode));
+
+    let rendered = fs::read_to_string(&path).expect("read deferred cli");
+    assert!(
+        rendered.contains("mode custom=true \"1920x1080@100\""),
+        "{rendered}"
+    );
+    assert!(rendered.contains("curve \"cubic-bezier\""), "{rendered}");
+    assert!(rendered.contains("    on\n"), "{rendered}");
+    let config = NiriConfig::parse(&rendered).expect("parse deferred cli");
+    let values = config.values();
+    let gradient = values
+        .layout_border_active_gradient
+        .as_ref()
+        .expect("border gradient");
+    assert_eq!(gradient.from.as_deref(), Some("#ff0000"));
+    assert_eq!(gradient.to.as_deref(), Some("#0000ff"));
+    assert_eq!(gradient.angle, Some(90));
+    assert_eq!(gradient.relative_to.as_deref(), Some("workspace-view"));
+    assert_eq!(gradient.in_.as_deref(), Some("oklch longer hue"));
+    assert_eq!(
+        values
+            .layout_insert_hint_gradient
+            .as_ref()
+            .and_then(|gradient| gradient.in_.as_deref()),
+        Some("oklab")
+    );
+    assert_eq!(values.animations_on, Some(true));
+    assert_eq!(values.animations_off, None);
+    let spring = values
+        .animations_workspace_switch
+        .spring
+        .as_ref()
+        .expect("workspace spring");
+    assert_eq!(spring.damping_ratio, Some(0.8));
+    assert_eq!(spring.stiffness, Some(900));
+    assert_eq!(spring.epsilon, Some(0.001));
+    assert_eq!(
+        values.animations_window_open_custom_shader.as_deref(),
+        Some("open.glsl")
+    );
+    assert_eq!(
+        values.animations_window_close_curve.as_deref(),
+        Some("cubic-bezier 0.1 0.2 0.3 1")
+    );
+    assert_eq!(
+        values.animations_window_resize.custom_shader.as_deref(),
+        Some("resize.glsl")
+    );
+    assert_eq!(values.outputs[0].mode.as_deref(), Some("1920x1080@100"));
+    assert_eq!(values.outputs[0].mode_custom, Some(true));
+}
+
+#[test]
+fn niri_cli_rejects_invalid_deferred_values_and_fixes_modeline_shape() {
+    use desktop_settings_model::niri::NiriConfig;
+
+    let source = b"layout {\n    gaps 8\n}\noutput \"eDP-1\" {\n}\n";
+    let path = temp_config("niri-deferred-invalid", source);
+    for (key, value) in [
+        ("layout.border.active-gradient.in", "\"srgb shorter hue\""),
+        ("layout.border.active-gradient.relative-to", "\"edge\""),
+        ("layout.border.active-gradient.angle", "40000"),
+        ("animations.window-open.spring.damping-ratio", "0.05"),
+        ("animations.window-open.spring.stiffness", "0"),
+        ("animations.window-open.spring.epsilon", "0.2"),
+        ("animations.window-open.curve", "\"cubic-bezier\""),
+        (
+            "animations.window-open.curve",
+            "\"cubic-bezier\" 1.5 0.2 0.3 1.0",
+        ),
+    ] {
+        let output = run(&[
+            "set",
+            "niri",
+            "--path",
+            key,
+            "--value",
+            value,
+            "--config",
+            path.to_str().unwrap(),
+        ]);
+        assert!(!output.status.success(), "accepted {key}={value}");
+    }
+    let invalid_mode = run_item(
+        "niri",
+        "outputs",
+        "update",
+        &[
+            "--key",
+            "eDP-1",
+            "--data",
+            "{\"mode\":\"1920x1080\",\"mode_custom\":true}",
+        ],
+        &path,
+    );
+    assert!(!invalid_mode.status.success());
+    let single = run_item(
+        "niri",
+        "output-modeline",
+        "add",
+        &["--key", "eDP-1", "--data", "\"173\""],
+        &path,
+    );
+    assert!(!single.status.success());
+    assert!(stderr(&single).contains("11"));
+    let add = run_item(
+        "niri",
+        "output-modeline",
+        "add",
+        &[
+            "--key",
+            "eDP-1",
+            "--data",
+            "[\"173\",\"1920\",\"2048\",\"2248\",\"2576\",\"1080\",\"1083\",\"1088\",\"1120\",\"-hsync\",\"+vsync\"]",
+        ],
+        &path,
+    );
+    assert!(add.status.success(), "{}", stderr(&add));
+    let delete = run_item(
+        "niri",
+        "output-modeline",
+        "delete",
+        &["--key", "eDP-1", "--index", "0"],
+        &path,
+    );
+    assert!(!delete.status.success());
+    assert!(stderr(&delete).contains("fixed 11-argument"));
+    let config = NiriConfig::parse(fs::read_to_string(&path).unwrap()).expect("parse valid config");
+    assert_eq!(
+        config.values().outputs[0].modeline.as_ref().unwrap().len(),
+        11
+    );
+    assert_eq!(config.values().outputs[0].mode_custom, None);
+
+    let spring_source = b"layout {\n    gaps 8\n}\nanimations {\n    window-open {\n        spring damping-ratio=1.0 stiffness=1000 epsilon=0.0001\n    }\n}\n";
+    let spring_path = temp_config("niri-spring-conflict", spring_source);
+    let conflict = run(&[
+        "set",
+        "niri",
+        "--path",
+        "animations.window-open.curve",
+        "--value",
+        "\"linear\"",
+        "--config",
+        spring_path.to_str().unwrap(),
+    ]);
+    assert!(!conflict.status.success());
+}
+
+#[test]
+fn niri_cli_window_rule_gradients_round_trip() {
+    use desktop_settings_model::niri::NiriConfig;
+
+    let source = b"layout {\n    gaps 8\n}\nwindow-rule {\n    match app-id=\"firefox\"\n    opacity 0.9\n}\n";
+    let path = temp_config("niri-rule-gradients", source);
+    let update = run_item(
+        "niri",
+        "window-rules",
+        "update",
+        &[
+            "--key",
+            "firefox",
+            "--data",
+            "{\"border_active_gradient\":{\"from\":\"#000000\",\"to\":\"#ffffff\",\"angle\":90,\"relative_to\":\"window\",\"in\":\"srgb-linear\"},\"tab_indicator\":{\"urgent_gradient\":{\"from\":\"#111111\",\"to\":\"#222222\",\"in_\":\"oklch longer hue\"}}}",
+        ],
+        &path,
+    );
+    assert!(update.status.success(), "{}", stderr(&update));
+    let rendered = fs::read_to_string(&path).expect("read rule gradients");
+    assert!(
+        rendered.contains("active-gradient from=\"#000000\" to=\"#ffffff\" angle=90"),
+        "{rendered}"
+    );
+    assert!(rendered.contains("in=\"oklch longer hue\""), "{rendered}");
+    let config = NiriConfig::parse(&rendered).expect("parse rule gradients");
+    let rule = &config.values().window_rules[0];
+    assert_eq!(
+        rule.border_active_gradient
+            .as_ref()
+            .and_then(|gradient| gradient.in_.as_deref()),
+        Some("srgb-linear")
+    );
+    assert_eq!(
+        rule.tab_indicator
+            .as_ref()
+            .and_then(|tab| tab.urgent_gradient.as_ref())
+            .and_then(|gradient| gradient.in_.as_deref()),
+        Some("oklch longer hue")
+    );
+    let invalid = run_item(
+        "niri",
+        "window-rules",
+        "update",
+        &[
+            "--key",
+            "firefox",
+            "--data",
+            "{\"border_inactive_gradient\":{\"from\":\"#000000\"}}",
+        ],
+        &path,
+    );
+    assert!(!invalid.status.success());
+}

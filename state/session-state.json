@@ -1,6 +1,6 @@
 {
   "goal": "desktop-settings: a daemon-free Rust/iced GUI that edits ashell and Niri configuration with lossless writes, blocking validation, and explicit Apply.",
-  "status": "release-0.46.0",
+  "status": "release-0.47.0",
   "repository": "https://github.com/skea999/desktop-settings",
   "active_goals": [
     "Phases 1-8 complete.",
@@ -48,7 +48,8 @@
     "The upstream ashell validate command does not exist yet."
   ],
   "next_actions": [
-    "Remaining: Veila RGB color arrays + closed enum validation, Raffi raw YAML validation, Niri deferred gradients/springs/per-output layouts/recent-windows binds, installed pkexec helper + polkit policy, CI/container hardening, duplicate version gate."
+    "Fix v0.46 Stasis GUI review blockers (mode-only profile, profile rename/list/action CLI parity, in-place rename preservation, render errors, unmanaged block collision).",
+    "Remaining: Niri per-output/workspace layout overrides + recent-windows binds, Veila RGB colors/enum validation, Raffi raw YAML validation, installed pkexec helper + polkit policy, CI/container hardening, duplicate version gate."
   ],
   "upstream": {
     "ashell": {

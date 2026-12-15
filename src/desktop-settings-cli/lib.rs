@@ -1147,17 +1147,145 @@ fn set_niri_value(values: &mut NiriValues, path: &str, value: &str) -> Result<()
         }
         return Ok(());
     }
+    if let Some(rest) = path.strip_prefix("layout.") {
+        if let Some((slot, field)) = split_gradient_field(rest)
+            && let Some(target) = layout_gradient_mut(values, slot)
+        {
+            let gradient = target.get_or_insert_with(niri::NiriGradient::template);
+            gradient.set_field(field, value).map_err(failure)?;
+            return Ok(());
+        }
+        if let Some(target) = layout_gradient_mut(values, rest) {
+            if value.trim().is_empty() {
+                *target = None;
+            } else {
+                *target = Some(niri::NiriGradient::parse_spec(value).map_err(failure)?);
+            }
+            return Ok(());
+        }
+    }
     if let Some(rest) = path.strip_prefix("animations.")
         && let Some((group, field)) = rest.split_once('.')
-        && let Some(animation) = niri_animation_mut(values, group)
     {
-        match field {
-            "off" => animation.off = Some(boolean()?),
-            "duration-ms" => animation.duration_ms = Some(integer()?),
-            "curve" => animation.curve = Some(string()),
-            _ => return Err(failure(format!("unsupported niri path: {path}"))),
+        let curve = || niri::normalize_curve(value).map_err(failure);
+        match group {
+            "window-open" => {
+                match field {
+                    "off" => values.animations_window_open_off = Some(boolean()?),
+                    "duration-ms" => values.animations_window_open_ms = Some(integer()?),
+                    "curve" => values.animations_window_open_curve = Some(curve()?),
+                    "spring.damping-ratio" | "damping-ratio" => {
+                        values.animations_window_open_ms = None;
+                        values.animations_window_open_curve = None;
+                        values
+                            .animations_window_open_spring
+                            .get_or_insert_with(niri::NiriSpring::template)
+                            .damping_ratio = Some(number()?);
+                    }
+                    "spring.stiffness" | "stiffness" => {
+                        values.animations_window_open_ms = None;
+                        values.animations_window_open_curve = None;
+                        values
+                            .animations_window_open_spring
+                            .get_or_insert_with(niri::NiriSpring::template)
+                            .stiffness = Some(integer()?);
+                    }
+                    "spring.epsilon" | "epsilon" => {
+                        values.animations_window_open_ms = None;
+                        values.animations_window_open_curve = None;
+                        values
+                            .animations_window_open_spring
+                            .get_or_insert_with(niri::NiriSpring::template)
+                            .epsilon = Some(number()?);
+                    }
+                    "custom-shader" => {
+                        let text = string();
+                        values.animations_window_open_custom_shader =
+                            (!text.is_empty()).then_some(text);
+                    }
+                    _ => return Err(failure(format!("unsupported niri path: {path}"))),
+                }
+                return Ok(());
+            }
+            "window-close" => {
+                match field {
+                    "off" => values.animations_window_close_off = Some(boolean()?),
+                    "duration-ms" => values.animations_window_close_ms = Some(integer()?),
+                    "curve" => values.animations_window_close_curve = Some(curve()?),
+                    "spring.damping-ratio" | "damping-ratio" => {
+                        values.animations_window_close_ms = None;
+                        values.animations_window_close_curve = None;
+                        values
+                            .animations_window_close_spring
+                            .get_or_insert_with(niri::NiriSpring::template)
+                            .damping_ratio = Some(number()?);
+                    }
+                    "spring.stiffness" | "stiffness" => {
+                        values.animations_window_close_ms = None;
+                        values.animations_window_close_curve = None;
+                        values
+                            .animations_window_close_spring
+                            .get_or_insert_with(niri::NiriSpring::template)
+                            .stiffness = Some(integer()?);
+                    }
+                    "spring.epsilon" | "epsilon" => {
+                        values.animations_window_close_ms = None;
+                        values.animations_window_close_curve = None;
+                        values
+                            .animations_window_close_spring
+                            .get_or_insert_with(niri::NiriSpring::template)
+                            .epsilon = Some(number()?);
+                    }
+                    "custom-shader" => {
+                        let text = string();
+                        values.animations_window_close_custom_shader =
+                            (!text.is_empty()).then_some(text);
+                    }
+                    _ => return Err(failure(format!("unsupported niri path: {path}"))),
+                }
+                return Ok(());
+            }
+            _ => {
+                let Some(animation) = niri_animation_mut(values, group) else {
+                    return Err(failure(format!("unsupported niri path: {path}")));
+                };
+                match field {
+                    "off" => animation.off = Some(boolean()?),
+                    "duration-ms" => animation.duration_ms = Some(integer()?),
+                    "curve" => animation.curve = Some(curve()?),
+                    "spring.damping-ratio" | "damping-ratio" => {
+                        animation.duration_ms = None;
+                        animation.curve = None;
+                        animation
+                            .spring
+                            .get_or_insert_with(niri::NiriSpring::template)
+                            .damping_ratio = Some(number()?);
+                    }
+                    "spring.stiffness" | "stiffness" => {
+                        animation.duration_ms = None;
+                        animation.curve = None;
+                        animation
+                            .spring
+                            .get_or_insert_with(niri::NiriSpring::template)
+                            .stiffness = Some(integer()?);
+                    }
+                    "spring.epsilon" | "epsilon" => {
+                        animation.duration_ms = None;
+                        animation.curve = None;
+                        animation
+                            .spring
+                            .get_or_insert_with(niri::NiriSpring::template)
+                            .epsilon = Some(number()?);
+                    }
+                    "custom-shader" if group == "window-resize" => {
+                        let text = string();
+                        animation.custom_shader = (!text.is_empty()).then_some(text);
+                    }
+                    _ => return Err(failure(format!("unsupported niri path: {path}"))),
+                }
+                return Ok(());
+            }
         }
-        return Ok(());
     }
     let list = || {
         value
@@ -1244,16 +1372,21 @@ fn set_niri_value(values: &mut NiriValues, path: &str, value: &str) -> Result<()
         "layout.struts.right" => values.layout_struts.right = Some(number()?),
         "layout.struts.top" => values.layout_struts.top = Some(number()?),
         "layout.struts.bottom" => values.layout_struts.bottom = Some(number()?),
-        "animations.off" => values.animations_off = Some(boolean()?),
+        "animations.off" => {
+            let off = boolean()?;
+            values.animations_off = Some(off);
+            if off {
+                values.animations_on = None;
+            }
+        }
+        "animations.on" => {
+            let on = boolean()?;
+            values.animations_on = Some(on);
+            if on {
+                values.animations_off = None;
+            }
+        }
         "animations.slowdown" => values.animations_slowdown = Some(number()?),
-        "animations.window-open.duration-ms" => {
-            values.animations_window_open_ms = Some(integer()?);
-        }
-        "animations.window-open.curve" => values.animations_window_open_curve = Some(string()),
-        "animations.window-close.duration-ms" => {
-            values.animations_window_close_ms = Some(integer()?);
-        }
-        "animations.window-close.curve" => values.animations_window_close_curve = Some(string()),
         "input.keyboard.xkb.layout" => values.keyboard_layout = Some(string()),
         "input.keyboard.xkb.rules" => values.keyboard_xkb_rules = Some(string()),
         "input.keyboard.xkb.model" => values.keyboard_xkb_model = Some(string()),
@@ -1484,6 +1617,37 @@ fn set_niri_value(values: &mut NiriValues, path: &str, value: &str) -> Result<()
         _ => return Err(failure(format!("unsupported niri path: {path}"))),
     }
     Ok(())
+}
+
+fn split_gradient_field(rest: &str) -> Option<(&str, &'static str)> {
+    for field in ["from", "to", "angle", "relative-to", "in"] {
+        let suffix = format!(".{field}");
+        if let Some(slot) = rest.strip_suffix(&suffix) {
+            return Some((slot, field));
+        }
+    }
+    None
+}
+
+fn layout_gradient_mut<'a>(
+    values: &'a mut NiriValues,
+    slot: &str,
+) -> Option<&'a mut Option<niri::NiriGradient>> {
+    match slot {
+        "border.active-gradient" => Some(&mut values.layout_border_active_gradient),
+        "border.inactive-gradient" => Some(&mut values.layout_border_inactive_gradient),
+        "border.urgent-gradient" => Some(&mut values.layout_border_urgent_gradient),
+        "focus-ring.active-gradient" => Some(&mut values.layout_focus_ring_active_gradient),
+        "focus-ring.inactive-gradient" => Some(&mut values.layout_focus_ring_inactive_gradient),
+        "focus-ring.urgent-gradient" => Some(&mut values.layout_focus_ring_urgent_gradient),
+        "tab-indicator.active-gradient" => Some(&mut values.layout_tab_indicator_active_gradient),
+        "tab-indicator.inactive-gradient" => {
+            Some(&mut values.layout_tab_indicator_inactive_gradient)
+        }
+        "tab-indicator.urgent-gradient" => Some(&mut values.layout_tab_indicator_urgent_gradient),
+        "insert-hint.gradient" => Some(&mut values.layout_insert_hint_gradient),
+        _ => None,
+    }
 }
 
 fn niri_animation_mut<'a>(
@@ -2599,6 +2763,26 @@ fn mutate_output_array(
             .as_array_mut()
             .ok_or_else(|| failure("output modeline is not a list"))?
     };
+    if kind == ItemKind::OutputModeline {
+        match action {
+            ItemAction::Add => {
+                if !items.is_empty() {
+                    return Err(failure(
+                        "output already has a modeline; use update to change a token",
+                    ));
+                }
+                let tokens = parse_modeline_add(data)?;
+                items.extend(tokens.into_iter().map(serde_json::Value::String));
+                return Ok(());
+            }
+            ItemAction::Delete => {
+                return Err(failure(
+                    "output modeline has a fixed 11-argument shape; deleting a token is not allowed",
+                ));
+            }
+            ItemAction::Update | ItemAction::Move => {}
+        }
+    }
     match action {
         ItemAction::Add => {
             let item = parse_item_for(kind, data)?;
@@ -2638,6 +2822,27 @@ fn mutate_output_array(
         }
     }
     Ok(())
+}
+
+fn parse_modeline_add(data: Option<&str>) -> Result<Vec<String>, CliError> {
+    let value = parse_item_json(data)?;
+    let tokens: Vec<String> = match value {
+        serde_json::Value::Array(items) => items
+            .into_iter()
+            .map(|item| match item {
+                serde_json::Value::String(text) => Ok(text),
+                _ => Err(failure("output modeline tokens must be strings")),
+            })
+            .collect::<Result<_, _>>()?,
+        serde_json::Value::String(text) => text.split_whitespace().map(str::to_owned).collect(),
+        _ => {
+            return Err(failure("output modeline needs 11 string arguments"));
+        }
+    };
+    if tokens.len() != 11 {
+        return Err(failure("output modeline needs exactly 11 arguments"));
+    }
+    Ok(tokens)
 }
 
 impl ItemKind {
