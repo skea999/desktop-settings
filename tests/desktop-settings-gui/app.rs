@@ -6,14 +6,17 @@ use desktop_settings_core::detect::{Component, Detection};
 use desktop_settings_gui::app::{
     AshellField, ButtonField, ConfirmKind, CustomModuleField, GreetdField, NiriAnimationField,
     NiriAnimationKind, NiriEnvField, NiriField, NiriLayerRuleField, NiriLayoutField,
-    NiriOutputField, NiriRuleMatchField, NiriWindowRuleField, NiriWorkspaceField, RaffiField,
-    RegreetField, StasisActionField, StasisActionScope, StasisField, StasisListKind, VeilaField,
-    VeilaListKind, WebSearchField, WindowKind, page_bounds,
+    NiriOutputField, NiriRecentBindField, NiriRuleMatchField, NiriWindowRuleField,
+    NiriWorkspaceField, RaffiField, RegreetField, StasisActionField, StasisActionScope,
+    StasisField, StasisListKind, VeilaField, VeilaListKind, WebSearchField, WindowKind,
+    page_bounds,
 };
 use desktop_settings_gui::{App, Args, Message, Section};
 use desktop_settings_model::ashell::AshellConfig;
 use desktop_settings_model::greetd::GreetdConfig;
-use desktop_settings_model::niri::{NiriBindArg, NiriConfig};
+use desktop_settings_model::niri::{
+    NiriBindArg, NiriConfig, NiriRecentWindowAction, NiriRecentWindowFilter, NiriRecentWindowScope,
+};
 use desktop_settings_model::raffi::RaffiConfig;
 use desktop_settings_model::regreet::RegreetConfig;
 use desktop_settings_model::stasis::StasisConfig;
@@ -3425,6 +3428,158 @@ fn niri_output_extras_switch_and_recent_gui_reach_the_file() {
     assert_eq!(values.recent_windows_debounce_ms, Some(500));
     assert_eq!(values.recent_windows_highlight_padding, Some(20.0));
     assert_eq!(values.recent_windows_previews_max_scale, Some(0.4));
+}
+
+#[test]
+fn niri_recent_window_binds_gui_crud_preserves_comments_and_values() {
+    let source = b"recent-windows {\n    // keep recent comment\n    debounce-ms 500\n    binds {\n        // keep first bind comment\n        Alt+Tab allow-inhibiting=false {\n            next-window scope=\"output\"\n        }\n        Alt+Shift+Tab {\n            previous-window\n        }\n    }\n}\n";
+    let path = temp_niri("niri-recent-binds-gui", source);
+    let mut app = niri_app(path.clone());
+    let _ = app.update(Message::SelectComponent(Component::Niri));
+    let _ = app.update(Message::NiriRecentBindText(
+        0,
+        NiriRecentBindField::Action,
+        "previous-window".to_owned(),
+    ));
+    let _ = app.update(Message::NiriRecentBindText(
+        0,
+        NiriRecentBindField::Scope,
+        "workspace".to_owned(),
+    ));
+    let _ = app.update(Message::NiriRecentBindText(
+        0,
+        NiriRecentBindField::Filter,
+        "app-id".to_owned(),
+    ));
+    let _ = app.update(Message::NiriRecentBindBool(0, true));
+    let _ = app.update(Message::NiriRecentBindText(
+        0,
+        NiriRecentBindField::Title,
+        "Switch".to_owned(),
+    ));
+    let _ = app.update(Message::NiriRecentBindAdd);
+    let _ = app.update(Message::NiriRecentBindText(
+        2,
+        NiriRecentBindField::Key,
+        "Mod+grave".to_owned(),
+    ));
+    let _ = app.update(Message::NiriRecentBindText(
+        2,
+        NiriRecentBindField::Scope,
+        "all".to_owned(),
+    ));
+    let _ = app.update(Message::NiriRecentBindBool(2, false));
+    let _ = app.update(Message::NiriRecentBindMove(2, -1));
+    let _ = app.update(Message::NiriRecentBindDelete(2));
+    assert!(app.form_error(Component::Niri).is_none());
+    let _ = app.update(Message::Apply(Component::Niri));
+
+    let rendered = std::fs::read_to_string(&path).expect("read recent binds gui");
+    for marker in [
+        "// keep recent comment",
+        "// keep first bind comment",
+        "debounce-ms 500",
+        "previous-window",
+        "scope=\"workspace\"",
+        "filter=\"app-id\"",
+        "hotkey-overlay-title=\"Switch\"",
+        "Mod+grave",
+        "scope=\"all\"",
+        "allow-inhibiting=false",
+    ] {
+        assert!(rendered.contains(marker), "missing {marker}: {rendered}");
+    }
+    let config = NiriConfig::parse(&rendered).expect("parse recent binds gui");
+    let values = config.values();
+    assert_eq!(values.recent_windows_debounce_ms, Some(500));
+    let binds = values.recent_windows_binds.as_ref().expect("binds");
+    assert_eq!(binds.len(), 2);
+    assert_eq!(binds[0].key, "Alt+Tab");
+    assert_eq!(binds[0].action, NiriRecentWindowAction::PreviousWindow);
+    assert_eq!(binds[0].scope, Some(NiriRecentWindowScope::Workspace));
+    assert_eq!(binds[0].filter, NiriRecentWindowFilter::AppId);
+    assert!(binds[0].allow_inhibiting);
+    assert_eq!(
+        binds[0].hotkey_overlay_title,
+        Some(Some("Switch".to_owned()))
+    );
+    assert_eq!(binds[1].key, "Mod+grave");
+    assert_eq!(binds[1].action, NiriRecentWindowAction::NextWindow);
+    assert_eq!(binds[1].scope, Some(NiriRecentWindowScope::All));
+    assert!(!binds[1].allow_inhibiting);
+
+    let _ = app.update(Message::NiriRecentBindDelete(0));
+    let _ = app.update(Message::NiriRecentBindDelete(0));
+    let _ = app.update(Message::Apply(Component::Niri));
+    let rendered = std::fs::read_to_string(&path).expect("read deleted binds");
+    assert!(rendered.contains("recent-windows"), "{rendered}");
+    let config = NiriConfig::parse(&rendered).expect("parse deleted binds");
+    assert_eq!(config.values().recent_windows_binds, Some(Vec::new()));
+}
+
+#[test]
+fn niri_recent_window_binds_gui_rejects_invalid_input() {
+    let source = b"recent-windows {\n    binds {\n        Alt+Tab {\n            next-window\n        }\n    }\n}\n";
+    let path = temp_niri("niri-recent-binds-invalid", source);
+    let mut app = niri_app(path.clone());
+    let _ = app.update(Message::SelectComponent(Component::Niri));
+
+    for (field, value) in [
+        (NiriRecentBindField::Key, "Tab"),
+        (NiriRecentBindField::Key, "Mod+MouseLeft"),
+        (NiriRecentBindField::Action, "next"),
+        (NiriRecentBindField::Scope, "screen"),
+        (NiriRecentBindField::Filter, "other"),
+    ] {
+        let _ = app.update(Message::NiriRecentBindText(0, field, value.to_owned()));
+        assert!(
+            app.form_error(Component::Niri).is_some(),
+            "{field:?} {value} must fail"
+        );
+        let draft = String::from_utf8(app.draft(Component::Niri).unwrap().to_vec()).unwrap();
+        assert!(draft.contains("Alt+Tab"), "{draft}");
+        let _ = app.update(Message::Apply(Component::Niri));
+        assert_eq!(std::fs::read(&path).unwrap(), source);
+        let _ = app.update(Message::NiriRecentBindText(
+            0,
+            NiriRecentBindField::Key,
+            "Alt+Tab".to_owned(),
+        ));
+        let _ = app.update(Message::NiriRecentBindText(
+            0,
+            NiriRecentBindField::Action,
+            "next-window".to_owned(),
+        ));
+        let _ = app.update(Message::NiriRecentBindText(
+            0,
+            NiriRecentBindField::Scope,
+            "default".to_owned(),
+        ));
+        let _ = app.update(Message::NiriRecentBindText(
+            0,
+            NiriRecentBindField::Filter,
+            "all".to_owned(),
+        ));
+        assert!(
+            app.form_error(Component::Niri).is_none(),
+            "recovery clears error after {field:?} {value}"
+        );
+    }
+
+    let _ = app.update(Message::NiriRecentBindText(
+        0,
+        NiriRecentBindField::Key,
+        "Alt+Tab".to_owned(),
+    ));
+    let _ = app.update(Message::NiriRecentBindAdd);
+    let _ = app.update(Message::NiriRecentBindText(
+        1,
+        NiriRecentBindField::Key,
+        "alt+tab".to_owned(),
+    ));
+    assert!(app.form_error(Component::Niri).is_some());
+    let _ = app.update(Message::Apply(Component::Niri));
+    assert_eq!(std::fs::read(&path).unwrap(), source);
 }
 
 #[test]

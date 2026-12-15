@@ -1,6 +1,25 @@
 # Changelog
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
+
+## [0.58.0] — 2026-12-15
+
+### Added
+
+- Niri 25.11 `recent-windows binds {}` support with typed
+  `NiriRecentWindowBind` model, lossless KDL read/apply, per-bind comment and
+  property preservation, explicit empty-block distinction from an absent binds
+  block, and validation for modifier/keyboard keys, duplicates, scope, filter,
+  and actions. Unsupported standard bind properties (`repeat`, `cooldown-ms`,
+  `allow-when-locked`) and unknown bind forms remain untouched.
+- CLI parity for recent-windows binds: per-item
+  `item niri recent-windows-binds add|update|delete|move` keyed by key, with
+  item JSON for key/action/scope/filter/allow-inhibiting/hotkey-overlay-title
+  and rejection of invalid/duplicate keys and unsupported properties.
+- GUI recent-windows binds list editor with add/update/delete/move controls
+  for key/action/scope/filter/allow-inhibiting/title, English and Italian
+  labels, and invalid-input retention tests.
+
 ## [0.57.0] — 2026-12-15
 ### Added
 - Niri 25.11 per-output and per-workspace `layout {}` override blocks with the

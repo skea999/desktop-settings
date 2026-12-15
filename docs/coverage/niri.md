@@ -51,7 +51,22 @@ Implemented groups:
   (including per-workspace `layout {}` overrides), switch-events (lid-open/lid-close/tablet-mode-on/tablet-mode-off spawn
   commands), and recent-windows off/on, debounce-ms, open-delay-ms,
   highlight active/urgent colour, padding, corner-radius, previews max-height
-  and max-scale. Gestures expose all four edge trigger fields to GUI and CLI:
+  and max-scale, plus the explicit `recent-windows binds {}` list: key
+  (at least one modifier, keyboard keysym only, duplicates rejected),
+  next-window/previous-window, scope all/output/workspace, filter all/app-id,
+  allow-inhibiting default true, and hotkey-overlay-title string/null. Binding
+  absence and an explicit empty `binds {}` block are modeled distinctly
+  (`recent_windows_binds: None` vs `Some(vec![])`): absence keeps upstream
+  defaults untouched, while editing/creating the list materializes the desired
+  block and deleting the final entry preserves an explicit empty block.
+  Per-bind edits preserve comments, formatting and modeled properties; bind
+  nodes using unsupported standard bind properties (`repeat`, `cooldown-ms`,
+  `allow-when-locked`) or unknown forms stay untouched as unmanaged, and
+  adding binds over an unmanaged block is rejected clearly. CLI per-item
+  commands use `recent-windows-binds` (aliases `recent-windows-bind`,
+  `recent-binds`, `mru-binds`) with keyed add/update/delete/move, and the GUI
+  list editor exposes key/action/scope/filter/allow-inhibiting/title with
+  move/delete/add controls. Gestures expose all four edge trigger fields to GUI and CLI:
   view-scroll and workspace-switch `trigger-width`/`trigger-height` (model
   parsed tests cover all four; Niri 25.11's own validator only accepts
   `trigger-width` on `dnd-edge-view-scroll` and `trigger-height` on
@@ -80,7 +95,6 @@ Deferred / preserved untouched explicitly:
 |---|---|
 | animations | `vertical-view-movement` does not exist in upstream 25.11 |
 | input | scroll-factor split horizontal=/vertical= property forms are preserved untouched (scalar base is editable) |
-| recent-windows | `binds {}` and bind filter/scope properties |
 | rules | unknown match predicates keep the rule unmanaged and untouched |
 
 Gradients are inline property nodes (`from`, `to`, `angle`, `relative-to`,

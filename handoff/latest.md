@@ -1,14 +1,21 @@
 # Handoff
 
 **Active state:** `state/session-state.json`
-**Release:** `v0.57.0`
+**Release:** `v0.58.0`
 **Changelog:** `CHANGELOG.md`
 
 ## Current position
 
-Unreleased Niri layout override and compliance/CI/release changes are staged
-for review:
+Unreleased Niri recent-windows binds, layout override, and
+compliance/CI/release changes are staged for review:
 
+- Niri 25.11 `recent-windows { binds { ... } }` is modelled with
+  `Option<Vec<NiriRecentWindowBind>>` (absent vs explicit empty block),
+  lossless per-bind apply preserving comments/properties, key/scope/filter/
+  action validation, CLI `item niri recent-windows-binds` CRUD, GUI list
+  editor with English/Italian catalogs, and model/CLI/GUI/real-validator tests.
+  Unsupported standard bind properties and unknown forms stay unmanaged or are
+  rejected clearly.
 - Niri 25.11 per-output and per-workspace `layout {}` overrides are modelled by
   shared `NiriLayoutPart` read/apply/validation, exposed through per-item JSON
   and nested `outputs.<name>.layout.*` / `workspaces.<name>.layout.*` scalar
@@ -37,10 +44,10 @@ for review:
   files; `.info-scan-allow` records benign documentation examples.
 - Derived `ashell-validate` parser and ported upstream tests carry SPDX and
   upstream attribution; NOTICE describes derived parser code and tests.
-- Docs reflect v0.57.0, accurate upstream pin/manual-review checks, Veila
+- Docs reflect v0.58.0, accurate upstream pin/manual-review checks, Veila
   complete declared-group coverage, and the remaining root container user.
 
-Earlier releases up to `v0.53.0` and the v0.57.0 fixes are recorded in
+Earlier releases up to `v0.53.0` and the v0.58.0 fixes are recorded in
 `CHANGELOG.md`; all backlogged integrations are implemented and released.
 
 ## Key decisions
@@ -61,8 +68,7 @@ Earlier releases up to `v0.53.0` and the v0.57.0 fixes are recorded in
   hardening is in place).
 - Raffi launchers are explicitly deferred backlog.
 - Complete remaining Niri partial items in `docs/coverage/niri.md`
-  (recent-windows binds/filters, split scroll-factor forms, unknown rule
-  predicates).
+  (split scroll-factor forms, unknown rule predicates).
 - PII scan covers email and phone only.
 - Duplicate audit: `docs/coverage/dependency-duplicates.md`; version-aware gate
   scoped to the shipped x86_64 musl target.

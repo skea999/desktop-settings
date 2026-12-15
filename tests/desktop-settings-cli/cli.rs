@@ -5663,3 +5663,191 @@ workspace "code"
         .expect("moved workspace");
     assert_eq!(moved_workspace.layout.as_ref().unwrap().gaps, Some(44.0));
 }
+
+#[test]
+fn niri_recent_window_binds_items_round_trip_move_and_validate() {
+    use desktop_settings_model::niri::{
+        NiriConfig, NiriRecentWindowAction, NiriRecentWindowFilter, NiriRecentWindowScope,
+    };
+
+    let source = r##"include "extra.kdl"
+recent-windows {
+    // keep recent comment
+    off
+    debounce-ms 500
+    highlight {
+        active-color "#999999ff"
+        padding 20
+        corner-radius 8
+    }
+    previews {
+        max-height 360
+        max-scale 0.4
+    }
+}
+"##;
+    let path = temp_config("niri-recent-binds", source.as_bytes());
+    let added = run_item(
+        "niri",
+        "recent-windows-binds",
+        "add",
+        &[
+            "--data",
+            r#"{"key":"Alt+Tab","action":"next-window","scope":"output","filter":"app-id","allow_inhibiting":false,"hotkey_overlay_title":"Switch"}"#,
+        ],
+        &path,
+    );
+    assert!(added.status.success(), "{}", stderr(&added));
+    let added_alias = run_item(
+        "niri",
+        "recent-binds",
+        "add",
+        &[
+            "--data",
+            r#"{"key":"Alt+Shift+Tab","action":"previous-window","hotkey_overlay_title":null}"#,
+        ],
+        &path,
+    );
+    assert!(added_alias.status.success(), "{}", stderr(&added_alias));
+
+    let rendered = fs::read_to_string(&path).expect("read recent binds");
+    assert!(rendered.contains("// keep recent comment"), "{rendered}");
+    let config = NiriConfig::parse(&rendered).expect("parse recent binds");
+    let values = config.values();
+    assert_eq!(values.recent_windows_off, Some(true));
+    assert_eq!(values.recent_windows_debounce_ms, Some(500));
+    assert_eq!(
+        values.recent_windows_highlight_active_color.as_deref(),
+        Some("#999999ff")
+    );
+    assert_eq!(values.recent_windows_highlight_padding, Some(20.0));
+    assert_eq!(values.recent_windows_highlight_corner_radius, Some(8.0));
+    assert_eq!(values.recent_windows_previews_max_height, Some(360.0));
+    assert_eq!(values.recent_windows_previews_max_scale, Some(0.4));
+    let binds = values.recent_windows_binds.as_ref().expect("binds");
+    assert_eq!(binds.len(), 2);
+    assert_eq!(binds[0].key, "Alt+Tab");
+    assert_eq!(binds[0].action, NiriRecentWindowAction::NextWindow);
+    assert_eq!(binds[0].scope, Some(NiriRecentWindowScope::Output));
+    assert_eq!(binds[0].filter, NiriRecentWindowFilter::AppId);
+    assert!(!binds[0].allow_inhibiting);
+    assert_eq!(
+        binds[0].hotkey_overlay_title,
+        Some(Some("Switch".to_owned()))
+    );
+    assert_eq!(binds[1].action, NiriRecentWindowAction::PreviousWindow);
+    assert_eq!(binds[1].hotkey_overlay_title, Some(None));
+
+    let updated = run_item(
+        "niri",
+        "recent-windows-binds",
+        "update",
+        &[
+            "--key",
+            "Alt+Shift+Tab",
+            "--data",
+            r#"{"key":"Mod+grave","action":"next-window","scope":"workspace","filter":"all","allow_inhibiting":false,"hotkey_overlay_title":"Back"}"#,
+        ],
+        &path,
+    );
+    assert!(updated.status.success(), "{}", stderr(&updated));
+    let moved = run_item(
+        "niri",
+        "recent-windows-binds",
+        "move",
+        &["--key", "Mod+grave", "--to", "0"],
+        &path,
+    );
+    assert!(moved.status.success(), "{}", stderr(&moved));
+    let config = NiriConfig::parse(fs::read_to_string(&path).unwrap()).expect("parse moved binds");
+    let binds = config.values().recent_windows_binds.as_ref().unwrap();
+    assert_eq!(
+        binds
+            .iter()
+            .map(|bind| bind.key.as_str())
+            .collect::<Vec<_>>(),
+        ["Mod+grave", "Alt+Tab"]
+    );
+    assert_eq!(binds[0].scope, Some(NiriRecentWindowScope::Workspace));
+    assert_eq!(binds[0].filter, NiriRecentWindowFilter::All);
+    assert!(!binds[0].allow_inhibiting);
+    assert_eq!(binds[0].hotkey_overlay_title, Some(Some("Back".to_owned())));
+
+    for (data, expected) in [
+        (r#"{"key":"alt+tab","action":"next-window"}"#, "duplicate"),
+        (r#"{"key":"Tab","action":"next-window"}"#, "modifier"),
+        (
+            r#"{"key":"Mod+MouseLeft","action":"next-window"}"#,
+            "keyboard key",
+        ),
+        (r#"{"key":"Alt+Q","action":"next"}"#, "action"),
+        (
+            r#"{"key":"Alt+Q","action":"next-window","scope":"screen"}"#,
+            "scope",
+        ),
+        (
+            r#"{"key":"Alt+Q","action":"next-window","filter":"other"}"#,
+            "filter",
+        ),
+        (
+            r#"{"key":"Alt+Q","action":"next-window","repeat":false}"#,
+            "repeat",
+        ),
+        (
+            r#"{"key":"Alt+Q","action":"next-window","cooldown_ms":150}"#,
+            "cooldown_ms",
+        ),
+        (
+            r#"{"key":"Alt+Q","action":"next-window","allow_when_locked":true}"#,
+            "allow_when_locked",
+        ),
+    ] {
+        let rejected = run_item(
+            "niri",
+            "recent-windows-binds",
+            "add",
+            &["--data", data],
+            &path,
+        );
+        assert!(!rejected.status.success(), "{data} must be rejected");
+        let message = stderr(&rejected);
+        assert!(
+            message.contains(expected)
+                || message.contains("unknown key")
+                || message.contains("invalid"),
+            "unexpected error for {data}: {message}"
+        );
+    }
+    let scalar_rejected = run(&[
+        "set",
+        "niri",
+        "--path",
+        "recent-windows.binds",
+        "--value",
+        "[]",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+    assert!(!scalar_rejected.status.success());
+
+    let first_delete = run_item(
+        "niri",
+        "recent-windows-binds",
+        "delete",
+        &["--key", "Mod+grave"],
+        &path,
+    );
+    assert!(first_delete.status.success(), "{}", stderr(&first_delete));
+    let second_delete = run_item(
+        "niri",
+        "recent-windows-binds",
+        "delete",
+        &["--key", "Alt+Tab"],
+        &path,
+    );
+    assert!(second_delete.status.success(), "{}", stderr(&second_delete));
+    let rendered = fs::read_to_string(&path).expect("read empty binds");
+    assert!(rendered.contains("binds"), "{rendered}");
+    let config = NiriConfig::parse(&rendered).expect("parse empty binds");
+    assert_eq!(config.values().recent_windows_binds, Some(Vec::new()));
+}

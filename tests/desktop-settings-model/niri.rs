@@ -5,7 +5,8 @@ use desktop_settings_model::niri::{
     NiriAnimation, NiriBindAction, NiriBindArg, NiriConfig, NiriEdgeGesture, NiriEnvVar,
     NiriFloatingPosition, NiriGestures, NiriGradient, NiriHotCorners, NiriKeybind, NiriLayerRule,
     NiriLayoutBorder, NiriLayoutInsertHint, NiriLayoutPart, NiriLayoutShadow,
-    NiriLayoutTabIndicator, NiriOutput, NiriPosition, NiriRuleMatch, NiriRuleShadow,
+    NiriLayoutTabIndicator, NiriOutput, NiriPosition, NiriRecentWindowAction, NiriRecentWindowBind,
+    NiriRecentWindowFilter, NiriRecentWindowScope, NiriRuleMatch, NiriRuleShadow,
     NiriRuleShadowOffset, NiriRuleSize, NiriSpawn, NiriSpring, NiriStruts, NiriTabIndicatorRule,
     NiriValues, NiriVrr, NiriWindowRule, NiriWorkspace,
     apply::{apply, apply_full},
@@ -1759,6 +1760,13 @@ workspace "web" {
         }
     }
 }
+recent-windows {
+    debounce-ms 500
+    binds {
+        Alt+Tab { next-window; }
+        Alt+grave { next-window filter="app-id"; }
+    }
+}
 "##;
     let config = NiriConfig::parse(source).expect("parse real config");
     let mut desired = config.values().clone();
@@ -1793,10 +1801,37 @@ workspace "web" {
         .as_mut()
         .expect("workspace focus ring")
         .width = Some(3.0);
+    desired.recent_windows_debounce_ms = Some(600);
+    desired.recent_windows_binds = Some(vec![
+        recent_bind(
+            "Alt+Tab",
+            NiriRecentWindowAction::NextWindow,
+            Some(NiriRecentWindowScope::Output),
+            NiriRecentWindowFilter::All,
+            false,
+            Some(Some("Switch windows".to_owned())),
+        ),
+        recent_bind(
+            "Alt+Shift+Tab",
+            NiriRecentWindowAction::PreviousWindow,
+            Some(NiriRecentWindowScope::Workspace),
+            NiriRecentWindowFilter::AppId,
+            true,
+            Some(None),
+        ),
+        recent_bind(
+            "Mod+grave",
+            NiriRecentWindowAction::NextWindow,
+            Some(NiriRecentWindowScope::All),
+            NiriRecentWindowFilter::AppId,
+            true,
+            None,
+        ),
+    ]);
     let rendered = apply(&config, &desired).expect("render real config");
     if !available {
         let document = kdl::KdlDocument::parse(&rendered).expect("rendered config is valid KDL");
-        assert_eq!(document.nodes().len(), 3);
+        assert_eq!(document.nodes().len(), 6);
         let reparsed = NiriConfig::parse(&rendered).expect("reparse rendered config");
         assert_eq!(reparsed.values(), &desired);
         return;
@@ -3425,6 +3460,313 @@ fn workspace_layout_rejects_forbidden_fields() {
     let mut values = output_config.values().clone();
     values.outputs[0].layout = Some(full_layout_override());
     apply(&output_config, &values).expect("output allows both fields");
+}
+
+fn recent_bind(
+    key: &str,
+    action: NiriRecentWindowAction,
+    scope: Option<NiriRecentWindowScope>,
+    filter: NiriRecentWindowFilter,
+    allow_inhibiting: bool,
+    hotkey_overlay_title: Option<Option<String>>,
+) -> NiriRecentWindowBind {
+    NiriRecentWindowBind {
+        key: key.to_owned(),
+        action,
+        scope,
+        filter,
+        allow_inhibiting,
+        hotkey_overlay_title,
+    }
+}
+
+#[test]
+fn recent_window_binds_round_trip_all_fields() {
+    let source = r#"recent-windows {
+    // keep recent comment
+    debounce-ms 750
+    highlight {
+        padding 30
+    }
+    previews {
+        max-height 480
+    }
+    binds {
+        // keep alt tab comment
+        Alt+Tab allow-inhibiting=false hotkey-overlay-title="Switch" {
+            next-window scope="output" filter="app-id"
+        }
+        Alt+Shift+Tab hotkey-overlay-title=null {
+            previous-window
+        }
+    }
+}
+"#;
+    let config = NiriConfig::parse(source).expect("parse recent binds");
+    let values = config.values();
+    assert_eq!(values.recent_windows_debounce_ms, Some(750));
+    assert_eq!(values.recent_windows_highlight_padding, Some(30.0));
+    assert_eq!(values.recent_windows_previews_max_height, Some(480.0));
+    let binds = values
+        .recent_windows_binds
+        .as_ref()
+        .expect("explicit binds block");
+    assert_eq!(binds.len(), 2);
+    assert_eq!(binds[0].key, "Alt+Tab");
+    assert_eq!(binds[0].action, NiriRecentWindowAction::NextWindow);
+    assert_eq!(binds[0].scope, Some(NiriRecentWindowScope::Output));
+    assert_eq!(binds[0].filter, NiriRecentWindowFilter::AppId);
+    assert!(!binds[0].allow_inhibiting);
+    assert_eq!(
+        binds[0].hotkey_overlay_title,
+        Some(Some("Switch".to_owned()))
+    );
+    assert_eq!(binds[1].action, NiriRecentWindowAction::PreviousWindow);
+    assert_eq!(binds[1].hotkey_overlay_title, Some(None));
+
+    let mut desired = values.clone();
+    desired.recent_windows_debounce_ms = Some(500);
+    let edited = desired.recent_windows_binds.as_mut().expect("binds");
+    edited[0].action = NiriRecentWindowAction::PreviousWindow;
+    edited[0].scope = Some(NiriRecentWindowScope::Workspace);
+    edited[0].filter = NiriRecentWindowFilter::All;
+    edited[0].allow_inhibiting = true;
+    edited[0].hotkey_overlay_title = None;
+    edited.push(recent_bind(
+        "Mod+grave",
+        NiriRecentWindowAction::NextWindow,
+        Some(NiriRecentWindowScope::All),
+        NiriRecentWindowFilter::AppId,
+        false,
+        Some(Some("Cycle".to_owned())),
+    ));
+    let rendered = apply(&config, &desired).expect("apply recent binds");
+    assert!(rendered.contains("// keep recent comment"), "{rendered}");
+    assert!(rendered.contains("// keep alt tab comment"), "{rendered}");
+    assert!(
+        rendered.contains("previous-window scope=\"workspace\""),
+        "{rendered}"
+    );
+    assert!(
+        !rendered.contains("hotkey-overlay-title=\"Switch\""),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("Alt+Shift+Tab hotkey-overlay-title=null"),
+        "{rendered}"
+    );
+    assert!(rendered.contains("Mod+grave"), "{rendered}");
+    let reparsed = NiriConfig::parse(&rendered).expect("reparse recent binds");
+    assert_eq!(reparsed.values(), &desired);
+
+    let mut cleared = desired.clone();
+    cleared.recent_windows_binds = Some(Vec::new());
+    let cleared = apply(&reparsed, &cleared).expect("write explicit empty binds");
+    assert!(cleared.contains("recent-windows"), "{cleared}");
+    assert!(cleared.contains("binds"), "{cleared}");
+    let reparsed = NiriConfig::parse(&cleared).expect("reparse empty binds");
+    assert_eq!(reparsed.values().recent_windows_binds, Some(Vec::new()));
+}
+
+#[test]
+fn recent_window_off_on_switch_clears_the_other_flag() {
+    let config = NiriConfig::parse("recent-windows {\n    on\n}\n").expect("parse on");
+    assert_eq!(config.values().recent_windows_on, Some(true));
+    let mut desired = config.values().clone();
+    desired.recent_windows_off = Some(true);
+    desired.recent_windows_on = None;
+    let rendered = apply(&config, &desired).expect("switch to off");
+    assert!(rendered.contains("off"), "{rendered}");
+    assert!(!rendered.contains("on\n"), "{rendered}");
+    let reparsed = NiriConfig::parse(&rendered).expect("reparse off");
+    assert_eq!(reparsed.values().recent_windows_off, Some(true));
+    assert_eq!(reparsed.values().recent_windows_on, None);
+}
+
+#[test]
+fn recent_window_binds_presence_and_empty_block_semantics() {
+    let without = NiriConfig::parse("layout {\n    gaps 8\n}\n").expect("parse no binds");
+    assert_eq!(without.values().recent_windows_binds, None);
+    let mut desired = without.values().clone();
+    desired.recent_windows_debounce_ms = Some(500);
+    let rendered = apply(&without, &desired).expect("apply without binds");
+    assert!(!rendered.contains("binds"), "{rendered}");
+    assert!(rendered.contains("recent-windows"), "{rendered}");
+    assert_eq!(
+        NiriConfig::parse(&rendered)
+            .expect("reparse")
+            .values()
+            .recent_windows_binds,
+        None
+    );
+
+    let mut desired = without.values().clone();
+    desired.recent_windows_binds = Some(Vec::new());
+    let rendered = apply(&without, &desired).expect("materialize empty binds");
+    let reparsed = NiriConfig::parse(&rendered).expect("reparse empty binds");
+    assert_eq!(reparsed.values().recent_windows_binds, Some(Vec::new()));
+    assert!(rendered.contains("binds"), "{rendered}");
+
+    let explicit_empty = NiriConfig::parse("recent-windows {\n    binds {}\n}\n").expect("parse");
+    assert_eq!(
+        explicit_empty.values().recent_windows_binds,
+        Some(Vec::new())
+    );
+    let mut touched = explicit_empty.values().clone();
+    touched.recent_windows_debounce_ms = Some(250);
+    let rendered = apply(&explicit_empty, &touched).expect("edit other field");
+    assert!(rendered.contains("binds"), "{rendered}");
+    assert_eq!(
+        NiriConfig::parse(&rendered)
+            .expect("reparse")
+            .values()
+            .recent_windows_binds,
+        Some(Vec::new())
+    );
+    let mut cleared = explicit_empty.values().clone();
+    cleared.recent_windows_binds = None;
+    let partial = apply(&explicit_empty, &cleared).expect("partial preserve");
+    assert!(partial.contains("binds"), "{partial}");
+    let full = apply_full(&explicit_empty, &cleared).expect("full remove");
+    assert!(!full.contains("binds"), "{full}");
+    assert_eq!(
+        NiriConfig::parse(&full)
+            .expect("reparse cleared")
+            .values()
+            .recent_windows_binds,
+        None
+    );
+}
+
+#[test]
+fn recent_window_binds_preserve_unmanaged_forms_and_properties() {
+    let source = r#"recent-windows {
+    binds {
+        // keep unsupported repeat bind
+        Alt+Tab repeat=false {
+            next-window
+        }
+        // keep cooldown bind
+        Alt+grave cooldown-ms=150 {
+            next-window
+        }
+        // keep locked bind
+        Super+Tab allow-when-locked=true {
+            next-window
+        }
+        // keep managed bind comment
+        Mod+Tab allow-inhibiting=false {
+            next-window scope="output" custom="keep"
+        }
+        Mod+grave {
+            next-window
+        }
+    }
+}
+"#;
+    let config = NiriConfig::parse(source).expect("parse mixed recent binds");
+    let binds = config
+        .values()
+        .recent_windows_binds
+        .as_ref()
+        .expect("binds present");
+    assert_eq!(binds.len(), 1);
+    assert_eq!(binds[0].key, "Mod+grave");
+    let mut desired = config.values().clone();
+    desired.recent_windows_binds.as_mut().expect("binds")[0].scope =
+        Some(NiriRecentWindowScope::Output);
+    let rendered = apply(&config, &desired).expect("edit managed bind");
+    for marker in [
+        "// keep unsupported repeat bind",
+        "Alt+Tab repeat=false",
+        "// keep cooldown bind",
+        "Alt+grave cooldown-ms=150",
+        "// keep locked bind",
+        "Super+Tab allow-when-locked=true",
+        "// keep managed bind comment",
+        "Mod+Tab allow-inhibiting=false",
+        "custom=\"keep\"",
+        "Mod+grave",
+        "scope=\"output\"",
+    ] {
+        assert!(rendered.contains(marker), "missing {marker}: {rendered}");
+    }
+    let reparsed = NiriConfig::parse(&rendered).expect("reparse mixed binds");
+    assert_eq!(reparsed.values(), &desired);
+}
+
+#[test]
+fn recent_window_binds_reject_bad_keys_and_duplicates() {
+    let config = NiriConfig::parse(
+        "recent-windows {\n    binds {\n        Alt+Tab { next-window; }\n    }\n}\n",
+    )
+    .expect("parse");
+    let base = config.values().recent_windows_binds.clone().expect("binds");
+    let cases = [
+        ("Tab", "recent-windows bind key must have a modifier key"),
+        ("Mod+MouseLeft", "keyboard key"),
+        ("Mod+WheelScrollDown", "keyboard key"),
+        ("Mod+TouchpadScrollUp", "keyboard key"),
+        (
+            "Mod+UnknownModifier+Tab",
+            "invalid recent-windows bind modifier",
+        ),
+    ];
+    for (key, expected) in cases {
+        let mut desired = config.values().clone();
+        let mut bind = base[0].clone();
+        bind.key = key.to_owned();
+        desired.recent_windows_binds = Some(vec![bind]);
+        let error = apply(&config, &desired).expect_err("invalid key must fail");
+        let Error::Invalid(message) = error else {
+            panic!("expected invalid error");
+        };
+        assert!(message.contains(expected), "{message}");
+    }
+
+    let mut duplicate = config.values().clone();
+    duplicate.recent_windows_binds = Some(vec![
+        recent_bind(
+            "Alt+Tab",
+            NiriRecentWindowAction::NextWindow,
+            None,
+            NiriRecentWindowFilter::All,
+            true,
+            None,
+        ),
+        recent_bind(
+            "alt+tab",
+            NiriRecentWindowAction::NextWindow,
+            None,
+            NiriRecentWindowFilter::All,
+            true,
+            None,
+        ),
+    ]);
+    let error = apply(&config, &duplicate).expect_err("duplicate key must fail");
+    let Error::Invalid(message) = error else {
+        panic!("expected duplicate error");
+    };
+    assert!(message.contains("duplicate"), "{message}");
+
+    let unmanaged = NiriConfig::parse(
+        "recent-windows {\n    binds {\n        Alt+Tab repeat=false {\n            next-window\n        }\n    }\n}\n",
+    )
+    .expect("parse unmanaged bind");
+    let mut collision = unmanaged.values().clone();
+    collision.recent_windows_binds = Some(vec![recent_bind(
+        "alt+tab",
+        NiriRecentWindowAction::NextWindow,
+        None,
+        NiriRecentWindowFilter::All,
+        true,
+        None,
+    )]);
+    let error = apply(&unmanaged, &collision).expect_err("collision with unmanaged bind");
+    let Error::Invalid(message) = error else {
+        panic!("expected duplicate error against unmanaged bind");
+    };
+    assert!(message.contains("duplicate"), "{message}");
 }
 
 #[test]

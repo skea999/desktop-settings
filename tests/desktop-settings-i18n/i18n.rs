@@ -241,3 +241,19 @@ fn niri_layout_override_keys_exist_in_both_locales() {
     ];
     assert_keys_in_both_locales(&keys);
 }
+
+#[test]
+fn niri_recent_window_bind_keys_exist_in_both_locales() {
+    let keys = [
+        "niri-recent-binds",
+        "niri-recent-binds-hint",
+        "niri-recent-bind-key",
+        "niri-recent-bind-action",
+        "niri-recent-bind-scope",
+        "niri-recent-bind-filter",
+        "niri-recent-bind-allow-inhibiting",
+        "niri-recent-bind-title",
+        "niri-recent-bind-add",
+    ];
+    assert_keys_in_both_locales(&keys);
+}

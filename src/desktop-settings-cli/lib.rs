@@ -216,6 +216,12 @@ pub enum ItemKind {
     Environment,
     Spawn,
     Binds,
+    #[value(
+        alias = "recent-windows-bind",
+        alias = "recent-binds",
+        alias = "mru-binds"
+    )]
+    RecentWindowsBinds,
     Workspaces,
     WindowRules,
     LayerRules,
@@ -1525,8 +1531,20 @@ fn set_niri_value(values: &mut NiriValues, path: &str, value: &str) -> Result<()
         "switch-events.tablet-mode-off" => {
             values.switch_events.tablet_mode_off = Some(niri::split_argv(value));
         }
-        "recent-windows.off" => values.recent_windows_off = Some(boolean()?),
-        "recent-windows.on" => values.recent_windows_on = Some(boolean()?),
+        "recent-windows.off" => {
+            let off = boolean()?;
+            values.recent_windows_off = Some(off);
+            if off {
+                values.recent_windows_on = None;
+            }
+        }
+        "recent-windows.on" => {
+            let on = boolean()?;
+            values.recent_windows_on = Some(on);
+            if on {
+                values.recent_windows_off = None;
+            }
+        }
         "recent-windows.debounce-ms" => values.recent_windows_debounce_ms = Some(integer()?),
         "recent-windows.open-delay-ms" => values.recent_windows_open_delay_ms = Some(integer()?),
         "recent-windows.highlight.active-color" => {
@@ -2550,7 +2568,7 @@ fn item_key(kind: ItemKind, item: &serde_json::Value) -> Option<String> {
         };
     }
     let field = match kind {
-        ItemKind::Binds => "key",
+        ItemKind::Binds | ItemKind::RecentWindowsBinds => "key",
         ItemKind::Workspaces => "name",
         ItemKind::LayerRules => "namespace",
         ItemKind::Spawn
@@ -2871,6 +2889,13 @@ fn validate_list_item(kind: ItemKind, item: &serde_json::Value) -> Result<(), Cl
             _ => Err(failure("module item needs a non-empty name or group")),
         };
     }
+    if kind == ItemKind::RecentWindowsBinds {
+        let bind: desktop_settings_model::niri::NiriRecentWindowBind =
+            serde_json::from_value(item.clone())
+                .map_err(|error| failure(format!("invalid recent-windows bind: {error}")))?;
+        bind.validate().map_err(failure)?;
+        return Ok(());
+    }
     if kind == ItemKind::SystemInfoIndicators {
         return match item {
             serde_json::Value::String(text) if !text.trim().is_empty() => Ok(()),
@@ -3060,6 +3085,7 @@ impl ItemKind {
             Self::Environment => "environment",
             Self::Spawn => "spawn-at-startup",
             Self::Binds => "binds",
+            Self::RecentWindowsBinds => "recent-windows binds",
             Self::Workspaces => "workspaces",
             Self::WindowRules => "window rules",
             Self::LayerRules => "layer rules",
@@ -3119,6 +3145,7 @@ impl ItemKind {
             | Self::Environment
             | Self::Spawn
             | Self::Binds
+            | Self::RecentWindowsBinds
             | Self::Workspaces
             | Self::WindowRules
             | Self::LayerRules
@@ -3182,6 +3209,7 @@ impl ItemKind {
             Self::Environment => &["environment"],
             Self::Spawn => &["spawn_at_startup"],
             Self::Binds => &["keybinds"],
+            Self::RecentWindowsBinds => &["recent_windows_binds"],
             Self::Workspaces => &["workspaces"],
             Self::WindowRules => &["window_rules"],
             Self::LayerRules => &["layer_rules"],

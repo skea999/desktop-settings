@@ -24,7 +24,8 @@ use desktop_settings_model::greetd::{self, GreetdConfig, GreetdValues};
 use desktop_settings_model::mimeapps::{self, MimeappsConfig, MimeappsValues, ROLES};
 use desktop_settings_model::niri::{
     self, NiriAnimation, NiriBindAction, NiriBindArg, NiriConfig, NiriEnvVar, NiriHotCorners,
-    NiriKeybind, NiriLayerRule, NiriLayoutPart, NiriOutput, NiriPosition, NiriRuleMatch,
+    NiriKeybind, NiriLayerRule, NiriLayoutPart, NiriOutput, NiriPosition, NiriRecentWindowAction,
+    NiriRecentWindowBind, NiriRecentWindowFilter, NiriRecentWindowScope, NiriRuleMatch,
     NiriRuleSize, NiriSpawn, NiriValues, NiriVrr, NiriWindowRule, NiriWorkspace,
 };
 use desktop_settings_model::raffi::{self, RaffiConfig, RaffiValues};
@@ -656,6 +657,35 @@ pub enum GreetdField {
 pub enum NiriEnvField {
     Name,
     Value,
+}
+
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NiriRecentBindField {
+    Key,
+    Action,
+    Scope,
+    Filter,
+    Title,
+}
+
+impl NiriRecentBindField {
+    fn options(self) -> Option<&'static [&'static str]> {
+        match self {
+            Self::Action => Some(&["next-window", "previous-window"]),
+            Self::Scope => Some(&["default", "all", "output", "workspace"]),
+            Self::Filter => Some(&["all", "app-id"]),
+            _ => None,
+        }
+    }
+
+    fn placeholder(self) -> &'static str {
+        match self {
+            Self::Key => "Mod+Tab",
+            Self::Title => "optional hotkey overlay title",
+            _ => "",
+        }
+    }
 }
 
 #[doc(hidden)]
@@ -2145,6 +2175,11 @@ pub enum Message {
     NiriBindDelete(usize),
     NiriBindKey(usize, String),
     NiriBindActions(usize, String),
+    NiriRecentBindAdd,
+    NiriRecentBindDelete(usize),
+    NiriRecentBindMove(usize, i32),
+    NiriRecentBindText(usize, NiriRecentBindField, String),
+    NiriRecentBindBool(usize, bool),
     NiriEnvAdd,
     NiriEnvDelete(usize),
     NiriEnvText(usize, NiriEnvField, String),
@@ -2655,6 +2690,26 @@ impl App {
             }
             Message::NiriBindActions(index, value) => {
                 self.update_niri_bind_actions(index, &value);
+                Task::none()
+            }
+            Message::NiriRecentBindAdd => {
+                self.add_niri_recent_bind();
+                Task::none()
+            }
+            Message::NiriRecentBindDelete(index) => {
+                self.delete_niri_recent_bind(index);
+                Task::none()
+            }
+            Message::NiriRecentBindMove(index, direction) => {
+                self.move_niri_recent_bind(index, direction);
+                Task::none()
+            }
+            Message::NiriRecentBindText(index, field, value) => {
+                self.update_niri_recent_bind_text(index, field, &value);
+                Task::none()
+            }
+            Message::NiriRecentBindBool(index, value) => {
+                self.update_niri_recent_bind_bool(index, value);
                 Task::none()
             }
             Message::NiriEnvAdd => {
@@ -4361,8 +4416,18 @@ impl App {
                     .get_or_insert_with(Default::default)
                     .on = Some(value);
             }
-            NiriField::RecentWindowsOff => values.recent_windows_off = Some(value),
-            NiriField::RecentWindowsOn => values.recent_windows_on = Some(value),
+            NiriField::RecentWindowsOff => {
+                values.recent_windows_off = Some(value);
+                if value {
+                    values.recent_windows_on = None;
+                }
+            }
+            NiriField::RecentWindowsOn => {
+                values.recent_windows_on = Some(value);
+                if value {
+                    values.recent_windows_off = None;
+                }
+            }
             _ => {}
         }
         self.render_niri_draft();
@@ -8721,6 +8786,116 @@ impl App {
         }
     }
 
+    fn add_niri_recent_bind(&mut self) {
+        if let Some(form) = &mut self.niri_form {
+            form.values
+                .recent_windows_binds
+                .get_or_insert_with(Vec::new)
+                .push(NiriRecentWindowBind {
+                    key: "Mod+Tab".to_owned(),
+                    action: NiriRecentWindowAction::NextWindow,
+                    scope: None,
+                    filter: NiriRecentWindowFilter::All,
+                    allow_inhibiting: true,
+                    hotkey_overlay_title: None,
+                });
+        }
+        self.render_niri_draft();
+    }
+
+    fn delete_niri_recent_bind(&mut self, index: usize) {
+        if let Some(form) = &mut self.niri_form
+            && let Some(binds) = form.values.recent_windows_binds.as_mut()
+            && index < binds.len()
+        {
+            binds.remove(index);
+        }
+        self.render_niri_draft();
+    }
+
+    fn move_niri_recent_bind(&mut self, index: usize, direction: i32) {
+        let Some(form) = &mut self.niri_form else {
+            return;
+        };
+        let Some(binds) = form.values.recent_windows_binds.as_mut() else {
+            return;
+        };
+        let target = index as i32 + direction;
+        if target < 0 || target as usize >= binds.len() {
+            return;
+        }
+        binds.swap(index, target as usize);
+        self.render_niri_draft();
+    }
+
+    fn update_niri_recent_bind_text(
+        &mut self,
+        index: usize,
+        field: NiriRecentBindField,
+        value: &str,
+    ) {
+        let Some(form) = &mut self.niri_form else {
+            return;
+        };
+        let NiriForm { values, error, .. } = form;
+        let Some(bind) = values
+            .recent_windows_binds
+            .as_mut()
+            .and_then(|binds| binds.get_mut(index))
+        else {
+            return;
+        };
+        match field {
+            NiriRecentBindField::Key => bind.key = value.to_owned(),
+            NiriRecentBindField::Action => match value {
+                "next-window" => bind.action = NiriRecentWindowAction::NextWindow,
+                "previous-window" => bind.action = NiriRecentWindowAction::PreviousWindow,
+                _ => {
+                    *error = Some(
+                        "recent-windows action must be next-window or previous-window".to_owned(),
+                    );
+                    return;
+                }
+            },
+            NiriRecentBindField::Scope => match value {
+                "default" | "" => bind.scope = None,
+                "all" => bind.scope = Some(NiriRecentWindowScope::All),
+                "output" => bind.scope = Some(NiriRecentWindowScope::Output),
+                "workspace" => bind.scope = Some(NiriRecentWindowScope::Workspace),
+                _ => {
+                    *error =
+                        Some("recent-windows scope must be all, output, or workspace".to_owned());
+                    return;
+                }
+            },
+            NiriRecentBindField::Filter => match value {
+                "all" => bind.filter = NiriRecentWindowFilter::All,
+                "app-id" => bind.filter = NiriRecentWindowFilter::AppId,
+                _ => {
+                    *error = Some("recent-windows filter must be all or app-id".to_owned());
+                    return;
+                }
+            },
+            NiriRecentBindField::Title => {
+                bind.hotkey_overlay_title = (!value.is_empty()).then(|| Some(value.to_owned()));
+            }
+        }
+        self.render_niri_draft();
+    }
+
+    fn update_niri_recent_bind_bool(&mut self, index: usize, value: bool) {
+        if let Some(form) = &mut self.niri_form
+            && let Some(bind) = form
+                .values
+                .recent_windows_binds
+                .as_mut()
+                .and_then(|binds| binds.get_mut(index))
+        {
+            bind.allow_inhibiting = value;
+        }
+        self.render_niri_draft();
+    }
+
     fn view_validation(&self, id: window::Id) -> Element<'_, Message> {
         let mut items = column![text(self.tr("validation-title", &[])).size(24)].spacing(10);
         match &self.validation {
@@ -8818,13 +8993,14 @@ impl App {
     }
 
     fn view_niri_lists(&self, id: window::Id) -> Element<'_, Message> {
-        let (environment, spawn) = self
+        let (environment, spawn, recent_binds) = self
             .niri_form
             .as_ref()
             .map(|form| {
                 (
                     form.values.environment.clone(),
                     form.values.spawn_at_startup.clone(),
+                    form.values.recent_windows_binds.clone().unwrap_or_default(),
                 )
             })
             .unwrap_or_default();
@@ -8877,6 +9053,106 @@ impl App {
             button(text(self.tr("niri-spawn-add", &[])))
                 .style(theme::primary_button)
                 .on_press(Message::NiriSpawnAdd),
+        );
+        items = items.push(text(self.tr("niri-recent-binds", &[])).size(20));
+        items = items.push(text(self.tr("niri-recent-binds-hint", &[])));
+        for (index, bind) in recent_binds.iter().enumerate() {
+            items = items.push(text(format!("#{}", index + 1)).size(18));
+            items = items.push(
+                row![
+                    text(self.tr("niri-recent-bind-key", &[])),
+                    text_input(NiriRecentBindField::Key.placeholder(), &bind.key,)
+                        .on_input(move |value| Message::NiriRecentBindText(
+                            index,
+                            NiriRecentBindField::Key,
+                            value,
+                        ))
+                        .width(Fill),
+                ]
+                .spacing(8),
+            );
+            for (label, field, selected) in [
+                (
+                    "niri-recent-bind-action",
+                    NiriRecentBindField::Action,
+                    bind.action.kdl_name().to_owned(),
+                ),
+                (
+                    "niri-recent-bind-scope",
+                    NiriRecentBindField::Scope,
+                    bind.scope
+                        .map(NiriRecentWindowScope::kdl_name)
+                        .unwrap_or("default")
+                        .to_owned(),
+                ),
+                (
+                    "niri-recent-bind-filter",
+                    NiriRecentBindField::Filter,
+                    match bind.filter {
+                        NiriRecentWindowFilter::All => "all",
+                        NiriRecentWindowFilter::AppId => "app-id",
+                    }
+                    .to_owned(),
+                ),
+            ] {
+                let options: Vec<String> = field
+                    .options()
+                    .unwrap_or_default()
+                    .iter()
+                    .map(|option| (*option).to_owned())
+                    .collect();
+                let selected = Some(selected);
+                items = items.push(
+                    row![
+                        text(self.tr(label, &[])),
+                        pick_list(options, selected, move |value| {
+                            Message::NiriRecentBindText(index, field, value)
+                        })
+                        .width(Fill),
+                    ]
+                    .spacing(8),
+                );
+            }
+            items = items.push(
+                checkbox(bind.allow_inhibiting)
+                    .label(self.tr("niri-recent-bind-allow-inhibiting", &[]))
+                    .on_toggle(move |value| Message::NiriRecentBindBool(index, value)),
+            );
+            items = items.push(
+                row![
+                    text(self.tr("niri-recent-bind-title", &[])),
+                    text_input(
+                        NiriRecentBindField::Title.placeholder(),
+                        bind.hotkey_overlay_title
+                            .clone()
+                            .flatten()
+                            .unwrap_or_default()
+                            .as_str(),
+                    )
+                    .on_input(move |value| Message::NiriRecentBindText(
+                        index,
+                        NiriRecentBindField::Title,
+                        value,
+                    ))
+                    .width(Fill),
+                ]
+                .spacing(8),
+            );
+            items = items.push(
+                row![
+                    button(text("↑")).on_press(Message::NiriRecentBindMove(index, -1)),
+                    button(text("↓")).on_press(Message::NiriRecentBindMove(index, 1)),
+                    button(text(self.tr("delete", &[])))
+                        .style(theme::danger_button)
+                        .on_press(Message::NiriRecentBindDelete(index)),
+                ]
+                .spacing(8),
+            );
+        }
+        items = items.push(
+            button(text(self.tr("niri-recent-bind-add", &[])))
+                .style(theme::primary_button)
+                .on_press(Message::NiriRecentBindAdd),
         );
         items = items.push(
             button(text(self.tr("cancel", &[])))

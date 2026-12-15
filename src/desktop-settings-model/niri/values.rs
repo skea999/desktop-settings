@@ -160,6 +160,7 @@ pub struct NiriValues {
     pub recent_windows_highlight_corner_radius: Option<f64>,
     pub recent_windows_previews_max_height: Option<f64>,
     pub recent_windows_previews_max_scale: Option<f64>,
+    pub recent_windows_binds: Option<Vec<NiriRecentWindowBind>>,
     pub input_disable_power_key: Option<bool>,
     pub input_workspace_back_and_forth: Option<bool>,
     pub input_mod_key: Option<String>,
@@ -1406,6 +1407,194 @@ pub struct NiriTrackpoint {
     pub scroll_button_lock: Option<bool>,
     pub left_handed: Option<bool>,
     pub middle_emulation: Option<bool>,
+}
+
+/// One recent-windows switcher key binding.
+///
+/// The outer `Option` of `hotkey_overlay_title` distinguishes an absent
+/// property (`None`) from an explicit `hotkey-overlay-title=null`
+/// (`Some(None)`), matching upstream `MruBind`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NiriRecentWindowBind {
+    pub key: String,
+    pub action: NiriRecentWindowAction,
+    #[serde(default)]
+    pub scope: Option<NiriRecentWindowScope>,
+    #[serde(default)]
+    pub filter: NiriRecentWindowFilter,
+    #[serde(default = "default_true")]
+    pub allow_inhibiting: bool,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_double_option"
+    )]
+    pub hotkey_overlay_title: Option<Option<String>>,
+}
+
+impl Default for NiriRecentWindowBind {
+    fn default() -> Self {
+        Self {
+            key: String::new(),
+            action: NiriRecentWindowAction::NextWindow,
+            scope: None,
+            filter: NiriRecentWindowFilter::All,
+            allow_inhibiting: true,
+            hotkey_overlay_title: None,
+        }
+    }
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn deserialize_double_option<'de, D>(deserializer: D) -> Result<Option<Option<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<String>::deserialize(deserializer).map(Some)
+}
+
+impl Default for NiriRecentWindowAction {
+    fn default() -> Self {
+        Self::NextWindow
+    }
+}
+
+/// Recent-windows switcher action.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum NiriRecentWindowAction {
+    NextWindow,
+    PreviousWindow,
+}
+
+impl NiriRecentWindowAction {
+    /// KDL action name.
+    #[must_use]
+    pub const fn kdl_name(self) -> &'static str {
+        match self {
+            Self::NextWindow => "next-window",
+            Self::PreviousWindow => "previous-window",
+        }
+    }
+}
+
+/// Preselected recent-windows switcher scope.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum NiriRecentWindowScope {
+    All,
+    Output,
+    Workspace,
+}
+
+impl NiriRecentWindowScope {
+    /// KDL scope value.
+    #[must_use]
+    pub const fn kdl_name(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Output => "output",
+            Self::Workspace => "workspace",
+        }
+    }
+}
+
+/// Recent-windows switcher application filter.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum NiriRecentWindowFilter {
+    #[default]
+    All,
+    AppId,
+}
+
+impl NiriRecentWindowBind {
+    /// Normalized key identity used for duplicate detection.
+    pub fn key_identity(&self) -> Result<String, String> {
+        recent_window_key_identity(&self.key)
+    }
+
+    /// Validate this binding.
+    pub fn validate(&self) -> Result<(), String> {
+        self.key_identity()?;
+        if let Some(Some(title)) = &self.hotkey_overlay_title
+            && (title.len() > 1024 || title.chars().any(char::is_control))
+        {
+            return Err("invalid recent-windows hotkey-overlay-title".to_owned());
+        }
+        Ok(())
+    }
+}
+
+/// Validate an upstream-style recent-windows bind key and normalize it for
+/// duplicate comparison.
+///
+/// Recent-windows binds must contain at least one modifier and must use a
+/// keyboard keysym, not a mouse, wheel, or touchpad trigger.
+pub fn recent_window_key_identity(key: &str) -> Result<String, String> {
+    if key.is_empty() || key.len() > 128 {
+        return Err("invalid recent-windows bind key".to_owned());
+    }
+    let parts: Vec<&str> = key.split('+').collect();
+    if parts.len() < 2 {
+        return Err("recent-windows bind key must have a modifier key".to_owned());
+    }
+    let Some((trigger, modifiers)) = parts.split_last() else {
+        return Err("invalid recent-windows bind key".to_owned());
+    };
+    let trigger = trigger.trim();
+    if trigger.is_empty()
+        || !trigger
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || character == '_')
+    {
+        return Err("invalid recent-windows bind key".to_owned());
+    }
+    let trigger_lower = trigger.to_ascii_lowercase();
+    if matches!(
+        trigger_lower.as_str(),
+        "mouseleft"
+            | "mouseright"
+            | "mousemiddle"
+            | "mouseback"
+            | "mouseforward"
+            | "wheelscrollup"
+            | "wheelscrolldown"
+            | "wheelscrollleft"
+            | "wheelscrollright"
+            | "touchpadscrollup"
+            | "touchpadscrolldown"
+            | "touchpadscrollleft"
+            | "touchpadscrollright"
+    ) {
+        return Err(
+            "recent-windows bind key must be a keyboard key (mouse, wheel, and touchpad triggers are unsupported)"
+                .to_owned(),
+        );
+    }
+    let mut canonical = std::collections::BTreeSet::new();
+    for part in modifiers {
+        let part = part.trim();
+        let canonical_modifier = match part.to_ascii_lowercase().as_str() {
+            "mod" => "mod",
+            "ctrl" | "control" => "ctrl",
+            "shift" => "shift",
+            "alt" => "alt",
+            "super" | "win" => "super",
+            "iso_level3_shift" | "mod5" => "iso_level3_shift",
+            "iso_level5_shift" | "mod3" => "iso_level5_shift",
+            _ => return Err(format!("invalid recent-windows bind modifier `{part}`")),
+        };
+        canonical.insert(canonical_modifier);
+    }
+    if canonical.is_empty() {
+        return Err("recent-windows bind key must have a modifier key".to_owned());
+    }
+    let modifiers = canonical.into_iter().collect::<Vec<_>>().join("+");
+    Ok(format!("{modifiers}+{trigger_lower}"))
 }
 
 /// One Niri key binding.

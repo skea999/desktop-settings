@@ -307,9 +307,8 @@ Deferred: no new review deferrals; existing open gaps remain listed below.
 
 ## Known gaps (open)
 
-- Niri deferred items: recent-windows binds and bind filters, scroll-factor
-  split property forms, and unknown rule match predicates remain preserved-only
-  (see `docs/coverage/niri.md`).
+- Niri deferred items: scroll-factor split property forms and unknown rule
+  match predicates remain preserved-only (see `docs/coverage/niri.md`).
 - Veila's declared config groups have GUI and per-item CLI coverage
   (`docs/coverage/veila.md`), but runtime/sentinel validation remains deferred
   until upstream provides a validator. Stasis profile blocks are CLI-editable

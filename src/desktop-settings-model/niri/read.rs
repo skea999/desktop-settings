@@ -6,10 +6,11 @@ use super::values::{
     NiriAnimation, NiriBindAction, NiriBindArg, NiriDebug, NiriEdgeGesture, NiriEnvVar,
     NiriFloatingPosition, NiriGestures, NiriGradient, NiriHotCorners, NiriKeybind, NiriLayerRule,
     NiriLayoutBorder, NiriLayoutInsertHint, NiriLayoutPart, NiriLayoutShadow,
-    NiriLayoutTabIndicator, NiriOutput, NiriPosition, NiriRuleMatch, NiriRuleShadow,
+    NiriLayoutTabIndicator, NiriOutput, NiriPosition, NiriRecentWindowAction, NiriRecentWindowBind,
+    NiriRecentWindowFilter, NiriRecentWindowScope, NiriRuleMatch, NiriRuleShadow,
     NiriRuleShadowOffset, NiriRuleSize, NiriSpawn, NiriSpring, NiriStruts, NiriSwitchEvents,
     NiriTabIndicatorRule, NiriTablet, NiriTouch, NiriTrackpoint, NiriValues, NiriVrr,
-    NiriWindowRule, NiriWorkspace,
+    NiriWindowRule, NiriWorkspace, recent_window_key_identity,
 };
 use crate::error::Error;
 
@@ -273,6 +274,7 @@ fn parse_values(doc: &KdlDocument) -> NiriValues {
             "previews",
             "max-scale",
         )),
+        recent_windows_binds: recent_window_binds(doc),
         input_disable_power_key: flag(child(doc, "input", "disable-power-key-handling")),
         input_workspace_back_and_forth: flag(child(doc, "input", "workspace-auto-back-and-forth")),
         input_mod_key: string(child(doc, "input", "mod-key")),
@@ -1217,6 +1219,96 @@ fn bind_arg_from_kdl(value: &KdlValue) -> NiriBindArg {
         KdlValue::Bool(value) => NiriBindArg::Bool(*value),
         KdlValue::Null => NiriBindArg::Null,
     }
+}
+
+fn recent_window_binds(doc: &KdlDocument) -> Option<Vec<NiriRecentWindowBind>> {
+    let node = child(doc, "recent-windows", "binds")?;
+    if !node.entries().is_empty() {
+        return None;
+    }
+    let children = node.children()?;
+    Some(
+        children
+            .nodes()
+            .iter()
+            .filter_map(recent_window_bind_from_node)
+            .collect(),
+    )
+}
+
+/// Parse one modeled recent-windows bind node. Non-modeled forms return `None`
+/// and stay preserved untouched by the applier.
+pub(crate) fn recent_window_bind_from_node(node: &KdlNode) -> Option<NiriRecentWindowBind> {
+    if node.entries().iter().any(|entry| entry.name().is_none()) {
+        return None;
+    }
+    let key = node.name().value().to_owned();
+    recent_window_key_identity(&key).ok()?;
+    let mut allow_inhibiting = true;
+    let mut hotkey_overlay_title = None;
+    for entry in node.entries() {
+        let name = entry.name()?.value();
+        match name {
+            "allow-inhibiting" => {
+                allow_inhibiting = entry.value().as_bool()?;
+            }
+            "hotkey-overlay-title" => {
+                hotkey_overlay_title = Some(match entry.value() {
+                    KdlValue::Null => None,
+                    KdlValue::String(title) => Some(title.clone()),
+                    KdlValue::Bool(_) | KdlValue::Integer(_) | KdlValue::Float(_) => None?,
+                });
+            }
+            _ => return None,
+        }
+    }
+    let children = node.children()?;
+    if children.nodes().len() != 1 {
+        return None;
+    }
+    let action_node = &children.nodes()[0];
+    if action_node
+        .entries()
+        .iter()
+        .any(|entry| entry.name().is_none())
+    {
+        return None;
+    }
+    let action = match action_node.name().value() {
+        "next-window" => NiriRecentWindowAction::NextWindow,
+        "previous-window" => NiriRecentWindowAction::PreviousWindow,
+        _ => return None,
+    };
+    let mut scope = None;
+    let mut filter = NiriRecentWindowFilter::All;
+    for entry in action_node.entries() {
+        let name = entry.name()?.value();
+        match name {
+            "scope" => {
+                scope = Some(match entry.value().as_string()? {
+                    "all" => NiriRecentWindowScope::All,
+                    "output" => NiriRecentWindowScope::Output,
+                    "workspace" => NiriRecentWindowScope::Workspace,
+                    _ => return None,
+                });
+            }
+            "filter" => {
+                filter = match entry.value().as_string()? {
+                    "app-id" => NiriRecentWindowFilter::AppId,
+                    _ => return None,
+                };
+            }
+            _ => return None,
+        }
+    }
+    Some(NiriRecentWindowBind {
+        key,
+        action,
+        scope,
+        filter,
+        allow_inhibiting,
+        hotkey_overlay_title,
+    })
 }
 
 fn gestures(doc: &KdlDocument) -> NiriGestures {

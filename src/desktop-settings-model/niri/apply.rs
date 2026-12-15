@@ -4,17 +4,17 @@ use kdl::{
     KdlDocument, KdlDocumentFormat, KdlEntry, KdlEntryFormat, KdlNode, KdlNodeFormat, KdlValue,
 };
 
-use super::read::NiriConfig;
+use super::read::{NiriConfig, recent_window_bind_from_node};
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use super::values::{
     NiriAnimation, NiriBindAction, NiriBindArg, NiriDebug, NiriEdgeGesture, NiriEnvVar,
     NiriFloatingPosition, NiriGestures, NiriGradient, NiriHotCorners, NiriKeybind, NiriLayerRule,
     NiriLayoutBorder, NiriLayoutInsertHint, NiriLayoutPart, NiriLayoutShadow,
-    NiriLayoutTabIndicator, NiriOutput, NiriPosition, NiriRuleMatch, NiriRuleShadow,
-    NiriRuleShadowOffset, NiriRuleSize, NiriSpawn, NiriSpring, NiriSwitchEvents,
-    NiriTabIndicatorRule, NiriTablet, NiriTouch, NiriTrackpoint, NiriValues, NiriVrr,
-    NiriWindowRule, NiriWorkspace,
+    NiriLayoutTabIndicator, NiriOutput, NiriPosition, NiriRecentWindowBind, NiriRecentWindowFilter,
+    NiriRuleMatch, NiriRuleShadow, NiriRuleShadowOffset, NiriRuleSize, NiriSpawn, NiriSpring,
+    NiriSwitchEvents, NiriTabIndicatorRule, NiriTablet, NiriTouch, NiriTrackpoint, NiriValues,
+    NiriVrr, NiriWindowRule, NiriWorkspace, recent_window_key_identity,
 };
 use crate::error::Error;
 
@@ -110,6 +110,14 @@ fn apply_inner(
         &values.gestures,
         full_state,
     );
+    if values.recent_windows_binds != config.values.recent_windows_binds {
+        apply_recent_window_binds(
+            &mut document,
+            &config.values.recent_windows_binds,
+            &values.recent_windows_binds,
+            full_state,
+        );
+    }
 
     Ok(render_document(&document))
 }
@@ -1439,19 +1447,35 @@ fn apply_recent_extras(
     desired: &NiriValues,
     full_state: bool,
 ) {
-    for (path, desired_value, current_value) in [
-        (
-            &["recent-windows", "off"][..],
-            desired.recent_windows_off,
-            current.recent_windows_off,
-        ),
-        (
-            &["recent-windows", "on"][..],
-            desired.recent_windows_on,
-            current.recent_windows_on,
-        ),
-    ] {
-        apply_flag_scalar(document, path, desired_value, current_value, full_state);
+    if scalar_changed(
+        desired.recent_windows_off,
+        current.recent_windows_off,
+        full_state,
+    ) {
+        match desired.recent_windows_off {
+            Some(value) => {
+                set_flag(document, &["recent-windows", "off"], value);
+                if value {
+                    remove_path(document, &["recent-windows", "on"]);
+                }
+            }
+            None => remove_path(document, &["recent-windows", "off"]),
+        }
+    }
+    if scalar_changed(
+        desired.recent_windows_on,
+        current.recent_windows_on,
+        full_state,
+    ) {
+        match desired.recent_windows_on {
+            Some(value) => {
+                set_flag(document, &["recent-windows", "on"], value);
+                if value {
+                    remove_path(document, &["recent-windows", "off"]);
+                }
+            }
+            None => remove_path(document, &["recent-windows", "on"]),
+        }
     }
     for (path, desired_value, current_value) in [
         (
@@ -1504,6 +1528,183 @@ fn apply_recent_extras(
         ),
     ] {
         apply_number_scalar(document, path, desired_value, current_value, full_state);
+    }
+}
+
+fn apply_recent_window_binds(
+    document: &mut KdlDocument,
+    current: &Option<Vec<NiriRecentWindowBind>>,
+    desired: &Option<Vec<NiriRecentWindowBind>>,
+    full_state: bool,
+) {
+    let Some(desired_binds) = desired else {
+        if full_state && current.is_some() {
+            remove_path(document, &["recent-windows", "binds"]);
+            let remove_recent = document.get("recent-windows").is_some_and(|node| {
+                node.entries().is_empty()
+                    && node
+                        .children()
+                        .is_none_or(|children| children.nodes().is_empty())
+            });
+            if remove_recent {
+                document
+                    .nodes_mut()
+                    .retain(|node| node.name().value() != "recent-windows");
+            }
+        }
+        return;
+    };
+    let root = ensure_node(document, "recent-windows");
+    let root_children = root.ensure_children();
+    let binds = ensure_child(root_children, "binds");
+    let binds_children = binds.ensure_children();
+    let all = std::mem::take(binds_children.nodes_mut());
+    let mut flags = Vec::with_capacity(all.len());
+    let mut managed = Vec::new();
+    let mut unmanaged = Vec::new();
+    for node in all {
+        if recent_window_bind_from_node(&node).is_some() {
+            flags.push(true);
+            managed.push(Some(node));
+        } else {
+            flags.push(false);
+            unmanaged.push(node);
+        }
+    }
+    let mut used = vec![false; managed.len()];
+    let mut output = Vec::with_capacity(desired_binds.len());
+    for bind in desired_binds {
+        let exact = managed.iter().enumerate().find_map(|(index, node)| {
+            (!used[index]
+                && node
+                    .as_ref()
+                    .is_some_and(|node| node.name().value() == bind.key))
+            .then_some(index)
+        });
+        let selected = exact.or_else(|| (0..managed.len()).find(|&index| !used[index]));
+        let node = if let Some(index) = selected {
+            used[index] = true;
+            let mut node = managed[index].take().expect("unused bind node");
+            if let Some(current_bind) = recent_window_bind_from_node(&node) {
+                update_recent_window_bind_node(&mut node, &current_bind, bind);
+            }
+            node
+        } else {
+            new_recent_window_bind_node(bind)
+        };
+        output.push(node);
+    }
+    let mut output_iter = output.into_iter();
+    let mut unmanaged_iter = unmanaged.into_iter();
+    let mut rebuilt = Vec::with_capacity(flags.len().max(desired_binds.len()));
+    for is_managed in flags {
+        if is_managed {
+            if let Some(node) = output_iter.next() {
+                rebuilt.push(node);
+            }
+        } else if let Some(node) = unmanaged_iter.next() {
+            rebuilt.push(node);
+        }
+    }
+    rebuilt.extend(output_iter);
+    *binds_children.nodes_mut() = rebuilt;
+}
+
+fn new_recent_window_bind_node(bind: &NiriRecentWindowBind) -> KdlNode {
+    let mut node = new_node(bind.key.as_str());
+    if !bind.allow_inhibiting {
+        set_property(&mut node, "allow-inhibiting", KdlValue::Bool(false));
+    }
+    match &bind.hotkey_overlay_title {
+        None => {}
+        Some(None) => set_property(&mut node, "hotkey-overlay-title", KdlValue::Null),
+        Some(Some(title)) => set_property(
+            &mut node,
+            "hotkey-overlay-title",
+            KdlValue::String(title.clone()),
+        ),
+    }
+    let mut action = new_node(bind.action.kdl_name());
+    if let Some(scope) = bind.scope {
+        set_property(
+            &mut action,
+            "scope",
+            KdlValue::String(scope.kdl_name().to_owned()),
+        );
+    }
+    if bind.filter == NiriRecentWindowFilter::AppId {
+        set_property(&mut action, "filter", KdlValue::String("app-id".to_owned()));
+    }
+    let mut children = KdlDocument::new();
+    children.nodes_mut().push(action);
+    node.set_children(children);
+    node
+}
+
+fn update_recent_window_bind_node(
+    node: &mut KdlNode,
+    current: &NiriRecentWindowBind,
+    desired: &NiriRecentWindowBind,
+) {
+    if current == desired && node.name().value() == desired.key {
+        return;
+    }
+    if node.name().value() != desired.key {
+        node.set_name(desired.key.as_str());
+    }
+    if current.allow_inhibiting != desired.allow_inhibiting {
+        if desired.allow_inhibiting {
+            remove_property(node, "allow-inhibiting");
+        } else {
+            set_property(node, "allow-inhibiting", KdlValue::Bool(false));
+        }
+    }
+    if current.hotkey_overlay_title != desired.hotkey_overlay_title {
+        match &desired.hotkey_overlay_title {
+            None => remove_property(node, "hotkey-overlay-title"),
+            Some(None) => set_property(node, "hotkey-overlay-title", KdlValue::Null),
+            Some(Some(title)) => set_property(
+                node,
+                "hotkey-overlay-title",
+                KdlValue::String(title.clone()),
+            ),
+        }
+    }
+    let children = node.ensure_children();
+    let action_index = children
+        .nodes()
+        .iter()
+        .position(|child| matches!(child.name().value(), "next-window" | "previous-window"))
+        .or_else(|| (!children.nodes().is_empty()).then_some(0));
+    let action = match action_index {
+        Some(index) => &mut children.nodes_mut()[index],
+        None => {
+            children
+                .nodes_mut()
+                .push(new_node(desired.action.kdl_name()));
+            children.nodes_mut().last_mut().expect("inserted action")
+        }
+    };
+    if current.action != desired.action {
+        action.set_name(desired.action.kdl_name());
+    }
+    if current.scope != desired.scope {
+        match desired.scope {
+            Some(scope) => set_property(
+                action,
+                "scope",
+                KdlValue::String(scope.kdl_name().to_owned()),
+            ),
+            None => remove_property(action, "scope"),
+        }
+    }
+    if current.filter != desired.filter {
+        match desired.filter {
+            NiriRecentWindowFilter::All => remove_property(action, "filter"),
+            NiriRecentWindowFilter::AppId => {
+                set_property(action, "filter", KdlValue::String("app-id".to_owned()))
+            }
+        }
     }
 }
 
@@ -2421,7 +2622,8 @@ fn update_entry(entry: &mut KdlEntry, value: KdlValue) {
 fn value_repr(value: &KdlValue) -> String {
     match value {
         KdlValue::String(value) => format!("\"{}\"", escape_kdl(value)),
-        KdlValue::Integer(_) | KdlValue::Null => value.to_string(),
+        KdlValue::Integer(_) => value.to_string(),
+        KdlValue::Null => "null".to_owned(),
         KdlValue::Float(value) => {
             if value.is_finite() {
                 format!("{value:?}")
@@ -3035,6 +3237,7 @@ fn validate(
             check_keybind(bind)?;
         }
     }
+    validate_recent_window_binds(document, values, current)?;
     check_edge_gesture(
         &values.gestures.dnd_edge_view_scroll,
         "dnd-edge-view-scroll",
@@ -3671,6 +3874,76 @@ fn check_keybind(bind: &NiriKeybind) -> Result<(), Error> {
     }
     for action in &bind.actions {
         check_action(action)?;
+    }
+    Ok(())
+}
+
+fn validate_recent_window_binds(
+    document: &KdlDocument,
+    values: &NiriValues,
+    current: &NiriValues,
+) -> Result<(), Error> {
+    let Some(binds) = &values.recent_windows_binds else {
+        return Ok(());
+    };
+    if current.recent_windows_binds.is_none()
+        && document
+            .get("recent-windows")
+            .and_then(|node| node.children())
+            .and_then(|children| children.get("binds"))
+            .is_some()
+    {
+        return Err(Error::Invalid(
+            "recent-windows binds uses an unmanaged form; remove it manually first".into(),
+        ));
+    }
+    let current_binds = current.recent_windows_binds.as_deref().unwrap_or_default();
+    let mut current_counts: HashMap<String, usize> = HashMap::new();
+    for bind in current_binds {
+        if let Ok(identity) = bind.key_identity() {
+            *current_counts.entry(identity).or_default() += 1;
+        }
+    }
+    let unmanaged_keys: HashSet<String> = document
+        .get("recent-windows")
+        .and_then(|node| node.children())
+        .and_then(|children| children.get("binds"))
+        .and_then(|node| node.children())
+        .map(|children| {
+            children
+                .nodes()
+                .iter()
+                .filter(|node| recent_window_bind_from_node(node).is_none())
+                .filter_map(|node| recent_window_key_identity(node.name().value()).ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut desired_counts: HashMap<String, usize> = HashMap::new();
+    for bind in binds {
+        bind.validate().map_err(Error::Invalid)?;
+        if kdl::KdlIdentifier::parse(&bind.key).is_err() {
+            return Err(Error::Invalid(
+                "recent-windows bind key is not a valid KDL identifier".into(),
+            ));
+        }
+        let identity = bind.key_identity().map_err(Error::Invalid)?;
+        if unmanaged_keys.contains(&identity)
+            && current_counts.get(&identity).copied().unwrap_or(0) == 0
+        {
+            return Err(Error::Invalid(format!(
+                "duplicate recent-windows bind key `{}`",
+                bind.key
+            )));
+        }
+        let count = desired_counts.entry(identity.clone()).or_default();
+        *count += 1;
+        let allowed = current_counts.get(&identity).copied().unwrap_or(0).max(1);
+        if *count > allowed {
+            return Err(Error::Invalid(format!(
+                "duplicate recent-windows bind key `{}`",
+                bind.key
+            )));
+        }
     }
     Ok(())
 }
