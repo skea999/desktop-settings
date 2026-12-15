@@ -289,7 +289,7 @@ fn parse_errors_do_not_echo_config_contents() {
     )
     .expect_err("invalid config must fail");
     assert_eq!(error, "invalid configuration: parse error");
-    assert!(!error.contains(secret), "{error}");
+    assert!(!error.contains(&secret), "{error}");
 }
 
 #[test]

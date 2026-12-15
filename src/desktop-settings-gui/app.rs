@@ -23,9 +23,9 @@ use desktop_settings_model::ashell::{
 use desktop_settings_model::greetd::{self, GreetdConfig, GreetdValues};
 use desktop_settings_model::mimeapps::{self, MimeappsConfig, MimeappsValues, ROLES};
 use desktop_settings_model::niri::{
-    self, NiriAnimation, NiriBindAction, NiriConfig, NiriEnvVar, NiriHotCorners, NiriKeybind,
-    NiriLayerRule, NiriOutput, NiriPosition, NiriRuleMatch, NiriRuleSize, NiriSpawn, NiriValues,
-    NiriVrr, NiriWindowRule, NiriWorkspace,
+    self, NiriAnimation, NiriBindAction, NiriBindArg, NiriConfig, NiriEnvVar, NiriHotCorners,
+    NiriKeybind, NiriLayerRule, NiriOutput, NiriPosition, NiriRuleMatch, NiriRuleSize, NiriSpawn,
+    NiriValues, NiriVrr, NiriWindowRule, NiriWorkspace,
 };
 use desktop_settings_model::raffi::{self, RaffiConfig, RaffiValues};
 use desktop_settings_model::regreet::{self, RegreetConfig, RegreetValues};
@@ -859,8 +859,10 @@ pub enum NiriField {
     HotCornerBottomLeft,
     HotCornerBottomRight,
     EdgeViewWidth,
+    EdgeViewHeight,
     EdgeViewDelay,
     EdgeViewSpeed,
+    EdgeWorkspaceWidth,
     EdgeWorkspaceHeight,
     EdgeWorkspaceDelay,
     EdgeWorkspaceSpeed,
@@ -939,7 +941,10 @@ impl NiriField {
             Self::CursorTheme => "e.g. Adwaita",
             Self::ScreenshotPath => "e.g. ~/Pictures/Screenshots/%Y-%m-%d.png",
             Self::HotCorners => "comma separated, e.g. top-left, top-right",
-            Self::EdgeViewWidth | Self::EdgeWorkspaceHeight => "pixels, e.g. 30",
+            Self::EdgeViewWidth
+            | Self::EdgeViewHeight
+            | Self::EdgeWorkspaceWidth
+            | Self::EdgeWorkspaceHeight => "pixels, e.g. 30",
             Self::EdgeViewDelay | Self::EdgeWorkspaceDelay => "milliseconds, e.g. 100",
             Self::EdgeViewSpeed | Self::EdgeWorkspaceSpeed => "pixels/sec, e.g. 1500",
             Self::LayoutBorderActiveColor
@@ -2517,6 +2522,14 @@ impl App {
             .is_some_and(|editor| editor.dirty)
     }
 
+    /// Current draft bytes for one component, exposed for tests.
+    #[must_use]
+    pub fn draft(&self, component: Component) -> Option<&[u8]> {
+        self.editors
+            .get(&component)
+            .map(|editor| editor.draft.as_slice())
+    }
+
     /// Last apply notice for one component.
     #[must_use]
     pub fn notice(&self, component: Component) -> Option<&str> {
@@ -3197,6 +3210,10 @@ impl App {
                 values.gestures.dnd_edge_view_scroll.trigger_width =
                     parsed_value!(error, parse_optional_f64, value, "trigger_width");
             }
+            NiriField::EdgeViewHeight => {
+                values.gestures.dnd_edge_view_scroll.trigger_height =
+                    parsed_value!(error, parse_optional_f64, value, "trigger_height");
+            }
             NiriField::EdgeViewDelay => {
                 values.gestures.dnd_edge_view_scroll.delay_ms =
                     parsed_value!(error, parse_optional_u32, value, "delay_ms");
@@ -3204,6 +3221,10 @@ impl App {
             NiriField::EdgeViewSpeed => {
                 values.gestures.dnd_edge_view_scroll.max_speed =
                     parsed_value!(error, parse_optional_f64, value, "max_speed");
+            }
+            NiriField::EdgeWorkspaceWidth => {
+                values.gestures.dnd_edge_workspace_switch.trigger_width =
+                    parsed_value!(error, parse_optional_f64, value, "trigger_width");
             }
             NiriField::EdgeWorkspaceHeight => {
                 values.gestures.dnd_edge_workspace_switch.trigger_height =
@@ -3891,7 +3912,7 @@ impl App {
         let Some(form) = &mut self.niri_form else {
             return;
         };
-        match niri::apply::apply(&form.baseline, &form.values) {
+        match niri::apply::apply_full(&form.baseline, &form.values) {
             Ok(draft) => {
                 form.error = None;
                 if let Some(editor) = self.editors.get_mut(&Component::Niri) {
@@ -7771,7 +7792,7 @@ impl App {
                 key: "Mod+Return".to_owned(),
                 actions: vec![NiriBindAction {
                     name: "spawn".to_owned(),
-                    args: vec!["foot".to_owned()],
+                    args: vec![NiriBindArg::from("foot")],
                 }],
             });
         }
@@ -7802,14 +7823,7 @@ impl App {
         {
             bind.actions = split_actions(value)
                 .into_iter()
-                .filter_map(|action| {
-                    let mut parts = split_quoted(action).into_iter();
-                    let name = parts.next()?;
-                    Some(NiriBindAction {
-                        name,
-                        args: parts.collect(),
-                    })
-                })
+                .filter_map(NiriBindArg::parse_action_line)
                 .collect();
             self.render_niri_draft();
         }
@@ -7863,7 +7877,13 @@ impl App {
                     if action.args.is_empty() {
                         action.name.clone()
                     } else {
-                        format!("{} {}", action.name, action.args.join(" "))
+                        let args = action
+                            .args
+                            .iter()
+                            .map(NiriBindArg::render)
+                            .collect::<Vec<_>>()
+                            .join(" ");
+                        format!("{} {args}", action.name)
                     }
                 })
                 .collect::<Vec<_>>()
@@ -12110,6 +12130,11 @@ impl App {
                 NiriField::EdgeViewWidth,
             ),
             (
+                "niri-edge-view-height",
+                number_text(values.gestures.dnd_edge_view_scroll.trigger_height),
+                NiriField::EdgeViewHeight,
+            ),
+            (
                 "niri-edge-view-delay",
                 number_text(values.gestures.dnd_edge_view_scroll.delay_ms),
                 NiriField::EdgeViewDelay,
@@ -12118,6 +12143,11 @@ impl App {
                 "niri-edge-view-speed",
                 number_text(values.gestures.dnd_edge_view_scroll.max_speed),
                 NiriField::EdgeViewSpeed,
+            ),
+            (
+                "niri-edge-workspace-width",
+                number_text(values.gestures.dnd_edge_workspace_switch.trigger_width),
+                NiriField::EdgeWorkspaceWidth,
             ),
             (
                 "niri-edge-workspace-height",

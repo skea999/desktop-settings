@@ -686,7 +686,7 @@ fn set_component(
             let config = NiriConfig::parse(source).map_err(failure)?;
             let mut values = config.values().clone();
             set_niri_value(&mut values, path, value)?;
-            niri::apply::apply(&config, &values)
+            niri::apply::apply_full(&config, &values)
                 .map_err(failure)?
                 .into_bytes()
         }
@@ -1614,11 +1614,17 @@ fn set_niri_value(values: &mut NiriValues, path: &str, value: &str) -> Result<()
         "gestures.dnd-edge-view-scroll.trigger-width" => {
             values.gestures.dnd_edge_view_scroll.trigger_width = Some(number()?);
         }
+        "gestures.dnd-edge-view-scroll.trigger-height" => {
+            values.gestures.dnd_edge_view_scroll.trigger_height = Some(number()?);
+        }
         "gestures.dnd-edge-view-scroll.delay-ms" => {
             values.gestures.dnd_edge_view_scroll.delay_ms = Some(integer()?);
         }
         "gestures.dnd-edge-view-scroll.max-speed" => {
             values.gestures.dnd_edge_view_scroll.max_speed = Some(number()?);
+        }
+        "gestures.dnd-edge-workspace-switch.trigger-width" => {
+            values.gestures.dnd_edge_workspace_switch.trigger_width = Some(number()?);
         }
         "gestures.dnd-edge-workspace-switch.trigger-height" => {
             values.gestures.dnd_edge_workspace_switch.trigger_height = Some(number()?);
@@ -1877,7 +1883,7 @@ fn item_command(
             let values: NiriValues = serde_json::from_value(root)
                 .map_err(|error| failure(format!("invalid niri item: {error}")))?;
             let baseline = NiriConfig::parse(source).map_err(failure)?;
-            niri::apply::apply(&baseline, &values)
+            niri::apply::apply_full(&baseline, &values)
                 .map_err(failure)?
                 .into_bytes()
         }
@@ -3284,7 +3290,7 @@ fn awww_set(image: &Path, config: Option<&Path>, overwrite: bool) -> Result<Exit
     if !niri::wallpaper::set_image(&mut values, &image_text) {
         return Ok(ExitCode::SUCCESS);
     }
-    let proposed = niri::apply::apply(&baseline, &values)
+    let proposed = niri::apply::apply_full(&baseline, &values)
         .map_err(failure)?
         .into_bytes();
     let report = validate_bytes(ComponentArg::Niri, &proposed).map_err(failure)?;
@@ -3321,7 +3327,7 @@ fn awww_remove(config: Option<&Path>, overwrite: bool) -> Result<ExitCode, CliEr
     if !niri::wallpaper::remove_entries(&mut values) {
         return Ok(ExitCode::SUCCESS);
     }
-    let proposed = niri::apply::apply(&baseline, &values)
+    let proposed = niri::apply::apply_full(&baseline, &values)
         .map_err(failure)?
         .into_bytes();
     apply_proposed(
@@ -3351,7 +3357,7 @@ fn apply_values(
         ComponentArg::Niri => {
             let baseline = NiriConfig::parse(text).map_err(failure)?;
             let values = merge_values(baseline.values(), data, "niri")?;
-            niri::apply::apply(&baseline, &values)
+            niri::apply::apply_full(&baseline, &values)
                 .map_err(failure)?
                 .into_bytes()
         }

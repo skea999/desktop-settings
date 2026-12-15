@@ -7,11 +7,11 @@ pub mod wallpaper;
 
 pub use read::NiriConfig;
 pub use values::{
-    NiriAnimation, NiriBindAction, NiriDebug, NiriEdgeGesture, NiriEnvVar, NiriFloatingPosition,
-    NiriGestures, NiriGradient, NiriHotCorners, NiriKeybind, NiriLayerRule, NiriOutput,
-    NiriPosition, NiriRuleMatch, NiriRuleShadow, NiriRuleShadowOffset, NiriRuleSize, NiriSpawn,
-    NiriSpring, NiriStruts, NiriSwitchEvents, NiriTabIndicatorRule, NiriTablet, NiriTouch,
-    NiriTrackpoint, NiriValues, NiriVrr, NiriWindowRule, NiriWorkspace,
+    NiriAnimation, NiriBindAction, NiriBindArg, NiriDebug, NiriEdgeGesture, NiriEnvVar,
+    NiriFloatingPosition, NiriGestures, NiriGradient, NiriHotCorners, NiriKeybind, NiriLayerRule,
+    NiriOutput, NiriPosition, NiriRuleMatch, NiriRuleShadow, NiriRuleShadowOffset, NiriRuleSize,
+    NiriSpawn, NiriSpring, NiriStruts, NiriSwitchEvents, NiriTabIndicatorRule, NiriTablet,
+    NiriTouch, NiriTrackpoint, NiriValues, NiriVrr, NiriWindowRule, NiriWorkspace,
 };
 
 /// Number of entries required in an input calibration matrix.

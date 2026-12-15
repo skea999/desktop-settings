@@ -13,7 +13,7 @@ use desktop_settings_gui::app::{
 use desktop_settings_gui::{App, Args, Message, Section};
 use desktop_settings_model::ashell::AshellConfig;
 use desktop_settings_model::greetd::GreetdConfig;
-use desktop_settings_model::niri::NiriConfig;
+use desktop_settings_model::niri::{NiriBindArg, NiriConfig};
 use desktop_settings_model::raffi::RaffiConfig;
 use desktop_settings_model::regreet::RegreetConfig;
 use desktop_settings_model::stasis::StasisConfig;
@@ -726,7 +726,7 @@ fn niri_list_deletes_and_quotes_round_trip() {
     assert_eq!(values.environment[0].name, "B");
     assert_eq!(values.spawn_at_startup[0].command, ["foot --server"]);
     assert_eq!(values.keybinds[0].key, "Mod+B");
-    assert_eq!(values.keybinds[0].actions[0].args, ["foot --server"]);
+    assert_eq!(values.keybinds[0].actions[0].args, ["foot --server".into()]);
 }
 
 #[test]
@@ -3844,4 +3844,128 @@ fn stasis_section_switch_preserves_draft_and_selection() {
     let config = StasisConfig::parse(std::fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(config.values().default.monitor_games, Some(false));
     assert!(config.values().profiles.contains_key("gaming"));
+}
+
+#[test]
+fn niri_gui_clearing_scalars_updates_draft_and_removes_keys() {
+    let path = temp_niri(
+        "niri-clear-scalars",
+        b"layout {\n    gaps 8\n    border {\n        active-color \"#ff0000\"\n        active-gradient from=\"#000000\" to=\"#ffffff\"\n    }\n}\nanimations {\n    window-open {\n        duration-ms 120\n        curve \"ease-out-expo\"\n        custom-shader \"shader.kdl\"\n    }\n    window-resize {\n        duration-ms 80\n        curve \"linear\"\n    }\n}\n",
+    );
+    let mut app = niri_app(path.clone());
+    let _ = app.update(Message::SelectComponent(Component::Niri));
+    let before = app.draft(Component::Niri).expect("initial draft").to_vec();
+    for field in [
+        NiriField::LayoutGaps,
+        NiriField::LayoutBorderActiveColor,
+        NiriField::LayoutBorderActiveGradient,
+        NiriField::WindowOpenMs,
+        NiriField::WindowOpenCurve,
+        NiriField::WindowOpenCustomShader,
+        NiriField::Animation(
+            NiriAnimationKind::WindowResize,
+            NiriAnimationField::DurationMs,
+        ),
+        NiriField::Animation(NiriAnimationKind::WindowResize, NiriAnimationField::Curve),
+    ] {
+        let _ = app.update(Message::NiriText(field, String::new()));
+    }
+    assert!(app.is_dirty(Component::Niri));
+    let draft = app.draft(Component::Niri).expect("cleared draft").to_vec();
+    assert_ne!(draft, before);
+    let draft = String::from_utf8(draft).expect("utf8 draft");
+    let draft_config = NiriConfig::parse(draft).expect("parse cleared draft");
+    let draft_values = draft_config.values();
+    assert_eq!(draft_values.layout_gaps, None);
+    assert_eq!(draft_values.layout_border_active_color, None);
+    assert_eq!(draft_values.layout_border_active_gradient, None);
+    assert_eq!(draft_values.animations_window_open_ms, None);
+    assert_eq!(draft_values.animations_window_open_curve, None);
+    assert_eq!(draft_values.animations_window_open_custom_shader, None);
+    assert_eq!(draft_values.animations_window_resize.duration_ms, None);
+    assert_eq!(draft_values.animations_window_resize.curve, None);
+
+    let _ = app.update(Message::Apply(Component::Niri));
+    assert!(!app.is_dirty(Component::Niri));
+    let rendered = std::fs::read_to_string(&path).expect("read cleared niri config");
+    for marker in [
+        "gaps",
+        "active-color",
+        "active-gradient",
+        "duration-ms",
+        "curve",
+        "custom-shader",
+    ] {
+        assert!(
+            !rendered.contains(marker),
+            "marker remained {marker}:\n{rendered}"
+        );
+    }
+    let parsed = NiriConfig::parse(&rendered).expect("parse cleared file");
+    assert_eq!(parsed.values().layout_gaps, None);
+    assert_eq!(parsed.values().layout_border_active_color, None);
+    assert_eq!(parsed.values().layout_border_active_gradient, None);
+    assert_eq!(parsed.values().animations_window_open_curve, None);
+    assert_eq!(parsed.values().animations_window_open_custom_shader, None);
+}
+
+#[test]
+fn niri_gui_bind_actions_parse_and_preserve_typed_args() {
+    let path = temp_niri(
+        "niri-bind-typed-gui",
+        b"include \"extra.kdl\"\nbinds {\n    Mod+W {\n        focus-workspace 2\n    }\n    Mod+F {\n        toggle-window-floating false\n    }\n    Mod+Q {\n        close-window\n    }\n}\n",
+    );
+    let mut app = niri_app(path.clone());
+    let _ = app.update(Message::SelectComponent(Component::Niri));
+    let _ = app.update(Message::NiriBindActions(0, "focus-workspace 2".to_owned()));
+    let _ = app.update(Message::NiriBindActions(
+        1,
+        "toggle-window-floating true".to_owned(),
+    ));
+    let _ = app.update(Message::NiriBindKey(2, "Mod+E".to_owned()));
+    let _ = app.update(Message::NiriBindActions(2, "spawn foot".to_owned()));
+    assert!(app.is_dirty(Component::Niri));
+    let _ = app.update(Message::Apply(Component::Niri));
+
+    let rendered = std::fs::read_to_string(&path).expect("read typed bind gui");
+    assert!(rendered.contains("focus-workspace 2"), "{rendered}");
+    assert!(
+        rendered.contains("toggle-window-floating true"),
+        "{rendered}"
+    );
+    assert!(rendered.contains("Mod+E"), "{rendered}");
+    let parsed = NiriConfig::parse(&rendered).expect("parse typed bind gui");
+    let binds = &parsed.values().keybinds;
+    assert_eq!(binds[0].actions[0].args, [NiriBindArg::Integer(2)]);
+    assert_eq!(binds[1].actions[0].args, [NiriBindArg::Bool(true)]);
+    assert_eq!(binds[2].key, "Mod+E");
+}
+
+#[test]
+fn niri_gui_edge_gesture_exposes_all_four_trigger_fields() {
+    let path = temp_niri(
+        "niri-edge-all-gui",
+        b"include \"edge.kdl\"\nlayout {\n    gaps 8\n}\n",
+    );
+    let mut app = niri_app(path.clone());
+    let _ = app.update(Message::SelectComponent(Component::Niri));
+    for (field, value) in [
+        (NiriField::EdgeViewWidth, "31"),
+        (NiriField::EdgeViewHeight, "32"),
+        (NiriField::EdgeWorkspaceWidth, "33"),
+        (NiriField::EdgeWorkspaceHeight, "34"),
+    ] {
+        let _ = app.update(Message::NiriText(field, value.to_owned()));
+    }
+    let _ = app.update(Message::Apply(Component::Niri));
+    let parsed =
+        NiriConfig::parse(std::fs::read_to_string(&path).unwrap()).expect("parse edge gesture gui");
+    let gestures = &parsed.values().gestures;
+    assert_eq!(gestures.dnd_edge_view_scroll.trigger_width, Some(31.0));
+    assert_eq!(gestures.dnd_edge_view_scroll.trigger_height, Some(32.0));
+    assert_eq!(gestures.dnd_edge_workspace_switch.trigger_width, Some(33.0));
+    assert_eq!(
+        gestures.dnd_edge_workspace_switch.trigger_height,
+        Some(34.0)
+    );
 }

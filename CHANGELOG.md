@@ -2,6 +2,27 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.52.0] — 2026-12-15
+
+### Fixed
+
+- Niri GUI scalar clearing now uses a full-state apply contract: clearing text,
+  number, curve, shader, colour or gradient controls changes the draft and
+  removes the reparsed key, while the partial model contract remains available
+  for patch-style callers.
+- Niri keybind action arguments preserve typed KDL values (integers, floats,
+  booleans, null and strings) through reads, matching, rewrites, JSON, CLI and
+  GUI editing instead of stringifying and truncating positional arguments.
+- Niri spawn-at-startup, switch-events, ignored DRM devices and preset sizes
+  reconcile existing KDL nodes node-by-node; untouched entries keep comments
+  and named properties byte-for-byte.
+- `dsctl item niri outputs|environment|workspaces move` now reorders the
+  written KDL nodes from the desired list order while preserving unmanaged
+  nodes relative positions.
+- Niri gesture GUI and CLI expose all four edge trigger fields (view and
+  workspace `trigger-width`/`trigger-height`); parsed model tests cover the
+  model fields and upstream validator limits remain documented.
+
 ## [0.51.0] — 2026-12-15
 
 ### Security

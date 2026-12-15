@@ -8,35 +8,54 @@ use super::read::NiriConfig;
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use super::values::{
-    NiriAnimation, NiriBindAction, NiriDebug, NiriEdgeGesture, NiriEnvVar, NiriFloatingPosition,
-    NiriGestures, NiriGradient, NiriHotCorners, NiriKeybind, NiriLayerRule, NiriOutput,
-    NiriPosition, NiriRuleMatch, NiriRuleShadow, NiriRuleShadowOffset, NiriRuleSize, NiriSpawn,
-    NiriSpring, NiriStruts, NiriSwitchEvents, NiriTabIndicatorRule, NiriTablet, NiriTouch,
-    NiriTrackpoint, NiriValues, NiriVrr, NiriWindowRule, NiriWorkspace,
+    NiriAnimation, NiriBindAction, NiriBindArg, NiriDebug, NiriEdgeGesture, NiriEnvVar,
+    NiriFloatingPosition, NiriGestures, NiriGradient, NiriHotCorners, NiriKeybind, NiriLayerRule,
+    NiriOutput, NiriPosition, NiriRuleMatch, NiriRuleShadow, NiriRuleShadowOffset, NiriRuleSize,
+    NiriSpawn, NiriSpring, NiriStruts, NiriSwitchEvents, NiriTabIndicatorRule, NiriTablet,
+    NiriTouch, NiriTrackpoint, NiriValues, NiriVrr, NiriWindowRule, NiriWorkspace,
 };
 use crate::error::Error;
 
-/// Render `values` into the document, changing only fields that differ.
+/// Render `values` into the document with partial semantics, changing only
+/// fields whose desired value is set.
+///
+/// A `None` scalar leaves the existing file value alone. Use [`apply_full`]
+/// for full-state desired values where `None` removes the managed key.
 pub fn apply(config: &NiriConfig, values: &NiriValues) -> Result<String, Error> {
+    apply_inner(config, values, false)
+}
+
+/// Render full-state `values` into the document.
+///
+/// A `None` scalar removes the managed key when the file currently sets it.
+/// Lists are already full-state: absent entries are removed. This is the
+/// contract the GUI form uses when a field is cleared.
+pub fn apply_full(config: &NiriConfig, values: &NiriValues) -> Result<String, Error> {
+    apply_inner(config, values, true)
+}
+
+fn apply_inner(
+    config: &NiriConfig,
+    values: &NiriValues,
+    full_state: bool,
+) -> Result<String, Error> {
     if &config.values == values {
         return Ok(config.source.clone());
     }
     validate(&config.document, values, &config.values)?;
 
     let mut document = config.document.clone();
-    apply_scalars(&mut document, &config.values, values);
+    apply_scalars(&mut document, &config.values, values, full_state);
     if values.workspaces != config.values.workspaces {
-        apply_workspaces(&mut document, &values.workspaces);
+        apply_workspaces(&mut document, &config.values.workspaces, &values.workspaces);
     }
-    if differs_ref(
+    apply_string_scalar(
+        &mut document,
+        &["overview", "backdrop-color"],
         values.overview_backdrop_color.as_deref(),
         config.values.overview_backdrop_color.as_deref(),
-    ) {
-        match values.overview_backdrop_color.as_deref() {
-            Some(color) => set_string(&mut document, &["overview", "backdrop-color"], color),
-            None => remove_path(&mut document, &["overview", "backdrop-color"]),
-        }
-    }
+        full_state,
+    );
     if values.overview_workspace_shadow != config.values.overview_workspace_shadow {
         let overview = ensure_path(&mut document, &["overview"]);
         let children = overview.ensure_children();
@@ -68,14 +87,14 @@ pub fn apply(config: &NiriConfig, values: &NiriValues) -> Result<String, Error> 
         apply_outputs(&mut document, &config.values.outputs, &values.outputs);
     }
     if values.switch_events != config.values.switch_events {
-        apply_switch_events(
-            &mut document,
-            &config.values.switch_events,
-            &values.switch_events,
-        );
+        apply_switch_events(&mut document, &values.switch_events);
     }
     if values.environment != config.values.environment {
-        apply_environment(&mut document, &values.environment);
+        apply_environment(
+            &mut document,
+            &config.values.environment,
+            &values.environment,
+        );
     }
     if values.spawn_at_startup != config.values.spawn_at_startup {
         apply_spawn(&mut document, &values.spawn_at_startup);
@@ -83,7 +102,12 @@ pub fn apply(config: &NiriConfig, values: &NiriValues) -> Result<String, Error> 
     if values.keybinds != config.values.keybinds {
         apply_keybinds(&mut document, &config.values.keybinds, &values.keybinds);
     }
-    apply_gestures(&mut document, &config.values.gestures, &values.gestures);
+    apply_gestures(
+        &mut document,
+        &config.values.gestures,
+        &values.gestures,
+        full_state,
+    );
 
     Ok(render_document(&document))
 }
@@ -110,93 +134,88 @@ fn normalize_node_formats(document: &mut KdlDocument) {
     }
 }
 
-fn apply_scalars(document: &mut KdlDocument, current: &NiriValues, desired: &NiriValues) {
-    if differs(desired.layout_gaps, current.layout_gaps) {
-        set_number(
-            document,
-            &["layout", "gaps"],
-            desired.layout_gaps.expect("checked"),
-        );
-    }
+fn apply_scalars(
+    document: &mut KdlDocument,
+    current: &NiriValues,
+    desired: &NiriValues,
+    full_state: bool,
+) {
+    apply_number_scalar(
+        document,
+        &["layout", "gaps"],
+        desired.layout_gaps,
+        current.layout_gaps,
+        full_state,
+    );
     let animations_on = desired.animations_on == Some(true);
-    if differs(desired.animations_on, current.animations_on) {
-        set_flag(document, &["animations", "on"], animations_on);
+    if scalar_changed(desired.animations_on, current.animations_on, full_state) {
+        match desired.animations_on {
+            Some(value) => set_flag(document, &["animations", "on"], value),
+            None => remove_path(document, &["animations", "on"]),
+        }
     }
     if animations_on {
         remove_path(document, &["animations", "off"]);
-    } else if differs(desired.animations_off, current.animations_off) {
-        set_flag(
-            document,
-            &["animations", "off"],
-            desired.animations_off == Some(true),
-        );
-        if desired.animations_off == Some(true) {
-            remove_path(document, &["animations", "on"]);
+    } else if scalar_changed(desired.animations_off, current.animations_off, full_state) {
+        match desired.animations_off {
+            Some(value) => {
+                set_flag(document, &["animations", "off"], value);
+                if value {
+                    remove_path(document, &["animations", "on"]);
+                }
+            }
+            None => remove_path(document, &["animations", "off"]),
         }
     }
-    if differs(desired.animations_slowdown, current.animations_slowdown) {
-        set_number(
-            document,
-            &["animations", "slowdown"],
-            desired.animations_slowdown.expect("checked"),
-        );
-    }
-    if differs(
+    apply_number_scalar(
+        document,
+        &["animations", "slowdown"],
+        desired.animations_slowdown,
+        current.animations_slowdown,
+        full_state,
+    );
+    apply_flag_scalar(
+        document,
+        &["clipboard", "disable-primary"],
         desired.clipboard_disable_primary,
         current.clipboard_disable_primary,
-    ) {
-        set_flag(
-            document,
-            &["clipboard", "disable-primary"],
-            desired.clipboard_disable_primary == Some(true),
-        );
-    }
-    if differs(
+        full_state,
+    );
+    apply_flag_scalar(
+        document,
+        &["input", "disable-power-key-handling"],
         desired.input_disable_power_key,
         current.input_disable_power_key,
-    ) {
-        set_flag(
-            document,
-            &["input", "disable-power-key-handling"],
-            desired.input_disable_power_key == Some(true),
-        );
-    }
-    if differs(
+        full_state,
+    );
+    apply_flag_scalar(
+        document,
+        &["input", "workspace-auto-back-and-forth"],
         desired.input_workspace_back_and_forth,
         current.input_workspace_back_and_forth,
-    ) {
-        set_flag(
-            document,
-            &["input", "workspace-auto-back-and-forth"],
-            desired.input_workspace_back_and_forth == Some(true),
-        );
-    }
-    if differs_ref(
+        full_state,
+    );
+    apply_string_scalar(
+        document,
+        &["input", "mod-key"],
         desired.input_mod_key.as_deref(),
         current.input_mod_key.as_deref(),
-    ) {
-        set_string(
-            document,
-            &["input", "mod-key"],
-            desired.input_mod_key.as_deref().expect("checked"),
-        );
-    }
-    if differs_ref(
+        full_state,
+    );
+    apply_string_scalar(
+        document,
+        &["input", "mod-key-nested"],
         desired.input_mod_key_nested.as_deref(),
         current.input_mod_key_nested.as_deref(),
-    ) {
-        set_string(
-            document,
-            &["input", "mod-key-nested"],
-            desired.input_mod_key_nested.as_deref().expect("checked"),
-        );
-    }
+        full_state,
+    );
     if desired.input_trackpoint != current.input_trackpoint {
         apply_pointer(
             document,
             "trackpoint",
             &current.input_trackpoint,
             &desired.input_trackpoint,
+            full_state,
         );
     }
     if desired.input_trackball != current.input_trackball {
@@ -205,49 +224,54 @@ fn apply_scalars(document: &mut KdlDocument, current: &NiriValues, desired: &Nir
             "trackball",
             &current.input_trackball,
             &desired.input_trackball,
+            full_state,
         );
     }
     if desired.input_tablet != current.input_tablet {
-        apply_tablet(document, &current.input_tablet, &desired.input_tablet);
+        apply_tablet(
+            document,
+            &current.input_tablet,
+            &desired.input_tablet,
+            full_state,
+        );
     }
     if desired.input_touch != current.input_touch {
-        apply_touch(document, &current.input_touch, &desired.input_touch);
-    }
-    if differs(desired.overview_zoom, current.overview_zoom) {
-        set_number(
+        apply_touch(
             document,
-            &["overview", "zoom"],
-            desired.overview_zoom.expect("checked"),
+            &current.input_touch,
+            &desired.input_touch,
+            full_state,
         );
     }
-    if differs(
+    apply_number_scalar(
+        document,
+        &["overview", "zoom"],
+        desired.overview_zoom,
+        current.overview_zoom,
+        full_state,
+    );
+    apply_flag_scalar(
+        document,
+        &["xwayland-satellite", "off"],
         desired.xwayland_satellite_off,
         current.xwayland_satellite_off,
-    ) {
-        set_flag(
-            document,
-            &["xwayland-satellite", "off"],
-            desired.xwayland_satellite_off == Some(true),
-        );
-    }
-    if differs(desired.xwayland_satellite_on, current.xwayland_satellite_on) {
-        set_flag(
-            document,
-            &["xwayland-satellite", "on"],
-            desired.xwayland_satellite_on == Some(true),
-        );
-    }
-    if differs_ref(
+        full_state,
+    );
+    apply_flag_scalar(
+        document,
+        &["xwayland-satellite", "on"],
+        desired.xwayland_satellite_on,
+        current.xwayland_satellite_on,
+        full_state,
+    );
+    apply_string_scalar(
+        document,
+        &["xwayland-satellite", "path"],
         desired.xwayland_satellite_path.as_deref(),
         current.xwayland_satellite_path.as_deref(),
-    ) {
-        set_string(
-            document,
-            &["xwayland-satellite", "path"],
-            desired.xwayland_satellite_path.as_deref().expect("checked"),
-        );
-    }
-    for (desired, current, path) in [
+        full_state,
+    );
+    for (desired_value, current_value, path) in [
         (
             desired.touchpad_tap,
             current.touchpad_tap,
@@ -284,133 +308,122 @@ fn apply_scalars(document: &mut KdlDocument, current: &NiriValues, desired: &Nir
             &["hotkey-overlay", "hide-not-bound"][..],
         ),
     ] {
-        if differs(desired, current) {
-            set_flag(document, path, desired == Some(true));
-        }
+        apply_flag_scalar(document, path, desired_value, current_value, full_state);
     }
-    if differs(desired.touchpad_accel_speed, current.touchpad_accel_speed) {
-        set_number(
-            document,
-            &["input", "touchpad", "accel-speed"],
-            desired.touchpad_accel_speed.expect("checked"),
-        );
-    }
-    if differs_ref(
+    apply_number_scalar(
+        document,
+        &["input", "touchpad", "accel-speed"],
+        desired.touchpad_accel_speed,
+        current.touchpad_accel_speed,
+        full_state,
+    );
+    apply_string_scalar(
+        document,
+        &["input", "touchpad", "accel-profile"],
         desired.touchpad_accel_profile.as_deref(),
         current.touchpad_accel_profile.as_deref(),
-    ) {
-        set_string(
-            document,
-            &["input", "touchpad", "accel-profile"],
-            desired.touchpad_accel_profile.as_deref().expect("checked"),
-        );
-    }
-    if differs(desired.mouse_accel_speed, current.mouse_accel_speed) {
-        set_number(
-            document,
-            &["input", "mouse", "accel-speed"],
-            desired.mouse_accel_speed.expect("checked"),
-        );
-    }
-    if differs_ref(
+        full_state,
+    );
+    apply_number_scalar(
+        document,
+        &["input", "mouse", "accel-speed"],
+        desired.mouse_accel_speed,
+        current.mouse_accel_speed,
+        full_state,
+    );
+    apply_string_scalar(
+        document,
+        &["input", "mouse", "accel-profile"],
         desired.mouse_accel_profile.as_deref(),
         current.mouse_accel_profile.as_deref(),
-    ) {
-        set_string(
-            document,
-            &["input", "mouse", "accel-profile"],
-            desired.mouse_accel_profile.as_deref().expect("checked"),
-        );
-    }
-    if differs(desired.cursor_size, current.cursor_size) {
-        set_integer(
-            document,
-            &["cursor", "xcursor-size"],
-            desired.cursor_size.expect("checked"),
-        );
-    }
-    if differs_ref(
+        full_state,
+    );
+    apply_integer_scalar(
+        document,
+        &["cursor", "xcursor-size"],
+        desired.cursor_size,
+        current.cursor_size,
+        full_state,
+    );
+    apply_string_scalar(
+        document,
+        &["cursor", "xcursor-theme"],
         desired.cursor_theme.as_deref(),
         current.cursor_theme.as_deref(),
-    ) {
-        set_string(
-            document,
-            &["cursor", "xcursor-theme"],
-            desired.cursor_theme.as_deref().expect("checked"),
-        );
-    }
-    if differs_ref(
+        full_state,
+    );
+    if scalar_changed_ref(
         desired.keyboard_layout.as_deref(),
         current.keyboard_layout.as_deref(),
+        full_state,
     ) {
         let path = ["input", "keyboard", "xkb", "layout"];
-        let layout = desired.keyboard_layout.as_deref().expect("checked");
-        if layout.is_empty() {
-            remove_path(document, &path);
-        } else {
-            set_string(document, &path, layout);
+        match desired.keyboard_layout.as_deref() {
+            Some(layout) if !layout.is_empty() => set_string(document, &path, layout),
+            _ => remove_path(document, &path),
         }
     }
-    if differs(desired.keyboard_repeat_delay, current.keyboard_repeat_delay) {
-        set_integer(
-            document,
-            &["input", "keyboard", "repeat-delay"],
-            desired.keyboard_repeat_delay.expect("checked"),
-        );
-    }
-    if differs(desired.keyboard_repeat_rate, current.keyboard_repeat_rate) {
-        set_integer(
-            document,
-            &["input", "keyboard", "repeat-rate"],
-            desired.keyboard_repeat_rate.expect("checked"),
-        );
-    }
-    if differs_ref(
+    apply_integer_scalar(
+        document,
+        &["input", "keyboard", "repeat-delay"],
+        desired.keyboard_repeat_delay,
+        current.keyboard_repeat_delay,
+        full_state,
+    );
+    apply_integer_scalar(
+        document,
+        &["input", "keyboard", "repeat-rate"],
+        desired.keyboard_repeat_rate,
+        current.keyboard_repeat_rate,
+        full_state,
+    );
+    apply_string_scalar(
+        document,
+        &["input", "keyboard", "track-layout"],
         desired.keyboard_track_layout.as_deref(),
         current.keyboard_track_layout.as_deref(),
-    ) {
-        set_string(
-            document,
-            &["input", "keyboard", "track-layout"],
-            desired.keyboard_track_layout.as_deref().expect("checked"),
-        );
-    }
-    if differs(desired.layout_border_width, current.layout_border_width) {
-        set_number(
-            document,
-            &["layout", "border", "width"],
-            desired.layout_border_width.expect("checked"),
-        );
-    }
-    if differs(
+        full_state,
+    );
+    apply_number_scalar(
+        document,
+        &["layout", "border", "width"],
+        desired.layout_border_width,
+        current.layout_border_width,
+        full_state,
+    );
+    apply_number_scalar(
+        document,
+        &["layout", "focus-ring", "width"],
         desired.layout_focus_ring_width,
         current.layout_focus_ring_width,
-    ) {
-        set_number(
-            document,
-            &["layout", "focus-ring", "width"],
-            desired.layout_focus_ring_width.expect("checked"),
-        );
-    }
-    if differs_ref(
+        full_state,
+    );
+    apply_string_scalar(
+        document,
+        &["screenshot-path"],
         desired.screenshot_path.as_deref(),
         current.screenshot_path.as_deref(),
-    ) {
-        set_string(
-            document,
-            &["screenshot-path"],
-            desired.screenshot_path.as_deref().expect("checked"),
-        );
-    }
-    apply_struts(document, &current.layout_struts, &desired.layout_struts);
-    apply_layout_extras(document, current, desired);
-    apply_animation_extras(document, current, desired);
-    apply_input_extras(document, current, desired);
-    apply_cursor_keyboard_extras(document, current, desired);
-    apply_recent_extras(document, current, desired);
+        full_state,
+    );
+    apply_struts(
+        document,
+        &current.layout_struts,
+        &desired.layout_struts,
+        full_state,
+    );
+    apply_layout_extras(document, current, desired, full_state);
+    apply_animation_extras(document, current, desired, full_state);
+    apply_input_extras(document, current, desired, full_state);
+    apply_cursor_keyboard_extras(document, current, desired, full_state);
+    apply_recent_extras(document, current, desired, full_state);
 }
 
-fn apply_layout_extras(document: &mut KdlDocument, current: &NiriValues, desired: &NiriValues) {
+fn apply_layout_extras(
+    document: &mut KdlDocument,
+    current: &NiriValues,
+    desired: &NiriValues,
+    full_state: bool,
+) {
     for (path, desired_value, current_value) in [
         (
             &["layout", "border", "off"][..],
@@ -483,20 +496,15 @@ fn apply_layout_extras(document: &mut KdlDocument, current: &NiriValues, desired
             current.layout_empty_workspace_above_first,
         ),
     ] {
-        if differs(desired_value, current_value) {
-            set_flag(document, path, desired_value == Some(true));
-        }
+        apply_flag_scalar(document, path, desired_value, current_value, full_state);
     }
-    if differs(
+    apply_bool_arg_scalar(
+        document,
+        &["layout", "shadow", "draw-behind-window"],
         desired.layout_shadow_draw_behind_window,
         current.layout_shadow_draw_behind_window,
-    ) {
-        set_bool_arg(
-            document,
-            &["layout", "shadow", "draw-behind-window"],
-            desired.layout_shadow_draw_behind_window.expect("checked"),
-        );
-    }
+        full_state,
+    );
     for (path, desired_value, current_value) in [
         (
             &["layout", "border", "active-color"][..],
@@ -579,9 +587,7 @@ fn apply_layout_extras(document: &mut KdlDocument, current: &NiriValues, desired
             current.layout_background_color.as_deref(),
         ),
     ] {
-        if differs_ref(desired_value, current_value) {
-            set_string(document, path, desired_value.expect("checked"));
-        }
+        apply_string_scalar(document, path, desired_value, current_value, full_state);
     }
     for (path, desired_value, current_value) in [
         (
@@ -615,47 +621,32 @@ fn apply_layout_extras(document: &mut KdlDocument, current: &NiriValues, desired
             current.layout_tab_indicator_corner_radius,
         ),
     ] {
-        if differs(desired_value, current_value) {
-            set_number(document, path, desired_value.expect("checked"));
-        }
+        apply_number_scalar(document, path, desired_value, current_value, full_state);
     }
-    if differs(
-        desired.layout_shadow_offset_y,
-        current.layout_shadow_offset_y,
-    ) {
-        let node = ensure_path(document, &["layout", "shadow", "offset"]);
-        set_property(
-            node,
-            "y",
-            number_value(desired.layout_shadow_offset_y.expect("checked")),
-        );
-    }
-    if differs(
+    apply_property_number_scalar(
+        document,
+        &["layout", "shadow", "offset"],
+        "x",
         desired.layout_shadow_offset_x,
         current.layout_shadow_offset_x,
-    ) {
-        let node = ensure_path(document, &["layout", "shadow", "offset"]);
-        set_property(
-            node,
-            "x",
-            number_value(desired.layout_shadow_offset_x.expect("checked")),
-        );
-    }
-    if differs(
+        full_state,
+    );
+    apply_property_number_scalar(
+        document,
+        &["layout", "shadow", "offset"],
+        "y",
+        desired.layout_shadow_offset_y,
+        current.layout_shadow_offset_y,
+        full_state,
+    );
+    apply_property_number_scalar(
+        document,
+        &["layout", "tab-indicator", "length"],
+        "total-proportion",
         desired.layout_tab_indicator_length_total_proportion,
         current.layout_tab_indicator_length_total_proportion,
-    ) {
-        let node = ensure_path(document, &["layout", "tab-indicator", "length"]);
-        set_property(
-            node,
-            "total-proportion",
-            number_value(
-                desired
-                    .layout_tab_indicator_length_total_proportion
-                    .expect("checked"),
-            ),
-        );
-    }
+        full_state,
+    );
     for (path, current_gradient, desired_gradient) in [
         (
             &["layout", "border", "active-gradient"][..],
@@ -708,7 +699,13 @@ fn apply_layout_extras(document: &mut KdlDocument, current: &NiriValues, desired
             desired.layout_insert_hint_gradient.as_ref(),
         ),
     ] {
-        apply_gradient_at(document, path, current_gradient, desired_gradient);
+        apply_gradient_at(
+            document,
+            path,
+            current_gradient,
+            desired_gradient,
+            full_state,
+        );
     }
     if desired.layout_preset_column_widths != current.layout_preset_column_widths {
         apply_preset_sizes(
@@ -741,47 +738,72 @@ fn apply_preset_sizes(document: &mut KdlDocument, name: &str, sizes: Option<&[St
         Some(sizes) => {
             let layout = ensure_node(document, "layout");
             let children = layout.ensure_children();
-            children
-                .nodes_mut()
-                .retain(|node| node.name().value() != name);
-            let mut group = new_node(name);
+            let group = ensure_child(children, name);
             let inner = group.ensure_children();
-            for size in sizes {
-                let mut parts = size.split_whitespace();
-                let Some(kind) = parts.next() else {
-                    continue;
-                };
-                let Some(value) = parts.next() else {
-                    continue;
-                };
-                let mut node = new_node(kind);
-                if let Ok(number) = value.parse::<f64>() {
-                    if kind == "fixed" {
-                        node.push(KdlEntry::new(KdlValue::Integer(number as i128)));
-                    } else {
-                        node.push(KdlEntry::new(KdlValue::Float(number)));
-                    }
-                } else {
-                    node.push(KdlEntry::new(KdlValue::String(value.to_owned())));
-                }
-                inner.nodes_mut().push(node);
-            }
-            children.nodes_mut().push(group);
+            let desired = sizes
+                .iter()
+                .filter_map(|size| preset_size_node(size))
+                .collect();
+            reconcile_managed_nodes(
+                inner,
+                |_| true,
+                desired,
+                preset_size_key,
+                |node| Some(node.name().value().to_owned()),
+                |node, prototype| {
+                    set_positional_values(node, &node_positional_values(prototype));
+                },
+            );
         }
         None => {
             if let Some(layout) = document
                 .get_mut("layout")
                 .and_then(|node| node.children_mut().as_mut())
             {
-                layout
-                    .nodes_mut()
-                    .retain(|node| node.name().value() != name);
+                remove_child_preserving_comments(layout, name);
             }
         }
     }
 }
 
-fn apply_animation_extras(document: &mut KdlDocument, current: &NiriValues, desired: &NiriValues) {
+fn preset_size_node(size: &str) -> Option<KdlNode> {
+    let mut parts = size.split_whitespace();
+    let kind = parts.next()?;
+    let value = parts.next()?;
+    let mut node = new_node(kind);
+    if let Ok(number) = value.parse::<f64>() {
+        if kind == "fixed" {
+            push_arg(&mut node, KdlValue::Integer(number as i128));
+        } else {
+            push_arg(&mut node, KdlValue::Float(number));
+        }
+    } else {
+        push_arg(&mut node, KdlValue::String(value.to_owned()));
+    }
+    Some(node)
+}
+
+fn preset_size_key(node: &KdlNode) -> Option<String> {
+    let values = node_positional_values(node);
+    if values.len() != 1 {
+        return None;
+    }
+    let value = match &values[0] {
+        KdlValue::Float(value) => value.to_string(),
+        KdlValue::Integer(value) => value.to_string(),
+        KdlValue::String(value) => value.clone(),
+        KdlValue::Bool(value) => value.to_string(),
+        KdlValue::Null => "null".to_owned(),
+    };
+    Some(format!("{} {value}", node.name().value()))
+}
+
+fn apply_animation_extras(
+    document: &mut KdlDocument,
+    current: &NiriValues,
+    desired: &NiriValues,
+    full_state: bool,
+) {
     for (group, current_value, desired_value) in [
         (
             "workspace-switch",
@@ -830,7 +852,7 @@ fn apply_animation_extras(document: &mut KdlDocument, current: &NiriValues, desi
         ),
     ] {
         if current_value != desired_value {
-            apply_animation(document, group, current_value, desired_value);
+            apply_animation(document, group, current_value, desired_value, full_state);
         }
     }
     let current_open = NiriAnimation {
@@ -848,7 +870,13 @@ fn apply_animation_extras(document: &mut KdlDocument, current: &NiriValues, desi
         custom_shader: desired.animations_window_open_custom_shader.clone(),
     };
     if current_open != desired_open {
-        apply_animation(document, "window-open", &current_open, &desired_open);
+        apply_animation(
+            document,
+            "window-open",
+            &current_open,
+            &desired_open,
+            full_state,
+        );
     }
     let current_close = NiriAnimation {
         off: current.animations_window_close_off,
@@ -865,7 +893,13 @@ fn apply_animation_extras(document: &mut KdlDocument, current: &NiriValues, desi
         custom_shader: desired.animations_window_close_custom_shader.clone(),
     };
     if current_close != desired_close {
-        apply_animation(document, "window-close", &current_close, &desired_close);
+        apply_animation(
+            document,
+            "window-close",
+            &current_close,
+            &desired_close,
+            full_state,
+        );
     }
 }
 
@@ -874,7 +908,11 @@ fn apply_gradient_at(
     path: &[&str],
     current: Option<&NiriGradient>,
     desired: Option<&NiriGradient>,
+    full_state: bool,
 ) {
+    if desired.is_none() && !full_state {
+        return;
+    }
     if current == desired {
         return;
     }
@@ -939,14 +977,15 @@ fn apply_animation(
     group: &str,
     current: &NiriAnimation,
     desired: &NiriAnimation,
+    full_state: bool,
 ) {
-    if differs(desired.off, current.off) {
-        set_flag(
-            document,
-            &["animations", group, "off"],
-            desired.off == Some(true),
-        );
-    }
+    apply_flag_scalar(
+        document,
+        &["animations", group, "off"],
+        desired.off,
+        current.off,
+        full_state,
+    );
     if current.spring != desired.spring {
         match &desired.spring {
             Some(spring) => {
@@ -960,24 +999,28 @@ fn apply_animation(
         }
     }
     if desired.spring.is_none() {
-        if differs(desired.duration_ms, current.duration_ms) {
-            set_integer(
-                document,
-                &["animations", group, "duration-ms"],
-                desired.duration_ms.expect("checked"),
-            );
-        }
-        if differs_ref(desired.curve.as_deref(), current.curve.as_deref()) {
-            set_curve_at(
-                document,
-                &["animations", group, "curve"],
-                desired.curve.as_deref().expect("checked"),
-            );
+        apply_integer_scalar(
+            document,
+            &["animations", group, "duration-ms"],
+            desired.duration_ms,
+            current.duration_ms,
+            full_state,
+        );
+        if scalar_changed_ref(
+            desired.curve.as_deref(),
+            current.curve.as_deref(),
+            full_state,
+        ) {
+            match desired.curve.as_deref() {
+                Some(curve) => set_curve_at(document, &["animations", group, "curve"], curve),
+                None => remove_path(document, &["animations", group, "curve"]),
+            }
         }
     }
-    if differs_ref(
+    if scalar_changed_ref(
         desired.custom_shader.as_deref(),
         current.custom_shader.as_deref(),
+        full_state,
     ) {
         match desired.custom_shader.as_deref() {
             Some(value) => set_string(document, &["animations", group, "custom-shader"], value),
@@ -1025,7 +1068,12 @@ fn set_curve_at(document: &mut KdlDocument, path: &[&str], curve: &str) {
     }
 }
 
-fn apply_input_extras(document: &mut KdlDocument, current: &NiriValues, desired: &NiriValues) {
+fn apply_input_extras(
+    document: &mut KdlDocument,
+    current: &NiriValues,
+    desired: &NiriValues,
+    full_state: bool,
+) {
     for (path, desired_value, current_value) in [
         (
             &["input", "touchpad", "off"][..],
@@ -1093,17 +1141,15 @@ fn apply_input_extras(document: &mut KdlDocument, current: &NiriValues, desired:
             current.input_warp_mouse_to_focus,
         ),
     ] {
-        if differs(desired_value, current_value) {
-            set_flag(document, path, desired_value == Some(true));
-        }
+        apply_flag_scalar(document, path, desired_value, current_value, full_state);
     }
-    if differs(desired.touchpad_drag, current.touchpad_drag) {
-        set_bool_arg(
-            document,
-            &["input", "touchpad", "drag"],
-            desired.touchpad_drag.expect("checked"),
-        );
-    }
+    apply_bool_arg_scalar(
+        document,
+        &["input", "touchpad", "drag"],
+        desired.touchpad_drag,
+        current.touchpad_drag,
+        full_state,
+    );
     for (path, desired_value, current_value) in [
         (
             &["input", "touchpad", "click-method"][..],
@@ -1125,41 +1171,29 @@ fn apply_input_extras(document: &mut KdlDocument, current: &NiriValues, desired:
             desired.mouse_scroll_method.as_deref(),
             current.mouse_scroll_method.as_deref(),
         ),
-        (
-            &["input", "focus-follows-mouse"][..],
-            desired
-                .input_focus_follows_mouse_max_scroll_amount
-                .as_deref(),
-            current
-                .input_focus_follows_mouse_max_scroll_amount
-                .as_deref(),
-        ),
-        (
-            &["input", "warp-mouse-to-focus"][..],
-            desired.input_warp_mouse_to_focus_mode.as_deref(),
-            current.input_warp_mouse_to_focus_mode.as_deref(),
-        ),
     ] {
-        if differs_ref(desired_value, current_value) {
-            if path == ["input", "focus-follows-mouse"] {
-                let node = ensure_path(document, path);
-                set_property(
-                    node,
-                    "max-scroll-amount",
-                    KdlValue::String(desired_value.expect("checked").to_owned()),
-                );
-            } else if path == ["input", "warp-mouse-to-focus"] {
-                let node = ensure_path(document, path);
-                set_property(
-                    node,
-                    "mode",
-                    KdlValue::String(desired_value.expect("checked").to_owned()),
-                );
-            } else {
-                set_string(document, path, desired_value.expect("checked"));
-            }
-        }
+        apply_string_scalar(document, path, desired_value, current_value, full_state);
     }
+    apply_property_string_scalar(
+        document,
+        &["input", "focus-follows-mouse"],
+        "max-scroll-amount",
+        desired
+            .input_focus_follows_mouse_max_scroll_amount
+            .as_deref(),
+        current
+            .input_focus_follows_mouse_max_scroll_amount
+            .as_deref(),
+        full_state,
+    );
+    apply_property_string_scalar(
+        document,
+        &["input", "warp-mouse-to-focus"],
+        "mode",
+        desired.input_warp_mouse_to_focus_mode.as_deref(),
+        current.input_warp_mouse_to_focus_mode.as_deref(),
+        full_state,
+    );
     for (path, desired_value, current_value) in [
         (
             &["input", "touchpad", "scroll-button"][..],
@@ -1172,9 +1206,7 @@ fn apply_input_extras(document: &mut KdlDocument, current: &NiriValues, desired:
             current.mouse_scroll_button,
         ),
     ] {
-        if differs(desired_value, current_value) {
-            set_integer(document, path, desired_value.expect("checked"));
-        }
+        apply_integer_scalar(document, path, desired_value, current_value, full_state);
     }
     for (path, desired_value, current_value) in [
         (
@@ -1188,9 +1220,7 @@ fn apply_input_extras(document: &mut KdlDocument, current: &NiriValues, desired:
             current.mouse_scroll_factor,
         ),
     ] {
-        if differs(desired_value, current_value) {
-            set_number(document, path, desired_value.expect("checked"));
-        }
+        apply_number_scalar(document, path, desired_value, current_value, full_state);
     }
 }
 
@@ -1198,27 +1228,22 @@ fn apply_cursor_keyboard_extras(
     document: &mut KdlDocument,
     current: &NiriValues,
     desired: &NiriValues,
+    full_state: bool,
 ) {
-    if differs(
+    apply_flag_scalar(
+        document,
+        &["cursor", "hide-when-typing"],
         desired.cursor_hide_when_typing,
         current.cursor_hide_when_typing,
-    ) {
-        set_flag(
-            document,
-            &["cursor", "hide-when-typing"],
-            desired.cursor_hide_when_typing == Some(true),
-        );
-    }
-    if differs(
+        full_state,
+    );
+    apply_integer_scalar(
+        document,
+        &["cursor", "hide-after-inactive-ms"],
         desired.cursor_hide_after_inactive_ms,
         current.cursor_hide_after_inactive_ms,
-    ) {
-        set_integer(
-            document,
-            &["cursor", "hide-after-inactive-ms"],
-            desired.cursor_hide_after_inactive_ms.expect("checked"),
-        );
-    }
+        full_state,
+    );
     for (key, desired_value, current_value) in [
         (
             "rules",
@@ -1246,17 +1271,22 @@ fn apply_cursor_keyboard_extras(
             current.keyboard_xkb_file.as_deref(),
         ),
     ] {
-        if differs_ref(desired_value, current_value) {
-            set_string(
-                document,
-                &["input", "keyboard", "xkb", key],
-                desired_value.expect("checked"),
-            );
-        }
+        apply_string_scalar(
+            document,
+            &["input", "keyboard", "xkb", key],
+            desired_value,
+            current_value,
+            full_state,
+        );
     }
 }
 
-fn apply_recent_extras(document: &mut KdlDocument, current: &NiriValues, desired: &NiriValues) {
+fn apply_recent_extras(
+    document: &mut KdlDocument,
+    current: &NiriValues,
+    desired: &NiriValues,
+    full_state: bool,
+) {
     for (path, desired_value, current_value) in [
         (
             &["recent-windows", "off"][..],
@@ -1269,9 +1299,7 @@ fn apply_recent_extras(document: &mut KdlDocument, current: &NiriValues, desired
             current.recent_windows_on,
         ),
     ] {
-        if differs(desired_value, current_value) {
-            set_flag(document, path, desired_value == Some(true));
-        }
+        apply_flag_scalar(document, path, desired_value, current_value, full_state);
     }
     for (path, desired_value, current_value) in [
         (
@@ -1285,9 +1313,7 @@ fn apply_recent_extras(document: &mut KdlDocument, current: &NiriValues, desired
             current.recent_windows_open_delay_ms,
         ),
     ] {
-        if differs(desired_value, current_value) {
-            set_integer(document, path, desired_value.expect("checked"));
-        }
+        apply_integer_scalar(document, path, desired_value, current_value, full_state);
     }
     for (path, desired_value, current_value) in [
         (
@@ -1301,9 +1327,7 @@ fn apply_recent_extras(document: &mut KdlDocument, current: &NiriValues, desired
             current.recent_windows_highlight_urgent_color.as_deref(),
         ),
     ] {
-        if differs_ref(desired_value, current_value) {
-            set_string(document, path, desired_value.expect("checked"));
-        }
+        apply_string_scalar(document, path, desired_value, current_value, full_state);
     }
     for (path, desired_value, current_value) in [
         (
@@ -1327,66 +1351,121 @@ fn apply_recent_extras(document: &mut KdlDocument, current: &NiriValues, desired
             current.recent_windows_previews_max_scale,
         ),
     ] {
-        if differs(desired_value, current_value) {
-            set_number(document, path, desired_value.expect("checked"));
-        }
+        apply_number_scalar(document, path, desired_value, current_value, full_state);
     }
 }
 
-fn apply_switch_events(
-    document: &mut KdlDocument,
-    current: &NiriSwitchEvents,
-    desired: &NiriSwitchEvents,
-) {
+fn apply_switch_events(document: &mut KdlDocument, desired: &NiriSwitchEvents) {
     let root = ensure_node(document, "switch-events");
     let children = root.ensure_children();
-    for (name, current_value, desired_value) in [
-        ("lid-open", &current.lid_open, &desired.lid_open),
-        ("lid-close", &current.lid_close, &desired.lid_close),
-        (
-            "tablet-mode-on",
-            &current.tablet_mode_on,
-            &desired.tablet_mode_on,
-        ),
-        (
-            "tablet-mode-off",
-            &current.tablet_mode_off,
-            &desired.tablet_mode_off,
-        ),
-    ] {
-        if current_value == desired_value {
+    let event_names = ["lid-open", "lid-close", "tablet-mode-on", "tablet-mode-off"];
+    let commands: [(&str, &Option<Vec<String>>); 4] = [
+        ("lid-open", &desired.lid_open),
+        ("lid-close", &desired.lid_close),
+        ("tablet-mode-on", &desired.tablet_mode_on),
+        ("tablet-mode-off", &desired.tablet_mode_off),
+    ];
+    let mut order: Vec<&str> = Vec::new();
+    for node in children.nodes() {
+        let name = node.name().value();
+        if event_names.contains(&name) && !order.contains(&name) {
+            order.push(name);
+        }
+    }
+    for (name, _) in commands {
+        if !order.contains(&name) {
+            order.push(name);
+        }
+    }
+    let mut desired_nodes = Vec::new();
+    for name in order {
+        let Some((_, Some(command))) = commands.iter().find(|(event_name, _)| *event_name == name)
+        else {
             continue;
+        };
+        let mut event = new_node(name);
+        let inner = event.ensure_children();
+        let mut spawn = new_node("spawn");
+        for argument in command {
+            push_arg(&mut spawn, KdlValue::String(argument.clone()));
         }
-        children
-            .nodes_mut()
-            .retain(|node| node.name().value() != name);
-        if let Some(command) = desired_value {
-            let mut event = new_node(name);
-            let inner = event.ensure_children();
-            let mut spawn = new_node("spawn");
-            for argument in command {
-                push_arg(&mut spawn, KdlValue::String(argument.clone()));
-            }
-            inner.nodes_mut().push(spawn);
-            children.nodes_mut().push(event);
-        }
+        inner.nodes_mut().push(spawn);
+        desired_nodes.push(event);
+    }
+    reconcile_managed_nodes(
+        children,
+        |node| event_names.contains(&node.name().value()),
+        desired_nodes,
+        switch_event_key,
+        |node| Some(node.name().value().to_owned()),
+        update_switch_event_node,
+    );
+}
+
+fn switch_event_key(node: &KdlNode) -> Option<String> {
+    let name = node.name().value();
+    let spawn = node.children()?.get("spawn")?;
+    let command: Vec<String> = spawn
+        .entries()
+        .iter()
+        .filter(|entry| entry.name().is_none())
+        .filter_map(|entry| entry.value().as_string().map(str::to_owned))
+        .collect();
+    Some(format!("{name}\0{}", string_list_key(&command)))
+}
+
+fn string_list_key(items: &[String]) -> String {
+    let mut key = String::new();
+    for item in items {
+        key.push_str(&item.len().to_string());
+        key.push(':');
+        key.push_str(item);
+        key.push('|');
+    }
+    key
+}
+
+fn update_switch_event_node(node: &mut KdlNode, prototype: &KdlNode) {
+    let Some(prototype_spawn) = prototype
+        .children()
+        .and_then(|children| children.get("spawn"))
+    else {
+        return;
+    };
+    let values = node_positional_values(prototype_spawn);
+    let children = node.ensure_children();
+    if let Some(spawn) = children
+        .nodes_mut()
+        .iter_mut()
+        .find(|child| child.name().value() == "spawn")
+    {
+        set_positional_values(spawn, &values);
+    } else {
+        let mut spawn = new_node("spawn");
+        set_positional_values(&mut spawn, &values);
+        children.nodes_mut().push(spawn);
     }
 }
 
-fn apply_struts(document: &mut KdlDocument, current: &NiriStruts, desired: &NiriStruts) {
+fn apply_struts(
+    document: &mut KdlDocument,
+    current: &NiriStruts,
+    desired: &NiriStruts,
+    full_state: bool,
+) {
     for (desired, current, name) in [
         (desired.left, current.left, "left"),
         (desired.right, current.right, "right"),
         (desired.top, current.top, "top"),
         (desired.bottom, current.bottom, "bottom"),
     ] {
-        if differs(desired, current) {
-            set_number(
-                document,
-                &["layout", "struts", name],
-                desired.expect("checked"),
-            );
-        }
+        apply_number_scalar(
+            document,
+            &["layout", "struts", name],
+            desired,
+            current,
+            full_state,
+        );
     }
 }
 
@@ -1503,6 +1582,16 @@ fn apply_outputs(document: &mut KdlDocument, current: &[NiriOutput], desired: &[
             }
         }
     }
+    let desired_names: Vec<String> = desired.iter().map(|output| output.name.clone()).collect();
+    reorder_nodes_by_keys(
+        document,
+        |node| {
+            (node.name().value() == "output")
+                .then(|| positional_string(node))
+                .flatten()
+        },
+        &desired_names,
+    );
 }
 
 fn set_child_flag(node: &mut KdlNode, name: &str, on: bool) {
@@ -1609,7 +1698,7 @@ fn set_vrr(node: &mut KdlNode, vrr: NiriVrr) {
     }
 }
 
-fn apply_environment(document: &mut KdlDocument, desired: &[NiriEnvVar]) {
+fn apply_environment(document: &mut KdlDocument, current: &[NiriEnvVar], desired: &[NiriEnvVar]) {
     let root = ensure_node(document, "environment");
     let children = root.ensure_children();
     let names: Vec<&str> = desired.iter().map(|item| item.name.as_str()).collect();
@@ -1617,20 +1706,22 @@ fn apply_environment(document: &mut KdlDocument, desired: &[NiriEnvVar]) {
         .nodes_mut()
         .retain(|node| names.contains(&node.name().value()));
     for variable in desired {
+        let previous = current.iter().find(|item| item.name == variable.name);
         let node = ensure_child(children, &variable.name);
-        set_arg(node, KdlValue::String(variable.value.clone()));
+        if previous.is_none_or(|item| item.value != variable.value) {
+            set_arg(node, KdlValue::String(variable.value.clone()));
+        }
     }
+    let desired_names: Vec<String> = desired.iter().map(|item| item.name.clone()).collect();
+    reorder_nodes_by_keys(
+        children,
+        |node| Some(node.name().value().to_owned()),
+        &desired_names,
+    );
 }
 
 fn apply_spawn(document: &mut KdlDocument, desired: &[NiriSpawn]) {
-    let index = document
-        .nodes()
-        .iter()
-        .position(|node| node.name().value() == "spawn-at-startup");
-    document
-        .nodes_mut()
-        .retain(|node| node.name().value() != "spawn-at-startup");
-    let nodes: Vec<KdlNode> = desired
+    let prototypes: Vec<KdlNode> = desired
         .iter()
         .map(|spawn| {
             let mut node = new_node("spawn-at-startup");
@@ -1640,14 +1731,26 @@ fn apply_spawn(document: &mut KdlDocument, desired: &[NiriSpawn]) {
             node
         })
         .collect();
-    match index {
-        Some(index) => {
-            for (offset, node) in nodes.into_iter().enumerate() {
-                document.nodes_mut().insert(index + offset, node);
-            }
-        }
-        None => document.nodes_mut().extend(nodes),
-    }
+    reconcile_managed_nodes(
+        document,
+        |node| node.name().value() == "spawn-at-startup",
+        prototypes,
+        spawn_node_key,
+        |_| Some("spawn-at-startup".to_owned()),
+        |node, prototype| {
+            set_positional_values(node, &node_positional_values(prototype));
+        },
+    );
+}
+
+fn spawn_node_key(node: &KdlNode) -> Option<String> {
+    let command: Vec<String> = node
+        .entries()
+        .iter()
+        .filter(|entry| entry.name().is_none())
+        .filter_map(|entry| entry.value().as_string().map(str::to_owned))
+        .collect();
+    Some(string_list_key(&command))
 }
 
 fn apply_keybinds(document: &mut KdlDocument, current: &[NiriKeybind], desired: &[NiriKeybind]) {
@@ -1696,9 +1799,31 @@ fn set_bind_actions(node: &mut KdlNode, bind: &NiriKeybind) {
 fn new_action_node(action: &NiriBindAction) -> KdlNode {
     let mut node = new_node(action.name.as_str());
     for argument in &action.args {
-        push_arg(&mut node, KdlValue::String(argument.clone()));
+        push_arg(&mut node, bind_arg_to_kdl(argument));
     }
     node
+}
+
+fn bind_arg_to_kdl(argument: &NiriBindArg) -> KdlValue {
+    match argument {
+        NiriBindArg::Bool(value) => KdlValue::Bool(*value),
+        NiriBindArg::Integer(value) => KdlValue::Integer(i128::from(*value)),
+        NiriBindArg::Float(value) => KdlValue::Float(*value),
+        NiriBindArg::Null => KdlValue::Null,
+        NiriBindArg::String(value) => KdlValue::String(value.clone()),
+    }
+}
+
+fn bind_arg_from_kdl(value: &KdlValue) -> NiriBindArg {
+    match value {
+        KdlValue::Bool(value) => NiriBindArg::Bool(*value),
+        KdlValue::Integer(value) => i64::try_from(*value)
+            .map(NiriBindArg::Integer)
+            .unwrap_or_else(|_| NiriBindArg::String(value.to_string())),
+        KdlValue::Float(value) => NiriBindArg::Float(*value),
+        KdlValue::Null => NiriBindArg::Null,
+        KdlValue::String(value) => NiriBindArg::String(value.clone()),
+    }
 }
 
 fn update_bind_actions(node: &mut KdlNode, current: &NiriKeybind, desired: &NiriKeybind) {
@@ -1753,11 +1878,11 @@ fn action_matches_node(node: &KdlNode, action: &NiriBindAction) -> bool {
     if node.name().value() != action.name {
         return false;
     }
-    let arguments: Vec<String> = node
+    let arguments: Vec<NiriBindArg> = node
         .entries()
         .iter()
         .filter(|entry| entry.name().is_none())
-        .filter_map(|entry| entry.value().as_string().map(str::to_owned))
+        .map(|entry| bind_arg_from_kdl(entry.value()))
         .collect();
     arguments == action.args
         && node
@@ -1777,13 +1902,11 @@ fn update_action_arguments(node: &mut KdlNode, action: &NiriBindAction) {
         .map(|(index, _)| index)
         .collect();
     for (position, argument) in action.args.iter().enumerate() {
+        let value = bind_arg_to_kdl(argument);
         if let Some(&index) = positions.get(position) {
-            update_entry(
-                &mut node.entries_mut()[index],
-                KdlValue::String(argument.clone()),
-            );
+            update_entry(&mut node.entries_mut()[index], value);
         } else {
-            push_arg(node, KdlValue::String(argument.clone()));
+            push_arg(node, value);
         }
     }
     let mut seen = 0;
@@ -1797,7 +1920,12 @@ fn update_action_arguments(node: &mut KdlNode, action: &NiriBindAction) {
     });
 }
 
-fn apply_gestures(document: &mut KdlDocument, current: &NiriGestures, desired: &NiriGestures) {
+fn apply_gestures(
+    document: &mut KdlDocument,
+    current: &NiriGestures,
+    desired: &NiriGestures,
+    full_state: bool,
+) {
     if current.hot_corners != desired.hot_corners
         || current.hot_corners_off != desired.hot_corners_off
     {
@@ -1819,12 +1947,14 @@ fn apply_gestures(document: &mut KdlDocument, current: &NiriGestures, desired: &
         "dnd-edge-view-scroll",
         &current.dnd_edge_view_scroll,
         &desired.dnd_edge_view_scroll,
+        full_state,
     );
     apply_edge_gesture(
         document,
         "dnd-edge-workspace-switch",
         &current.dnd_edge_workspace_switch,
         &desired.dnd_edge_workspace_switch,
+        full_state,
     );
 }
 
@@ -1833,39 +1963,36 @@ fn apply_edge_gesture(
     name: &str,
     current: &NiriEdgeGesture,
     desired: &NiriEdgeGesture,
+    full_state: bool,
 ) {
-    for (desired, current, field) in [
-        (
-            desired.trigger_width,
-            current.trigger_width,
-            "trigger-width",
-        ),
-        (
-            desired.trigger_height,
-            current.trigger_height,
-            "trigger-height",
-        ),
-        (
-            desired.delay_ms.map(f64::from),
-            current.delay_ms.map(f64::from),
-            "delay-ms",
-        ),
-        (desired.max_speed, current.max_speed, "max-speed"),
-    ] {
-        if differs(desired, current) {
-            let value = desired.expect("checked");
-            let path = ["gestures", name, field];
-            if field == "delay-ms" {
-                set_integer(
-                    document,
-                    &path,
-                    u32::try_from(value as i128).expect("validated delay"),
-                );
-            } else {
-                set_number(document, &path, value);
-            }
-        }
-    }
+    apply_number_scalar(
+        document,
+        &["gestures", name, "trigger-width"],
+        desired.trigger_width,
+        current.trigger_width,
+        full_state,
+    );
+    apply_number_scalar(
+        document,
+        &["gestures", name, "trigger-height"],
+        desired.trigger_height,
+        current.trigger_height,
+        full_state,
+    );
+    apply_integer_scalar(
+        document,
+        &["gestures", name, "delay-ms"],
+        desired.delay_ms,
+        current.delay_ms,
+        full_state,
+    );
+    apply_number_scalar(
+        document,
+        &["gestures", name, "max-speed"],
+        desired.max_speed,
+        current.max_speed,
+        full_state,
+    );
 }
 
 fn set_child_string(node: &mut KdlNode, name: &str, value: &str) {
@@ -1889,6 +2016,121 @@ fn new_node(name: &str) -> KdlNode {
         ..KdlNodeFormat::default()
     });
     node
+}
+
+fn node_positional_values(node: &KdlNode) -> Vec<KdlValue> {
+    node.entries()
+        .iter()
+        .filter(|entry| entry.name().is_none())
+        .map(|entry| entry.value().clone())
+        .collect()
+}
+
+fn set_positional_values(node: &mut KdlNode, values: &[KdlValue]) {
+    let positions: Vec<usize> = node
+        .entries()
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| entry.name().is_none())
+        .map(|(index, _)| index)
+        .collect();
+    for (position, value) in values.iter().enumerate() {
+        if let Some(&index) = positions.get(position) {
+            update_entry(&mut node.entries_mut()[index], value.clone());
+        } else {
+            push_arg(node, value.clone());
+        }
+    }
+    let mut seen = 0;
+    node.entries_mut().retain(|entry| {
+        if entry.name().is_some() {
+            return true;
+        }
+        let keep = seen < values.len();
+        seen += 1;
+        keep
+    });
+}
+
+fn reconcile_managed_nodes(
+    document: &mut KdlDocument,
+    is_managed: impl Fn(&KdlNode) -> bool,
+    desired: Vec<KdlNode>,
+    exact_key: impl Fn(&KdlNode) -> Option<String>,
+    fallback_key: impl Fn(&KdlNode) -> Option<String>,
+    mut update: impl FnMut(&mut KdlNode, &KdlNode),
+) {
+    let all = std::mem::take(document.nodes_mut());
+    let mut flags = Vec::with_capacity(all.len());
+    let mut existing = Vec::new();
+    let mut unmanaged = Vec::new();
+    for node in all {
+        let managed = is_managed(&node);
+        flags.push(managed);
+        if managed {
+            existing.push(Some(node));
+        } else {
+            unmanaged.push(node);
+        }
+    }
+    let mut queues: HashMap<String, VecDeque<usize>> = HashMap::new();
+    for (index, node) in existing.iter().enumerate() {
+        if let Some(node) = node
+            && let Some(key) = exact_key(node)
+        {
+            queues.entry(key).or_default().push_back(index);
+        }
+    }
+    let mut used = vec![false; existing.len()];
+    let mut output = Vec::with_capacity(desired.len());
+    for prototype in desired {
+        let exact_index = exact_key(&prototype).and_then(|key| {
+            let queue = queues.get_mut(&key)?;
+            while queue.front().is_some_and(|index| used[*index]) {
+                queue.pop_front();
+            }
+            queue.pop_front()
+        });
+        let node = if let Some(index) = exact_index {
+            used[index] = true;
+            existing[index].take()
+        } else {
+            let fallback = fallback_key(&prototype);
+            let candidate = fallback.as_ref().and_then(|fallback| {
+                existing.iter().enumerate().find_map(|(index, node)| {
+                    (!used[index]
+                        && node
+                            .as_ref()
+                            .is_some_and(|node| fallback_key(node).as_ref() == Some(fallback)))
+                    .then_some(index)
+                })
+            });
+            if let Some(index) = candidate {
+                used[index] = true;
+                let mut node = existing[index].take().expect("unused candidate");
+                update(&mut node, &prototype);
+                Some(node)
+            } else {
+                None
+            }
+        };
+        output.push(node.unwrap_or(prototype));
+    }
+    let output_len = output.len();
+    let mut output_iter = output.into_iter();
+    let mut unmanaged_iter = unmanaged.into_iter();
+    let mut result = Vec::with_capacity(flags.len().max(output_len));
+    for managed in flags {
+        if managed {
+            if let Some(node) = output_iter.next() {
+                result.push(node);
+            }
+        } else if let Some(node) = unmanaged_iter.next() {
+            result.push(node);
+        }
+    }
+    result.extend(output_iter);
+    *document.nodes_mut() = result;
 }
 
 fn ensure_node<'a>(document: &'a mut KdlDocument, name: &str) -> &'a mut KdlNode {
@@ -1922,6 +2164,16 @@ fn document_node<'a>(document: &'a KdlDocument, path: &[&str]) -> Option<&'a Kdl
         Some(node)
     } else {
         document_node(node.children()?, rest)
+    }
+}
+
+fn document_node_mut<'a>(document: &'a mut KdlDocument, path: &[&str]) -> Option<&'a mut KdlNode> {
+    let (first, rest) = path.split_first()?;
+    let node = document.get_mut(first)?;
+    if rest.is_empty() {
+        Some(node)
+    } else {
+        document_node_mut(node.children_mut().as_mut()?, rest)
     }
 }
 
@@ -2068,12 +2320,150 @@ fn number_value(value: f64) -> KdlValue {
     }
 }
 
-fn differs<T: PartialEq>(desired: Option<T>, current: Option<T>) -> bool {
-    desired.is_some_and(|value| current != Some(value))
+fn scalar_changed<T: PartialEq>(desired: Option<T>, current: Option<T>, full_state: bool) -> bool {
+    match desired {
+        Some(value) => current.as_ref() != Some(&value),
+        None => full_state && current.is_some(),
+    }
 }
 
-fn differs_ref<T: PartialEq + ?Sized>(desired: Option<&T>, current: Option<&T>) -> bool {
-    desired.is_some_and(|value| current != Some(value))
+fn scalar_changed_ref<T: PartialEq + ?Sized>(
+    desired: Option<&T>,
+    current: Option<&T>,
+    full_state: bool,
+) -> bool {
+    match desired {
+        Some(value) => current != Some(value),
+        None => full_state && current.is_some(),
+    }
+}
+
+fn apply_flag_scalar(
+    document: &mut KdlDocument,
+    path: &[&str],
+    desired: Option<bool>,
+    current: Option<bool>,
+    full_state: bool,
+) {
+    if !scalar_changed(desired, current, full_state) {
+        return;
+    }
+    match desired {
+        Some(value) => set_flag(document, path, value),
+        None => remove_path(document, path),
+    }
+}
+
+fn apply_bool_arg_scalar(
+    document: &mut KdlDocument,
+    path: &[&str],
+    desired: Option<bool>,
+    current: Option<bool>,
+    full_state: bool,
+) {
+    if !scalar_changed(desired, current, full_state) {
+        return;
+    }
+    match desired {
+        Some(value) => set_bool_arg(document, path, value),
+        None => remove_path(document, path),
+    }
+}
+
+fn apply_number_scalar(
+    document: &mut KdlDocument,
+    path: &[&str],
+    desired: Option<f64>,
+    current: Option<f64>,
+    full_state: bool,
+) {
+    if !scalar_changed(desired, current, full_state) {
+        return;
+    }
+    match desired {
+        Some(value) => set_number(document, path, value),
+        None => remove_path(document, path),
+    }
+}
+
+fn apply_integer_scalar(
+    document: &mut KdlDocument,
+    path: &[&str],
+    desired: Option<u32>,
+    current: Option<u32>,
+    full_state: bool,
+) {
+    if !scalar_changed(desired, current, full_state) {
+        return;
+    }
+    match desired {
+        Some(value) => set_integer(document, path, value),
+        None => remove_path(document, path),
+    }
+}
+
+fn apply_string_scalar(
+    document: &mut KdlDocument,
+    path: &[&str],
+    desired: Option<&str>,
+    current: Option<&str>,
+    full_state: bool,
+) {
+    if !scalar_changed_ref(desired, current, full_state) {
+        return;
+    }
+    match desired {
+        Some(value) => set_string(document, path, value),
+        None => remove_path(document, path),
+    }
+}
+
+fn apply_property_number_scalar(
+    document: &mut KdlDocument,
+    path: &[&str],
+    property: &str,
+    desired: Option<f64>,
+    current: Option<f64>,
+    full_state: bool,
+) {
+    if !scalar_changed(desired, current, full_state) {
+        return;
+    }
+    match desired {
+        Some(value) => {
+            let node = ensure_path(document, path);
+            set_property(node, property, number_value(value));
+        }
+        None => {
+            if let Some(node) = document_node_mut(document, path) {
+                remove_property(node, property);
+            }
+        }
+    }
+}
+
+fn apply_property_string_scalar(
+    document: &mut KdlDocument,
+    path: &[&str],
+    property: &str,
+    desired: Option<&str>,
+    current: Option<&str>,
+    full_state: bool,
+) {
+    if !scalar_changed_ref(desired, current, full_state) {
+        return;
+    }
+    match desired {
+        Some(value) => {
+            let node = ensure_path(document, path);
+            set_property(node, property, KdlValue::String(value.to_owned()));
+        }
+        None => {
+            if let Some(node) = document_node_mut(document, path) {
+                remove_property(node, property);
+            }
+        }
+    }
 }
 
 fn validate(
@@ -2978,7 +3368,16 @@ fn check_action(action: &NiriBindAction) -> Result<(), Error> {
         return Err(Error::Invalid("too many bind action arguments".into()));
     }
     for argument in &action.args {
-        check_string(argument, 4096, "bind action argument")?;
+        match argument {
+            NiriBindArg::String(value) => check_string(value, 4096, "bind action argument")?,
+            NiriBindArg::Float(value) if !value.is_finite() => {
+                return Err(Error::Invalid("bind action argument must be finite".into()));
+            }
+            NiriBindArg::Bool(_)
+            | NiriBindArg::Integer(_)
+            | NiriBindArg::Float(_)
+            | NiriBindArg::Null => {}
+        }
     }
     Ok(())
 }
@@ -3557,93 +3956,92 @@ fn apply_pointer(
     device: &str,
     current: &NiriTrackpoint,
     desired: &NiriTrackpoint,
+    full_state: bool,
 ) {
-    set_flag(
-        document,
-        &["input", device, "off"],
-        desired.off == Some(true),
-    );
-    set_flag(
-        document,
-        &["input", device, "natural-scroll"],
-        desired.natural_scroll == Some(true),
-    );
-    set_flag(
-        document,
-        &["input", device, "scroll-button-lock"],
-        desired.scroll_button_lock == Some(true),
-    );
-    set_flag(
-        document,
-        &["input", device, "left-handed"],
-        desired.left_handed == Some(true),
-    );
-    set_flag(
-        document,
-        &["input", device, "middle-emulation"],
-        desired.middle_emulation == Some(true),
-    );
-    if differs(desired.accel_speed, current.accel_speed) {
-        set_number(
+    for (desired_value, current_value, field) in [
+        (desired.off, current.off, "off"),
+        (
+            desired.natural_scroll,
+            current.natural_scroll,
+            "natural-scroll",
+        ),
+        (
+            desired.scroll_button_lock,
+            current.scroll_button_lock,
+            "scroll-button-lock",
+        ),
+        (desired.left_handed, current.left_handed, "left-handed"),
+        (
+            desired.middle_emulation,
+            current.middle_emulation,
+            "middle-emulation",
+        ),
+    ] {
+        apply_flag_scalar(
             document,
-            &["input", device, "accel-speed"],
-            desired.accel_speed.expect("checked"),
+            &["input", device, field],
+            desired_value,
+            current_value,
+            full_state,
         );
     }
-    if differs_ref(
+    apply_number_scalar(
+        document,
+        &["input", device, "accel-speed"],
+        desired.accel_speed,
+        current.accel_speed,
+        full_state,
+    );
+    apply_string_scalar(
+        document,
+        &["input", device, "accel-profile"],
         desired.accel_profile.as_deref(),
         current.accel_profile.as_deref(),
-    ) {
-        set_string(
-            document,
-            &["input", device, "accel-profile"],
-            desired.accel_profile.as_deref().expect("checked"),
-        );
-    }
-    if differs_ref(
+        full_state,
+    );
+    apply_string_scalar(
+        document,
+        &["input", device, "scroll-method"],
         desired.scroll_method.as_deref(),
         current.scroll_method.as_deref(),
-    ) {
-        set_string(
-            document,
-            &["input", device, "scroll-method"],
-            desired.scroll_method.as_deref().expect("checked"),
-        );
-    }
-    if differs(desired.scroll_button, current.scroll_button) {
-        set_integer(
-            document,
-            &["input", device, "scroll-button"],
-            desired.scroll_button.expect("checked"),
-        );
-    }
+        full_state,
+    );
+    apply_integer_scalar(
+        document,
+        &["input", device, "scroll-button"],
+        desired.scroll_button,
+        current.scroll_button,
+        full_state,
+    );
 }
 
-fn apply_tablet(document: &mut KdlDocument, current: &NiriTablet, desired: &NiriTablet) {
-    if differs(desired.off, current.off) {
-        set_flag(
-            document,
-            &["input", "tablet", "off"],
-            desired.off == Some(true),
-        );
-    }
-    if differs_ref(
+fn apply_tablet(
+    document: &mut KdlDocument,
+    current: &NiriTablet,
+    desired: &NiriTablet,
+    full_state: bool,
+) {
+    apply_flag_scalar(
+        document,
+        &["input", "tablet", "off"],
+        desired.off,
+        current.off,
+        full_state,
+    );
+    apply_string_scalar(
+        document,
+        &["input", "tablet", "map-to-output"],
         desired.map_to_output.as_deref(),
         current.map_to_output.as_deref(),
-    ) {
-        set_string(
-            document,
-            &["input", "tablet", "map-to-output"],
-            desired.map_to_output.as_deref().expect("checked"),
-        );
-    }
-    if differs(desired.left_handed, current.left_handed) {
-        set_flag(
-            document,
-            &["input", "tablet", "left-handed"],
-            desired.left_handed == Some(true),
-        );
-    }
+        full_state,
+    );
+    apply_flag_scalar(
+        document,
+        &["input", "tablet", "left-handed"],
+        desired.left_handed,
+        current.left_handed,
+        full_state,
+    );
     if desired.calibration_matrix != current.calibration_matrix {
         set_calibration_matrix(
             document,
@@ -3666,24 +4064,26 @@ fn set_calibration_matrix(document: &mut KdlDocument, path: &[&str], matrix: Opt
     }
 }
 
-fn apply_touch(document: &mut KdlDocument, current: &NiriTouch, desired: &NiriTouch) {
-    if differs(desired.off, current.off) {
-        set_flag(
-            document,
-            &["input", "touch", "off"],
-            desired.off == Some(true),
-        );
-    }
-    if differs_ref(
+fn apply_touch(
+    document: &mut KdlDocument,
+    current: &NiriTouch,
+    desired: &NiriTouch,
+    full_state: bool,
+) {
+    apply_flag_scalar(
+        document,
+        &["input", "touch", "off"],
+        desired.off,
+        current.off,
+        full_state,
+    );
+    apply_string_scalar(
+        document,
+        &["input", "touch", "map-to-output"],
         desired.map_to_output.as_deref(),
         current.map_to_output.as_deref(),
-    ) {
-        set_string(
-            document,
-            &["input", "touch", "map-to-output"],
-            desired.map_to_output.as_deref().expect("checked"),
-        );
-    }
+        full_state,
+    );
     if desired.calibration_matrix != current.calibration_matrix {
         set_calibration_matrix(
             document,
@@ -3693,7 +4093,11 @@ fn apply_touch(document: &mut KdlDocument, current: &NiriTouch, desired: &NiriTo
     }
 }
 
-fn apply_workspaces(document: &mut KdlDocument, desired: &[NiriWorkspace]) {
+fn apply_workspaces(
+    document: &mut KdlDocument,
+    current: &[NiriWorkspace],
+    desired: &[NiriWorkspace],
+) {
     let names: Vec<&str> = desired.iter().map(|item| item.name.as_str()).collect();
     document.nodes_mut().retain(|node| {
         if node.name().value() != "workspace" {
@@ -3702,12 +4106,25 @@ fn apply_workspaces(document: &mut KdlDocument, desired: &[NiriWorkspace]) {
         positional_string(node).is_none_or(|name| names.contains(&name.as_str()))
     });
     for workspace in desired {
+        let previous = current.iter().find(|item| item.name == workspace.name);
         let node = ensure_workspace(document, &workspace.name);
-        match &workspace.open_on_output {
-            Some(output) => set_child_string(node, "open-on-output", output),
-            None => remove_child(node, "open-on-output"),
+        if previous.is_none_or(|item| item.open_on_output != workspace.open_on_output) {
+            match &workspace.open_on_output {
+                Some(output) => set_child_string(node, "open-on-output", output),
+                None => remove_child(node, "open-on-output"),
+            }
         }
     }
+    let desired_names: Vec<String> = desired.iter().map(|item| item.name.clone()).collect();
+    reorder_nodes_by_keys(
+        document,
+        |node| {
+            (node.name().value() == "workspace")
+                .then(|| positional_string(node))
+                .flatten()
+        },
+        &desired_names,
+    );
 }
 
 fn ensure_workspace<'a>(document: &'a mut KdlDocument, name: &str) -> &'a mut KdlNode {
@@ -3905,7 +4322,18 @@ fn reorder_managed_nodes(
     layer: bool,
     desired_keys: &[String],
 ) {
-    let key_of = |node: &KdlNode| node_rule_key(node, node_name, layer);
+    reorder_nodes_by_keys(
+        document,
+        |node| node_rule_key(node, node_name, layer),
+        desired_keys,
+    );
+}
+
+fn reorder_nodes_by_keys(
+    document: &mut KdlDocument,
+    key_of: impl Fn(&KdlNode) -> Option<String>,
+    desired_keys: &[String],
+) {
     let mut desired_counts: HashMap<&str, usize> = HashMap::new();
     for key in desired_keys {
         *desired_counts.entry(key.as_str()).or_insert(0) += 1;
@@ -3926,20 +4354,17 @@ fn reorder_managed_nodes(
     for &index in &slots {
         nodes.push(std::mem::replace(
             &mut document.nodes_mut()[index],
-            new_node(node_name),
+            KdlNode::new("placeholder"),
         ));
     }
-    let mut queues: HashMap<String, std::collections::VecDeque<KdlNode>> = HashMap::new();
+    let mut queues: HashMap<String, VecDeque<KdlNode>> = HashMap::new();
     for node in nodes {
         if let Some(key) = key_of(&node) {
             queues.entry(key).or_default().push_back(node);
         }
     }
     for (&slot, key) in slots.iter().zip(desired_keys) {
-        if let Some(node) = queues
-            .get_mut(key)
-            .and_then(std::collections::VecDeque::pop_front)
-        {
+        if let Some(node) = queues.get_mut(key).and_then(VecDeque::pop_front) {
             document.nodes_mut()[slot] = node;
         }
     }
@@ -5396,14 +5821,31 @@ fn apply_debug(document: &mut KdlDocument, current: &NiriDebug, desired: &NiriDe
     if current.ignored_drm_devices != desired.ignored_drm_devices {
         let debug = ensure_node(document, "debug");
         let children = debug.ensure_children();
-        children
-            .nodes_mut()
-            .retain(|node| node.name().value() != "ignore-drm-device");
-        for path in &desired.ignored_drm_devices {
-            let mut node = new_node("ignore-drm-device");
-            node.push(KdlEntry::new(KdlValue::String(path.clone())));
-            children.nodes_mut().push(node);
-        }
+        let prototypes: Vec<KdlNode> = desired
+            .ignored_drm_devices
+            .iter()
+            .map(|path| {
+                let mut node = new_node("ignore-drm-device");
+                push_arg(&mut node, KdlValue::String(path.clone()));
+                node
+            })
+            .collect();
+        reconcile_managed_nodes(
+            children,
+            |node| node.name().value() == "ignore-drm-device" && positional_string(node).is_some(),
+            prototypes,
+            |node| {
+                (node.name().value() == "ignore-drm-device")
+                    .then(|| positional_string(node))
+                    .flatten()
+            },
+            |node| {
+                (node.name().value() == "ignore-drm-device").then(|| "ignore-drm-device".to_owned())
+            },
+            |node, prototype| {
+                set_positional_values(node, &node_positional_values(prototype));
+            },
+        );
     }
     for (key, old, new) in [
         (

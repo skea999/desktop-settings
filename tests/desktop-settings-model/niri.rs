@@ -2,11 +2,12 @@
 
 use desktop_settings_model::Error;
 use desktop_settings_model::niri::{
-    NiriAnimation, NiriBindAction, NiriConfig, NiriEdgeGesture, NiriEnvVar, NiriFloatingPosition,
-    NiriGestures, NiriGradient, NiriHotCorners, NiriKeybind, NiriLayerRule, NiriOutput,
-    NiriPosition, NiriRuleMatch, NiriRuleShadow, NiriRuleShadowOffset, NiriRuleSize, NiriSpawn,
-    NiriSpring, NiriTabIndicatorRule, NiriValues, NiriVrr, NiriWindowRule, NiriWorkspace,
-    apply::apply,
+    NiriAnimation, NiriBindAction, NiriBindArg, NiriConfig, NiriEdgeGesture, NiriEnvVar,
+    NiriFloatingPosition, NiriGestures, NiriGradient, NiriHotCorners, NiriKeybind, NiriLayerRule,
+    NiriOutput, NiriPosition, NiriRuleMatch, NiriRuleShadow, NiriRuleShadowOffset, NiriRuleSize,
+    NiriSpawn, NiriSpring, NiriTabIndicatorRule, NiriValues, NiriVrr, NiriWindowRule,
+    NiriWorkspace,
+    apply::{apply, apply_full},
 };
 
 const FULL: &str = include_str!("fixtures/niri-full.kdl");
@@ -276,7 +277,7 @@ fn outputs_environment_spawn_and_binds_round_trip() {
         key: "Mod+Return".to_owned(),
         actions: vec![NiriBindAction {
             name: "spawn".to_owned(),
-            args: vec!["foot".to_owned()],
+            args: vec!["foot".into()],
         }],
     });
     values.gestures.hot_corners = vec!["bottom-right".to_owned()];
@@ -2118,7 +2119,7 @@ fn identifiers_and_hot_corner_conflicts_are_validated() {
             key: "Mod+Shift+Q".to_owned(),
             actions: vec![NiriBindAction {
                 name: "spawn".to_owned(),
-                args: vec!["foot".to_owned()],
+                args: vec!["foot".into()],
             }],
         }],
         gestures: NiriGestures {
@@ -2157,7 +2158,7 @@ fn identifiers_and_hot_corner_conflicts_are_validated() {
                 key: "Mod+Q;".to_owned(),
                 actions: vec![NiriBindAction {
                     name: "spawn".to_owned(),
-                    args: vec!["foot".to_owned()],
+                    args: vec!["foot".into()],
                 }],
             }],
             ..NiriValues::default()
@@ -2167,7 +2168,7 @@ fn identifiers_and_hot_corner_conflicts_are_validated() {
                 key: "Mod+ Q".to_owned(),
                 actions: vec![NiriBindAction {
                     name: "spawn".to_owned(),
-                    args: vec!["foot".to_owned()],
+                    args: vec!["foot".into()],
                 }],
             }],
             ..NiriValues::default()
@@ -2177,7 +2178,7 @@ fn identifiers_and_hot_corner_conflicts_are_validated() {
                 key: "Mod+Q".to_owned(),
                 actions: vec![NiriBindAction {
                     name: "bad action".to_owned(),
-                    args: vec!["foot".to_owned()],
+                    args: vec!["foot".into()],
                 }],
             }],
             ..NiriValues::default()
@@ -2224,7 +2225,7 @@ fn keybind_apply_preserves_unchanged_binds_and_action_properties() {
 "#;
     let config = NiriConfig::parse(source).expect("parse binds");
     let mut desired = config.values().clone();
-    desired.keybinds[0].actions[0].args = vec!["a2".to_owned()];
+    desired.keybinds[0].actions[0].args = vec!["a2".into()];
     let rendered = apply(&config, &desired).expect("update bind");
     assert!(rendered.contains("// keep bind comment"), "{rendered}");
     assert!(
@@ -2235,14 +2236,8 @@ fn keybind_apply_preserves_unchanged_binds_and_action_properties() {
     assert!(rendered.contains("// keep second bind"), "{rendered}");
     assert!(rendered.contains("spawn \"b\""), "{rendered}");
     let reparsed = NiriConfig::parse(&rendered).expect("reparse binds");
-    assert_eq!(
-        reparsed.values().keybinds[0].actions[0].args,
-        ["a2".to_owned()]
-    );
-    assert_eq!(
-        reparsed.values().keybinds[1].actions[0].args,
-        ["b".to_owned()]
-    );
+    assert_eq!(reparsed.values().keybinds[0].actions[0].args, ["a2".into()]);
+    assert_eq!(reparsed.values().keybinds[1].actions[0].args, ["b".into()]);
 }
 
 #[test]
@@ -2815,4 +2810,353 @@ fn output_mode_custom_round_trip_and_validation() {
         };
         assert!(matches!(apply(&config, &values), Err(Error::Invalid(_))));
     }
+}
+
+#[test]
+fn full_state_apply_removes_scalars_while_partial_apply_preserves_absent_fields() {
+    let source = r##"layout {
+    gaps 8
+    border {
+        width 2
+        active-color "#ff0000"
+        active-gradient from="#000000" to="#ffffff"
+    }
+    shadow {
+        draw-behind-window true
+        offset x=1 y=2
+        softness 3
+    }
+    struts {
+        left 10
+    }
+}
+
+animations {
+    off
+    slowdown 1.5
+    window-open {
+        duration-ms 120
+        curve "ease-out-expo"
+        custom-shader "shader.kdl"
+    }
+}
+
+input {
+    touchpad {
+        tap
+        accel-speed 0.2
+    }
+}
+
+gestures {
+    dnd-edge-view-scroll {
+        trigger-width 30
+        trigger-height 40
+        delay-ms 100
+        max-speed 1500
+    }
+    dnd-edge-workspace-switch {
+        trigger-width 25
+        trigger-height 50
+        delay-ms 100
+        max-speed 1500
+    }
+}
+
+overview {
+    backdrop-color "#112233"
+}
+"##;
+    let config = NiriConfig::parse(source).expect("parse scalars");
+    let partial = NiriValues {
+        layout_gaps: Some(12.0),
+        ..NiriValues::default()
+    };
+    let partial_rendered = apply(&config, &partial).expect("partial apply");
+    for marker in [
+        "gaps 12",
+        "active-color \"#ff0000\"",
+        "active-gradient",
+        "curve \"ease-out-expo\"",
+        "custom-shader \"shader.kdl\"",
+        "trigger-width 30",
+        "backdrop-color \"#112233\"",
+    ] {
+        assert!(
+            partial_rendered.contains(marker),
+            "missing {marker}: {partial_rendered}"
+        );
+    }
+
+    let mut desired = config.values().clone();
+    desired.layout_gaps = None;
+    desired.layout_border_active_color = None;
+    desired.layout_border_active_gradient = None;
+    desired.layout_shadow_draw_behind_window = None;
+    desired.layout_shadow_offset_x = None;
+    desired.layout_shadow_softness = None;
+    desired.layout_struts.left = None;
+    desired.animations_slowdown = None;
+    desired.animations_window_open_ms = None;
+    desired.animations_window_open_curve = None;
+    desired.animations_window_open_custom_shader = None;
+    desired.touchpad_tap = None;
+    desired.touchpad_accel_speed = None;
+    desired.gestures.dnd_edge_view_scroll.trigger_width = None;
+    desired.gestures.dnd_edge_view_scroll.trigger_height = None;
+    desired.gestures.dnd_edge_workspace_switch.trigger_width = None;
+    desired.gestures.dnd_edge_workspace_switch.trigger_height = None;
+    desired.overview_backdrop_color = None;
+
+    let rendered = apply_full(&config, &desired).expect("full apply");
+    let reparsed = NiriConfig::parse(&rendered).expect("reparse full apply");
+    let values = reparsed.values();
+    assert_eq!(values.layout_gaps, None);
+    assert_eq!(values.layout_border_active_color, None);
+    assert_eq!(values.layout_border_active_gradient, None);
+    assert_eq!(values.layout_shadow_draw_behind_window, None);
+    assert_eq!(values.layout_shadow_offset_x, None);
+    assert_eq!(values.layout_shadow_softness, None);
+    assert_eq!(values.layout_struts.left, None);
+    assert_eq!(values.animations_slowdown, None);
+    assert_eq!(values.animations_window_open_ms, None);
+    assert_eq!(values.animations_window_open_curve, None);
+    assert_eq!(values.animations_window_open_custom_shader, None);
+    assert_eq!(values.touchpad_tap, None);
+    assert_eq!(values.touchpad_accel_speed, None);
+    assert_eq!(values.gestures.dnd_edge_view_scroll.trigger_width, None);
+    assert_eq!(values.gestures.dnd_edge_view_scroll.trigger_height, None);
+    assert_eq!(
+        values.gestures.dnd_edge_workspace_switch.trigger_width,
+        None
+    );
+    assert_eq!(
+        values.gestures.dnd_edge_workspace_switch.trigger_height,
+        None
+    );
+    assert_eq!(values.overview_backdrop_color, None);
+    assert_eq!(values.layout_border_width, Some(2.0));
+    assert_eq!(values.layout_shadow_offset_y, Some(2.0));
+    assert_eq!(values.animations_off, Some(true));
+    for marker in [
+        "gaps",
+        "active-color",
+        "active-gradient",
+        "draw-behind-window",
+        "softness",
+        "curve",
+        "custom-shader",
+        "trigger-width",
+        "trigger-height",
+        "backdrop-color",
+    ] {
+        assert!(
+            !rendered.contains(marker),
+            "marker remained: {marker}\n{rendered}"
+        );
+    }
+}
+
+#[test]
+fn typed_keybind_arguments_round_trip_and_preserve_types_on_other_edits() {
+    let source = r#"binds {
+    Mod+W {
+        focus-workspace 2
+    }
+    Mod+F {
+        toggle-window-floating true
+    }
+    Mod+C {
+        set-column-width "0.5" false
+    }
+    Mod+Q {
+        close-window
+    }
+}
+"#;
+    let config = NiriConfig::parse(source).expect("parse typed binds");
+    let binds = &config.values().keybinds;
+    assert_eq!(binds[0].actions[0].args, [NiriBindArg::Integer(2)]);
+    assert_eq!(binds[1].actions[0].args, [NiriBindArg::Bool(true)]);
+    assert_eq!(
+        binds[2].actions[0].args,
+        [
+            NiriBindArg::String("0.5".to_owned()),
+            NiriBindArg::Bool(false)
+        ]
+    );
+
+    let mut desired = config.values().clone();
+    desired.keybinds[0].actions[0].args = vec![NiriBindArg::Integer(3)];
+    desired.keybinds[3].actions = vec![NiriBindAction {
+        name: "spawn".to_owned(),
+        args: vec!["foot".into()],
+    }];
+    let rendered = apply(&config, &desired).expect("edit typed arg and other bind");
+    assert!(rendered.contains("focus-workspace 3"), "{rendered}");
+    assert!(
+        rendered.contains("toggle-window-floating true"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("set-column-width \"0.5\" false"),
+        "{rendered}"
+    );
+    assert!(!rendered.contains("focus-workspace \"3\""), "{rendered}");
+    let reparsed = NiriConfig::parse(&rendered).expect("reparse typed binds");
+    let binds = &reparsed.values().keybinds;
+    assert_eq!(binds[0].actions[0].args, [NiriBindArg::Integer(3)]);
+    assert_eq!(binds[1].actions[0].args, [NiriBindArg::Bool(true)]);
+    assert_eq!(
+        binds[2].actions[0].args,
+        [
+            NiriBindArg::String("0.5".to_owned()),
+            NiriBindArg::Bool(false)
+        ]
+    );
+    assert_eq!(
+        binds[3].actions[0].args,
+        [NiriBindArg::String("foot".to_owned())]
+    );
+}
+
+#[test]
+fn spawn_reconcile_preserves_untouched_entries_comments_and_properties() {
+    let source = r#"// keep top comment
+spawn-at-startup "waybar" "-b" "top" custom="keep"
+
+// keep swaybg comment
+spawn-at-startup "swaybg" "-i" "old.png" tag="keep"
+
+layout {
+    gaps 8
+}
+"#;
+    let config = NiriConfig::parse(source).expect("parse spawns");
+    let mut desired = config.values().clone();
+    desired.spawn_at_startup[1].command =
+        vec!["swaybg".to_owned(), "-i".to_owned(), "new.png".to_owned()];
+    desired.spawn_at_startup.push(NiriSpawn {
+        command: vec!["mako".to_owned()],
+    });
+    let rendered = apply(&config, &desired).expect("reconcile spawns");
+    assert!(rendered.contains("// keep top comment"), "{rendered}");
+    assert!(rendered.contains("// keep swaybg comment"), "{rendered}");
+    assert!(
+        rendered.contains("spawn-at-startup \"waybar\" \"-b\" \"top\" custom=\"keep\""),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("spawn-at-startup \"swaybg\" \"-i\" \"new.png\" tag=\"keep\""),
+        "{rendered}"
+    );
+    assert!(rendered.contains("spawn-at-startup \"mako\""), "{rendered}");
+    let reparsed = NiriConfig::parse(&rendered).expect("reparse spawns");
+    assert_eq!(reparsed.values().spawn_at_startup, desired.spawn_at_startup);
+}
+
+#[test]
+fn switch_events_reconcile_preserves_untouched_events_and_properties() {
+    let source = r#"switch-events {
+    // keep lid open comment
+    lid-open event-prop="keep" {
+        spawn "notify-send" "open" hook="keep"
+    }
+
+    // keep lid close comment
+    lid-close {
+        spawn "notify-send" "close" hook="close"
+    }
+}
+"#;
+    let config = NiriConfig::parse(source).expect("parse switch events");
+    let mut desired = config.values().clone();
+    desired.switch_events.lid_open = Some(vec!["notify-send".to_owned(), "opened".to_owned()]);
+    let rendered = apply(&config, &desired).expect("reconcile switch events");
+    for marker in [
+        "// keep lid open comment",
+        "// keep lid close comment",
+        "event-prop=\"keep\"",
+        "hook=\"keep\"",
+        "hook=\"close\"",
+        "spawn \"notify-send\" \"opened\"",
+        "spawn \"notify-send\" \"close\"",
+    ] {
+        assert!(rendered.contains(marker), "missing {marker}: {rendered}");
+    }
+    let reparsed = NiriConfig::parse(&rendered).expect("reparse switch events");
+    assert_eq!(reparsed.values().switch_events, desired.switch_events);
+}
+
+#[test]
+fn ignored_drm_reconcile_preserves_untouched_nodes_and_properties() {
+    let source = r#"debug {
+    preview-render "screencast"
+    // keep card0 comment
+    ignore-drm-device "/dev/dri/card0" reason="keep"
+    ignore-drm-device "/dev/dri/card1" reason="change"
+    // keep flag comment
+    disable-transactions
+}
+"#;
+    let config = NiriConfig::parse(source).expect("parse debug");
+    let mut desired = config.values().clone();
+    desired.debug.ignored_drm_devices = vec![
+        "/dev/dri/card0".to_owned(),
+        "/dev/dri/card2".to_owned(),
+        "/dev/dri/card3".to_owned(),
+    ];
+    let rendered = apply(&config, &desired).expect("reconcile ignored DRM");
+    for marker in [
+        "// keep card0 comment",
+        "// keep flag comment",
+        "ignore-drm-device \"/dev/dri/card0\" reason=\"keep\"",
+        "ignore-drm-device \"/dev/dri/card2\" reason=\"change\"",
+        "ignore-drm-device \"/dev/dri/card3\"",
+        "disable-transactions",
+    ] {
+        assert!(rendered.contains(marker), "missing {marker}: {rendered}");
+    }
+    let reparsed = NiriConfig::parse(&rendered).expect("reparse debug");
+    assert_eq!(
+        reparsed.values().debug.ignored_drm_devices,
+        desired.debug.ignored_drm_devices
+    );
+}
+
+#[test]
+fn preset_sizes_reconcile_preserves_untouched_entries_comments_and_properties() {
+    let source = r#"layout {
+    // keep preset group comment
+    preset-column-widths {
+        // keep proportion comment
+        proportion 0.5 width="keep"
+        fixed 1000 tag="keep"
+    }
+    gaps 8
+}
+"#;
+    let config = NiriConfig::parse(source).expect("parse presets");
+    let mut desired = config.values().clone();
+    desired.layout_preset_column_widths = Some(vec![
+        "proportion 0.5".to_owned(),
+        "fixed 1600".to_owned(),
+        "proportion 0.25".to_owned(),
+    ]);
+    let rendered = apply(&config, &desired).expect("reconcile presets");
+    for marker in [
+        "// keep preset group comment",
+        "// keep proportion comment",
+        "proportion 0.5 width=\"keep\"",
+        "fixed 1600 tag=\"keep\"",
+        "proportion 0.25",
+        "gaps 8",
+    ] {
+        assert!(rendered.contains(marker), "missing {marker}: {rendered}");
+    }
+    let reparsed = NiriConfig::parse(&rendered).expect("reparse presets");
+    assert_eq!(
+        reparsed.values().layout_preset_column_widths,
+        desired.layout_preset_column_widths
+    );
 }

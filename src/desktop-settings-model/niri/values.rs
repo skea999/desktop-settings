@@ -4,8 +4,10 @@ use serde::{Deserialize, Serialize};
 
 /// Form values for the managed Niri sections.
 ///
-/// Every scalar is optional: `None` means "leave the file alone", so the model
-/// never removes or rewrites a setting the user did not edit.
+/// In the partial contract used by [`super::apply::apply`], every scalar is
+/// optional and `None` means "leave the file alone". [`super::apply::apply_full`]
+/// uses the full-state contract instead: `None` removes a managed scalar from
+/// the file, which is what the GUI needs when a field is cleared.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct NiriValues {
@@ -502,7 +504,7 @@ pub struct NiriTrackpoint {
 }
 
 /// One Niri key binding.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct NiriKeybind {
     pub key: String,
@@ -510,10 +512,180 @@ pub struct NiriKeybind {
 }
 
 /// One action inside a key binding.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NiriBindAction {
     pub name: String,
-    pub args: Vec<String>,
+    pub args: Vec<NiriBindArg>,
+}
+
+/// One typed positional action argument.
+///
+/// Niri accepts strings, integers, floats and booleans in action calls; keep
+/// the KDL type so matching and rewriting never turn `focus-workspace 2` into
+/// `focus-workspace "2"`. JSON uses the matching scalar types.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum NiriBindArg {
+    Bool(bool),
+    Integer(i64),
+    Float(f64),
+    Null,
+    String(String),
+}
+
+impl From<&str> for NiriBindArg {
+    fn from(value: &str) -> Self {
+        Self::String(value.to_owned())
+    }
+}
+
+impl From<String> for NiriBindArg {
+    fn from(value: String) -> Self {
+        Self::String(value)
+    }
+}
+
+impl NiriBindArg {
+    /// Parse one shell-style token list into typed action arguments.
+    #[must_use]
+    pub fn parse_tokens(input: &str) -> Vec<Self> {
+        tokenize_bind_text(input)
+            .into_iter()
+            .map(|(token, quoted)| {
+                if quoted {
+                    Self::String(token)
+                } else {
+                    Self::from_unquoted_token(token)
+                }
+            })
+            .collect()
+    }
+
+    /// Parse a complete action line such as `focus-workspace 2` or
+    /// `spawn "foot"`.
+    #[must_use]
+    pub fn parse_action_line(input: &str) -> Option<NiriBindAction> {
+        let mut tokens = tokenize_bind_text(input).into_iter();
+        let (name, _) = tokens.next()?;
+        let args = tokens
+            .map(|(token, quoted)| {
+                if quoted {
+                    Self::String(token)
+                } else {
+                    Self::from_unquoted_token(token)
+                }
+            })
+            .collect();
+        Some(NiriBindAction { name, args })
+    }
+
+    /// Render the argument for the GUI text field so parsing it back keeps the
+    /// same type.
+    #[must_use]
+    pub fn render(&self) -> String {
+        match self {
+            Self::Bool(value) => value.to_string(),
+            Self::Integer(value) => value.to_string(),
+            Self::Float(value) => format!("{value:?}"),
+            Self::Null => "null".to_owned(),
+            Self::String(value) => {
+                if string_needs_quotes(value) {
+                    super::quote_spec(value)
+                } else {
+                    value.clone()
+                }
+            }
+        }
+    }
+
+    fn from_unquoted_token(token: String) -> Self {
+        if token == "true" {
+            return Self::Bool(true);
+        }
+        if token == "false" {
+            return Self::Bool(false);
+        }
+        if token == "null" {
+            return Self::Null;
+        }
+        if let Ok(value) = token.parse::<i64>() {
+            return Self::Integer(value);
+        }
+        if let Ok(value) = token.parse::<f64>()
+            && value.is_finite()
+        {
+            return Self::Float(value);
+        }
+        Self::String(token)
+    }
+}
+
+fn tokenize_bind_text(input: &str) -> Vec<(String, bool)> {
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    let mut quote = None;
+    let mut escaped = false;
+    let mut started = false;
+    let mut quoted = false;
+    for character in input.chars() {
+        if escaped {
+            current.push(character);
+            escaped = false;
+            started = true;
+            continue;
+        }
+        if character == '\\' && quote != Some('\'') {
+            escaped = true;
+            started = true;
+            continue;
+        }
+        if let Some(delimiter) = quote {
+            if character == delimiter {
+                quote = None;
+            } else {
+                current.push(character);
+            }
+            started = true;
+            continue;
+        }
+        match character {
+            '"' | '\'' => {
+                quote = Some(character);
+                started = true;
+                quoted = true;
+            }
+            c if c.is_whitespace() => {
+                if started {
+                    tokens.push((std::mem::take(&mut current), quoted));
+                    started = false;
+                    quoted = false;
+                }
+            }
+            _ => {
+                current.push(character);
+                started = true;
+            }
+        }
+    }
+    if started {
+        tokens.push((current, quoted));
+    }
+    tokens
+}
+
+fn string_needs_quotes(value: &str) -> bool {
+    value.is_empty()
+        || value.chars().any(|character| {
+            character.is_whitespace()
+                || matches!(
+                    character,
+                    '"' | '\'' | '\\' | ';' | '{' | '}' | '=' | '(' | ')'
+                )
+                || character.is_control()
+        })
+        || matches!(value, "true" | "false" | "null")
+        || value.parse::<i64>().is_ok()
+        || value.parse::<f64>().is_ok_and(|number| number.is_finite())
 }
 
 /// Managed Niri gesture settings.

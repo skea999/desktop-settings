@@ -3,11 +3,11 @@
 use kdl::{KdlDocument, KdlEntry, KdlNode, KdlValue};
 
 use super::values::{
-    NiriAnimation, NiriBindAction, NiriDebug, NiriEdgeGesture, NiriEnvVar, NiriFloatingPosition,
-    NiriGestures, NiriGradient, NiriHotCorners, NiriKeybind, NiriLayerRule, NiriOutput,
-    NiriPosition, NiriRuleMatch, NiriRuleShadow, NiriRuleShadowOffset, NiriRuleSize, NiriSpawn,
-    NiriSpring, NiriStruts, NiriSwitchEvents, NiriTabIndicatorRule, NiriTablet, NiriTouch,
-    NiriTrackpoint, NiriValues, NiriVrr, NiriWindowRule, NiriWorkspace,
+    NiriAnimation, NiriBindAction, NiriBindArg, NiriDebug, NiriEdgeGesture, NiriEnvVar,
+    NiriFloatingPosition, NiriGestures, NiriGradient, NiriHotCorners, NiriKeybind, NiriLayerRule,
+    NiriOutput, NiriPosition, NiriRuleMatch, NiriRuleShadow, NiriRuleShadowOffset, NiriRuleSize,
+    NiriSpawn, NiriSpring, NiriStruts, NiriSwitchEvents, NiriTabIndicatorRule, NiriTablet,
+    NiriTouch, NiriTrackpoint, NiriValues, NiriVrr, NiriWindowRule, NiriWorkspace,
 };
 use crate::error::Error;
 
@@ -1145,9 +1145,7 @@ fn keybinds(doc: &KdlDocument) -> Vec<NiriKeybind> {
                                         .entries()
                                         .iter()
                                         .filter(|entry| entry.name().is_none())
-                                        .filter_map(|entry| {
-                                            entry.value().as_string().map(str::to_owned)
-                                        })
+                                        .map(|entry| bind_arg_from_kdl(entry.value()))
                                         .collect(),
                                 })
                                 .collect()
@@ -1157,6 +1155,18 @@ fn keybinds(doc: &KdlDocument) -> Vec<NiriKeybind> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+fn bind_arg_from_kdl(value: &KdlValue) -> NiriBindArg {
+    match value {
+        KdlValue::String(value) => NiriBindArg::String(value.clone()),
+        KdlValue::Integer(value) => i64::try_from(*value)
+            .map(NiriBindArg::Integer)
+            .unwrap_or_else(|_| NiriBindArg::String(value.to_string())),
+        KdlValue::Float(value) => NiriBindArg::Float(*value),
+        KdlValue::Bool(value) => NiriBindArg::Bool(*value),
+        KdlValue::Null => NiriBindArg::Null,
+    }
 }
 
 fn gestures(doc: &KdlDocument) -> NiriGestures {

@@ -4694,3 +4694,157 @@ fn stasis_profile_scoped_lists_actions_and_chassis_items() {
     assert_eq!(battery[0].name, "dpms");
     assert_eq!(battery[0].timeout, Some(30));
 }
+
+#[test]
+fn niri_bind_typed_args_survive_json_and_other_bind_edits() {
+    use desktop_settings_model::niri::{NiriBindArg, NiriConfig};
+
+    let source = b"include \"extra.kdl\"\nbinds {\n    Mod+W {\n        focus-workspace 2\n    }\n    Mod+F {\n        toggle-window-floating false\n    }\n    Mod+Q {\n        close-window\n    }\n}\n";
+    let path = temp_config("niri-typed-binds", source);
+    for (key, data) in [
+        (
+            "Mod+W",
+            "{\"actions\":[{\"name\":\"focus-workspace\",\"args\":[3]}]}",
+        ),
+        (
+            "Mod+F",
+            "{\"actions\":[{\"name\":\"toggle-window-floating\",\"args\":[true]}]}",
+        ),
+    ] {
+        let typed = run_item(
+            "niri",
+            "binds",
+            "update",
+            &["--key", key, "--data", data],
+            &path,
+        );
+        assert!(typed.status.success(), "{key}: {}", stderr(&typed));
+    }
+    let other = run_item(
+        "niri",
+        "binds",
+        "update",
+        &[
+            "--key",
+            "Mod+Q",
+            "--data",
+            "{\"actions\":[{\"name\":\"spawn\",\"args\":[\"foot\"]}]}",
+        ],
+        &path,
+    );
+    assert!(other.status.success(), "{}", stderr(&other));
+    let rendered = fs::read_to_string(&path).expect("read typed binds");
+    assert!(rendered.contains("focus-workspace 3"), "{rendered}");
+    assert!(
+        rendered.contains("toggle-window-floating true"),
+        "{rendered}"
+    );
+    assert!(!rendered.contains("focus-workspace \"3\""), "{rendered}");
+    let config = NiriConfig::parse(&rendered).expect("parse typed binds");
+    let binds = &config.values().keybinds;
+    assert_eq!(binds[0].actions[0].args, [NiriBindArg::Integer(3)]);
+    assert_eq!(binds[1].actions[0].args, [NiriBindArg::Bool(true)]);
+}
+
+#[test]
+fn niri_item_move_reorders_kdl_outputs_environment_and_workspaces() {
+    use desktop_settings_model::niri::NiriConfig;
+
+    let source = r#"output "eDP-1" {
+    scale 1
+}
+cursor {
+    xcursor-size 24
+}
+output "HDMI-A-1" {
+    scale 2
+}
+
+workspace "web"
+workspace "code"
+
+environment {
+    B "2"
+    A "1"
+}
+"#;
+    let path = temp_config("niri-move-lists", source.as_bytes());
+    for (kind, args) in [
+        ("outputs", vec!["--key", "eDP-1", "--to", "1"]),
+        ("environment", vec!["--key", "A", "--to", "0"]),
+        ("workspaces", vec!["--key", "code", "--to", "0"]),
+    ] {
+        let moved = run_item("niri", kind, "move", &args, &path);
+        assert!(moved.status.success(), "{kind}: {}", stderr(&moved));
+    }
+    let rendered = fs::read_to_string(&path).expect("read moved lists");
+    let config = NiriConfig::parse(&rendered).expect("parse moved lists");
+    let values = config.values();
+    assert_eq!(
+        values
+            .outputs
+            .iter()
+            .map(|output| output.name.as_str())
+            .collect::<Vec<_>>(),
+        ["HDMI-A-1", "eDP-1"]
+    );
+    assert_eq!(
+        values
+            .environment
+            .iter()
+            .map(|item| item.name.as_str())
+            .collect::<Vec<_>>(),
+        ["A", "B"]
+    );
+    assert_eq!(
+        values
+            .workspaces
+            .iter()
+            .map(|workspace| workspace.name.as_str())
+            .collect::<Vec<_>>(),
+        ["code", "web"]
+    );
+    let position = |needle: &str| rendered.find(needle).expect(needle);
+    assert!(position("output \"HDMI-A-1\"") < position("cursor {"));
+    assert!(position("cursor {") < position("output \"eDP-1\""));
+    assert!(position("A \"1\"") < position("B \"2\""));
+    assert!(position("workspace \"code\"") < position("workspace \"web\""));
+}
+
+#[test]
+fn niri_edge_gesture_cli_sets_all_four_fields() {
+    use desktop_settings_model::niri::NiriConfig;
+
+    let path = temp_config(
+        "niri-edge-all",
+        b"include \"edge.kdl\"\nlayout {\n    gaps 8\n}\n",
+    );
+    for (key, value) in [
+        ("gestures.dnd-edge-view-scroll.trigger-width", "31"),
+        ("gestures.dnd-edge-view-scroll.trigger-height", "32"),
+        ("gestures.dnd-edge-workspace-switch.trigger-width", "33"),
+        ("gestures.dnd-edge-workspace-switch.trigger-height", "34"),
+    ] {
+        let output = run(&[
+            "set",
+            "niri",
+            "--path",
+            key,
+            "--value",
+            value,
+            "--config",
+            path.to_str().unwrap(),
+        ]);
+        assert!(output.status.success(), "{key}: {}", stderr(&output));
+    }
+    let config =
+        NiriConfig::parse(fs::read_to_string(&path).unwrap()).expect("parse edge gestures");
+    let gestures = &config.values().gestures;
+    assert_eq!(gestures.dnd_edge_view_scroll.trigger_width, Some(31.0));
+    assert_eq!(gestures.dnd_edge_view_scroll.trigger_height, Some(32.0));
+    assert_eq!(gestures.dnd_edge_workspace_switch.trigger_width, Some(33.0));
+    assert_eq!(
+        gestures.dnd_edge_workspace_switch.trigger_height,
+        Some(34.0)
+    );
+}

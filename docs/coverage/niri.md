@@ -46,7 +46,13 @@ Implemented groups:
   switch-events (lid-open/lid-close/tablet-mode-on/tablet-mode-off spawn
   commands), and recent-windows off/on, debounce-ms, open-delay-ms,
   highlight active/urgent colour, padding, corner-radius, previews max-height
-  and max-scale.
+  and max-scale. Gestures expose all four edge trigger fields to GUI and CLI:
+  view-scroll and workspace-switch `trigger-width`/`trigger-height` (model
+  parsed tests cover all four; Niri 25.11's own validator only accepts
+  `trigger-width` on `dnd-edge-view-scroll` and `trigger-height` on
+  `dnd-edge-workspace-switch`, so Apply still depends on that upstream check).
+  Keybind action arguments keep their KDL scalar type (string/integer/float/
+  bool/null) through read, matching, rewriting, JSON, CLI and GUI edits.
 - **window rules:** app-id/title and boolean match predicates, excludes, open
   behavior, sizes, border, focus-ring and tab-indicator colours and gradient
   overrides, draw-border-with-background, corner radius/clip,
@@ -93,10 +99,26 @@ rejects malformed modelines before write.
 
 Rule order is editable: per-item `item niri window-rules|layer-rules move` reorders
 the matching KDL nodes while leaving unmanaged rules and unknown child nodes in
-place. When two rules share app-id/title (or namespace) but differ in match
-flags or excludes, `--index` addresses a specific rule; plain `--key`/`--rule`
-reports ambiguity. Rule exclude operations accept `--rule-index` to resolve that
-ambiguity.
+place. Outputs, environment entries and named workspaces follow the same KDL
+node reorder on `item niri outputs|environment|workspaces move`, preserving
+unmanaged top-level nodes in their relative positions. When two rules share
+app-id/title (or namespace) but differ in match flags or excludes, `--index`
+addresses a specific rule; plain `--key`/`--rule` reports ambiguity. Rule
+exclude operations accept `--rule-index` to resolve that ambiguity.
+
+List writes reconcile existing KDL nodes instead of recreating whole groups:
+spawn-at-startup nodes, switch-event blocks, ignored DRM devices and preset
+sizes keep unchanged entries byte-for-byte (including comments and named
+properties); only changed entries are updated in place and new entries are
+inserted.
+
+Scalar clearing contract: `niri::apply::apply` keeps the partial model contract
+where `None` leaves an existing file value alone, while
+`niri::apply::apply_full` treats `None` as removal for managed scalars. GUI
+forms use the full-state applier so clearing a text/number/curve/shader/gradient
+control removes the reparsed key; CLI Niri mutations also apply full-state from
+the cloned baseline, while `dsctl apply niri --data` merges its JSON patch onto
+the baseline first. The model tests cover both contracts.
 
 All managed groups have CLI parity (`set` scalar paths and per-item `item`
 commands for outputs, environment, spawn, binds, workspaces, window rules, layer
