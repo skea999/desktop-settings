@@ -30,7 +30,7 @@ use desktop_settings_model::niri::{
 use desktop_settings_model::raffi::{self, RaffiConfig, RaffiValues};
 use desktop_settings_model::regreet::{self, RegreetConfig, RegreetValues};
 use desktop_settings_model::stasis::{
-    self, StasisAction, StasisConfig, StasisDefaults, StasisPattern, StasisValues,
+    self, StasisAction, StasisConfig, StasisDefaults, StasisPattern, StasisProfile, StasisValues,
 };
 use desktop_settings_model::veila::{self, VeilaConfig, VeilaValues};
 use iced::widget::{
@@ -136,6 +136,7 @@ struct VeilaForm {
 struct StasisForm {
     baseline: StasisConfig,
     values: StasisValues,
+    selected_profile: Option<String>,
     error: Option<String>,
 }
 
@@ -340,6 +341,76 @@ impl StasisActionScope {
             Self::Default => &mut defaults.actions,
             Self::Ac => defaults.ac.get_or_insert_with(Vec::new),
             Self::Battery => defaults.battery.get_or_insert_with(Vec::new),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StasisTarget {
+    Default,
+    Profile,
+}
+
+impl StasisTarget {
+    fn text(self, field: StasisField, value: String) -> Message {
+        match self {
+            Self::Default => Message::StasisText(field, value),
+            Self::Profile => Message::StasisProfileText(field, value),
+        }
+    }
+
+    fn boolean(self, field: StasisField, value: bool) -> Message {
+        match self {
+            Self::Default => Message::StasisBool(field, value),
+            Self::Profile => Message::StasisProfileBool(field, value),
+        }
+    }
+
+    fn list_add(self, kind: StasisListKind) -> Message {
+        match self {
+            Self::Default => Message::StasisListAdd(kind),
+            Self::Profile => Message::StasisProfileListAdd(kind),
+        }
+    }
+
+    fn list_delete(self, kind: StasisListKind, index: usize) -> Message {
+        match self {
+            Self::Default => Message::StasisListDelete(kind, index),
+            Self::Profile => Message::StasisProfileListDelete(kind, index),
+        }
+    }
+
+    fn list_text(self, kind: StasisListKind, index: usize, value: String) -> Message {
+        match self {
+            Self::Default => Message::StasisListText(kind, index, value),
+            Self::Profile => Message::StasisProfileListText(kind, index, value),
+        }
+    }
+
+    fn action_add(self, scope: StasisActionScope) -> Message {
+        match self {
+            Self::Default => Message::StasisActionAdd(scope),
+            Self::Profile => Message::StasisProfileActionAdd(scope),
+        }
+    }
+
+    fn action_delete(self, scope: StasisActionScope, index: usize) -> Message {
+        match self {
+            Self::Default => Message::StasisActionDelete(scope, index),
+            Self::Profile => Message::StasisProfileActionDelete(scope, index),
+        }
+    }
+
+    fn action_text(
+        self,
+        scope: StasisActionScope,
+        index: usize,
+        field: StasisActionField,
+        value: String,
+    ) -> Message {
+        match self {
+            Self::Default => Message::StasisActionText(scope, index, field, value),
+            Self::Profile => Message::StasisProfileActionText(scope, index, field, value),
         }
     }
 }
@@ -1597,6 +1668,19 @@ pub enum Message {
     StasisActionAdd(StasisActionScope),
     StasisActionDelete(StasisActionScope, usize),
     StasisActionText(StasisActionScope, usize, StasisActionField, String),
+    StasisProfileAdd,
+    StasisProfileDelete(String),
+    StasisProfileSelect(String),
+    StasisProfileRename(String),
+    StasisProfileMode(String),
+    StasisProfileText(StasisField, String),
+    StasisProfileBool(StasisField, bool),
+    StasisProfileListAdd(StasisListKind),
+    StasisProfileListDelete(StasisListKind, usize),
+    StasisProfileListText(StasisListKind, usize, String),
+    StasisProfileActionAdd(StasisActionScope),
+    StasisProfileActionDelete(StasisActionScope, usize),
+    StasisProfileActionText(StasisActionScope, usize, StasisActionField, String),
     RaffiText(RaffiField, String),
     RaffiBool(RaffiField, bool),
     RaffiChoice(RaffiField, String),
@@ -1968,6 +2052,58 @@ impl App {
             }
             Message::StasisActionText(scope, index, field, value) => {
                 self.update_stasis_action_text(scope, index, field, &value);
+                Task::none()
+            }
+            Message::StasisProfileAdd => {
+                self.stasis_profile_add();
+                Task::none()
+            }
+            Message::StasisProfileDelete(name) => {
+                self.stasis_profile_delete(&name);
+                Task::none()
+            }
+            Message::StasisProfileSelect(name) => {
+                self.stasis_profile_select(&name);
+                Task::none()
+            }
+            Message::StasisProfileRename(name) => {
+                self.stasis_profile_rename(&name);
+                Task::none()
+            }
+            Message::StasisProfileMode(mode) => {
+                self.stasis_profile_mode(&mode);
+                Task::none()
+            }
+            Message::StasisProfileText(field, value) => {
+                self.update_stasis_profile_text(field, &value);
+                Task::none()
+            }
+            Message::StasisProfileBool(field, value) => {
+                self.update_stasis_profile_bool(field, value);
+                Task::none()
+            }
+            Message::StasisProfileListAdd(kind) => {
+                self.stasis_profile_list_add(kind);
+                Task::none()
+            }
+            Message::StasisProfileListDelete(kind, index) => {
+                self.stasis_profile_list_delete(kind, index);
+                Task::none()
+            }
+            Message::StasisProfileListText(kind, index, value) => {
+                self.update_stasis_profile_list_text(kind, index, &value);
+                Task::none()
+            }
+            Message::StasisProfileActionAdd(scope) => {
+                self.stasis_profile_action_add(scope);
+                Task::none()
+            }
+            Message::StasisProfileActionDelete(scope, index) => {
+                self.stasis_profile_action_delete(scope, index);
+                Task::none()
+            }
+            Message::StasisProfileActionText(scope, index, field, value) => {
+                self.update_stasis_profile_action_text(scope, index, field, &value);
                 Task::none()
             }
             Message::RaffiText(field, value) => {
@@ -4241,20 +4377,42 @@ impl App {
                 Some("Stasis config is not UTF-8".to_owned()),
             ),
         };
+        let selected_profile = self
+            .stasis_form
+            .as_ref()
+            .and_then(|form| form.selected_profile.clone())
+            .filter(|name| baseline.values().profiles.contains_key(name));
         self.stasis_form = Some(StasisForm {
             values: baseline.values().clone(),
             baseline,
+            selected_profile,
             error,
         });
     }
 
+    fn stasis_selected_profile_mut(form: &mut StasisForm) -> Option<&mut StasisProfile> {
+        let name = form.selected_profile.clone()?;
+        form.values.profiles.get_mut(&name)
+    }
+
+    fn stasis_valid_profile_name(name: &str) -> bool {
+        !name.is_empty()
+            && name != "default"
+            && name.chars().all(|character| {
+                character.is_ascii_alphanumeric() || matches!(character, '_' | '-')
+            })
+    }
+
     fn update_stasis_text(&mut self, field: StasisField, value: &str) {
-        let Some(form) = &mut self.stasis_form else {
-            return;
-        };
+        if let Some(form) = &mut self.stasis_form {
+            Self::update_stasis_defaults_text(&mut form.values.default, field, value);
+        }
+        self.render_stasis_draft();
+    }
+
+    fn update_stasis_defaults_text(defaults: &mut StasisDefaults, field: StasisField, value: &str) {
         let option = (!value.is_empty()).then(|| value.to_owned());
         let number = |value: &str| value.parse::<u64>().ok();
-        let defaults = &mut form.values.default;
         match field {
             StasisField::PreSuspendCommand => defaults.pre_suspend_command = option,
             StasisField::PrepareSleepCommand => defaults.prepare_sleep_command = option,
@@ -4265,14 +4423,16 @@ impl App {
             StasisField::LowPowerTimeout => defaults.low_power_when_idle_timeout = number(value),
             _ => {}
         }
-        self.render_stasis_draft();
     }
 
     fn update_stasis_bool(&mut self, field: StasisField, value: bool) {
-        let Some(form) = &mut self.stasis_form else {
-            return;
-        };
-        let defaults = &mut form.values.default;
+        if let Some(form) = &mut self.stasis_form {
+            Self::update_stasis_defaults_bool(&mut form.values.default, field, value);
+        }
+        self.render_stasis_draft();
+    }
+
+    fn update_stasis_defaults_bool(defaults: &mut StasisDefaults, field: StasisField, value: bool) {
         match field {
             StasisField::EnableLoginctlIntegration => {
                 defaults.enable_loginctl_integration = Some(value);
@@ -4288,64 +4448,99 @@ impl App {
             StasisField::LowPowerWhenIdle => defaults.low_power_when_idle = Some(value),
             _ => {}
         }
-        self.render_stasis_draft();
     }
 
     fn stasis_list_add(&mut self, kind: StasisListKind) {
         if let Some(form) = &mut self.stasis_form {
-            kind.items_mut(&mut form.values.default)
-                .get_or_insert_with(Vec::new)
-                .push(StasisPattern::Literal(String::new()));
+            Self::stasis_defaults_list_add(&mut form.values.default, kind);
         }
         self.render_stasis_draft();
     }
 
+    fn stasis_defaults_list_add(defaults: &mut StasisDefaults, kind: StasisListKind) {
+        kind.items_mut(defaults)
+            .get_or_insert_with(Vec::new)
+            .push(StasisPattern::Literal(String::new()));
+    }
+
     fn stasis_list_delete(&mut self, kind: StasisListKind, index: usize) {
-        if let Some(form) = &mut self.stasis_form
-            && let Some(items) = kind.items_mut(&mut form.values.default).as_mut()
+        if let Some(form) = &mut self.stasis_form {
+            Self::stasis_defaults_list_delete(&mut form.values.default, kind, index);
+        }
+        self.render_stasis_draft();
+    }
+
+    fn stasis_defaults_list_delete(
+        defaults: &mut StasisDefaults,
+        kind: StasisListKind,
+        index: usize,
+    ) {
+        if let Some(items) = kind.items_mut(defaults).as_mut()
             && index < items.len()
         {
             items.remove(index);
         }
-        self.render_stasis_draft();
     }
 
     fn update_stasis_list_text(&mut self, kind: StasisListKind, index: usize, value: &str) {
-        if let Some(form) = &mut self.stasis_form
-            && let Some(items) = kind.items_mut(&mut form.values.default).as_mut()
+        if let Some(form) = &mut self.stasis_form {
+            Self::update_stasis_defaults_list_text(&mut form.values.default, kind, index, value);
+        }
+        self.render_stasis_draft();
+    }
+
+    fn update_stasis_defaults_list_text(
+        defaults: &mut StasisDefaults,
+        kind: StasisListKind,
+        index: usize,
+        value: &str,
+    ) {
+        if let Some(items) = kind.items_mut(defaults).as_mut()
             && let Some(slot) = items.get_mut(index)
         {
             *slot = StasisPattern::parse_text(value);
         }
-        self.render_stasis_draft();
     }
 
     fn stasis_action_add(&mut self, scope: StasisActionScope) {
         if let Some(form) = &mut self.stasis_form {
-            let actions = scope.actions_mut_or_insert(&mut form.values.default);
-            let mut name = "custom_action".to_owned();
-            let mut suffix = 2u32;
-            while actions.iter().any(|action| action.name == name) {
-                name = format!("custom_action_{suffix}");
-                suffix += 1;
-            }
-            actions.push(StasisAction {
-                name,
-                timeout: Some(0),
-                ..StasisAction::default()
-            });
+            Self::stasis_defaults_action_add(&mut form.values.default, scope);
         }
         self.render_stasis_draft();
     }
 
+    fn stasis_defaults_action_add(defaults: &mut StasisDefaults, scope: StasisActionScope) {
+        let actions = scope.actions_mut_or_insert(defaults);
+        let mut name = "custom_action".to_owned();
+        let mut suffix = 2u32;
+        while actions.iter().any(|action| action.name == name) {
+            name = format!("custom_action_{suffix}");
+            suffix += 1;
+        }
+        actions.push(StasisAction {
+            name,
+            timeout: Some(0),
+            ..StasisAction::default()
+        });
+    }
+
     fn stasis_action_delete(&mut self, scope: StasisActionScope, index: usize) {
-        if let Some(form) = &mut self.stasis_form
-            && let Some(actions) = scope.actions_mut(&mut form.values.default)
+        if let Some(form) = &mut self.stasis_form {
+            Self::stasis_defaults_action_delete(&mut form.values.default, scope, index);
+        }
+        self.render_stasis_draft();
+    }
+
+    fn stasis_defaults_action_delete(
+        defaults: &mut StasisDefaults,
+        scope: StasisActionScope,
+        index: usize,
+    ) {
+        if let Some(actions) = scope.actions_mut(defaults)
             && index < actions.len()
         {
             actions.remove(index);
         }
-        self.render_stasis_draft();
     }
 
     fn update_stasis_action_text(
@@ -4355,8 +4550,26 @@ impl App {
         field: StasisActionField,
         value: &str,
     ) {
-        if let Some(form) = &mut self.stasis_form
-            && let Some(actions) = scope.actions_mut(&mut form.values.default)
+        if let Some(form) = &mut self.stasis_form {
+            Self::update_stasis_defaults_action_text(
+                &mut form.values.default,
+                scope,
+                index,
+                field,
+                value,
+            );
+        }
+        self.render_stasis_draft();
+    }
+
+    fn update_stasis_defaults_action_text(
+        defaults: &mut StasisDefaults,
+        scope: StasisActionScope,
+        index: usize,
+        field: StasisActionField,
+        value: &str,
+    ) {
+        if let Some(actions) = scope.actions_mut(defaults)
             && let Some(action) = actions.get_mut(index)
         {
             let text = || {
@@ -4380,6 +4593,156 @@ impl App {
                     action.notify_seconds_before = number();
                 }
             }
+        }
+    }
+
+    fn stasis_profile_add(&mut self) {
+        if let Some(form) = &mut self.stasis_form {
+            let mut name = "profile".to_owned();
+            let mut suffix = 2u32;
+            while form.values.profiles.contains_key(&name) {
+                name = format!("profile_{suffix}");
+                suffix += 1;
+            }
+            form.values.profiles.insert(
+                name.clone(),
+                StasisProfile {
+                    mode: Some("overlay".to_owned()),
+                    values: StasisDefaults::default(),
+                },
+            );
+            form.selected_profile = Some(name);
+        }
+        self.render_stasis_draft();
+    }
+
+    fn stasis_profile_delete(&mut self, name: &str) {
+        if let Some(form) = &mut self.stasis_form
+            && form.values.profiles.remove(name).is_some()
+            && form.selected_profile.as_deref() == Some(name)
+        {
+            form.selected_profile = form.values.profiles.keys().next().cloned();
+        }
+        self.render_stasis_draft();
+    }
+
+    fn stasis_profile_select(&mut self, name: &str) {
+        if let Some(form) = &mut self.stasis_form
+            && form.values.profiles.contains_key(name)
+        {
+            form.selected_profile = Some(name.to_owned());
+        }
+    }
+
+    fn stasis_profile_rename(&mut self, value: &str) {
+        if let Some(form) = &mut self.stasis_form {
+            let Some(old) = form.selected_profile.clone() else {
+                return;
+            };
+            let name = value.trim();
+            if Self::stasis_valid_profile_name(name)
+                && (name == old || !form.values.profiles.contains_key(name))
+                && let Some(profile) = form.values.profiles.remove(&old)
+            {
+                form.values.profiles.insert(name.to_owned(), profile);
+                form.selected_profile = Some(name.to_owned());
+            }
+        }
+        self.render_stasis_draft();
+    }
+
+    fn stasis_profile_mode(&mut self, value: &str) {
+        if let Some(form) = &mut self.stasis_form
+            && let Some(profile) = Self::stasis_selected_profile_mut(form)
+        {
+            let mode = value.trim().to_ascii_lowercase();
+            if matches!(mode.as_str(), "overlay" | "fresh") {
+                profile.mode = Some(mode);
+            }
+        }
+        self.render_stasis_draft();
+    }
+
+    fn update_stasis_profile_text(&mut self, field: StasisField, value: &str) {
+        if let Some(form) = &mut self.stasis_form
+            && let Some(profile) = Self::stasis_selected_profile_mut(form)
+        {
+            Self::update_stasis_defaults_text(&mut profile.values, field, value);
+        }
+        self.render_stasis_draft();
+    }
+
+    fn update_stasis_profile_bool(&mut self, field: StasisField, value: bool) {
+        if let Some(form) = &mut self.stasis_form
+            && let Some(profile) = Self::stasis_selected_profile_mut(form)
+        {
+            Self::update_stasis_defaults_bool(&mut profile.values, field, value);
+        }
+        self.render_stasis_draft();
+    }
+
+    fn stasis_profile_list_add(&mut self, kind: StasisListKind) {
+        if let Some(form) = &mut self.stasis_form
+            && let Some(profile) = Self::stasis_selected_profile_mut(form)
+        {
+            Self::stasis_defaults_list_add(&mut profile.values, kind);
+        }
+        self.render_stasis_draft();
+    }
+
+    fn stasis_profile_list_delete(&mut self, kind: StasisListKind, index: usize) {
+        if let Some(form) = &mut self.stasis_form
+            && let Some(profile) = Self::stasis_selected_profile_mut(form)
+        {
+            Self::stasis_defaults_list_delete(&mut profile.values, kind, index);
+        }
+        self.render_stasis_draft();
+    }
+
+    fn update_stasis_profile_list_text(&mut self, kind: StasisListKind, index: usize, value: &str) {
+        if let Some(form) = &mut self.stasis_form
+            && let Some(profile) = Self::stasis_selected_profile_mut(form)
+        {
+            Self::update_stasis_defaults_list_text(&mut profile.values, kind, index, value);
+        }
+        self.render_stasis_draft();
+    }
+
+    fn stasis_profile_action_add(&mut self, scope: StasisActionScope) {
+        if let Some(form) = &mut self.stasis_form
+            && let Some(profile) = Self::stasis_selected_profile_mut(form)
+        {
+            Self::stasis_defaults_action_add(&mut profile.values, scope);
+        }
+        self.render_stasis_draft();
+    }
+
+    fn stasis_profile_action_delete(&mut self, scope: StasisActionScope, index: usize) {
+        if let Some(form) = &mut self.stasis_form
+            && let Some(profile) = Self::stasis_selected_profile_mut(form)
+        {
+            Self::stasis_defaults_action_delete(&mut profile.values, scope, index);
+        }
+        self.render_stasis_draft();
+    }
+
+    fn update_stasis_profile_action_text(
+        &mut self,
+        scope: StasisActionScope,
+        index: usize,
+        field: StasisActionField,
+        value: &str,
+    ) {
+        if let Some(form) = &mut self.stasis_form
+            && let Some(profile) = Self::stasis_selected_profile_mut(form)
+        {
+            Self::update_stasis_defaults_action_text(
+                &mut profile.values,
+                scope,
+                index,
+                field,
+                value,
+            );
         }
         self.render_stasis_draft();
     }
@@ -7890,6 +8253,107 @@ impl App {
         if let Some(error) = &form.error {
             items = items.push(text(self.tr("read-error", &[("error", error)])));
         }
+        for item in self.stasis_defaults_fields(StasisTarget::Default, defaults) {
+            items = items.push(item);
+        }
+        items = items.push(text(self.tr("stasis-profiles", &[])).size(20));
+        if form.values.profiles.is_empty() {
+            items = items.push(text(self.tr("stasis-profiles-empty", &[])));
+        } else {
+            for (name, profile) in &form.values.profiles {
+                let selected = form.selected_profile.as_deref() == Some(name.as_str());
+                let state_label = if selected {
+                    self.tr("stasis-profile-selected", &[])
+                } else {
+                    self.tr("stasis-profile-select", &[])
+                };
+                let select_button = button(text(state_label))
+                    .style(if selected {
+                        theme::primary_button
+                    } else {
+                        theme::sidebar_button
+                    })
+                    .on_press(Message::StasisProfileSelect(name.clone()));
+                let delete_button = button(text(self.tr("delete", &[])))
+                    .style(theme::danger_button)
+                    .on_press(Message::StasisProfileDelete(name.clone()));
+                items = items.push(
+                    container(
+                        row![
+                            text(name.clone()),
+                            text(profile.mode.clone().unwrap_or_else(|| "-".to_owned())),
+                            select_button,
+                            delete_button,
+                        ]
+                        .spacing(8),
+                    )
+                    .padding(4),
+                );
+            }
+        }
+        items = items.push(
+            button(text(self.tr("stasis-profile-add", &[])))
+                .style(theme::primary_button)
+                .on_press(Message::StasisProfileAdd),
+        );
+        if let Some((name, profile)) = form
+            .selected_profile
+            .as_ref()
+            .and_then(|name| form.values.profiles.get_key_value(name))
+        {
+            let name = name.clone();
+            items = items.push(
+                text(format!(
+                    "{}: {}",
+                    self.tr("stasis-profile-editor", &[]),
+                    name
+                ))
+                .size(16),
+            );
+            items = items.push(
+                row![
+                    text(self.tr("stasis-profile-name", &[])),
+                    text_input("e.g. gaming", &name)
+                        .on_input(Message::StasisProfileRename)
+                        .width(Fill),
+                ]
+                .spacing(8),
+            );
+            let mode_options = vec!["overlay".to_owned(), "fresh".to_owned()];
+            items = items.push(
+                row![
+                    text(self.tr("stasis-profile-mode", &[])),
+                    pick_list(mode_options, profile.mode.clone(), move |value| {
+                        Message::StasisProfileMode(value)
+                    })
+                    .width(Fill),
+                ]
+                .spacing(8),
+            );
+            for item in self.stasis_defaults_fields(StasisTarget::Profile, &profile.values) {
+                items = items.push(item);
+            }
+        }
+        items = items.push(self.view_editor_actions(Component::Stasis, dirty));
+        if let Some(state) = &self.validation
+            && state.component == Component::Stasis
+            && !matches!(&state.result, Ok(report) if report.is_valid())
+        {
+            items = items.push(
+                button(text(self.tr("validation-open", &[])))
+                    .style(theme::danger_button)
+                    .on_press(Message::OpenValidation),
+            );
+        }
+        items.into()
+    }
+
+    fn stasis_defaults_fields(
+        &self,
+        target: StasisTarget,
+        defaults: &StasisDefaults,
+    ) -> Vec<Element<'_, Message>> {
+        let mut items = Vec::new();
         for (label, checked, field) in [
             (
                 "stasis-loginctl",
@@ -7937,18 +8401,20 @@ impl App {
                 StasisField::NotifyBeforeAction,
             ),
         ] {
-            items = items.push(
+            items.push(
                 checkbox(checked)
                     .label(self.tr(label, &[]))
-                    .on_toggle(move |value| Message::StasisBool(field, value)),
+                    .on_toggle(move |value| target.boolean(field, value))
+                    .into(),
             );
         }
-        items = items.push(self.stasis_text_field(
+        items.push(self.stasis_text_field_for(
+            target,
             "stasis-debounce",
             number_text(defaults.debounce_seconds),
             StasisField::DebounceSeconds,
         ));
-        items = items.push(text(self.tr("stasis-lid", &[])).size(20));
+        items.push(text(self.tr("stasis-lid", &[])).size(20).into());
         for (label, value, field) in [
             (
                 "stasis-lid-close",
@@ -7961,35 +8427,40 @@ impl App {
                 StasisField::LidOpenAction,
             ),
         ] {
-            items = items.push(self.stasis_text_field(label, value, field));
+            items.push(self.stasis_text_field_for(target, label, value, field));
         }
-        items = items.push(text(self.tr("stasis-power", &[])).size(20));
-        items = items.push(
+        items.push(text(self.tr("stasis-power", &[])).size(20).into());
+        items.push(
             checkbox(defaults.low_power_when_idle.unwrap_or(false))
                 .label(self.tr("stasis-low-power", &[]))
-                .on_toggle(|value| Message::StasisBool(StasisField::LowPowerWhenIdle, value)),
+                .on_toggle(move |value| target.boolean(StasisField::LowPowerWhenIdle, value))
+                .into(),
         );
-        items = items.push(self.stasis_text_field(
+        items.push(self.stasis_text_field_for(
+            target,
             "stasis-low-power-timeout",
             number_text(defaults.low_power_when_idle_timeout),
             StasisField::LowPowerTimeout,
         ));
-        items = items.push(self.stasis_text_field(
+        items.push(self.stasis_text_field_for(
+            target,
             "stasis-pre-suspend",
             defaults.pre_suspend_command.clone().unwrap_or_default(),
             StasisField::PreSuspendCommand,
         ));
-        items = items.push(self.stasis_text_field(
+        items.push(self.stasis_text_field_for(
+            target,
             "stasis-prepare-sleep",
             defaults.prepare_sleep_command.clone().unwrap_or_default(),
             StasisField::PrepareSleepCommand,
         ));
-        items = items.push(self.stasis_text_field(
+        items.push(self.stasis_text_field_for(
+            target,
             "stasis-notification-icon",
             defaults.notification_icon.clone().unwrap_or_default(),
             StasisField::NotificationIcon,
         ));
-        items = items.push(text(self.tr("stasis-lists", &[])).size(20));
+        items.push(text(self.tr("stasis-lists", &[])).size(20).into());
         for kind in [
             StasisListKind::GameBlacklist,
             StasisListKind::ExtraGames,
@@ -7998,33 +8469,23 @@ impl App {
             StasisListKind::SuspendInhibitApps,
             StasisListKind::SuspendInhibitMedia,
         ] {
-            items = items.push(self.view_stasis_list(kind, defaults));
+            items.push(self.view_stasis_list(target, kind, defaults));
         }
-        items = items.push(text(self.tr("stasis-actions", &[])).size(20));
+        items.push(text(self.tr("stasis-actions", &[])).size(20).into());
         for scope in [
             StasisActionScope::Default,
             StasisActionScope::Ac,
             StasisActionScope::Battery,
         ] {
             let actions = scope.actions(defaults).unwrap_or(&[]);
-            items = items.push(self.view_stasis_actions(scope, actions));
+            items.push(self.view_stasis_actions(target, scope, actions));
         }
-        items = items.push(self.view_editor_actions(Component::Stasis, dirty));
-        if let Some(state) = &self.validation
-            && state.component == Component::Stasis
-            && !matches!(&state.result, Ok(report) if report.is_valid())
-        {
-            items = items.push(
-                button(text(self.tr("validation-open", &[])))
-                    .style(theme::danger_button)
-                    .on_press(Message::OpenValidation),
-            );
-        }
-        items.into()
+        items
     }
 
-    fn stasis_text_field(
+    fn stasis_text_field_for(
         &self,
+        target: StasisTarget,
         label: &str,
         value: impl Into<String>,
         field: StasisField,
@@ -8033,7 +8494,7 @@ impl App {
         row![
             text(self.tr(label, &[])),
             text_input(field.placeholder(), &value)
-                .on_input(move |value| Message::StasisText(field, value))
+                .on_input(move |value| target.text(field, value))
                 .width(Fill),
         ]
         .spacing(8)
@@ -8042,6 +8503,7 @@ impl App {
 
     fn view_stasis_list(
         &self,
+        target: StasisTarget,
         kind: StasisListKind,
         defaults: &StasisDefaults,
     ) -> Element<'_, Message> {
@@ -8052,11 +8514,11 @@ impl App {
             section = section.push(
                 row![
                     text_input("literal or r\"regex\"", &value)
-                        .on_input(move |value| Message::StasisListText(kind, index, value))
+                        .on_input(move |value| target.list_text(kind, index, value))
                         .width(Fill),
                     button(text(self.tr("delete", &[])))
                         .style(theme::danger_button)
-                        .on_press(Message::StasisListDelete(kind, index)),
+                        .on_press(target.list_delete(kind, index)),
                 ]
                 .spacing(8),
             );
@@ -8064,13 +8526,14 @@ impl App {
         section = section.push(
             button(text(self.tr("stasis-list-add", &[])))
                 .style(theme::primary_button)
-                .on_press(Message::StasisListAdd(kind)),
+                .on_press(target.list_add(kind)),
         );
         section.into()
     }
 
     fn view_stasis_actions(
         &self,
+        target: StasisTarget,
         scope: StasisActionScope,
         actions: &[StasisAction],
     ) -> Element<'_, Message> {
@@ -8081,12 +8544,12 @@ impl App {
                     text(self.tr("stasis-action-name", &[])),
                     text_input("startup, dpms, custom_name", &action.name)
                         .on_input(move |value| {
-                            Message::StasisActionText(scope, index, StasisActionField::Name, value)
+                            target.action_text(scope, index, StasisActionField::Name, value)
                         })
                         .width(Fill),
                     button(text(self.tr("delete", &[])))
                         .style(theme::danger_button)
-                        .on_press(Message::StasisActionDelete(scope, index)),
+                        .on_press(target.action_delete(scope, index)),
                 ]
                 .spacing(8)
             ]
@@ -8105,7 +8568,7 @@ impl App {
                         text(self.tr(field.label_key(), &[])),
                         text_input(field.placeholder(), &value)
                             .on_input(move |value| {
-                                Message::StasisActionText(scope, index, field, value)
+                                target.action_text(scope, index, field, value)
                             })
                             .width(Fill),
                     ]
@@ -8117,7 +8580,7 @@ impl App {
         section = section.push(
             button(text(self.tr("stasis-action-add", &[])))
                 .style(theme::primary_button)
-                .on_press(Message::StasisActionAdd(scope)),
+                .on_press(target.action_add(scope)),
         );
         section.into()
     }

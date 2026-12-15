@@ -1,7 +1,7 @@
 # Handoff
 
 **Active state:** `state/session-state.json`
-**Release:** `v0.45.0`
+**Release:** `v0.46.0`
 **Changelog:** `CHANGELOG.md`
 
 ## Current position

@@ -133,6 +133,21 @@ fn stasis_list_and_action_keys_exist_in_both_locales() {
 }
 
 #[test]
+fn stasis_profile_keys_exist_in_both_locales() {
+    let keys = [
+        "stasis-profiles",
+        "stasis-profiles-empty",
+        "stasis-profile-add",
+        "stasis-profile-name",
+        "stasis-profile-mode",
+        "stasis-profile-select",
+        "stasis-profile-selected",
+        "stasis-profile-editor",
+    ];
+    assert_keys_in_both_locales(&keys);
+}
+
+#[test]
 fn every_gui_catalog_key_exists_in_both_locales() {
     let source = include_str!("../../src/desktop-settings-gui/app.rs");
     let mut keys = BTreeSet::new();

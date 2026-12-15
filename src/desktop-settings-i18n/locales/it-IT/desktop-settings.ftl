@@ -561,6 +561,14 @@ stasis-action-resume = Comando di ripresa
 stasis-action-notification = Notifica
 stasis-action-notification-icon = Icona notifica
 stasis-action-notify-before = Notifica secondi prima
+stasis-profiles = Profili
+stasis-profiles-empty = Nessun profilo presente.
+stasis-profile-add = Aggiungi profilo
+stasis-profile-name = Nome profilo
+stasis-profile-mode = Modalità
+stasis-profile-select = Seleziona
+stasis-profile-selected = Selezionato
+stasis-profile-editor = Editor profilo
 
 section-raffi-title = Raffi
 section-raffi-desc = Modifica ~/.config/raffi/raffi.yaml.

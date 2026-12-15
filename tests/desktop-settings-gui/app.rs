@@ -1900,6 +1900,260 @@ fn stasis_lists_actions_and_chassis_reach_the_file() {
 }
 
 #[test]
+fn stasis_profile_editor_updates_fields_lists_actions_and_preserves_comments() {
+    let path = temp_config(
+        "stasis-profile-editor",
+        b"default:\n  monitor_games true\nend\n\ngaming:\n  # profile comment\n  mode \"overlay\"\n  unknown_profile_key \"keep me\"\n  monitor_games true\n  debounce_seconds 5\n\n  mystery_profile:\n    alpha 1\n  end\n\n  suspend:\n    timeout 600\n    command \"systemctl suspend\"\n  end\nend\n\nwork:\n  mode \"fresh\"\n  monitor_games false\nend\n",
+    );
+    let mut app = App::for_test(
+        Args {
+            ashell_config: None,
+            niri_config: None,
+            greetd_config: None,
+            regreet_config: None,
+            veila_config: None,
+            stasis_config: Some(path.clone()),
+            raffi_config: None,
+            mimeapps_config: None,
+            lang: None,
+        },
+        Detection {
+            ashell: None,
+            ashell_validate: None,
+            niri: None,
+            greetd: None,
+            regreet: None,
+            veila: None,
+            stasis: Some(PathBuf::from("/bin/stasis")),
+            raffi: None,
+            awww: None,
+        },
+    );
+    let _ = app.update(Message::SelectComponent(Component::Stasis));
+    let _ = app.update(Message::StasisProfileSelect("gaming".to_owned()));
+    let _ = app.update(Message::StasisProfileMode("fresh".to_owned()));
+    let _ = app.update(Message::StasisProfileBool(StasisField::MonitorGames, false));
+    let _ = app.update(Message::StasisProfileBool(
+        StasisField::LowPowerWhenIdle,
+        true,
+    ));
+    let _ = app.update(Message::StasisProfileText(
+        StasisField::DebounceSeconds,
+        "12".to_owned(),
+    ));
+    let _ = app.update(Message::StasisProfileText(
+        StasisField::PreSuspendCommand,
+        "loginctl lock-session".to_owned(),
+    ));
+    let _ = app.update(Message::StasisProfileText(
+        StasisField::PrepareSleepCommand,
+        "hyprlock".to_owned(),
+    ));
+    let _ = app.update(Message::StasisProfileText(
+        StasisField::NotificationIcon,
+        "dialog-warning".to_owned(),
+    ));
+    let _ = app.update(Message::StasisProfileListAdd(StasisListKind::GameBlacklist));
+    let _ = app.update(Message::StasisProfileListText(
+        StasisListKind::GameBlacklist,
+        0,
+        "r\"steam.*\"".to_owned(),
+    ));
+    let _ = app.update(Message::StasisProfileListAdd(StasisListKind::InhibitApps));
+    let _ = app.update(Message::StasisProfileListText(
+        StasisListKind::InhibitApps,
+        0,
+        "mpv".to_owned(),
+    ));
+    let _ = app.update(Message::StasisProfileActionText(
+        StasisActionScope::Default,
+        0,
+        StasisActionField::Timeout,
+        "900".to_owned(),
+    ));
+    let _ = app.update(Message::StasisProfileActionAdd(StasisActionScope::Default));
+    let _ = app.update(Message::StasisProfileActionText(
+        StasisActionScope::Default,
+        1,
+        StasisActionField::Name,
+        "early_dpms".to_owned(),
+    ));
+    let _ = app.update(Message::StasisProfileActionText(
+        StasisActionScope::Default,
+        1,
+        StasisActionField::Timeout,
+        "120".to_owned(),
+    ));
+    let _ = app.update(Message::StasisProfileActionText(
+        StasisActionScope::Default,
+        1,
+        StasisActionField::Command,
+        "hyprctl dispatch dpms off".to_owned(),
+    ));
+    let _ = app.update(Message::StasisProfileActionAdd(StasisActionScope::Ac));
+    let _ = app.update(Message::StasisProfileActionText(
+        StasisActionScope::Ac,
+        0,
+        StasisActionField::Name,
+        "lock_screen".to_owned(),
+    ));
+    let _ = app.update(Message::StasisProfileActionText(
+        StasisActionScope::Ac,
+        0,
+        StasisActionField::Timeout,
+        "30".to_owned(),
+    ));
+    let _ = app.update(Message::StasisProfileActionAdd(StasisActionScope::Battery));
+    let _ = app.update(Message::StasisProfileActionText(
+        StasisActionScope::Battery,
+        0,
+        StasisActionField::Name,
+        "dpms".to_owned(),
+    ));
+    let _ = app.update(Message::StasisProfileActionText(
+        StasisActionScope::Battery,
+        0,
+        StasisActionField::Command,
+        "hyprctl dispatch dpms off".to_owned(),
+    ));
+    let _ = app.update(Message::Apply(Component::Stasis));
+
+    let rendered = std::fs::read_to_string(&path).unwrap();
+    assert!(rendered.contains("# profile comment"));
+    assert!(rendered.contains("unknown_profile_key \"keep me\""));
+    assert!(rendered.contains("mystery_profile:"));
+    assert!(rendered.contains("alpha 1"));
+    let config = StasisConfig::parse(&rendered).unwrap();
+    let gaming = config
+        .values()
+        .profiles
+        .get("gaming")
+        .expect("gaming profile");
+    assert_eq!(gaming.mode.as_deref(), Some("fresh"));
+    assert_eq!(gaming.values.monitor_games, Some(false));
+    assert_eq!(gaming.values.low_power_when_idle, Some(true));
+    assert_eq!(gaming.values.debounce_seconds, Some(12));
+    assert_eq!(
+        gaming.values.pre_suspend_command.as_deref(),
+        Some("loginctl lock-session")
+    );
+    assert_eq!(
+        gaming.values.prepare_sleep_command.as_deref(),
+        Some("hyprlock")
+    );
+    assert_eq!(
+        gaming.values.notification_icon.as_deref(),
+        Some("dialog-warning")
+    );
+    assert_eq!(
+        gaming.values.game_blacklist,
+        Some(vec![desktop_settings_model::stasis::StasisPattern::Regex(
+            "steam.*".to_owned()
+        )])
+    );
+    assert_eq!(
+        gaming.values.inhibit_apps,
+        Some(vec![
+            desktop_settings_model::stasis::StasisPattern::Literal("mpv".to_owned())
+        ])
+    );
+    assert_eq!(gaming.values.actions.len(), 2);
+    assert_eq!(gaming.values.actions[0].name, "suspend");
+    assert_eq!(gaming.values.actions[0].timeout, Some(900));
+    assert_eq!(gaming.values.actions[1].name, "early_dpms");
+    assert_eq!(gaming.values.actions[1].timeout, Some(120));
+    let ac = gaming.values.ac.as_ref().expect("profile ac");
+    assert_eq!(ac[0].name, "lock_screen");
+    assert_eq!(ac[0].timeout, Some(30));
+    let battery = gaming.values.battery.as_ref().expect("profile battery");
+    assert_eq!(battery[0].name, "dpms");
+    assert_eq!(
+        battery[0].command.as_deref(),
+        Some("hyprctl dispatch dpms off")
+    );
+    let work = config.values().profiles.get("work").expect("work profile");
+    assert_eq!(work.mode.as_deref(), Some("fresh"));
+    assert_eq!(work.values.monitor_games, Some(false));
+}
+
+#[test]
+fn stasis_profile_table_adds_renames_and_deletes() {
+    let path = temp_config(
+        "stasis-profile-table",
+        b"default:\n  monitor_games true\nend\n\ngaming:\n  # keep gaming\n  mode \"overlay\"\n  monitor_games true\nend\n\nwork:\n  # work comment\n  mode \"fresh\"\n  debounce_seconds 30\nend\n",
+    );
+    let mut app = App::for_test(
+        Args {
+            ashell_config: None,
+            niri_config: None,
+            greetd_config: None,
+            regreet_config: None,
+            veila_config: None,
+            stasis_config: Some(path.clone()),
+            raffi_config: None,
+            mimeapps_config: None,
+            lang: None,
+        },
+        Detection {
+            ashell: None,
+            ashell_validate: None,
+            niri: None,
+            greetd: None,
+            regreet: None,
+            veila: None,
+            stasis: Some(PathBuf::from("/bin/stasis")),
+            raffi: None,
+            awww: None,
+        },
+    );
+    let _ = app.update(Message::SelectComponent(Component::Stasis));
+    let _ = app.update(Message::StasisProfileAdd);
+    let _ = app.update(Message::StasisProfileRename("travel".to_owned()));
+    let _ = app.update(Message::StasisProfileMode("fresh".to_owned()));
+    let _ = app.update(Message::StasisProfileBool(StasisField::MonitorMedia, false));
+    let _ = app.update(Message::StasisProfileListAdd(
+        StasisListKind::MediaBlacklist,
+    ));
+    let _ = app.update(Message::StasisProfileListText(
+        StasisListKind::MediaBlacklist,
+        0,
+        "vlc".to_owned(),
+    ));
+    let _ = app.update(Message::Apply(Component::Stasis));
+
+    let config = StasisConfig::parse(std::fs::read_to_string(&path).unwrap()).unwrap();
+    let travel = config
+        .values()
+        .profiles
+        .get("travel")
+        .expect("travel profile");
+    assert_eq!(travel.mode.as_deref(), Some("fresh"));
+    assert_eq!(travel.values.monitor_media, Some(false));
+    assert_eq!(
+        travel.values.media_blacklist,
+        Some(vec![
+            desktop_settings_model::stasis::StasisPattern::Literal("vlc".to_owned())
+        ])
+    );
+    assert!(config.values().profiles.contains_key("gaming"));
+    assert!(config.values().profiles.contains_key("work"));
+
+    let _ = app.update(Message::StasisProfileSelect("travel".to_owned()));
+    let _ = app.update(Message::StasisProfileRename("gaming".to_owned()));
+    let _ = app.update(Message::StasisProfileSelect("work".to_owned()));
+    let _ = app.update(Message::StasisProfileDelete("work".to_owned()));
+    let _ = app.update(Message::Apply(Component::Stasis));
+
+    let rendered = std::fs::read_to_string(&path).unwrap();
+    assert!(rendered.contains("# keep gaming"));
+    assert!(!rendered.contains("# work comment"));
+    let config = StasisConfig::parse(rendered).unwrap();
+    assert!(!config.values().profiles.contains_key("work"));
+    assert!(config.values().profiles.contains_key("gaming"));
+    assert!(config.values().profiles.contains_key("travel"));
+}
+
+#[test]
 fn raffi_fields_reach_the_file() {
     let path = temp_config(
         "raffi",

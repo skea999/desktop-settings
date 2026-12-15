@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.46.0] — 2026-12-15
+
+### Added
+
+- Stasis profile GUI table/editor in the Stasis section: add, select, rename,
+  and delete profiles; edit `mode` (`overlay`/`fresh`), scalar fields, list
+  knobs, and action blocks with `ac`/`battery` overrides. GUI write tests cover
+  parsed profile values, unknown-field/profile-comment preservation, and i18n
+  key parity in both locales.
+
 ## [0.45.0] — 2026-12-15
 
 ### Added
