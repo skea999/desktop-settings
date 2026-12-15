@@ -3046,9 +3046,7 @@ fn niri_output_extras_switch_and_recent_gui_reach_the_file() {
     ] {
         let _ = app.update(Message::NiriText(field, value.to_owned()));
     }
-    for field in [NiriField::RecentWindowsOff, NiriField::RecentWindowsOn] {
-        let _ = app.update(Message::NiriBool(field, true));
-    }
+    let _ = app.update(Message::NiriBool(NiriField::RecentWindowsOff, true));
     let _ = app.update(Message::Apply(Component::Niri));
 
     let rendered = std::fs::read_to_string(&path).unwrap();

@@ -1401,7 +1401,7 @@ fn veila_set_visuals_and_layered_paths_validate() {
         "--config",
         path.to_str().unwrap(),
     ]);
-    assert_eq!(invalid.status.code(), Some(1));
+    assert_eq!(invalid.status.code(), Some(2));
     let validate = run(&["validate", "veila", "--config", path.to_str().unwrap()]);
     assert!(validate.status.success(), "{}", stderr(&validate));
 }
@@ -2874,7 +2874,7 @@ input {
         Option<&'a str>,
         Option<&'a str>,
     );
-    let cases: [Case; 26] = [
+    let cases: [Case; 21] = [
         (
             "layout-preset-column-widths",
             "add",
@@ -2998,12 +2998,14 @@ input {
             Some("1"),
             Some("eDP-1"),
         ),
-        ("tablet-calibration-matrix", "add", "1.0", None, None, None),
-        ("tablet-calibration-matrix", "add", "0.0", None, None, None),
-        ("tablet-calibration-matrix", "add", "0.0", None, None, None),
-        ("tablet-calibration-matrix", "add", "0.0", None, None, None),
-        ("tablet-calibration-matrix", "add", "1.0", None, None, None),
-        ("tablet-calibration-matrix", "add", "0.0", None, None, None),
+        (
+            "tablet-calibration-matrix",
+            "add",
+            "[1.0, 0.0, 0.0, 0.0, 1.0, 0.0]",
+            None,
+            None,
+            None,
+        ),
         (
             "tablet-calibration-matrix",
             "update",
@@ -3042,16 +3044,14 @@ input {
             stderr(&output)
         );
     }
-    for (action, data) in [("add", "1.0"), ("add", "0.0")] {
-        let output = run_item(
-            "niri",
-            "touch-calibration-matrix",
-            action,
-            &["--data", data],
-            &path,
-        );
-        assert!(output.status.success(), "{}", stderr(&output));
-    }
+    let output = run_item(
+        "niri",
+        "touch-calibration-matrix",
+        "add",
+        &["--data", "[1.0, 0.0, 0.0, 0.0, 1.0, 0.0]"],
+        &path,
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
 
     let set = run(&[
         "set",
@@ -3090,7 +3090,10 @@ input {
         values.input_tablet.calibration_matrix,
         Some(vec![0.5, 1.0, 0.0, 0.0, 1.0, 0.0])
     );
-    assert_eq!(values.input_touch.calibration_matrix, Some(vec![1.0, 0.0]));
+    assert_eq!(
+        values.input_touch.calibration_matrix,
+        Some(vec![1.0, 0.0, 0.0, 0.0, 1.0, 0.0])
+    );
 }
 
 #[test]
@@ -3240,4 +3243,182 @@ fn raffi_runs_every_general_setting_from_cli() {
     for marker in ["ui_type", "terminal_classes", "main_view", "fallbacks"] {
         assert!(rendered.contains(marker), "{marker}: {rendered}");
     }
+}
+
+#[test]
+fn veila_set_validates_typed_paths_ranges_and_control_chars() {
+    use desktop_settings_model::veila::VeilaConfig;
+
+    let path = temp_config("veila-typed-set", b"theme = \"normandy\"\n");
+    for (key, value) in [
+        ("visuals.grid.major_every", "4"),
+        ("visuals.input.font_size", "16"),
+        ("idle.lock_after_seconds", "600"),
+    ] {
+        let output = run(&[
+            "set",
+            "veila",
+            "--path",
+            key,
+            "--value",
+            value,
+            "--config",
+            path.to_str().unwrap(),
+        ]);
+        assert!(output.status.success(), "{key}: {}", stderr(&output));
+    }
+    let invalid = [
+        ("unknown.path", "1"),
+        ("visuals.input.unknown", "1"),
+        ("visuals.grid.major_every", "300"),
+        ("visuals.input.width", "70000"),
+        ("visuals.input.x", "40000"),
+        ("idle.lock_after_seconds", "nan"),
+        ("theme", "\"bad\u{7}theme\""),
+        ("idle.enabled", "\"yes\""),
+    ];
+    for (key, value) in invalid {
+        let output = run(&[
+            "set",
+            "veila",
+            "--path",
+            key,
+            "--value",
+            value,
+            "--config",
+            path.to_str().unwrap(),
+        ]);
+        assert_eq!(output.status.code(), Some(2), "accepted {key}={value}");
+    }
+    let values = VeilaConfig::parse(fs::read_to_string(&path).unwrap())
+        .expect("parse Veila")
+        .into_values();
+    assert_eq!(values.theme.as_deref(), Some("normandy"));
+    assert_eq!(
+        values
+            .visuals
+            .as_ref()
+            .and_then(|visuals| visuals.grid.as_ref())
+            .and_then(|grid| grid.major_every),
+        Some(4)
+    );
+    assert_eq!(
+        values
+            .idle
+            .as_ref()
+            .and_then(|idle| idle.lock_after_seconds),
+        Some(600)
+    );
+}
+
+#[test]
+fn veila_named_list_adds_require_identity_and_blobs_stay_indexed() {
+    let path = temp_config("veila-named-add", b"[background]\nmode = \"file\"\n");
+    for (kind, data) in [
+        ("background-outputs", "{\"path\":\"/x.png\"}"),
+        ("background-outputs", "{\"name\":\"\",\"path\":\"/x.png\"}"),
+        ("visuals-backdrop", "{\"enabled\":true}"),
+        ("visuals-backdrop", "{\"name\":\"\",\"enabled\":true}"),
+        ("visuals-layer", "{\"kind\":\"icon\"}"),
+        ("visuals-layer", "{\"name\":\"  \",\"kind\":\"icon\"}"),
+    ] {
+        let output = run_item("veila", kind, "add", &["--data", data], &path);
+        assert_eq!(output.status.code(), Some(2), "accepted {kind} {data}");
+    }
+    let output = run_item(
+        "veila",
+        "background-outputs",
+        "add",
+        &["--data", "{\"name\":\"eDP-1\",\"path\":\"/x.png\"}"],
+        &path,
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    let output = run_item(
+        "veila",
+        "background-outputs",
+        "update",
+        &["--key", "eDP-1", "--data", "{\"name\":\"\"}"],
+        &path,
+    );
+    assert_eq!(output.status.code(), Some(2));
+    let output = run_item(
+        "veila",
+        "layered-blobs",
+        "add",
+        &["--data", "{\"color\":\"#ffffff\"}"],
+        &path,
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    let output = run_item(
+        "veila",
+        "visuals-backdrop",
+        "add",
+        &["--data", "{\"name\":\"card\",\"enabled\":true}"],
+        &path,
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    let output = run_item(
+        "veila",
+        "visuals-layer",
+        "add",
+        &["--data", "{\"name\":\"header\",\"kind\":\"icon\"}"],
+        &path,
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+}
+
+#[test]
+fn niri_calibration_matrix_items_require_six_finite_values() {
+    let path = temp_config(
+        "niri-calibration-items",
+        b"input {\n    tablet {\n    }\n    touch {\n    }\n}\n",
+    );
+    for kind in ["tablet-calibration-matrix", "touch-calibration-matrix"] {
+        let single = run_item("niri", kind, "add", &["--data", "1.0"], &path);
+        assert_eq!(
+            single.status.code(),
+            Some(2),
+            "{kind} accepted single value"
+        );
+        let array = run_item(
+            "niri",
+            kind,
+            "add",
+            &["--data", "[1.0, 0.0, 0.0, 0.0, 1.0, 0.0]"],
+            &path,
+        );
+        assert!(array.status.success(), "{}", stderr(&array));
+    }
+    let invalid_number = run_item(
+        "niri",
+        "touch-calibration-matrix",
+        "add",
+        &["--data", "NaN"],
+        &path,
+    );
+    assert_eq!(invalid_number.status.code(), Some(2));
+    let update = run_item(
+        "niri",
+        "tablet-calibration-matrix",
+        "update",
+        &["--index", "1", "--data", "0.5"],
+        &path,
+    );
+    assert!(update.status.success(), "{}", stderr(&update));
+    let moved = run_item(
+        "niri",
+        "tablet-calibration-matrix",
+        "move",
+        &["--index", "0", "--to", "1"],
+        &path,
+    );
+    assert!(moved.status.success(), "{}", stderr(&moved));
+    let delete = run_item(
+        "niri",
+        "tablet-calibration-matrix",
+        "delete",
+        &["--index", "0"],
+        &path,
+    );
+    assert_eq!(delete.status.code(), Some(2));
 }

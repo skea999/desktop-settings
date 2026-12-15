@@ -271,3 +271,101 @@ fn reads_and_writes_background_and_now_playing() {
         Some(9)
     );
 }
+
+#[test]
+fn apply_reconciles_arrays_of_tables_and_preserves_source_details() {
+    use desktop_settings_model::veila::{BackgroundOutput, LayeredBlob};
+
+    let source = r##"# top
+[background]
+mode = "file"
+
+[[background.outputs]]
+# first output
+name = "eDP-1"
+path = "/a.png"
+custom_output = "keep-a"
+
+[[background.outputs]]
+# second output
+name = "HDMI-A-1"
+path = "/b.png"
+custom_output = "keep-b"
+
+[background.layered.base]
+mode = "solid"
+color = "#101010"
+custom_base = "keep-base"
+
+[[background.layered.blobs]]
+# first blob
+color = "#111111"
+opacity = 10
+custom_blob = "keep-blob"
+"##;
+    let config = VeilaConfig::parse(source).expect("parse arrays");
+    let mut desired = config.values().clone();
+    let background = desired.background.as_mut().unwrap();
+    background.outputs.remove(1);
+    background.outputs.insert(
+        0,
+        BackgroundOutput {
+            name: "DP-1".to_owned(),
+            path: "/new.png".to_owned(),
+        },
+    );
+    let layered = background.layered.as_mut().unwrap();
+    layered.base = None;
+    layered.blobs[0].opacity = Some(42);
+    layered.blobs.push(LayeredBlob {
+        color: Some("#222222".to_owned()),
+        ..Default::default()
+    });
+
+    let rendered = apply(&config, &desired).expect("apply arrays");
+    let reparsed = VeilaConfig::parse(&rendered).expect("reparse arrays");
+    let output = reparsed.values().background.as_ref().unwrap();
+    let names: Vec<&str> = output
+        .outputs
+        .iter()
+        .map(|item| item.name.as_str())
+        .collect();
+    assert_eq!(names, ["DP-1", "eDP-1"]);
+    assert_eq!(output.outputs[1].path, "/a.png");
+    let layered = output.layered.as_ref().unwrap();
+    assert_eq!(layered.blobs.len(), 2);
+    assert_eq!(layered.blobs[0].opacity, Some(42));
+    assert_eq!(layered.blobs[1].color.as_deref(), Some("#222222"));
+
+    assert!(rendered.contains("# first output"), "{rendered}");
+    assert!(
+        rendered.contains("custom_output = \"keep-a\""),
+        "{rendered}"
+    );
+    assert!(!rendered.contains("HDMI-A-1"), "{rendered}");
+    assert!(
+        !rendered.contains("custom_output = \"keep-b\""),
+        "{rendered}"
+    );
+    assert!(rendered.contains("# first blob"), "{rendered}");
+    assert!(
+        rendered.contains("custom_blob = \"keep-blob\""),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("custom_base = \"keep-base\""),
+        "{rendered}"
+    );
+    assert!(rendered.contains("[background.layered.base]"), "{rendered}");
+    assert!(!rendered.contains("mode = \"solid\""), "{rendered}");
+    assert!(!rendered.contains("#101010"), "{rendered}");
+}
+
+#[test]
+fn apply_rejects_control_characters_in_strings() {
+    let config = VeilaConfig::parse("theme = \"normandy\"\n").expect("parse");
+    let mut desired = config.values().clone();
+    desired.theme = Some("bad\u{7}theme".to_owned());
+    let error = apply(&config, &desired).expect_err("control character");
+    assert!(matches!(error, Error::Invalid(_)));
+}

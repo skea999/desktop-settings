@@ -14,6 +14,37 @@ pub use values::{
     NiriVrr, NiriWindowRule, NiriWorkspace,
 };
 
+/// Number of entries required in an input calibration matrix.
+pub const CALIBRATION_MATRIX_LEN: usize = 6;
+
+/// Parse a comma-separated calibration matrix with exactly six finite values.
+pub fn parse_calibration_matrix(text: &str) -> Result<Vec<f64>, String> {
+    let matrix = text
+        .split(',')
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+        .map(|item| {
+            item.parse::<f64>()
+                .map_err(|_| "calibration-matrix needs six numbers".to_owned())
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    validate_calibration_matrix(&matrix)?;
+    Ok(matrix)
+}
+
+/// Validate an input calibration matrix: exactly six finite values.
+pub fn validate_calibration_matrix(matrix: &[f64]) -> Result<(), String> {
+    if matrix.len() != CALIBRATION_MATRIX_LEN {
+        return Err(format!(
+            "calibration-matrix needs exactly {CALIBRATION_MATRIX_LEN} numbers"
+        ));
+    }
+    if matrix.iter().any(|value| !value.is_finite()) {
+        return Err("calibration-matrix numbers must be finite".to_owned());
+    }
+    Ok(())
+}
+
 /// Split a command line into argv tokens using shell-style quoting.
 #[must_use]
 pub fn split_argv(value: &str) -> Vec<String> {

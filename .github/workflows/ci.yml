@@ -48,6 +48,7 @@ jobs:
             -v "$PWD:/work:ro" \
             -v "$PWD/artifacts:/work/artifacts:rw" \
             -w /work \
+            -e CI=true \
             -e CARGO_HOME=/work/artifacts/cargo-home \
             "$CI_IMAGE" \
             sh -c 'git config --global --add safe.directory /work && sh scripts/verify.sh'

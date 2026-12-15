@@ -1,7 +1,7 @@
 //! Lossless TOML diff/merge shared by typed models.
 
 use serde::{Serialize, de::DeserializeOwned};
-use toml_edit::{DocumentMut, Item, Table};
+use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, Value};
 
 use crate::error::Error;
 
@@ -47,7 +47,9 @@ fn merge_table(target: &mut Table, old: &Table, desired: &Table) {
         .map(|(key, _)| key.to_owned())
         .collect();
     for key in removed {
-        target.remove(&key);
+        if let Some(old_item) = old.get(&key) {
+            clear_removed(target, &key, old_item);
+        }
     }
 
     for (key, desired_item) in desired {
@@ -57,6 +59,40 @@ fn merge_table(target: &mut Table, old: &Table, desired: &Table) {
                 target.insert(key, desired_item.clone());
             }
         }
+    }
+}
+
+/// Drop managed keys from a table that is absent in the desired values.
+///
+/// Unknown keys and comments in the source table survive; the table itself is
+/// pruned only when no entries remain.
+fn clear_removed(target: &mut Table, key: &str, old: &Item) {
+    if let Item::Table(old_table) = old
+        && let Some(Item::Table(target_table)) = target.get_mut(key)
+    {
+        clear_table(target_table, old_table);
+        let empty = target_table.is_empty();
+        if empty {
+            target.remove(key);
+        }
+        return;
+    }
+    target.remove(key);
+}
+
+fn clear_table(target: &mut Table, old: &Table) {
+    for (key, old_item) in old {
+        if let Item::Table(old_table) = old_item
+            && let Some(Item::Table(target_table)) = target.get_mut(key)
+        {
+            clear_table(target_table, old_table);
+            let empty = target_table.is_empty();
+            if empty {
+                target.remove(key);
+            }
+            continue;
+        }
+        target.remove(key);
     }
 }
 
@@ -71,16 +107,105 @@ fn merge_item(target: &mut Item, old: &Item, desired: &Item) {
     } else if let Item::ArrayOfTables(target_tables) = target
         && let (Item::ArrayOfTables(old_tables), Item::ArrayOfTables(desired_tables)) =
             (old, desired)
-        && old_tables.len() == desired_tables.len()
         && target_tables.len() == old_tables.len()
     {
-        for ((target, old), desired) in target_tables.iter_mut().zip(old_tables).zip(desired_tables)
-        {
-            merge_table(target, old, desired);
-        }
+        merge_array_of_tables(target_tables, old_tables, desired_tables);
     } else {
         replace_item(target, desired);
     }
+}
+
+/// Reconcile array-of-tables entries by stable `name` identity, then index.
+///
+/// Existing table nodes are moved instead of cloned so their comments,
+/// formatting, and unknown keys follow the entry through edits, additions,
+/// deletions, and reordering.
+fn merge_array_of_tables(target: &mut ArrayOfTables, old: &ArrayOfTables, desired: &ArrayOfTables) {
+    let mut existing: Vec<Option<Table>> = Vec::with_capacity(target.len());
+    while !target.is_empty() {
+        existing.push(Some(target.remove(0)));
+    }
+    let old_tables: Vec<&Table> = old.iter().collect();
+    let desired_tables: Vec<&Table> = desired.iter().collect();
+    let mut used = vec![false; existing.len()];
+    let mut pairs: Vec<Option<usize>> = vec![None; desired_tables.len()];
+
+    for (desired_index, desired_table) in desired_tables.iter().enumerate() {
+        let Some(name) = table_identity(desired_table) else {
+            continue;
+        };
+        if let Some(old_index) = old_tables
+            .iter()
+            .enumerate()
+            .find_map(|(index, old_table)| {
+                (!used[index] && table_identity(old_table) == Some(name)).then_some(index)
+            })
+        {
+            used[old_index] = true;
+            pairs[desired_index] = Some(old_index);
+        }
+    }
+
+    for (desired_index, desired_table) in desired_tables.iter().enumerate() {
+        if pairs[desired_index].is_some() {
+            continue;
+        }
+        let preferred = if desired_index < old_tables.len()
+            && !used[desired_index]
+            && table_identity(old_tables[desired_index]) == table_identity(desired_table)
+        {
+            Some(desired_index)
+        } else {
+            (0..old_tables.len()).find(|&index| {
+                !used[index] && table_identity(old_tables[index]) == table_identity(desired_table)
+            })
+        };
+        if let Some(old_index) = preferred {
+            used[old_index] = true;
+            pairs[desired_index] = Some(old_index);
+        }
+    }
+
+    for (desired_index, desired_table) in desired_tables.iter().enumerate() {
+        match pairs[desired_index] {
+            Some(old_index) => {
+                let mut table = existing[old_index]
+                    .take()
+                    .expect("paired existing array-of-tables entry");
+                merge_table(&mut table, old_tables[old_index], desired_table);
+                clear_positions(&mut table);
+                target.push(table);
+            }
+            None => {
+                let mut table = (*desired_table).clone();
+                clear_positions(&mut table);
+                target.push(table);
+            }
+        }
+    }
+}
+
+fn clear_positions(table: &mut Table) {
+    table.set_position(None);
+    for (_, item) in table.iter_mut() {
+        match item {
+            Item::Table(table) => clear_positions(table),
+            Item::ArrayOfTables(tables) => {
+                for table in tables.iter_mut() {
+                    clear_positions(table);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn table_identity(table: &Table) -> Option<&str> {
+    table
+        .get("name")
+        .and_then(Item::as_value)
+        .and_then(Value::as_str)
+        .filter(|name| !name.is_empty())
 }
 
 fn items_equal(left: &Item, right: &Item) -> bool {

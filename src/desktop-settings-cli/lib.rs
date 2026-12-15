@@ -620,10 +620,7 @@ fn set_component(
 ) -> Result<ExitCode, CliError> {
     let (config_path, original, source) = load_source(component, config)?;
     let proposed = match component {
-        ComponentArg::Ashell
-        | ComponentArg::Greetd
-        | ComponentArg::Regreet
-        | ComponentArg::Veila => {
+        ComponentArg::Ashell | ComponentArg::Greetd | ComponentArg::Regreet => {
             let mut document = source
                 .parse::<DocumentMut>()
                 .map_err(|error| failure(format!("cannot parse {config_path:?}: {error}")))?;
@@ -639,6 +636,14 @@ fn set_component(
             }
             set_path(document.as_table_mut(), &parts, value)?;
             document.to_string().into_bytes()
+        }
+        ComponentArg::Veila => {
+            let config = VeilaConfig::parse(source).map_err(failure)?;
+            let mut values = config.values().clone();
+            set_veila_value(&mut values, path, value)?;
+            veila::apply::apply(&config, &values)
+                .map_err(failure)?
+                .into_bytes()
         }
         ComponentArg::Niri => {
             let config = NiriConfig::parse(source).map_err(failure)?;
@@ -925,6 +930,155 @@ fn set_stasis_value(values: &mut StasisValues, path: &str, value: &str) -> Resul
     }
     let key = path.strip_prefix("default.").unwrap_or(path);
     set_stasis_section(&mut values.default, key, value)
+}
+
+fn set_veila_value(values: &mut VeilaValues, path: &str, value: &str) -> Result<(), CliError> {
+    let segments: Vec<&str> = path.split('.').collect();
+    if segments.is_empty()
+        || segments.iter().any(|segment| {
+            segment.is_empty()
+                || !segment
+                    .chars()
+                    .all(|character| character.is_ascii_alphanumeric() || character == '_')
+        })
+    {
+        return Err(failure(format!("unsupported veila path: {path}")));
+    }
+    let parsed = parse_veila_value(value, path)?;
+    let patch = veila_patch(&segments, parsed.clone());
+    validate_veila_patch(&patch, path)?;
+    let mut root = serde_json::to_value(&*values)
+        .map_err(|error| failure(format!("cannot serialize Veila values: {error}")))?;
+    set_json_typed_path(&mut root, &segments, parsed.clone(), path)?;
+    let updated: VeilaValues = serde_json::from_value(root)
+        .map_err(|error| failure(format!("invalid Veila value for {path}: {error}")))?;
+    if parsed != serde_json::Value::Null {
+        let updated_value = serde_json::to_value(&updated)
+            .map_err(|error| failure(format!("cannot serialize Veila values: {error}")))?;
+        if !json_path_exists(&updated_value, &segments) {
+            return Err(failure(format!("unsupported veila path: {path}")));
+        }
+    }
+    *values = updated;
+    Ok(())
+}
+
+fn json_path_exists(value: &serde_json::Value, segments: &[&str]) -> bool {
+    let mut current = value;
+    for segment in segments {
+        let next = current.get(*segment).or_else(|| {
+            segment
+                .parse::<usize>()
+                .ok()
+                .and_then(|index| current.get(index))
+        });
+        let Some(next) = next else {
+            return false;
+        };
+        current = next;
+    }
+    !current.is_null()
+}
+
+fn parse_veila_value(value: &str, path: &str) -> Result<serde_json::Value, CliError> {
+    let table: toml::Table = toml::from_str(&format!("value = {value}"))
+        .map_err(|error| failure(format!("invalid TOML value: {error}")))?;
+    let toml_value = table
+        .get("value")
+        .ok_or_else(|| failure("invalid TOML value"))?;
+    validate_veila_toml(toml_value, path)?;
+    serde_json::to_value(toml_value)
+        .map_err(|error| failure(format!("invalid Veila value for {path}: {error}")))
+}
+
+fn validate_veila_toml(value: &toml::Value, path: &str) -> Result<(), CliError> {
+    match value {
+        toml::Value::String(text) => {
+            if text.chars().any(char::is_control) {
+                return Err(failure(format!(
+                    "Veila value for {path} cannot contain control characters"
+                )));
+            }
+        }
+        toml::Value::Float(number) if !number.is_finite() => {
+            return Err(failure(format!("Veila value for {path} must be finite")));
+        }
+        toml::Value::Array(items) => {
+            for item in items {
+                validate_veila_toml(item, path)?;
+            }
+        }
+        toml::Value::Table(table) => {
+            for (key, item) in table {
+                if key.chars().any(char::is_control) {
+                    return Err(failure(format!(
+                        "Veila value for {path} cannot contain control characters"
+                    )));
+                }
+                validate_veila_toml(item, path)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn veila_patch(segments: &[&str], value: serde_json::Value) -> serde_json::Value {
+    segments.iter().rev().fold(value, |value, segment| {
+        let mut map = serde_json::Map::new();
+        map.insert((*segment).to_owned(), value);
+        serde_json::Value::Object(map)
+    })
+}
+
+fn validate_veila_patch(patch: &serde_json::Value, path: &str) -> Result<(), CliError> {
+    let text = serde_json::to_string(patch)
+        .map_err(|error| failure(format!("invalid Veila value for {path}: {error}")))?;
+    let mut ignored: Option<String> = None;
+    let parsed: Result<VeilaValues, _> = serde_ignored::deserialize(
+        &mut serde_json::Deserializer::from_str(&text),
+        |ignored_path| {
+            if ignored.is_none() {
+                ignored = Some(ignored_path.to_string());
+            }
+        },
+    );
+    parsed.map_err(|error| failure(format!("invalid Veila value for {path}: {error}")))?;
+    if let Some(ignored) = ignored {
+        return Err(failure(format!(
+            "unsupported veila path: {path} (unknown {ignored})"
+        )));
+    }
+    Ok(())
+}
+
+fn set_json_typed_path(
+    root: &mut serde_json::Value,
+    segments: &[&str],
+    value: serde_json::Value,
+    path: &str,
+) -> Result<(), CliError> {
+    let (last, parents) = segments
+        .split_last()
+        .ok_or_else(|| failure("empty Veila path"))?;
+    let mut current = root;
+    for segment in parents {
+        let object = current
+            .as_object_mut()
+            .ok_or_else(|| failure(format!("unsupported veila path: {path}")))?;
+        let entry = object
+            .entry((*segment).to_owned())
+            .or_insert(serde_json::Value::Null);
+        if entry.is_null() {
+            *entry = serde_json::Value::Object(serde_json::Map::new());
+        }
+        current = entry;
+    }
+    let object = current
+        .as_object_mut()
+        .ok_or_else(|| failure(format!("unsupported veila path: {path}")))?;
+    object.insert((*last).to_owned(), value);
+    Ok(())
 }
 
 fn set_niri_value(values: &mut NiriValues, path: &str, value: &str) -> Result<(), CliError> {
@@ -1326,17 +1480,7 @@ fn niri_animation_mut<'a>(
 }
 
 fn parse_calibration_matrix(value: &str) -> Result<Vec<f64>, CliError> {
-    let matrix: Vec<f64> = value
-        .split(',')
-        .map(str::trim)
-        .filter(|item| !item.is_empty())
-        .map(|item| item.parse::<f64>())
-        .collect::<Result<_, _>>()
-        .map_err(|_| failure("calibration-matrix needs 6 numbers"))?;
-    if matrix.len() != 6 || matrix.iter().any(|value| !value.is_finite()) {
-        return Err(failure("calibration-matrix needs 6 finite numbers"));
-    }
-    Ok(matrix)
+    niri::parse_calibration_matrix(value).map_err(failure)
 }
 
 fn parse_rule_size_value(
@@ -1699,21 +1843,30 @@ fn mutate_item(
                 item["name"] = serde_json::Value::String(key.to_owned());
             }
             let items = item_array(root, kind)?;
-            if let Some(identity) = item_identity(kind, &item)
-                && items.iter().any(|existing| {
-                    item_identity(kind, existing).as_deref() == Some(identity.as_str())
-                })
-            {
-                return Err(failure(format!("{} already exists", identity)));
+            if kind.is_number_list() && item.is_array() {
+                if let serde_json::Value::Array(values) = item {
+                    items.extend(values);
+                }
+            } else {
+                if let Some(identity) = item_identity(kind, &item)
+                    && items.iter().any(|existing| {
+                        item_identity(kind, existing).as_deref() == Some(identity.as_str())
+                    })
+                {
+                    return Err(failure(format!("{} already exists", identity)));
+                }
+                if kind.is_string_list() && item.as_str().is_some_and(|text| text.trim().is_empty())
+                {
+                    return Err(failure(format!("{} needs a non-empty value", kind.label())));
+                }
+                if (kind.requires_name()
+                    || (!kind.is_new_veila() && kind != ItemKind::Spawn && !kind.is_niri_array()))
+                    && item_key(kind, &item).is_none_or(|name| name.trim().is_empty())
+                {
+                    return Err(failure(format!("{} needs a name/key", kind.label())));
+                }
+                items.push(item);
             }
-            if !kind.is_new_veila()
-                && kind != ItemKind::Spawn
-                && !kind.is_niri_array()
-                && item_key(kind, &item).is_none()
-            {
-                return Err(failure(format!("{} needs a name/key", kind.label())));
-            }
-            items.push(item);
         }
         ItemAction::Update => {
             let patch = parse_item_for(kind, data)?;
@@ -1723,6 +1876,11 @@ fn mutate_item(
                 items[position] = patch;
             } else {
                 merge_json(&mut items[position], &patch);
+            }
+            if kind.requires_name()
+                && item_key(kind, &items[position]).is_none_or(|name| name.trim().is_empty())
+            {
+                return Err(failure(format!("{} needs a name", kind.label())));
             }
             if let Some(identity) = item_identity(kind, &items[position])
                 && items.iter().enumerate().any(|(other, item)| {
@@ -1757,7 +1915,32 @@ fn mutate_item(
             items.insert(destination, item);
         }
     }
+    if kind.is_number_list() {
+        let items = lookup_json_path(root, kind.path())
+            .and_then(serde_json::Value::as_array)
+            .ok_or_else(|| failure("calibration-matrix needs six numbers"))?;
+        let matrix: Vec<f64> = items
+            .iter()
+            .map(|item| {
+                item.as_f64()
+                    .filter(|value| value.is_finite())
+                    .ok_or_else(|| failure("calibration-matrix needs finite numbers"))
+            })
+            .collect::<Result<_, _>>()?;
+        desktop_settings_model::niri::validate_calibration_matrix(&matrix).map_err(failure)?;
+    }
     Ok(())
+}
+
+fn lookup_json_path<'a>(
+    root: &'a serde_json::Value,
+    path: &[&str],
+) -> Option<&'a serde_json::Value> {
+    let mut current = root;
+    for segment in path {
+        current = current.as_object()?.get(*segment)?;
+    }
+    Some(current)
 }
 
 fn mutate_env(
@@ -2126,19 +2309,31 @@ fn parse_item_for(kind: ItemKind, data: Option<&str>) -> Result<serde_json::Valu
         let data = data.ok_or_else(|| failure("this operation needs --data"))?;
         let value: serde_json::Value = serde_json::from_str(data)
             .map_err(|error| failure(format!("invalid item JSON: {error}")))?;
+        fn valid_number(value: &serde_json::Value) -> bool {
+            value.as_f64().is_some_and(f64::is_finite)
+        }
+        fn valid_numbers(value: &serde_json::Value) -> bool {
+            value
+                .as_array()
+                .is_some_and(|items| !items.is_empty() && items.iter().all(valid_number))
+        }
         return match &value {
             serde_json::Value::Number(number) if number.as_f64().is_some_and(f64::is_finite) => {
                 Ok(value)
             }
-            serde_json::Value::Object(map) => {
-                if let Some(serde_json::Value::Number(number)) = map.get("value")
-                    && number.as_f64().is_some_and(f64::is_finite)
-                {
-                    return Ok(serde_json::Value::Number(number.clone()));
+            serde_json::Value::Array(_) if valid_numbers(&value) => Ok(value),
+            serde_json::Value::Object(map) => match map.get("value") {
+                Some(inner @ serde_json::Value::Number(_)) if valid_number(inner) => {
+                    Ok(inner.clone())
                 }
-                Err(failure("number item data needs a finite number"))
-            }
-            _ => Err(failure("number item data must be a finite JSON number")),
+                Some(inner @ serde_json::Value::Array(_)) if valid_numbers(inner) => {
+                    Ok(inner.clone())
+                }
+                _ => Err(failure("number item data needs finite numbers")),
+            },
+            _ => Err(failure(
+                "number item data must be a finite JSON number or list",
+            )),
         };
     }
     if !kind.is_string_list() {
@@ -2458,6 +2653,13 @@ impl ItemKind {
                 | Self::NowPlayingExclude
                 | Self::VisualsBackdrop
                 | Self::VisualsLayer
+        )
+    }
+
+    fn requires_name(self) -> bool {
+        matches!(
+            self,
+            Self::BackgroundOutputs | Self::VisualsBackdrop | Self::VisualsLayer
         )
     }
 

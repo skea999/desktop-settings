@@ -10,6 +10,28 @@ if [ -x /usr/bin/niri ] && ! /bin/grep -Eq '^[[:space:]]*include[[:space:]]' "$3
     exec /usr/bin/niri "$@"
 fi
 # Fallback checks when the real binary is unavailable.
+if ! /usr/bin/awk '
+BEGIN { depth = 0; bad = 0 }
+{
+    line = $0
+    quoted = 0
+    escaped = 0
+    for (i = 1; i <= length(line); i++) {
+        c = substr(line, i, 1)
+        if (escaped) { escaped = 0; continue }
+        if (c == "\\" && quoted) { escaped = 1; continue }
+        if (c == "\"") { quoted = !quoted; continue }
+        if (quoted) continue
+        if (c == "/" && substr(line, i + 1, 1) == "/") break
+        if (c == "{") depth++
+        else if (c == "}") { depth--; if (depth < 0) bad = 1 }
+    }
+    if (quoted) bad = 1
+}
+END { exit !(bad == 0 && depth == 0) }
+' "$3"; then
+    exit 1
+fi
 if /bin/grep -Eq '^[[:space:]]*draw-behind-window[[:space:]]*$' "$3"; then
     exit 1
 fi

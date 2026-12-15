@@ -3,7 +3,7 @@
 use kdl::{KdlDocument, KdlEntry, KdlEntryFormat, KdlNode, KdlNodeFormat, KdlValue};
 
 use super::read::NiriConfig;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use super::values::{
     NiriAnimation, NiriBindAction, NiriDebug, NiriEdgeGesture, NiriEnvVar, NiriFloatingPosition,
@@ -80,11 +80,33 @@ pub fn apply(config: &NiriConfig, values: &NiriValues) -> Result<String, Error> 
         apply_spawn(&mut document, &values.spawn_at_startup);
     }
     if values.keybinds != config.values.keybinds {
-        apply_keybinds(&mut document, &values.keybinds);
+        apply_keybinds(&mut document, &config.values.keybinds, &values.keybinds);
     }
     apply_gestures(&mut document, &config.values.gestures, &values.gestures);
 
-    Ok(document.to_string())
+    Ok(render_document(&document))
+}
+
+fn render_document(document: &KdlDocument) -> String {
+    let mut document = document.clone();
+    normalize_node_formats(&mut document);
+    document.to_string()
+}
+
+fn normalize_node_formats(document: &mut KdlDocument) {
+    for node in document.nodes_mut() {
+        if let Some(format) = node.format_mut()
+            && !format.trailing.is_empty()
+            && !format.trailing.contains('\n')
+            && format.terminator.ends_with('\n')
+        {
+            let trailing = std::mem::take(&mut format.trailing);
+            format.terminator = format!("{trailing}{}", std::mem::take(&mut format.terminator));
+        }
+        if let Some(children) = node.children_mut() {
+            normalize_node_formats(children);
+        }
+    }
 }
 
 fn check_animation_conflicts(
@@ -1546,36 +1568,151 @@ fn apply_spawn(document: &mut KdlDocument, desired: &[NiriSpawn]) {
     }
 }
 
-fn apply_keybinds(document: &mut KdlDocument, desired: &[NiriKeybind]) {
+fn apply_keybinds(document: &mut KdlDocument, current: &[NiriKeybind], desired: &[NiriKeybind]) {
     let root = ensure_node(document, "binds");
     let children = root.ensure_children();
-    let keys: Vec<&str> = desired.iter().map(|bind| bind.key.as_str()).collect();
-    children
-        .nodes_mut()
-        .retain(|node| keys.contains(&node.name().value()));
-    for bind in desired {
-        let index = children
-            .nodes()
-            .iter()
-            .position(|node| node.name().value() == bind.key);
-        let node = match index {
-            Some(index) => &mut children.nodes_mut()[index],
-            None => {
-                children.nodes_mut().push(new_node(bind.key.as_str()));
-                let last = children.nodes().len() - 1;
-                &mut children.nodes_mut()[last]
-            }
-        };
-        let mut actions = KdlDocument::new();
-        for action in &bind.actions {
-            let mut action_node = new_node(action.name.as_str());
-            for argument in &action.args {
-                push_arg(&mut action_node, KdlValue::String(argument.clone()));
-            }
-            actions.nodes_mut().push(action_node);
+    let desired_keys: HashSet<&str> = desired.iter().map(|bind| bind.key.as_str()).collect();
+    let mut existing: HashMap<String, VecDeque<KdlNode>> = HashMap::new();
+    let mut other = Vec::new();
+    for node in std::mem::take(children.nodes_mut()) {
+        let name = node.name().value().to_owned();
+        if desired_keys.contains(name.as_str()) {
+            existing.entry(name).or_default().push_back(node);
+        } else if current.iter().any(|bind| bind.key == name) {
+            continue;
+        } else {
+            other.push(node);
         }
-        node.set_children(actions);
     }
+    let mut rebuilt = other;
+    for bind in desired {
+        let current_bind = current.iter().find(|existing| existing.key == bind.key);
+        let mut node = match existing.get_mut(&bind.key).and_then(VecDeque::pop_front) {
+            Some(node) => node,
+            None => new_node(bind.key.as_str()),
+        };
+        match current_bind {
+            Some(current_bind) if current_bind == bind && node.children().is_some() => {}
+            Some(current_bind) if current_bind != bind => {
+                update_bind_actions(&mut node, current_bind, bind);
+            }
+            _ => set_bind_actions(&mut node, bind),
+        }
+        rebuilt.push(node);
+    }
+    children.nodes_mut().extend(rebuilt);
+}
+
+fn set_bind_actions(node: &mut KdlNode, bind: &NiriKeybind) {
+    let mut actions = KdlDocument::new();
+    for action in &bind.actions {
+        actions.nodes_mut().push(new_action_node(action));
+    }
+    node.set_children(actions);
+}
+
+fn new_action_node(action: &NiriBindAction) -> KdlNode {
+    let mut node = new_node(action.name.as_str());
+    for argument in &action.args {
+        push_arg(&mut node, KdlValue::String(argument.clone()));
+    }
+    node
+}
+
+fn update_bind_actions(node: &mut KdlNode, current: &NiriKeybind, desired: &NiriKeybind) {
+    let mut existing: Vec<Option<KdlNode>> = node
+        .children_mut()
+        .take()
+        .map(|mut children| children.nodes_mut().drain(..).map(Some).collect())
+        .unwrap_or_default();
+    let mut used = vec![false; existing.len()];
+    let mut selected: Vec<Option<KdlNode>> = vec![None; desired.actions.len()];
+    for (desired_index, action) in desired.actions.iter().enumerate() {
+        let exact = existing.iter().enumerate().find_map(|(index, node)| {
+            (!used[index]
+                && node
+                    .as_ref()
+                    .is_some_and(|node| action_matches_node(node, action)))
+            .then_some(index)
+        });
+        let selected_index = exact.or_else(|| {
+            existing.iter().enumerate().find_map(|(index, node)| {
+                (!used[index]
+                    && node
+                        .as_ref()
+                        .is_some_and(|node| node.name().value() == action.name))
+                .then_some(index)
+            })
+        });
+        if let Some(index) = selected_index {
+            used[index] = true;
+            let mut node = existing[index].take().expect("selected action node");
+            if !action_matches_node(&node, action) {
+                update_action_arguments(&mut node, action);
+            }
+            selected[desired_index] = Some(node);
+        }
+    }
+    let mut actions: Vec<KdlNode> = Vec::with_capacity(desired.actions.len());
+    for (desired_index, action) in desired.actions.iter().enumerate() {
+        actions.push(
+            selected[desired_index]
+                .take()
+                .unwrap_or_else(|| new_action_node(action)),
+        );
+    }
+    let mut document = KdlDocument::new();
+    *document.nodes_mut() = actions;
+    node.set_children(document);
+    let _ = current;
+}
+
+fn action_matches_node(node: &KdlNode, action: &NiriBindAction) -> bool {
+    if node.name().value() != action.name {
+        return false;
+    }
+    let arguments: Vec<String> = node
+        .entries()
+        .iter()
+        .filter(|entry| entry.name().is_none())
+        .filter_map(|entry| entry.value().as_string().map(str::to_owned))
+        .collect();
+    arguments == action.args
+        && node
+            .entries()
+            .iter()
+            .filter(|entry| entry.name().is_none())
+            .count()
+            == action.args.len()
+}
+
+fn update_action_arguments(node: &mut KdlNode, action: &NiriBindAction) {
+    let positions: Vec<usize> = node
+        .entries()
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| entry.name().is_none())
+        .map(|(index, _)| index)
+        .collect();
+    for (position, argument) in action.args.iter().enumerate() {
+        if let Some(&index) = positions.get(position) {
+            update_entry(
+                &mut node.entries_mut()[index],
+                KdlValue::String(argument.clone()),
+            );
+        } else {
+            push_arg(node, KdlValue::String(argument.clone()));
+        }
+    }
+    let mut seen = 0;
+    node.entries_mut().retain(|entry| {
+        if entry.name().is_some() {
+            return true;
+        }
+        let keep = seen < action.args.len();
+        seen += 1;
+        keep
+    });
 }
 
 fn apply_gestures(document: &mut KdlDocument, current: &NiriGestures, desired: &NiriGestures) {
@@ -1858,7 +1995,13 @@ fn validate(values: &NiriValues, current: &NiriValues) -> Result<(), Error> {
         1.0,
         "layout.tab-indicator.length.total-proportion",
     )?;
-    check_number(values.animations_slowdown, 0.0, 10.0, "animations.slowdown")?;
+    check_number(
+        values.animations_slowdown,
+        0.0,
+        f64::from(i32::MAX),
+        "animations.slowdown",
+    )?;
+    check_number(values.overview_zoom, 0.0, 1.0, "overview.zoom")?;
     check_number(
         values.touchpad_accel_speed,
         -1.0,
@@ -1891,11 +2034,17 @@ fn validate(values: &NiriValues, current: &NiriValues) -> Result<(), Error> {
     ] {
         check_number(value, -65535.0, 65535.0, name)?;
     }
-    check_u32(values.animations_window_open_ms, 60_000, "window-open")?;
-    check_u32(values.animations_window_close_ms, 60_000, "window-close")?;
-    check_u32(values.cursor_size, 512, "cursor.size")?;
-    check_u32(values.keyboard_repeat_delay, 5000, "keyboard.repeat-delay")?;
-    check_u32(values.keyboard_repeat_rate, 5000, "keyboard.repeat-rate")?;
+    check_u32(values.cursor_size, u32::from(u8::MAX), "cursor.size")?;
+    check_u32(
+        values.keyboard_repeat_delay,
+        u32::from(u16::MAX),
+        "keyboard.repeat-delay",
+    )?;
+    check_u32(
+        values.keyboard_repeat_rate,
+        u32::from(u8::MAX),
+        "keyboard.repeat-rate",
+    )?;
     check_optional_string(
         values.animations_window_open_curve.as_deref(),
         64,
@@ -1932,7 +2081,9 @@ fn validate(values: &NiriValues, current: &NiriValues) -> Result<(), Error> {
         check_number(output.scale, 0.0, 10.0, "output.scale")?;
     }
     for variable in &values.environment {
-        check_name(&variable.name, 128, "environment name")?;
+        if !current.environment.contains(variable) {
+            check_safe_identifier(&variable.name, 128, "environment name")?;
+        }
         check_string(&variable.value, 4096, "environment value")?;
     }
     for spawn in &values.spawn_at_startup {
@@ -1946,7 +2097,9 @@ fn validate(values: &NiriValues, current: &NiriValues) -> Result<(), Error> {
         }
     }
     for bind in &values.keybinds {
-        check_keybind(bind)?;
+        if !current.keybinds.contains(bind) {
+            check_keybind(bind)?;
+        }
     }
     check_edge_gesture(
         &values.gestures.dnd_edge_view_scroll,
@@ -2050,19 +2203,6 @@ fn validate(values: &NiriValues, current: &NiriValues) -> Result<(), Error> {
         1.0,
         "recent-windows.previews.max-scale",
     )?;
-    for animation in [
-        &values.animations_workspace_switch,
-        &values.animations_horizontal_view_movement,
-        &values.animations_window_movement,
-        &values.animations_window_resize,
-        &values.animations_config_notification_open_close,
-        &values.animations_exit_confirmation_open_close,
-        &values.animations_screenshot_ui_open,
-        &values.animations_overview_open_close,
-        &values.animations_recent_windows_close,
-    ] {
-        check_u32(animation.duration_ms, 60_000, "animation duration-ms")?;
-    }
     for (sizes, name) in [
         (
             &values.layout_preset_column_widths,
@@ -2080,10 +2220,15 @@ fn validate(values: &NiriValues, current: &NiriValues) -> Result<(), Error> {
         "layout.default-column-width",
     )?;
     validate_hot_corners(&values.gestures.hot_corners, "gestures.hot-corners")?;
+    if values.gestures.hot_corners_off && !values.gestures.hot_corners.is_empty() {
+        return Err(Error::Invalid(
+            "gestures.hot-corners cannot be both off and enabled".into(),
+        ));
+    }
     validate_outputs(values)?;
     validate_workspaces(values)?;
-    validate_tablet(&values.input_tablet)?;
-    validate_touch(&values.input_touch)?;
+    validate_tablet(&values.input_tablet, &current.input_tablet)?;
+    validate_touch(&values.input_touch, &current.input_touch)?;
     validate_animations(values)?;
     for command in [
         &values.switch_events.lid_open,
@@ -2239,7 +2384,8 @@ fn validate_modeline(tokens: &[String]) -> Result<(), Error> {
             "output modeline clock must be finite and positive".into(),
         ));
     }
-    for token in &tokens[1..=8] {
+    let mut dimensions = [1u16; 8];
+    for (index, token) in tokens[1..=8].iter().enumerate() {
         let value = token
             .parse::<u16>()
             .map_err(|_| Error::Invalid("output modeline dimensions must be integers".into()))?;
@@ -2248,6 +2394,29 @@ fn validate_modeline(tokens: &[String]) -> Result<(), Error> {
                 "output modeline dimensions must be positive".into(),
             ));
         }
+        dimensions[index] = value;
+    }
+    let [
+        hdisplay,
+        hsync_start,
+        hsync_end,
+        htotal,
+        vdisplay,
+        vsync_start,
+        vsync_end,
+        vtotal,
+    ] = dimensions;
+    if !(hdisplay < hsync_start && hsync_start < hsync_end && hsync_end < htotal) {
+        return Err(Error::Invalid(
+            "output modeline horizontal timings must satisfy hdisplay < hsync-start < hsync-end < htotal"
+                .into(),
+        ));
+    }
+    if !(vdisplay < vsync_start && vsync_start < vsync_end && vsync_end < vtotal) {
+        return Err(Error::Invalid(
+            "output modeline vertical timings must satisfy vdisplay < vsync-start < vsync-end < vtotal"
+                .into(),
+        ));
     }
     if !matches!(tokens[9].as_str(), "+hsync" | "-hsync") {
         return Err(Error::Invalid(
@@ -2281,40 +2450,40 @@ fn validate_workspaces(values: &NiriValues) -> Result<(), Error> {
     Ok(())
 }
 
-fn validate_tablet(tablet: &NiriTablet) -> Result<(), Error> {
+fn validate_tablet(tablet: &NiriTablet, current: &NiriTablet) -> Result<(), Error> {
     check_optional_string(
         tablet.map_to_output.as_deref(),
         128,
         "input.tablet.map-to-output",
     )?;
-    validate_matrix(
-        tablet.calibration_matrix.as_deref(),
-        "input.tablet.calibration-matrix",
-    )
+    if tablet.calibration_matrix != current.calibration_matrix {
+        validate_matrix(
+            tablet.calibration_matrix.as_deref(),
+            "input.tablet.calibration-matrix",
+        )?;
+    }
+    Ok(())
 }
 
-fn validate_touch(touch: &NiriTouch) -> Result<(), Error> {
+fn validate_touch(touch: &NiriTouch, current: &NiriTouch) -> Result<(), Error> {
     check_optional_string(
         touch.map_to_output.as_deref(),
         128,
         "input.touch.map-to-output",
     )?;
-    validate_matrix(
-        touch.calibration_matrix.as_deref(),
-        "input.touch.calibration-matrix",
-    )
+    if touch.calibration_matrix != current.calibration_matrix {
+        validate_matrix(
+            touch.calibration_matrix.as_deref(),
+            "input.touch.calibration-matrix",
+        )?;
+    }
+    Ok(())
 }
 
 fn validate_matrix(matrix: Option<&[f64]>, name: &str) -> Result<(), Error> {
     if let Some(matrix) = matrix {
-        if matrix.is_empty() || matrix.len() > 16 {
-            return Err(Error::Invalid(format!("{name} needs 1..=16 numbers")));
-        }
-        for value in matrix {
-            if !value.is_finite() {
-                return Err(Error::Invalid(format!("{name} must be finite")));
-            }
-        }
+        super::validate_calibration_matrix(matrix)
+            .map_err(|message| Error::Invalid(format!("{name}: {message}")))?;
     }
     Ok(())
 }
@@ -2396,14 +2565,37 @@ fn validate_animations(values: &NiriValues) -> Result<(), Error> {
     Ok(())
 }
 
-fn check_keybind(bind: &NiriKeybind) -> Result<(), Error> {
-    if bind.key.is_empty()
-        || bind.key.len() > 128
-        || !bind
-            .key
-            .chars()
-            .all(|character| character.is_ascii_alphanumeric() || "+-_ :".contains(character))
+fn check_safe_identifier(value: &str, max: usize, name: &str) -> Result<(), Error> {
+    check_name(value, max, name)?;
+    let mut characters = value.chars();
+    let Some(first) = characters.next() else {
+        return Err(Error::Invalid(format!("{name} cannot be empty")));
+    };
+    if !(first.is_ascii_alphabetic() || first == '_')
+        || !characters
+            .all(|character| character.is_ascii_alphanumeric() || matches!(character, '_' | '-'))
     {
+        return Err(Error::Invalid(format!(
+            "{name} must be a safe KDL identifier"
+        )));
+    }
+    Ok(())
+}
+
+fn check_keybind(bind: &NiriKeybind) -> Result<(), Error> {
+    if bind.key.is_empty() || bind.key.len() > 128 {
+        return Err(Error::Invalid("invalid key combination".into()));
+    }
+    let mut characters = bind.key.chars();
+    let Some(first) = characters.next() else {
+        return Err(Error::Invalid("invalid key combination".into()));
+    };
+    let valid = (first.is_ascii_alphanumeric() || first == '_')
+        && characters.all(|character| {
+            character.is_ascii_alphanumeric() || matches!(character, '+' | '-' | '_' | ':')
+        })
+        && kdl::KdlIdentifier::parse(&bind.key).is_ok();
+    if !valid {
         return Err(Error::Invalid("invalid key combination".into()));
     }
     if bind.actions.is_empty() {
@@ -2416,15 +2608,7 @@ fn check_keybind(bind: &NiriKeybind) -> Result<(), Error> {
 }
 
 fn check_action(action: &NiriBindAction) -> Result<(), Error> {
-    if action.name.is_empty()
-        || action.name.len() > 128
-        || !action
-            .name
-            .chars()
-            .all(|character| character.is_ascii_alphanumeric() || "-_".contains(character))
-    {
-        return Err(Error::Invalid("invalid bind action".into()));
-    }
+    check_safe_identifier(&action.name, 128, "bind action")?;
     if action.args.len() > 64 {
         return Err(Error::Invalid("too many bind action arguments".into()));
     }
@@ -2437,7 +2621,7 @@ fn check_action(action: &NiriBindAction) -> Result<(), Error> {
 fn check_edge_gesture(gesture: &NiriEdgeGesture, name: &str) -> Result<(), Error> {
     check_number(gesture.trigger_width, 0.0, 65535.0, name)?;
     check_number(gesture.trigger_height, 0.0, 65535.0, name)?;
-    check_u32(gesture.delay_ms, 60_000, name)?;
+    check_u32(gesture.delay_ms, u32::from(u16::MAX), name)?;
     check_number(gesture.max_speed, 0.0, 1_000_000.0, name)
 }
 
@@ -3175,7 +3359,7 @@ fn ensure_workspace<'a>(document: &'a mut KdlDocument, name: &str) -> &'a mut Kd
     &mut document.nodes_mut()[index]
 }
 
-#[derive(Default, Clone)]
+#[derive(Default, Clone, PartialEq, Eq)]
 struct RuleMatchParts {
     app_id: Option<String>,
     title: Option<String>,
@@ -3466,15 +3650,161 @@ fn push_match_props(node: &mut KdlNode, matched: &NiriRuleMatch, layer: bool) {
     }
 }
 
-fn apply_rule_excludes(children: &mut KdlDocument, layer: bool, excludes: &[NiriRuleMatch]) {
-    children
-        .nodes_mut()
-        .retain(|node| node.name().value() != "exclude");
-    for matched in excludes {
-        let mut node = new_node("exclude");
-        push_match_props(&mut node, matched, layer);
-        children.nodes_mut().push(node);
+fn apply_rule_match(
+    children: &mut KdlDocument,
+    layer: bool,
+    current: &NiriRuleMatch,
+    desired: &NiriRuleMatch,
+) {
+    if match_parts_from_match(current) == match_parts_from_match(desired) {
+        return;
     }
+    let node = ensure_child(children, "match");
+    apply_match_props(node, layer, current, desired);
+}
+
+fn apply_match_props(
+    node: &mut KdlNode,
+    layer: bool,
+    current: &NiriRuleMatch,
+    desired: &NiriRuleMatch,
+) {
+    let text = |value: &Option<String>| value.clone();
+    let mut string_fields: Vec<(&str, Option<String>, Option<String>)> = Vec::new();
+    let mut bool_fields: Vec<(&str, Option<bool>, Option<bool>)> = Vec::new();
+    if layer {
+        string_fields.push((
+            "namespace",
+            text(&current.namespace),
+            text(&desired.namespace),
+        ));
+        bool_fields.push(("at-startup", current.at_startup, desired.at_startup));
+    } else {
+        string_fields.push(("app-id", text(&current.app_id), text(&desired.app_id)));
+        string_fields.push(("title", text(&current.title), text(&desired.title)));
+        bool_fields.extend([
+            ("is-active", current.is_active, desired.is_active),
+            ("is-focused", current.is_focused, desired.is_focused),
+            (
+                "is-active-in-column",
+                current.is_active_in_column,
+                desired.is_active_in_column,
+            ),
+            (
+                "is-window-cast-target",
+                current.is_window_cast_target,
+                desired.is_window_cast_target,
+            ),
+            ("is-floating", current.is_floating, desired.is_floating),
+            ("is-urgent", current.is_urgent, desired.is_urgent),
+            ("at-startup", current.at_startup, desired.at_startup),
+        ]);
+    }
+    for (key, old, new) in string_fields {
+        if old == new {
+            continue;
+        }
+        match new {
+            Some(value) => set_property(node, key, KdlValue::String(value)),
+            None => remove_property(node, key),
+        }
+    }
+    for (key, old, new) in bool_fields {
+        if old == new {
+            continue;
+        }
+        match new {
+            Some(value) => set_property(node, key, KdlValue::Bool(value)),
+            None => remove_property(node, key),
+        }
+    }
+}
+
+fn apply_rule_excludes(
+    children: &mut KdlDocument,
+    layer: bool,
+    current: &[NiriRuleMatch],
+    desired: &[NiriRuleMatch],
+) {
+    let slots: Vec<usize> = children
+        .nodes()
+        .iter()
+        .enumerate()
+        .filter(|(_, node)| node.name().value() == "exclude")
+        .map(|(index, _)| index)
+        .collect();
+    let current_keys: Vec<String> = current
+        .iter()
+        .map(|matched| match_parts_from_match(matched).key())
+        .collect();
+    let desired_keys: Vec<String> = desired
+        .iter()
+        .map(|matched| match_parts_from_match(matched).key())
+        .collect();
+    let mut used_current = vec![false; current.len()];
+    let mut pairings: Vec<Option<usize>> = vec![None; desired.len()];
+    for (desired_index, key) in desired_keys.iter().enumerate() {
+        if let Some(current_index) =
+            current_keys
+                .iter()
+                .enumerate()
+                .find_map(|(index, current_key)| {
+                    (!used_current[index] && current_key == key).then_some(index)
+                })
+        {
+            used_current[current_index] = true;
+            pairings[desired_index] = Some(current_index);
+        }
+    }
+    for (desired_index, _) in desired_keys.iter().enumerate() {
+        if pairings[desired_index].is_some() {
+            continue;
+        }
+        if let Some(current_index) = (0..current.len()).find(|&index| !used_current[index]) {
+            used_current[current_index] = true;
+            pairings[desired_index] = Some(current_index);
+        }
+    }
+
+    let mut existing: Vec<Option<KdlNode>> = slots
+        .iter()
+        .map(|&slot| {
+            Some(std::mem::replace(
+                &mut children.nodes_mut()[slot],
+                new_node("exclude"),
+            ))
+        })
+        .collect();
+    let mut replacement_nodes: Vec<Option<KdlNode>> = Vec::with_capacity(desired.len());
+    for (desired_index, matched) in desired.iter().enumerate() {
+        let node = pairings[desired_index].and_then(|current_index| {
+            existing
+                .get_mut(current_index)
+                .and_then(Option::take)
+                .map(|mut node| {
+                    apply_match_props(&mut node, layer, &current[current_index], matched);
+                    node
+                })
+        });
+        let node = node.unwrap_or_else(|| {
+            let mut node = new_node("exclude");
+            push_match_props(&mut node, matched, layer);
+            node
+        });
+        replacement_nodes.push(Some(node));
+    }
+
+    let insert_at = slots.first().copied().unwrap_or(children.nodes().len());
+    for slot in slots.iter().rev() {
+        children.nodes_mut().remove(*slot);
+    }
+    let insert_at = insert_at.min(children.nodes().len());
+    for (offset, node) in replacement_nodes.into_iter().enumerate() {
+        if let Some(node) = node {
+            children.nodes_mut().insert(insert_at + offset, node);
+        }
+    }
+    let _ = layer;
 }
 
 fn apply_floating_position(
@@ -3851,14 +4181,43 @@ fn apply_rule_scroll_factor(
     }
 }
 
+fn rule_match_from_window(rule: &NiriWindowRule) -> NiriRuleMatch {
+    NiriRuleMatch {
+        app_id: rule.app_id.clone(),
+        title: rule.title.clone(),
+        is_active: rule.is_active,
+        is_focused: rule.is_focused,
+        is_active_in_column: rule.is_active_in_column,
+        is_floating: rule.is_floating,
+        is_window_cast_target: rule.is_window_cast_target,
+        is_urgent: rule.is_urgent,
+        at_startup: rule.at_startup,
+        ..NiriRuleMatch::default()
+    }
+}
+
+fn rule_match_from_layer(rule: &NiriLayerRule) -> NiriRuleMatch {
+    NiriRuleMatch {
+        namespace: rule.namespace.clone(),
+        at_startup: rule.at_startup,
+        ..NiriRuleMatch::default()
+    }
+}
+
 fn apply_window_rule_fields(
     children: &mut KdlDocument,
     current: &NiriWindowRule,
     desired: &NiriWindowRule,
 ) {
     if current.excludes != desired.excludes {
-        apply_rule_excludes(children, false, &desired.excludes);
+        apply_rule_excludes(children, false, &current.excludes, &desired.excludes);
     }
+    apply_rule_match(
+        children,
+        false,
+        &rule_match_from_window(current),
+        &rule_match_from_window(desired),
+    );
     for (key, current, desired) in [
         (
             "open-on-output",
@@ -4107,6 +4466,20 @@ fn apply_window_rules(
             pairings[desired_index] = Some((desired_index, current_index, node_index));
         }
     }
+    let mut remaining_current: VecDeque<usize> = (0..current.len())
+        .filter(|index| !used_current[*index] && current_nodes[*index].is_some())
+        .collect();
+    for (desired_index, _) in desired.iter().enumerate() {
+        if pairings[desired_index].is_some() {
+            continue;
+        }
+        if let Some(current_index) = remaining_current.pop_front()
+            && let Some(node_index) = current_nodes[current_index]
+        {
+            used_current[current_index] = true;
+            pairings[desired_index] = Some((desired_index, current_index, node_index));
+        }
+    }
     let retained: Vec<(usize, usize, usize)> = pairings.iter().flatten().copied().collect();
     for (desired_index, current_index, node_index) in retained {
         let node = &mut document.nodes_mut()[node_index];
@@ -4319,8 +4692,14 @@ fn apply_layer_rule_fields(
     desired: &NiriLayerRule,
 ) {
     if current.excludes != desired.excludes {
-        apply_rule_excludes(children, true, &desired.excludes);
+        apply_rule_excludes(children, true, &current.excludes, &desired.excludes);
     }
+    apply_rule_match(
+        children,
+        true,
+        &rule_match_from_layer(current),
+        &rule_match_from_layer(desired),
+    );
     apply_opt_string_child(
         children,
         "block-out-from",
@@ -4425,6 +4804,20 @@ fn apply_layer_rules(
         });
         if let Some((current_index, _)) = matches.next()
             && matches.next().is_none()
+            && let Some(node_index) = current_nodes[current_index]
+        {
+            used_current[current_index] = true;
+            pairings[desired_index] = Some((desired_index, current_index, node_index));
+        }
+    }
+    let mut remaining_current: VecDeque<usize> = (0..current.len())
+        .filter(|index| !used_current[*index] && current_nodes[*index].is_some())
+        .collect();
+    for (desired_index, _) in desired.iter().enumerate() {
+        if pairings[desired_index].is_some() {
+            continue;
+        }
+        if let Some(current_index) = remaining_current.pop_front()
             && let Some(node_index) = current_nodes[current_index]
         {
             used_current[current_index] = true;

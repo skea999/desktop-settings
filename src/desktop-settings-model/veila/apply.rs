@@ -6,5 +6,33 @@ use crate::error::Error;
 
 /// Render values into the Veila document, changing only differing keys.
 pub fn apply(config: &VeilaConfig, values: &VeilaValues) -> Result<String, Error> {
+    validate(values)?;
     crate::toml::apply_values(&config.source, &config.document, &config.values, values)
+}
+
+fn validate(values: &VeilaValues) -> Result<(), Error> {
+    let serialized = toml::Value::try_from(values)
+        .map_err(|error| Error::Invalid(format!("cannot serialize Veila values: {error}")))?;
+    check_value(&serialized)
+}
+
+fn check_value(value: &toml::Value) -> Result<(), Error> {
+    match value {
+        toml::Value::String(text) if text.chars().any(char::is_control) => Err(Error::Invalid(
+            "Veila string value contains control characters".to_owned(),
+        )),
+        toml::Value::Array(items) => {
+            for item in items {
+                check_value(item)?;
+            }
+            Ok(())
+        }
+        toml::Value::Table(table) => {
+            for item in table.values() {
+                check_value(item)?;
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
 }

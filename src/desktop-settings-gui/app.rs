@@ -42,6 +42,18 @@ use serde_json::{Map as JsonMap, Value as JsonValue};
 use crate::cli::Args;
 use crate::theme;
 
+macro_rules! parsed_value {
+    ($error:ident, $parser:path, $value:expr, $name:expr) => {
+        match $parser($value, $name) {
+            Ok(parsed) => parsed,
+            Err(message) => {
+                *$error = Some(message);
+                return;
+            }
+        }
+    };
+}
+
 /// Start the iced daemon. A daemon is used because child windows are a core
 /// feature; the app still runs as one process with no background service.
 pub fn run(args: Args) -> iced::Result {
@@ -2285,6 +2297,22 @@ impl App {
             .and_then(|editor| editor.notice.as_deref())
     }
 
+    /// Visible form error for one component, exposed for tests.
+    #[must_use]
+    pub fn form_error(&self, component: Component) -> Option<&str> {
+        match component {
+            Component::Niri => self
+                .niri_form
+                .as_ref()
+                .and_then(|form| form.error.as_deref()),
+            Component::Veila => self
+                .veila_form
+                .as_ref()
+                .and_then(|form| form.error.as_deref()),
+            _ => None,
+        }
+    }
+
     /// Install a draft for tests and future section editors.
     #[doc(hidden)]
     pub fn set_draft(&mut self, component: Component, draft: Vec<u8>) {
@@ -2579,6 +2607,9 @@ impl App {
 
     fn apply_component(&mut self, component: Component, overwrite: bool) -> Task<Message> {
         self.ensure_editor(component);
+        if self.form_error(component).is_some() {
+            return Task::none();
+        }
         let Some(editor) = self.editors.get(&component) else {
             return Task::none();
         };
@@ -2778,30 +2809,79 @@ impl App {
         let Some(form) = &mut self.niri_form else {
             return;
         };
-        let values = &mut form.values;
+        let NiriForm { values, error, .. } = form;
         let string = || (!value.is_empty()).then(|| value.to_owned());
         match field {
-            NiriField::LayoutGaps => values.layout_gaps = value.parse().ok(),
-            NiriField::BorderWidth => values.layout_border_width = value.parse().ok(),
-            NiriField::FocusRingWidth => values.layout_focus_ring_width = value.parse().ok(),
-            NiriField::StrutLeft => values.layout_struts.left = value.parse().ok(),
-            NiriField::StrutRight => values.layout_struts.right = value.parse().ok(),
-            NiriField::StrutTop => values.layout_struts.top = value.parse().ok(),
-            NiriField::StrutBottom => values.layout_struts.bottom = value.parse().ok(),
-            NiriField::AnimationsSlowdown => values.animations_slowdown = value.parse().ok(),
-            NiriField::WindowOpenMs => values.animations_window_open_ms = value.parse().ok(),
+            NiriField::LayoutGaps => {
+                values.layout_gaps = parsed_value!(error, parse_optional_f64, value, "layout_gaps")
+            }
+            NiriField::BorderWidth => {
+                values.layout_border_width =
+                    parsed_value!(error, parse_optional_f64, value, "layout_border_width")
+            }
+            NiriField::FocusRingWidth => {
+                values.layout_focus_ring_width =
+                    parsed_value!(error, parse_optional_f64, value, "layout_focus_ring_width")
+            }
+            NiriField::StrutLeft => {
+                values.layout_struts.left = parsed_value!(error, parse_optional_f64, value, "left")
+            }
+            NiriField::StrutRight => {
+                values.layout_struts.right =
+                    parsed_value!(error, parse_optional_f64, value, "right")
+            }
+            NiriField::StrutTop => {
+                values.layout_struts.top = parsed_value!(error, parse_optional_f64, value, "top")
+            }
+            NiriField::StrutBottom => {
+                values.layout_struts.bottom =
+                    parsed_value!(error, parse_optional_f64, value, "bottom")
+            }
+            NiriField::AnimationsSlowdown => {
+                values.animations_slowdown =
+                    parsed_value!(error, parse_optional_f64, value, "animations_slowdown")
+            }
+            NiriField::WindowOpenMs => {
+                values.animations_window_open_ms = parsed_value!(
+                    error,
+                    parse_optional_u32,
+                    value,
+                    "animations_window_open_ms"
+                )
+            }
             NiriField::WindowOpenCurve => values.animations_window_open_curve = string(),
-            NiriField::WindowCloseMs => values.animations_window_close_ms = value.parse().ok(),
+            NiriField::WindowCloseMs => {
+                values.animations_window_close_ms = parsed_value!(
+                    error,
+                    parse_optional_u32,
+                    value,
+                    "animations_window_close_ms"
+                )
+            }
             NiriField::WindowCloseCurve => values.animations_window_close_curve = string(),
             NiriField::KeyboardLayout => values.keyboard_layout = string(),
-            NiriField::KeyboardRepeatDelay => values.keyboard_repeat_delay = value.parse().ok(),
-            NiriField::KeyboardRepeatRate => values.keyboard_repeat_rate = value.parse().ok(),
+            NiriField::KeyboardRepeatDelay => {
+                values.keyboard_repeat_delay =
+                    parsed_value!(error, parse_optional_u32, value, "keyboard_repeat_delay")
+            }
+            NiriField::KeyboardRepeatRate => {
+                values.keyboard_repeat_rate =
+                    parsed_value!(error, parse_optional_u32, value, "keyboard_repeat_rate")
+            }
             NiriField::KeyboardTrackLayout => values.keyboard_track_layout = string(),
-            NiriField::TouchpadAccelSpeed => values.touchpad_accel_speed = value.parse().ok(),
+            NiriField::TouchpadAccelSpeed => {
+                values.touchpad_accel_speed =
+                    parsed_value!(error, parse_optional_f64, value, "touchpad_accel_speed")
+            }
             NiriField::TouchpadAccelProfile => values.touchpad_accel_profile = string(),
-            NiriField::MouseAccelSpeed => values.mouse_accel_speed = value.parse().ok(),
+            NiriField::MouseAccelSpeed => {
+                values.mouse_accel_speed =
+                    parsed_value!(error, parse_optional_f64, value, "mouse_accel_speed")
+            }
             NiriField::MouseAccelProfile => values.mouse_accel_profile = string(),
-            NiriField::CursorSize => values.cursor_size = value.parse().ok(),
+            NiriField::CursorSize => {
+                values.cursor_size = parsed_value!(error, parse_optional_u32, value, "cursor_size")
+            }
             NiriField::CursorTheme => values.cursor_theme = string(),
             NiriField::ScreenshotPath => values.screenshot_path = string(),
             NiriField::HotCorners => {
@@ -2813,35 +2893,55 @@ impl App {
                     .collect();
             }
             NiriField::EdgeViewWidth => {
-                values.gestures.dnd_edge_view_scroll.trigger_width = value.parse().ok();
+                values.gestures.dnd_edge_view_scroll.trigger_width =
+                    parsed_value!(error, parse_optional_f64, value, "trigger_width");
             }
             NiriField::EdgeViewDelay => {
-                values.gestures.dnd_edge_view_scroll.delay_ms = value.parse().ok();
+                values.gestures.dnd_edge_view_scroll.delay_ms =
+                    parsed_value!(error, parse_optional_u32, value, "delay_ms");
             }
             NiriField::EdgeViewSpeed => {
-                values.gestures.dnd_edge_view_scroll.max_speed = value.parse().ok();
+                values.gestures.dnd_edge_view_scroll.max_speed =
+                    parsed_value!(error, parse_optional_f64, value, "max_speed");
             }
             NiriField::EdgeWorkspaceHeight => {
-                values.gestures.dnd_edge_workspace_switch.trigger_height = value.parse().ok();
+                values.gestures.dnd_edge_workspace_switch.trigger_height =
+                    parsed_value!(error, parse_optional_f64, value, "trigger_height");
             }
             NiriField::EdgeWorkspaceDelay => {
-                values.gestures.dnd_edge_workspace_switch.delay_ms = value.parse().ok();
+                values.gestures.dnd_edge_workspace_switch.delay_ms =
+                    parsed_value!(error, parse_optional_u32, value, "delay_ms");
             }
-            NiriField::OverviewZoom => values.overview_zoom = value.parse().ok(),
+            NiriField::OverviewZoom => {
+                values.overview_zoom =
+                    parsed_value!(error, parse_optional_f64, value, "overview_zoom")
+            }
             NiriField::InputModKey => values.input_mod_key = string(),
             NiriField::InputModKeyNested => values.input_mod_key_nested = string(),
             NiriField::OverviewBackdropColor => values.overview_backdrop_color = string(),
             NiriField::OverviewShadowSoftness => {
+                let parsed = parsed_value!(
+                    error,
+                    parse_optional_f64,
+                    value,
+                    "overview.workspace-shadow.softness"
+                );
                 values
                     .overview_workspace_shadow
                     .get_or_insert_with(Default::default)
-                    .softness = value.parse().ok();
+                    .softness = parsed;
             }
             NiriField::OverviewShadowSpread => {
+                let parsed = parsed_value!(
+                    error,
+                    parse_optional_f64,
+                    value,
+                    "overview.workspace-shadow.spread"
+                );
                 values
                     .overview_workspace_shadow
                     .get_or_insert_with(Default::default)
-                    .spread = value.parse().ok();
+                    .spread = parsed;
             }
             NiriField::OverviewShadowColor => {
                 values
@@ -2850,32 +2950,47 @@ impl App {
                     .color = string();
             }
             NiriField::TrackpointAccelSpeed => {
-                values.input_trackpoint.accel_speed = value.parse().ok();
+                values.input_trackpoint.accel_speed =
+                    parsed_value!(error, parse_optional_f64, value, "accel_speed");
             }
             NiriField::TrackpointAccelProfile => values.input_trackpoint.accel_profile = string(),
             NiriField::TrackpointScrollMethod => values.input_trackpoint.scroll_method = string(),
             NiriField::TrackpointScrollButton => {
-                values.input_trackpoint.scroll_button = value.parse().ok();
+                values.input_trackpoint.scroll_button =
+                    parsed_value!(error, parse_optional_u32, value, "scroll_button");
             }
             NiriField::TrackballAccelSpeed => {
-                values.input_trackball.accel_speed = value.parse().ok();
+                values.input_trackball.accel_speed =
+                    parsed_value!(error, parse_optional_f64, value, "accel_speed");
             }
             NiriField::TrackballAccelProfile => values.input_trackball.accel_profile = string(),
             NiriField::TrackballScrollMethod => values.input_trackball.scroll_method = string(),
             NiriField::TrackballScrollButton => {
-                values.input_trackball.scroll_button = value.parse().ok();
+                values.input_trackball.scroll_button =
+                    parsed_value!(error, parse_optional_u32, value, "scroll_button");
             }
             NiriField::TabletMapOutput => values.input_tablet.map_to_output = string(),
             NiriField::TabletCalibration => {
-                values.input_tablet.calibration_matrix = parse_calibration_matrix(value);
+                values.input_tablet.calibration_matrix = parsed_value!(
+                    error,
+                    parse_calibration_field,
+                    value,
+                    "input.tablet.calibration-matrix"
+                );
             }
             NiriField::TouchMapOutput => values.input_touch.map_to_output = string(),
             NiriField::TouchCalibration => {
-                values.input_touch.calibration_matrix = parse_calibration_matrix(value);
+                values.input_touch.calibration_matrix = parsed_value!(
+                    error,
+                    parse_calibration_field,
+                    value,
+                    "input.touch.calibration-matrix"
+                );
             }
             NiriField::XwaylandPath => values.xwayland_satellite_path = string(),
             NiriField::EdgeWorkspaceSpeed => {
-                values.gestures.dnd_edge_workspace_switch.max_speed = value.parse().ok();
+                values.gestures.dnd_edge_workspace_switch.max_speed =
+                    parsed_value!(error, parse_optional_f64, value, "max_speed");
             }
             NiriField::LayoutBorderActiveColor => values.layout_border_active_color = string(),
             NiriField::LayoutBorderInactiveColor => values.layout_border_inactive_color = string(),
@@ -2889,31 +3004,64 @@ impl App {
             NiriField::LayoutFocusRingUrgentColor => {
                 values.layout_focus_ring_urgent_color = string();
             }
-            NiriField::LayoutShadowOffsetX => values.layout_shadow_offset_x = value.parse().ok(),
-            NiriField::LayoutShadowOffsetY => values.layout_shadow_offset_y = value.parse().ok(),
-            NiriField::LayoutShadowSoftness => values.layout_shadow_softness = value.parse().ok(),
-            NiriField::LayoutShadowSpread => values.layout_shadow_spread = value.parse().ok(),
+            NiriField::LayoutShadowOffsetX => {
+                values.layout_shadow_offset_x =
+                    parsed_value!(error, parse_optional_f64, value, "layout_shadow_offset_x")
+            }
+            NiriField::LayoutShadowOffsetY => {
+                values.layout_shadow_offset_y =
+                    parsed_value!(error, parse_optional_f64, value, "layout_shadow_offset_y")
+            }
+            NiriField::LayoutShadowSoftness => {
+                values.layout_shadow_softness =
+                    parsed_value!(error, parse_optional_f64, value, "layout_shadow_softness")
+            }
+            NiriField::LayoutShadowSpread => {
+                values.layout_shadow_spread =
+                    parsed_value!(error, parse_optional_f64, value, "layout_shadow_spread")
+            }
             NiriField::LayoutShadowColor => values.layout_shadow_color = string(),
             NiriField::LayoutShadowInactiveColor => {
                 values.layout_shadow_inactive_color = string();
             }
             NiriField::LayoutTabIndicatorGap => {
-                values.layout_tab_indicator_gap = value.parse().ok()
+                values.layout_tab_indicator_gap =
+                    parsed_value!(error, parse_optional_f64, value, "layout_tab_indicator_gap")
             }
             NiriField::LayoutTabIndicatorWidth => {
-                values.layout_tab_indicator_width = value.parse().ok();
+                values.layout_tab_indicator_width = parsed_value!(
+                    error,
+                    parse_optional_f64,
+                    value,
+                    "layout_tab_indicator_width"
+                );
             }
             NiriField::LayoutTabIndicatorLength => {
-                values.layout_tab_indicator_length_total_proportion = value.parse().ok();
+                values.layout_tab_indicator_length_total_proportion = parsed_value!(
+                    error,
+                    parse_optional_f64,
+                    value,
+                    "layout_tab_indicator_length_total_proportion"
+                );
             }
             NiriField::LayoutTabIndicatorPosition => {
                 values.layout_tab_indicator_position = string();
             }
             NiriField::LayoutTabIndicatorGapsBetween => {
-                values.layout_tab_indicator_gaps_between_tabs = value.parse().ok();
+                values.layout_tab_indicator_gaps_between_tabs = parsed_value!(
+                    error,
+                    parse_optional_f64,
+                    value,
+                    "layout_tab_indicator_gaps_between_tabs"
+                );
             }
             NiriField::LayoutTabIndicatorCornerRadius => {
-                values.layout_tab_indicator_corner_radius = value.parse().ok();
+                values.layout_tab_indicator_corner_radius = parsed_value!(
+                    error,
+                    parse_optional_f64,
+                    value,
+                    "layout_tab_indicator_corner_radius"
+                );
             }
             NiriField::LayoutTabIndicatorActiveColor => {
                 values.layout_tab_indicator_active_color = string();
@@ -2930,7 +3078,12 @@ impl App {
                 values.layout_preset_column_widths = (!sizes.is_empty()).then_some(sizes);
             }
             NiriField::LayoutDefaultColumnWidth => {
-                values.layout_default_column_width = parse_rule_size(value);
+                values.layout_default_column_width = parsed_value!(
+                    error,
+                    parse_rule_size_field,
+                    value,
+                    "layout.default-column-width"
+                );
             }
             NiriField::LayoutPresetWindowHeights => {
                 let sizes = split_list(value);
@@ -2947,7 +3100,12 @@ impl App {
                 if let Some(animation) = niri_animation_mut(values, kind) {
                     match field {
                         NiriAnimationField::DurationMs => {
-                            animation.duration_ms = value.parse().ok();
+                            animation.duration_ms = parsed_value!(
+                                error,
+                                parse_optional_u32,
+                                value,
+                                "animation.duration-ms"
+                            );
                         }
                         NiriAnimationField::Curve => {
                             animation.curve = string();
@@ -2963,12 +3121,24 @@ impl App {
             NiriField::KeyboardXkbFile => values.keyboard_xkb_file = string(),
             NiriField::TouchpadClickMethod => values.touchpad_click_method = string(),
             NiriField::TouchpadScrollMethod => values.touchpad_scroll_method = string(),
-            NiriField::TouchpadScrollButton => values.touchpad_scroll_button = value.parse().ok(),
+            NiriField::TouchpadScrollButton => {
+                values.touchpad_scroll_button =
+                    parsed_value!(error, parse_optional_u32, value, "touchpad_scroll_button")
+            }
             NiriField::TouchpadTapButtonMap => values.touchpad_tap_button_map = string(),
-            NiriField::TouchpadScrollFactor => values.touchpad_scroll_factor = value.parse().ok(),
+            NiriField::TouchpadScrollFactor => {
+                values.touchpad_scroll_factor =
+                    parsed_value!(error, parse_optional_f64, value, "touchpad_scroll_factor")
+            }
             NiriField::MouseScrollMethod => values.mouse_scroll_method = string(),
-            NiriField::MouseScrollButton => values.mouse_scroll_button = value.parse().ok(),
-            NiriField::MouseScrollFactor => values.mouse_scroll_factor = value.parse().ok(),
+            NiriField::MouseScrollButton => {
+                values.mouse_scroll_button =
+                    parsed_value!(error, parse_optional_u32, value, "mouse_scroll_button")
+            }
+            NiriField::MouseScrollFactor => {
+                values.mouse_scroll_factor =
+                    parsed_value!(error, parse_optional_f64, value, "mouse_scroll_factor")
+            }
             NiriField::FocusFollowsMouseMaxScroll => {
                 values.input_focus_follows_mouse_max_scroll_amount = string();
             }
@@ -2976,23 +3146,40 @@ impl App {
                 values.input_warp_mouse_to_focus_mode = string();
             }
             NiriField::CursorHideAfterInactiveMs => {
-                values.cursor_hide_after_inactive_ms = value.parse().ok();
+                values.cursor_hide_after_inactive_ms = parsed_value!(
+                    error,
+                    parse_optional_u32,
+                    value,
+                    "cursor_hide_after_inactive_ms"
+                );
             }
             NiriField::OverviewShadowOffsetX => {
+                let parsed = parsed_value!(
+                    error,
+                    parse_optional_f64,
+                    value,
+                    "overview.workspace-shadow.offset.x"
+                );
                 values
                     .overview_workspace_shadow
                     .get_or_insert_with(Default::default)
                     .offset
                     .get_or_insert_with(Default::default)
-                    .x = value.parse().ok();
+                    .x = parsed;
             }
             NiriField::OverviewShadowOffsetY => {
+                let parsed = parsed_value!(
+                    error,
+                    parse_optional_f64,
+                    value,
+                    "overview.workspace-shadow.offset.y"
+                );
                 values
                     .overview_workspace_shadow
                     .get_or_insert_with(Default::default)
                     .offset
                     .get_or_insert_with(Default::default)
-                    .y = value.parse().ok();
+                    .y = parsed;
             }
             NiriField::SwitchLidOpen => {
                 let command = split_quoted(value);
@@ -3011,10 +3198,20 @@ impl App {
                 values.switch_events.tablet_mode_off = (!command.is_empty()).then_some(command);
             }
             NiriField::RecentWindowsDebounceMs => {
-                values.recent_windows_debounce_ms = value.parse().ok();
+                values.recent_windows_debounce_ms = parsed_value!(
+                    error,
+                    parse_optional_u32,
+                    value,
+                    "recent_windows_debounce_ms"
+                );
             }
             NiriField::RecentWindowsOpenDelayMs => {
-                values.recent_windows_open_delay_ms = value.parse().ok();
+                values.recent_windows_open_delay_ms = parsed_value!(
+                    error,
+                    parse_optional_u32,
+                    value,
+                    "recent_windows_open_delay_ms"
+                );
             }
             NiriField::RecentWindowsHighlightActiveColor => {
                 values.recent_windows_highlight_active_color = string();
@@ -3023,16 +3220,36 @@ impl App {
                 values.recent_windows_highlight_urgent_color = string();
             }
             NiriField::RecentWindowsHighlightPadding => {
-                values.recent_windows_highlight_padding = value.parse().ok();
+                values.recent_windows_highlight_padding = parsed_value!(
+                    error,
+                    parse_optional_f64,
+                    value,
+                    "recent_windows_highlight_padding"
+                );
             }
             NiriField::RecentWindowsHighlightCornerRadius => {
-                values.recent_windows_highlight_corner_radius = value.parse().ok();
+                values.recent_windows_highlight_corner_radius = parsed_value!(
+                    error,
+                    parse_optional_f64,
+                    value,
+                    "recent_windows_highlight_corner_radius"
+                );
             }
             NiriField::RecentWindowsPreviewsMaxHeight => {
-                values.recent_windows_previews_max_height = value.parse().ok();
+                values.recent_windows_previews_max_height = parsed_value!(
+                    error,
+                    parse_optional_f64,
+                    value,
+                    "recent_windows_previews_max_height"
+                );
             }
             NiriField::RecentWindowsPreviewsMaxScale => {
-                values.recent_windows_previews_max_scale = value.parse().ok();
+                values.recent_windows_previews_max_scale = parsed_value!(
+                    error,
+                    parse_optional_f64,
+                    value,
+                    "recent_windows_previews_max_scale"
+                );
             }
             NiriField::AnimationsOff
             | NiriField::KeyboardNumlock
@@ -3198,16 +3415,21 @@ impl App {
     }
 
     fn render_niri_draft(&mut self) {
-        let Some(form) = &self.niri_form else {
+        let Some(form) = &mut self.niri_form else {
             return;
         };
-        let Ok(draft) = niri::apply::apply(&form.baseline, &form.values) else {
-            return;
-        };
-        if let Some(editor) = self.editors.get_mut(&Component::Niri) {
-            editor.draft = draft.into_bytes();
-            editor.dirty = editor.draft != editor.original;
-            editor.notice = None;
+        match niri::apply::apply(&form.baseline, &form.values) {
+            Ok(draft) => {
+                form.error = None;
+                if let Some(editor) = self.editors.get_mut(&Component::Niri) {
+                    editor.draft = draft.into_bytes();
+                    editor.dirty = editor.draft != editor.original;
+                    editor.notice = None;
+                }
+            }
+            Err(error) => {
+                form.error = Some(error.to_string());
+            }
         }
     }
 
@@ -3622,106 +3844,135 @@ impl App {
         let Some(form) = &mut self.veila_form else {
             return;
         };
+        let VeilaForm { values, error, .. } = form;
         let option = (!value.is_empty()).then(|| value.to_owned());
-        let number = |value: &str| value.parse::<u64>().ok();
-        let signed = |value: &str| value.parse::<i32>().ok();
         match field {
-            VeilaField::Theme => form.values.theme = option,
+            VeilaField::Theme => values.theme = option,
             VeilaField::LockAcquireTimeout => {
-                form.values
+                let parsed = parsed_value!(
+                    error,
+                    parse_optional_u64,
+                    value,
+                    "lock.acquire-timeout-seconds"
+                );
+                values
                     .lock
                     .get_or_insert_with(Default::default)
-                    .acquire_timeout_seconds = number(value);
+                    .acquire_timeout_seconds = parsed;
             }
             VeilaField::LockAutoReloadDebounce => {
-                form.values
+                let parsed = parsed_value!(
+                    error,
+                    parse_optional_u64,
+                    value,
+                    "lock.auto-reload-debounce-ms"
+                );
+                values
                     .lock
                     .get_or_insert_with(Default::default)
-                    .auto_reload_debounce_ms = number(value);
+                    .auto_reload_debounce_ms = parsed;
             }
             VeilaField::LockLogFilePath => {
-                form.values
+                values
                     .lock
                     .get_or_insert_with(Default::default)
                     .log_file_path = option;
             }
             VeilaField::LockAuthBackoffBase => {
-                form.values
+                let parsed = parsed_value!(
+                    error,
+                    parse_optional_u64,
+                    value,
+                    "lock.auth-backoff-base-ms"
+                );
+                values
                     .lock
                     .get_or_insert_with(Default::default)
-                    .auth_backoff_base_ms = number(value);
+                    .auth_backoff_base_ms = parsed;
             }
             VeilaField::LockAuthBackoffMax => {
-                form.values
+                let parsed = parsed_value!(
+                    error,
+                    parse_optional_u64,
+                    value,
+                    "lock.auth-backoff-max-seconds"
+                );
+                values
                     .lock
                     .get_or_insert_with(Default::default)
-                    .auth_backoff_max_seconds = number(value);
+                    .auth_backoff_max_seconds = parsed;
             }
             VeilaField::LockScreenOffSeconds => {
-                form.values
+                let parsed =
+                    parsed_value!(error, parse_optional_u64, value, "lock.screen-off-seconds");
+                values
                     .lock
                     .get_or_insert_with(Default::default)
-                    .screen_off_seconds = number(value);
+                    .screen_off_seconds = parsed;
             }
             VeilaField::LockSuspendSeconds => {
-                form.values
+                let parsed =
+                    parsed_value!(error, parse_optional_u64, value, "lock.suspend-seconds");
+                values
                     .lock
                     .get_or_insert_with(Default::default)
-                    .suspend_seconds = number(value);
+                    .suspend_seconds = parsed;
             }
             VeilaField::LockAvatarPath => {
-                form.values
-                    .lock
-                    .get_or_insert_with(Default::default)
-                    .avatar_path = option;
+                values.lock.get_or_insert_with(Default::default).avatar_path = option;
             }
             VeilaField::IdleLockAfterSeconds => {
-                form.values
+                let parsed =
+                    parsed_value!(error, parse_optional_u64, value, "idle.lock-after-seconds");
+                values
                     .idle
                     .get_or_insert_with(Default::default)
-                    .lock_after_seconds = number(value);
+                    .lock_after_seconds = parsed;
             }
             VeilaField::BatteryRefreshSeconds => {
-                form.values
+                let parsed =
+                    parsed_value!(error, parse_optional_u64, value, "battery.refresh-seconds");
+                values
                     .battery
                     .get_or_insert_with(Default::default)
-                    .refresh_seconds = number(value);
+                    .refresh_seconds = parsed;
             }
             VeilaField::FingerprintMaxFailed => {
-                form.values
+                let parsed = parsed_value!(
+                    error,
+                    parse_optional_u64,
+                    value,
+                    "fingerprint.max-failed-attempts"
+                );
+                values
                     .fingerprint
                     .get_or_insert_with(Default::default)
-                    .max_failed_attempts = number(value);
+                    .max_failed_attempts = parsed;
             }
             VeilaField::WeatherLocation => {
-                form.values
-                    .weather
-                    .get_or_insert_with(Default::default)
-                    .location = option;
+                values.weather.get_or_insert_with(Default::default).location = option;
             }
             VeilaField::WeatherLatitude => {
-                form.values
-                    .weather
-                    .get_or_insert_with(Default::default)
-                    .latitude = signed(value);
+                let parsed = parsed_value!(error, parse_optional_i32, value, "weather.latitude");
+                values.weather.get_or_insert_with(Default::default).latitude = parsed;
             }
             VeilaField::WeatherLongitude => {
-                form.values
+                let parsed = parsed_value!(error, parse_optional_i32, value, "weather.longitude");
+                values
                     .weather
                     .get_or_insert_with(Default::default)
-                    .longitude = signed(value);
+                    .longitude = parsed;
             }
             VeilaField::WeatherRefreshMinutes => {
-                form.values
+                let parsed =
+                    parsed_value!(error, parse_optional_u64, value, "weather.refresh-minutes");
+                values
                     .weather
                     .get_or_insert_with(Default::default)
-                    .refresh_minutes = number(value);
+                    .refresh_minutes = parsed;
             }
             VeilaField::WeatherUnit => {
-                form.values
-                    .weather
-                    .get_or_insert_with(Default::default)
-                    .unit = option;
+                values.weather.get_or_insert_with(Default::default).unit = option;
             }
             VeilaField::LockAutoReload
             | VeilaField::LockLogToFile
@@ -3827,27 +4078,31 @@ impl App {
 
     fn update_veila_path_text(&mut self, field: VeilaField, value: &str) -> bool {
         let optional_text = || (!value.is_empty()).then(|| JsonValue::String(value.to_owned()));
-        let (path, json_value) = match field {
-            VeilaField::PathText(path) => (path.to_owned(), optional_text()),
-            VeilaField::PathChoice(path) => {
-                (path.to_owned(), Some(JsonValue::String(value.to_owned())))
+        let parsed_number = |kind: &str| -> Result<Option<JsonValue>, String> {
+            let trimmed = value.trim();
+            if trimmed.is_empty() {
+                return Ok(None);
             }
-            VeilaField::PathU8(path) => (
-                path.to_owned(),
-                value.parse::<u8>().ok().map(JsonValue::from),
-            ),
-            VeilaField::PathU16(path) => (
-                path.to_owned(),
-                value.parse::<u16>().ok().map(JsonValue::from),
-            ),
-            VeilaField::PathU64(path) => (
-                path.to_owned(),
-                value.parse::<u64>().ok().map(JsonValue::from),
-            ),
-            VeilaField::PathI16(path) => (
-                path.to_owned(),
-                value.parse::<i16>().ok().map(JsonValue::from),
-            ),
+            let number = match kind {
+                "u8" => trimmed.parse::<u8>().ok().map(JsonValue::from),
+                "u16" => trimmed.parse::<u16>().ok().map(JsonValue::from),
+                "u64" => trimmed.parse::<u64>().ok().map(JsonValue::from),
+                "i16" => trimmed.parse::<i16>().ok().map(JsonValue::from),
+                _ => None,
+            };
+            number
+                .map(Some)
+                .ok_or_else(|| format!("Veila value needs a valid {kind} number"))
+        };
+        let parsed: Result<(String, Option<JsonValue>), String> = match field {
+            VeilaField::PathText(path) => Ok((path.to_owned(), optional_text())),
+            VeilaField::PathChoice(path) => {
+                Ok((path.to_owned(), Some(JsonValue::String(value.to_owned()))))
+            }
+            VeilaField::PathU8(path) => parsed_number("u8").map(|value| (path.to_owned(), value)),
+            VeilaField::PathU16(path) => parsed_number("u16").map(|value| (path.to_owned(), value)),
+            VeilaField::PathU64(path) => parsed_number("u64").map(|value| (path.to_owned(), value)),
+            VeilaField::PathI16(path) => parsed_number("i16").map(|value| (path.to_owned(), value)),
             VeilaField::RowText(base, index, field_name) => {
                 let path = veila_row_path(base, index, field_name);
                 let json_value = if field_name.is_empty() {
@@ -3855,25 +4110,31 @@ impl App {
                 } else {
                     optional_text()
                 };
-                (path, json_value)
+                Ok((path, json_value))
             }
-            VeilaField::RowChoice(base, index, field_name) => (
+            VeilaField::RowChoice(base, index, field_name) => Ok((
                 veila_row_path(base, index, field_name),
                 Some(JsonValue::String(value.to_owned())),
-            ),
-            VeilaField::RowU8(base, index, field_name) => (
-                veila_row_path(base, index, field_name),
-                value.parse::<u8>().ok().map(JsonValue::from),
-            ),
-            VeilaField::RowU16(base, index, field_name) => (
-                veila_row_path(base, index, field_name),
-                value.parse::<u16>().ok().map(JsonValue::from),
-            ),
-            VeilaField::RowI16(base, index, field_name) => (
-                veila_row_path(base, index, field_name),
-                value.parse::<i16>().ok().map(JsonValue::from),
-            ),
+            )),
+            VeilaField::RowU8(base, index, field_name) => {
+                parsed_number("u8").map(|value| (veila_row_path(base, index, field_name), value))
+            }
+            VeilaField::RowU16(base, index, field_name) => {
+                parsed_number("u16").map(|value| (veila_row_path(base, index, field_name), value))
+            }
+            VeilaField::RowI16(base, index, field_name) => {
+                parsed_number("i16").map(|value| (veila_row_path(base, index, field_name), value))
+            }
             _ => return false,
+        };
+        let (path, json_value) = match parsed {
+            Ok(parsed) => parsed,
+            Err(message) => {
+                if let Some(form) = &mut self.veila_form {
+                    form.error = Some(message);
+                }
+                return true;
+            }
         };
         self.set_veila_path(&path, json_value);
         true
@@ -3900,14 +4161,23 @@ impl App {
                 return;
             };
             let Ok(mut root) = serde_json::to_value(&form.values) else {
+                if let Some(form) = &mut self.veila_form {
+                    form.error = Some("cannot serialize Veila values".to_owned());
+                }
                 return;
             };
             mutate(&mut root);
             prune_json(&mut root);
-            serde_json::from_value::<VeilaValues>(root).ok()
+            serde_json::from_value::<VeilaValues>(root)
         };
-        let Some(values) = updated else {
-            return;
+        let values = match updated {
+            Ok(values) => values,
+            Err(error) => {
+                if let Some(form) = &mut self.veila_form {
+                    form.error = Some(format!("invalid Veila value: {error}"));
+                }
+                return;
+            }
         };
         if let Some(form) = &mut self.veila_form {
             form.values = values;
@@ -3934,16 +4204,21 @@ impl App {
     }
 
     fn render_veila_draft(&mut self) {
-        let Some(form) = &self.veila_form else {
+        let Some(form) = &mut self.veila_form else {
             return;
         };
-        let Ok(draft) = veila::apply::apply(&form.baseline, &form.values) else {
-            return;
-        };
-        if let Some(editor) = self.editors.get_mut(&Component::Veila) {
-            editor.draft = draft.into_bytes();
-            editor.dirty = editor.draft != editor.original;
-            editor.notice = None;
+        match veila::apply::apply(&form.baseline, &form.values) {
+            Ok(draft) => {
+                form.error = None;
+                if let Some(editor) = self.editors.get_mut(&Component::Veila) {
+                    editor.draft = draft.into_bytes();
+                    editor.dirty = editor.draft != editor.original;
+                    editor.notice = None;
+                }
+            }
+            Err(error) => {
+                form.error = Some(error.to_string());
+            }
         }
     }
 
@@ -5978,24 +6253,40 @@ impl App {
         field: NiriWindowRuleField,
         value: &str,
     ) {
-        if let Some(form) = &mut self.niri_form
-            && let Some(rule) = form.values.window_rules.get_mut(index)
-        {
+        let Some(form) = &mut self.niri_form else {
+            return;
+        };
+        let NiriForm { values, error, .. } = form;
+        if let Some(rule) = values.window_rules.get_mut(index) {
             let text = (!value.is_empty()).then(|| value.to_owned());
             match field {
                 NiriWindowRuleField::AppId => rule.app_id = text,
                 NiriWindowRuleField::Title => rule.title = text,
                 NiriWindowRuleField::OpenOnOutput => rule.open_on_output = text,
                 NiriWindowRuleField::OpenOnWorkspace => rule.open_on_workspace = text,
-                NiriWindowRuleField::MinWidth => rule.min_width = value.parse().ok(),
-                NiriWindowRuleField::MinHeight => rule.min_height = value.parse().ok(),
-                NiriWindowRuleField::MaxWidth => rule.max_width = value.parse().ok(),
-                NiriWindowRuleField::MaxHeight => rule.max_height = value.parse().ok(),
-                NiriWindowRuleField::BorderWidth => rule.border_width = value.parse().ok(),
+                NiriWindowRuleField::MinWidth => {
+                    rule.min_width = parsed_value!(error, parse_optional_u32, value, "min-width");
+                }
+                NiriWindowRuleField::MinHeight => {
+                    rule.min_height = parsed_value!(error, parse_optional_u32, value, "min-height");
+                }
+                NiriWindowRuleField::MaxWidth => {
+                    rule.max_width = parsed_value!(error, parse_optional_u32, value, "max-width");
+                }
+                NiriWindowRuleField::MaxHeight => {
+                    rule.max_height = parsed_value!(error, parse_optional_u32, value, "max-height");
+                }
+                NiriWindowRuleField::BorderWidth => {
+                    rule.border_width =
+                        parsed_value!(error, parse_optional_f64, value, "border.width");
+                }
                 NiriWindowRuleField::BorderActiveColor => rule.border_active_color = text,
                 NiriWindowRuleField::BorderInactiveColor => rule.border_inactive_color = text,
                 NiriWindowRuleField::BorderUrgentColor => rule.border_urgent_color = text,
-                NiriWindowRuleField::FocusRingWidth => rule.focus_ring_width = value.parse().ok(),
+                NiriWindowRuleField::FocusRingWidth => {
+                    rule.focus_ring_width =
+                        parsed_value!(error, parse_optional_f64, value, "focus-ring.width");
+                }
                 NiriWindowRuleField::FocusRingActiveColor => rule.focus_ring_active_color = text,
                 NiriWindowRuleField::FocusRingInactiveColor => {
                     rule.focus_ring_inactive_color = text
@@ -6017,23 +6308,45 @@ impl App {
                         .urgent_color = text;
                 }
                 NiriWindowRuleField::DefaultColumnWidth => {
-                    rule.default_column_width = parse_rule_size(value);
+                    rule.default_column_width = parsed_value!(
+                        error,
+                        parse_rule_size_field,
+                        value,
+                        "rule.default-column-width"
+                    );
                 }
                 NiriWindowRuleField::DefaultWindowHeight => {
-                    rule.default_window_height = parse_rule_size(value);
+                    rule.default_window_height = parsed_value!(
+                        error,
+                        parse_rule_size_field,
+                        value,
+                        "rule.default-window-height"
+                    );
                 }
                 NiriWindowRuleField::DefaultColumnDisplay => {
                     rule.default_column_display = text;
                 }
                 NiriWindowRuleField::FloatingX => {
+                    let parsed = parsed_value!(
+                        error,
+                        parse_optional_f64,
+                        value,
+                        "default-floating-position.x"
+                    );
                     rule.default_floating_position
                         .get_or_insert_with(Default::default)
-                        .x = value.parse().ok();
+                        .x = parsed;
                 }
                 NiriWindowRuleField::FloatingY => {
+                    let parsed = parsed_value!(
+                        error,
+                        parse_optional_f64,
+                        value,
+                        "default-floating-position.y"
+                    );
                     rule.default_floating_position
                         .get_or_insert_with(Default::default)
-                        .y = value.parse().ok();
+                        .y = parsed;
                 }
                 NiriWindowRuleField::FloatingRelativeTo => {
                     rule.default_floating_position
@@ -6041,30 +6354,40 @@ impl App {
                         .relative_to = text;
                 }
                 NiriWindowRuleField::GeometryCornerRadius => {
-                    rule.geometry_corner_radius = value.parse().ok();
+                    rule.geometry_corner_radius =
+                        parsed_value!(error, parse_optional_f64, value, "geometry-corner-radius");
                 }
                 NiriWindowRuleField::BlockOutFrom => rule.block_out_from = text,
-                NiriWindowRuleField::ScrollFactor => rule.scroll_factor = value.parse().ok(),
-                NiriWindowRuleField::RuleOpacity => rule.opacity = value.parse().ok(),
+                NiriWindowRuleField::ScrollFactor => {
+                    rule.scroll_factor =
+                        parsed_value!(error, parse_optional_f64, value, "scroll-factor");
+                }
+                NiriWindowRuleField::RuleOpacity => {
+                    rule.opacity = parsed_value!(error, parse_optional_f64, value, "opacity");
+                }
                 NiriWindowRuleField::ShadowOffsetX => {
+                    let parsed = parsed_value!(error, parse_optional_f64, value, "shadow.offset.x");
                     rule.shadow
                         .get_or_insert_with(Default::default)
                         .offset
                         .get_or_insert_with(Default::default)
-                        .x = value.parse().ok();
+                        .x = parsed;
                 }
                 NiriWindowRuleField::ShadowOffsetY => {
+                    let parsed = parsed_value!(error, parse_optional_f64, value, "shadow.offset.y");
                     rule.shadow
                         .get_or_insert_with(Default::default)
                         .offset
                         .get_or_insert_with(Default::default)
-                        .y = value.parse().ok();
+                        .y = parsed;
                 }
                 NiriWindowRuleField::ShadowSoftness => {
-                    rule.shadow.get_or_insert_with(Default::default).softness = value.parse().ok();
+                    let parsed = parsed_value!(error, parse_optional_f64, value, "shadow.softness");
+                    rule.shadow.get_or_insert_with(Default::default).softness = parsed;
                 }
                 NiriWindowRuleField::ShadowSpread => {
-                    rule.shadow.get_or_insert_with(Default::default).spread = value.parse().ok();
+                    let parsed = parsed_value!(error, parse_optional_f64, value, "shadow.spread");
+                    rule.shadow.get_or_insert_with(Default::default).spread = parsed;
                 }
                 NiriWindowRuleField::ShadowColor => {
                     rule.shadow.get_or_insert_with(Default::default).color = text;
@@ -6217,34 +6540,66 @@ impl App {
         field: NiriLayerRuleField,
         value: &str,
     ) {
-        if let Some(form) = &mut self.niri_form
-            && let Some(rule) = form.values.layer_rules.get_mut(index)
-        {
+        let Some(form) = &mut self.niri_form else {
+            return;
+        };
+        let NiriForm { values, error, .. } = form;
+        if let Some(rule) = values.layer_rules.get_mut(index) {
             let text = (!value.is_empty()).then(|| value.to_owned());
             match field {
                 NiriLayerRuleField::Namespace => rule.namespace = text,
-                NiriLayerRuleField::Opacity => rule.opacity = value.parse().ok(),
+                NiriLayerRuleField::Opacity => {
+                    rule.opacity =
+                        parsed_value!(error, parse_optional_f64, value, "layer-rule.opacity");
+                }
                 NiriLayerRuleField::BlockOutFrom => rule.block_out_from = text,
-                NiriLayerRuleField::Radius => rule.geometry_corner_radius = value.parse().ok(),
+                NiriLayerRuleField::Radius => {
+                    rule.geometry_corner_radius = parsed_value!(
+                        error,
+                        parse_optional_f64,
+                        value,
+                        "layer-rule.geometry-corner-radius"
+                    );
+                }
                 NiriLayerRuleField::ShadowOffsetX => {
+                    let parsed = parsed_value!(
+                        error,
+                        parse_optional_f64,
+                        value,
+                        "layer-rule.shadow.offset.x"
+                    );
                     rule.shadow
                         .get_or_insert_with(Default::default)
                         .offset
                         .get_or_insert_with(Default::default)
-                        .x = value.parse().ok();
+                        .x = parsed;
                 }
                 NiriLayerRuleField::ShadowOffsetY => {
+                    let parsed = parsed_value!(
+                        error,
+                        parse_optional_f64,
+                        value,
+                        "layer-rule.shadow.offset.y"
+                    );
                     rule.shadow
                         .get_or_insert_with(Default::default)
                         .offset
                         .get_or_insert_with(Default::default)
-                        .y = value.parse().ok();
+                        .y = parsed;
                 }
                 NiriLayerRuleField::ShadowSoftness => {
-                    rule.shadow.get_or_insert_with(Default::default).softness = value.parse().ok();
+                    let parsed = parsed_value!(
+                        error,
+                        parse_optional_f64,
+                        value,
+                        "layer-rule.shadow.softness"
+                    );
+                    rule.shadow.get_or_insert_with(Default::default).softness = parsed;
                 }
                 NiriLayerRuleField::ShadowSpread => {
-                    rule.shadow.get_or_insert_with(Default::default).spread = value.parse().ok();
+                    let parsed =
+                        parsed_value!(error, parse_optional_f64, value, "layer-rule.shadow.spread");
+                    rule.shadow.get_or_insert_with(Default::default).spread = parsed;
                 }
                 NiriLayerRuleField::ShadowColor => {
                     rule.shadow.get_or_insert_with(Default::default).color = text;
@@ -6394,22 +6749,27 @@ impl App {
         let Some(form) = &mut self.niri_form else {
             return;
         };
-        let Some(output) = form.values.outputs.get_mut(index) else {
+        let NiriForm { values, error, .. } = form;
+        let Some(output) = values.outputs.get_mut(index) else {
             return;
         };
         let string = || (!value.is_empty()).then(|| value.to_owned());
         match field {
             NiriOutputField::Name => output.name = value.to_owned(),
             NiriOutputField::Mode => output.mode = string(),
-            NiriOutputField::Scale => output.scale = value.parse().ok(),
+            NiriOutputField::Scale => {
+                output.scale = parsed_value!(error, parse_optional_f64, value, "output.scale");
+            }
             NiriOutputField::X => {
+                let x = parsed_value!(error, parse_required_i32, value, "output.position.x");
                 let mut position = output.position.unwrap_or(NiriPosition { x: 0, y: 0 });
-                position.x = value.parse().unwrap_or(position.x);
+                position.x = x;
                 output.position = Some(position);
             }
             NiriOutputField::Y => {
+                let y = parsed_value!(error, parse_required_i32, value, "output.position.y");
                 let mut position = output.position.unwrap_or(NiriPosition { x: 0, y: 0 });
-                position.y = value.parse().unwrap_or(position.y);
+                position.y = y;
                 output.position = Some(position);
             }
             NiriOutputField::Transform => output.transform = string(),
@@ -6418,7 +6778,10 @@ impl App {
                     "always" => Some(NiriVrr::Always),
                     "on-demand" => Some(NiriVrr::OnDemand),
                     "off" | "" => None,
-                    _ => output.variable_refresh_rate,
+                    _ => {
+                        *error = Some("output.variable-refresh-rate is invalid".to_owned());
+                        return;
+                    }
                 };
             }
             NiriOutputField::BackgroundColor => output.background_color = string(),
@@ -6443,8 +6806,13 @@ impl App {
                 let tokens = niri::split_argv(value);
                 output.modeline = (!tokens.is_empty()).then_some(tokens);
             }
-            NiriOutputField::Off => output.off = value.parse().ok(),
-            NiriOutputField::FocusAtStartup => output.focus_at_startup = value.parse().ok(),
+            NiriOutputField::Off => {
+                output.off = parsed_value!(error, parse_optional_bool, value, "output.off");
+            }
+            NiriOutputField::FocusAtStartup => {
+                output.focus_at_startup =
+                    parsed_value!(error, parse_optional_bool, value, "output.focus-at-startup");
+            }
         }
         self.render_niri_draft();
     }
@@ -14587,14 +14955,75 @@ fn split_quoted(value: &str) -> Vec<String> {
 }
 
 fn parse_calibration_matrix(value: &str) -> Option<Vec<f64>> {
-    let matrix: Vec<f64> = value
-        .split(',')
-        .map(str::trim)
-        .filter(|item| !item.is_empty())
-        .map(|item| item.parse::<f64>())
-        .collect::<Result<_, _>>()
-        .ok()?;
-    (matrix.len() == 6).then_some(matrix)
+    desktop_settings_model::niri::parse_calibration_matrix(value).ok()
+}
+
+fn parse_optional_number<T>(value: &str, name: &str) -> Result<Option<T>, String>
+where
+    T: std::str::FromStr,
+{
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    trimmed
+        .parse::<T>()
+        .map(Some)
+        .map_err(|_| format!("{name} needs a valid value"))
+}
+
+fn parse_optional_f64(value: &str, name: &str) -> Result<Option<f64>, String> {
+    match parse_optional_number::<f64>(value, name)? {
+        Some(number) if number.is_finite() => Ok(Some(number)),
+        Some(_) => Err(format!("{name} must be finite")),
+        None => Ok(None),
+    }
+}
+
+fn parse_optional_u32(value: &str, name: &str) -> Result<Option<u32>, String> {
+    parse_optional_number::<u32>(value, name)
+}
+
+fn parse_optional_u64(value: &str, name: &str) -> Result<Option<u64>, String> {
+    parse_optional_number::<u64>(value, name)
+}
+
+fn parse_optional_i32(value: &str, name: &str) -> Result<Option<i32>, String> {
+    parse_optional_number::<i32>(value, name)
+}
+
+fn parse_optional_bool(value: &str, name: &str) -> Result<Option<bool>, String> {
+    match parse_optional_number::<bool>(value, name) {
+        Ok(value) => Ok(value),
+        Err(_) => Err(format!("{name} needs true or false")),
+    }
+}
+
+fn parse_required_i32(value: &str, name: &str) -> Result<i32, String> {
+    value
+        .trim()
+        .parse::<i32>()
+        .map_err(|_| format!("{name} needs an integer"))
+}
+
+fn parse_calibration_field(value: &str, name: &str) -> Result<Option<Vec<f64>>, String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    parse_calibration_matrix(trimmed)
+        .map(Some)
+        .ok_or_else(|| format!("{name} needs six finite numbers"))
+}
+
+fn parse_rule_size_field(value: &str, name: &str) -> Result<Option<NiriRuleSize>, String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    parse_rule_size(trimmed)
+        .map(Some)
+        .ok_or_else(|| format!("{name} needs fixed:N or proportion:N"))
 }
 
 fn split_actions(value: &str) -> Vec<&str> {
@@ -14768,15 +15197,20 @@ fn update_rule_match_bool(matched: &mut NiriRuleMatch, field: NiriRuleMatchField
 
 fn parse_rule_size(value: &str) -> Option<NiriRuleSize> {
     if let Some(fixed) = value.strip_prefix("fixed:") {
+        let fixed = fixed.trim().parse::<u32>().ok()?;
         return Some(NiriRuleSize {
-            fixed: fixed.trim().parse().ok(),
+            fixed: Some(fixed),
             proportion: None,
         });
     }
     if let Some(proportion) = value.strip_prefix("proportion:") {
+        let proportion = proportion.trim().parse::<f64>().ok()?;
+        if !proportion.is_finite() || proportion < 0.0 {
+            return None;
+        }
         return Some(NiriRuleSize {
             fixed: None,
-            proportion: proportion.trim().parse().ok(),
+            proportion: Some(proportion),
         });
     }
     None

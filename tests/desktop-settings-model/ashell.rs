@@ -265,3 +265,25 @@ fn custom_buttons_round_trip() {
         Some(1)
     );
 }
+
+#[test]
+fn custom_module_reorder_updates_array_of_tables_in_place() {
+    let source = "# head\n[[CustomModule]]\n# a comment\nname = \"a\"\ncustom = 1\n[[CustomModule]]\n# b comment\nname = \"b\"\n";
+    let config = AshellConfig::parse(source).expect("parse modules");
+    let mut values = config.values().clone();
+    values.custom_modules.as_mut().unwrap().swap(0, 1);
+    let rendered = apply(&config, &values).expect("reorder modules");
+    let reparsed = AshellConfig::parse(&rendered).expect("reparse");
+    let names: Vec<_> = reparsed
+        .values()
+        .custom_modules
+        .as_ref()
+        .unwrap()
+        .iter()
+        .map(|module| module.name.clone())
+        .collect();
+    assert_eq!(names, vec![Some("b".to_owned()), Some("a".to_owned())]);
+    assert!(rendered.contains("# a comment"));
+    assert!(rendered.contains("# b comment"));
+    assert!(rendered.contains("custom = 1"));
+}

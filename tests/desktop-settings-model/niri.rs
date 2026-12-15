@@ -2,10 +2,10 @@
 
 use desktop_settings_model::Error;
 use desktop_settings_model::niri::{
-    NiriBindAction, NiriConfig, NiriEnvVar, NiriFloatingPosition, NiriHotCorners, NiriKeybind,
-    NiriLayerRule, NiriOutput, NiriPosition, NiriRuleMatch, NiriRuleShadow, NiriRuleShadowOffset,
-    NiriRuleSize, NiriSpawn, NiriTabIndicatorRule, NiriValues, NiriVrr, NiriWindowRule,
-    NiriWorkspace, apply::apply,
+    NiriAnimation, NiriBindAction, NiriConfig, NiriEdgeGesture, NiriEnvVar, NiriFloatingPosition,
+    NiriGestures, NiriHotCorners, NiriKeybind, NiriLayerRule, NiriOutput, NiriPosition,
+    NiriRuleMatch, NiriRuleShadow, NiriRuleShadowOffset, NiriRuleSize, NiriSpawn,
+    NiriTabIndicatorRule, NiriValues, NiriVrr, NiriWindowRule, NiriWorkspace, apply::apply,
 };
 
 const FULL: &str = include_str!("fixtures/niri-full.kdl");
@@ -1692,8 +1692,15 @@ fn unmanaged_rule_with_unknown_exclude_is_not_overwritten() {
 fn rendered_config_passes_real_niri_validate_when_available() {
     use std::process::Command;
 
-    if Command::new("niri").arg("--version").output().is_err() {
-        return;
+    let available = Command::new("niri")
+        .arg("--version")
+        .output()
+        .is_ok_and(|output| output.status.success());
+    if !available {
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "niri is required to run the validation test in CI"
+        );
     }
     let source = r##"layout {
     gaps 8
@@ -1736,6 +1743,13 @@ window-rule {
     desired.window_rules[0].border_urgent_color = Some("#0000ff".to_owned());
     desired.window_rules[0].geometry_corner_radius = Some(12.0);
     let rendered = apply(&config, &desired).expect("render real config");
+    if !available {
+        let document = kdl::KdlDocument::parse(&rendered).expect("rendered config is valid KDL");
+        assert_eq!(document.nodes().len(), 3);
+        let reparsed = NiriConfig::parse(&rendered).expect("reparse rendered config");
+        assert_eq!(reparsed.values(), &desired);
+        return;
+    }
     let path = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("niri-real-validate.kdl");
     std::fs::write(&path, rendered).expect("write temp config");
     let output = Command::new("niri")
@@ -1813,4 +1827,415 @@ fn created_rule_with_every_new_field_round_trips() {
     let reparsed = NiriConfig::parse(rendered).expect("reparse");
     assert_eq!(reparsed.values().window_rules, desired.window_rules);
     assert_eq!(reparsed.values().layer_rules, desired.layer_rules);
+}
+
+#[test]
+fn validation_matches_upstream_ranges_and_changed_only() {
+    let empty = NiriConfig::parse("").expect("empty");
+    let valid = [
+        NiriValues {
+            overview_zoom: Some(0.0),
+            ..NiriValues::default()
+        },
+        NiriValues {
+            overview_zoom: Some(1.0),
+            ..NiriValues::default()
+        },
+        NiriValues {
+            animations_slowdown: Some(25.5),
+            ..NiriValues::default()
+        },
+        NiriValues {
+            animations_slowdown: Some(f64::from(i32::MAX)),
+            ..NiriValues::default()
+        },
+        NiriValues {
+            keyboard_repeat_delay: Some(u32::from(u16::MAX)),
+            keyboard_repeat_rate: Some(u32::from(u8::MAX)),
+            cursor_size: Some(u32::from(u8::MAX)),
+            ..NiriValues::default()
+        },
+        NiriValues {
+            animations_window_open_ms: Some(100_000),
+            animations_window_close_ms: Some(100_000),
+            animations_workspace_switch: NiriAnimation {
+                duration_ms: Some(u32::MAX),
+                ..NiriAnimation::default()
+            },
+            ..NiriValues::default()
+        },
+        NiriValues {
+            gestures: NiriGestures {
+                dnd_edge_view_scroll: NiriEdgeGesture {
+                    delay_ms: Some(u32::from(u16::MAX)),
+                    ..NiriEdgeGesture::default()
+                },
+                ..NiriGestures::default()
+            },
+            ..NiriValues::default()
+        },
+        NiriValues {
+            input_tablet: desktop_settings_model::niri::NiriTablet {
+                calibration_matrix: Some(vec![1.0, 0.0, 0.0, 0.0, 1.0, 0.0]),
+                ..Default::default()
+            },
+            ..NiriValues::default()
+        },
+    ];
+    for values in valid {
+        apply(&empty, &values).expect("upstream-valid values should be accepted");
+    }
+    let invalid = [
+        NiriValues {
+            overview_zoom: Some(1.5),
+            ..NiriValues::default()
+        },
+        NiriValues {
+            overview_zoom: Some(-0.1),
+            ..NiriValues::default()
+        },
+        NiriValues {
+            overview_zoom: Some(f64::NAN),
+            ..NiriValues::default()
+        },
+        NiriValues {
+            animations_slowdown: Some(-0.1),
+            ..NiriValues::default()
+        },
+        NiriValues {
+            animations_slowdown: Some(f64::INFINITY),
+            ..NiriValues::default()
+        },
+        NiriValues {
+            animations_slowdown: Some(f64::from(i32::MAX) + 1.0),
+            ..NiriValues::default()
+        },
+        NiriValues {
+            keyboard_repeat_delay: Some(u32::from(u16::MAX) + 1),
+            ..NiriValues::default()
+        },
+        NiriValues {
+            keyboard_repeat_rate: Some(u32::from(u8::MAX) + 1),
+            ..NiriValues::default()
+        },
+        NiriValues {
+            cursor_size: Some(u32::from(u8::MAX) + 1),
+            ..NiriValues::default()
+        },
+        NiriValues {
+            gestures: NiriGestures {
+                dnd_edge_view_scroll: NiriEdgeGesture {
+                    delay_ms: Some(u32::from(u16::MAX) + 1),
+                    ..NiriEdgeGesture::default()
+                },
+                ..NiriGestures::default()
+            },
+            ..NiriValues::default()
+        },
+        NiriValues {
+            input_touch: desktop_settings_model::niri::NiriTouch {
+                calibration_matrix: Some(vec![1.0, 0.0, 0.0, 0.0, 1.0]),
+                ..Default::default()
+            },
+            ..NiriValues::default()
+        },
+        NiriValues {
+            input_touch: desktop_settings_model::niri::NiriTouch {
+                calibration_matrix: Some(vec![1.0, 0.0, 0.0, 0.0, 1.0, f64::NAN]),
+                ..Default::default()
+            },
+            ..NiriValues::default()
+        },
+    ];
+    for values in invalid {
+        assert!(
+            matches!(apply(&empty, &values), Err(Error::Invalid(_))),
+            "accepted invalid values: {values:?}"
+        );
+    }
+
+    let source = "animations {\n    slowdown 20\n}\ninput {\n    touch {\n        calibration-matrix 1.0 0.0\n    }\n}\n";
+    let config = NiriConfig::parse(source).expect("parse upstream-valid config");
+    let mut desired = config.values().clone();
+    desired.layout_gaps = Some(8.0);
+    let rendered =
+        apply(&config, &desired).expect("unrelated edit must not validate unchanged fields");
+    let reparsed = NiriConfig::parse(&rendered).expect("reparse");
+    assert_eq!(reparsed.values().layout_gaps, Some(8.0));
+    assert_eq!(reparsed.values().animations_slowdown, Some(20.0));
+    assert_eq!(
+        reparsed.values().input_touch.calibration_matrix,
+        Some(vec![1.0, 0.0])
+    );
+}
+
+#[test]
+fn modeline_ordering_is_validated() {
+    let config = NiriConfig::parse("").expect("empty");
+    let base = [
+        "173", "1920", "2048", "2248", "2576", "1080", "1083", "1088", "1120", "-hsync", "+vsync",
+    ];
+    let output = |tokens: &[&str]| NiriValues {
+        outputs: vec![NiriOutput {
+            name: "eDP-1".to_owned(),
+            modeline: Some(tokens.iter().map(|token| (*token).to_owned()).collect()),
+            ..NiriOutput::default()
+        }],
+        ..NiriValues::default()
+    };
+    apply(&config, &output(&base)).expect("valid modeline");
+    let cases: [(&str, usize, &str); 6] = [
+        ("hdisplay == hsync-start", 2, "1920"),
+        ("hsync-start > hsync-end", 3, "2040"),
+        ("hsync-end == htotal", 4, "2248"),
+        ("vdisplay == vsync-start", 6, "1080"),
+        ("vsync-start > vsync-end", 7, "1082"),
+        ("vsync-end == vtotal", 8, "1088"),
+    ];
+    for (label, index, value) in cases {
+        let mut tokens = base;
+        tokens[index] = value;
+        assert!(
+            matches!(apply(&config, &output(&tokens)), Err(Error::Invalid(_))),
+            "accepted invalid modeline: {label}"
+        );
+    }
+}
+
+#[test]
+fn changing_match_predicates_updates_existing_rule_nodes() {
+    let source = r#"window-rule {
+    match app-id="firefox"
+    // keep window comment
+    geometry-corner-radius 10 20 30 40
+    opacity 0.9
+}
+layer-rule {
+    match namespace="waybar"
+    // keep layer comment
+    unknown-child 42
+    opacity 0.5
+}
+"#;
+    let config = NiriConfig::parse(source).expect("parse rules");
+    let mut desired = config.values().clone();
+    desired.window_rules[0].app_id = Some("chromium".to_owned());
+    desired.window_rules[0].opacity = Some(0.8);
+    desired.layer_rules[0].namespace = Some("notifications".to_owned());
+    desired.layer_rules[0].opacity = Some(0.7);
+    let rendered = apply(&config, &desired).expect("change match predicates");
+    let reparsed = NiriConfig::parse(&rendered).expect("reparse");
+    assert_eq!(reparsed.values().window_rules.len(), 1);
+    assert_eq!(
+        reparsed.values().window_rules[0].app_id.as_deref(),
+        Some("chromium")
+    );
+    assert_eq!(reparsed.values().window_rules[0].opacity, Some(0.8));
+    assert_eq!(reparsed.values().layer_rules.len(), 1);
+    assert_eq!(
+        reparsed.values().layer_rules[0].namespace.as_deref(),
+        Some("notifications")
+    );
+    assert_eq!(reparsed.values().layer_rules[0].opacity, Some(0.7));
+    assert!(rendered.contains("// keep window comment"), "{rendered}");
+    assert!(
+        rendered.contains("geometry-corner-radius 10 20 30 40"),
+        "{rendered}"
+    );
+    assert!(rendered.contains("// keep layer comment"), "{rendered}");
+    assert!(rendered.contains("unknown-child 42"), "{rendered}");
+    assert_eq!(rendered.matches("window-rule {").count(), 1);
+    assert_eq!(rendered.matches("layer-rule {").count(), 1);
+}
+
+#[test]
+fn exclude_changes_diff_per_item_and_preserve_nodes() {
+    let source = r#"window-rule {
+    match app-id="firefox"
+    exclude title="A" // first exclude
+    exclude title="B" // second exclude
+    opacity 0.9
+}
+layer-rule {
+    match namespace="bar"
+    exclude at-startup=true // layer exclude
+    opacity 0.5
+}
+"#;
+    let config = NiriConfig::parse(source).expect("parse excludes");
+    let mut desired = config.values().clone();
+    desired.window_rules[0].excludes[1].title = Some("B2".to_owned());
+    desired.layer_rules[0].excludes[0].at_startup = Some(false);
+    let rendered = apply(&config, &desired).expect("update excludes");
+    assert!(rendered.contains("// first exclude"), "{rendered}");
+    assert!(rendered.contains("// second exclude"), "{rendered}");
+    assert!(rendered.contains("// layer exclude"), "{rendered}");
+    let reparsed = NiriConfig::parse(&rendered).expect("reparse excludes");
+    assert_eq!(
+        reparsed.values().window_rules[0]
+            .excludes
+            .iter()
+            .map(|exclude| exclude.title.as_deref())
+            .collect::<Vec<_>>(),
+        [Some("A"), Some("B2")]
+    );
+    assert_eq!(
+        reparsed.values().layer_rules[0].excludes[0].at_startup,
+        Some(false)
+    );
+    assert_eq!(rendered.matches("exclude title=").count(), 2);
+
+    let config = NiriConfig::parse(&rendered).expect("reparse for delete");
+    let mut desired = config.values().clone();
+    desired.window_rules[0].excludes.remove(0);
+    let rendered = apply(&config, &desired).expect("delete first exclude");
+    assert!(!rendered.contains("// first exclude"), "{rendered}");
+    assert!(rendered.contains("// second exclude"), "{rendered}");
+    let reparsed = NiriConfig::parse(&rendered).expect("reparse deleted exclude");
+    assert_eq!(reparsed.values().window_rules[0].excludes.len(), 1);
+    assert_eq!(
+        reparsed.values().window_rules[0].excludes[0]
+            .title
+            .as_deref(),
+        Some("B2")
+    );
+}
+
+#[test]
+fn identifiers_and_hot_corner_conflicts_are_validated() {
+    let config = NiriConfig::parse("").expect("empty");
+    let valid = NiriValues {
+        environment: vec![NiriEnvVar {
+            name: "MY_VAR".to_owned(),
+            value: "1".to_owned(),
+        }],
+        keybinds: vec![NiriKeybind {
+            key: "Mod+Shift+Q".to_owned(),
+            actions: vec![NiriBindAction {
+                name: "spawn".to_owned(),
+                args: vec!["foot".to_owned()],
+            }],
+        }],
+        gestures: NiriGestures {
+            hot_corners: vec!["top-left".to_owned()],
+            hot_corners_off: false,
+            ..NiriGestures::default()
+        },
+        ..NiriValues::default()
+    };
+    let rendered = apply(&config, &valid).expect("valid identifiers");
+    assert!(rendered.contains("MY_VAR"), "{rendered}");
+    let invalid = [
+        NiriValues {
+            environment: vec![NiriEnvVar {
+                name: "BAD NAME".to_owned(),
+                value: "1".to_owned(),
+            }],
+            ..NiriValues::default()
+        },
+        NiriValues {
+            environment: vec![NiriEnvVar {
+                name: "BAD;NAME".to_owned(),
+                value: "1".to_owned(),
+            }],
+            ..NiriValues::default()
+        },
+        NiriValues {
+            environment: vec![NiriEnvVar {
+                name: "1BAD".to_owned(),
+                value: "1".to_owned(),
+            }],
+            ..NiriValues::default()
+        },
+        NiriValues {
+            keybinds: vec![NiriKeybind {
+                key: "Mod+Q;".to_owned(),
+                actions: vec![NiriBindAction {
+                    name: "spawn".to_owned(),
+                    args: vec!["foot".to_owned()],
+                }],
+            }],
+            ..NiriValues::default()
+        },
+        NiriValues {
+            keybinds: vec![NiriKeybind {
+                key: "Mod+ Q".to_owned(),
+                actions: vec![NiriBindAction {
+                    name: "spawn".to_owned(),
+                    args: vec!["foot".to_owned()],
+                }],
+            }],
+            ..NiriValues::default()
+        },
+        NiriValues {
+            keybinds: vec![NiriKeybind {
+                key: "Mod+Q".to_owned(),
+                actions: vec![NiriBindAction {
+                    name: "bad action".to_owned(),
+                    args: vec!["foot".to_owned()],
+                }],
+            }],
+            ..NiriValues::default()
+        },
+        NiriValues {
+            gestures: NiriGestures {
+                hot_corners: vec!["top-left".to_owned()],
+                hot_corners_off: true,
+                ..NiriGestures::default()
+            },
+            ..NiriValues::default()
+        },
+    ];
+    for values in invalid {
+        assert!(
+            matches!(apply(&config, &values), Err(Error::Invalid(_))),
+            "accepted invalid identifiers: {values:?}"
+        );
+    }
+    let off = NiriValues {
+        gestures: NiriGestures {
+            hot_corners_off: true,
+            ..NiriGestures::default()
+        },
+        ..NiriValues::default()
+    };
+    let rendered = apply(&config, &off).expect("off with no corners");
+    let reparsed = NiriConfig::parse(&rendered).expect("reparse gestures");
+    assert!(reparsed.values().gestures.hot_corners_off);
+}
+
+#[test]
+fn keybind_apply_preserves_unchanged_binds_and_action_properties() {
+    let source = r#"binds {
+    // keep bind comment
+    Mod+A repeat=false cooldown-ms=250 {
+        spawn "a" custom="keep"
+    }
+    // keep second bind
+    Mod+B {
+        spawn "b"
+    }
+}
+"#;
+    let config = NiriConfig::parse(source).expect("parse binds");
+    let mut desired = config.values().clone();
+    desired.keybinds[0].actions[0].args = vec!["a2".to_owned()];
+    let rendered = apply(&config, &desired).expect("update bind");
+    assert!(rendered.contains("// keep bind comment"), "{rendered}");
+    assert!(
+        rendered.contains("repeat=false cooldown-ms=250"),
+        "{rendered}"
+    );
+    assert!(rendered.contains("custom=\"keep\""), "{rendered}");
+    assert!(rendered.contains("// keep second bind"), "{rendered}");
+    assert!(rendered.contains("spawn \"b\""), "{rendered}");
+    let reparsed = NiriConfig::parse(&rendered).expect("reparse binds");
+    assert_eq!(
+        reparsed.values().keybinds[0].actions[0].args,
+        ["a2".to_owned()]
+    );
+    assert_eq!(
+        reparsed.values().keybinds[1].actions[0].args,
+        ["b".to_owned()]
+    );
 }

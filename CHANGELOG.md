@@ -2,6 +2,25 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.44.1] — 2026-12-15
+
+### Fixed
+
+- TOML array-of-tables merge preserves comments and unknown keys across
+  add/delete/move and when clearing managed fields.
+- GUI parse failures keep the last valid value and block stale writes; rule
+  sizes and calibration matrices reject malformed/non-finite input.
+- Niri validation aligns with upstream ranges and modeline ordering; overview
+  zoom checked; six-value calibration shared across model, CLI, GUI, and items.
+- Niri rule match edits preserve unmodeled children; exclude diffs keep
+  unchanged nodes/comments; KDL identifiers, hot-corner conflicts, and keybind
+  properties validated/preserved.
+- Veila `set` uses typed values and rejects unknown nested paths, control
+  characters, non-finite and out-of-range values; named list adds require
+  identity.
+- Real-Niri validation fails when missing under `CI=true`; fake validator
+  checks KDL balance.
+
 ## [0.44.0] — 2026-12-15
 
 ### Added
