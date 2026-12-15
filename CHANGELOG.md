@@ -2,6 +2,27 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.55.0] — 2026-12-15
+
+### Fixed
+
+- GUI form inputs now keep the previous valid value when parsing fails, show a
+  visible form error, block Apply, and clear the error after valid recovery.
+  This covers Ashell raw-TOML and numeric fields, Raffi and Stasis numeric
+  fields (including Stasis action numbers), ReGreet `widget.clock.label_width`,
+  and error propagation for every form component.
+- Ashell keyboard layout labels now use one comma-separated `name=label`
+  format for display and parsing, with validation and duplicate checks so
+  multiple labels round-trip through the GUI.
+- awww apply and remove validate and persist Niri before changing the runtime
+  wallpaper; invalid drafts show an error without running `awww`, external
+  changes open the overwrite confirmation and defer runtime updates until
+  confirmation, and failures after persistence report the partial state.
+- Raffi addon toggles propagate the Apply task, report validation failures
+  visibly, and restore the previous draft and form state instead of leaving an
+  inconsistent toggle.
+- Removed the dead Niri text-handler branch for animation off boolean fields.
+
 ## [0.54.0] — 2026-12-15
 
 ### Fixed

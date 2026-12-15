@@ -3969,3 +3969,400 @@ fn niri_gui_edge_gesture_exposes_all_four_trigger_fields() {
         Some(34.0)
     );
 }
+
+fn regreet_app(name: &str, source: &[u8]) -> (App, PathBuf) {
+    let path = temp_config(name, source);
+    let mut args = args();
+    args.regreet_config = Some(path.clone());
+    let detection = Detection {
+        regreet: Some(PathBuf::from("/bin/regreet")),
+        ..Detection::default()
+    };
+    let mut app = App::for_test(args, detection);
+    let _ = app.update(Message::SelectComponent(Component::Regreet));
+    (app, path)
+}
+
+fn fake_awww(name: &str) -> (PathBuf, PathBuf) {
+    let directory = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("gui")
+        .join(format!("fake-awww-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).expect("create fake awww dir");
+    let marker = directory.join("awww.log");
+    let script = directory.join("awww");
+    let body = format!(
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nexit 0\n",
+        marker.display()
+    );
+    std::fs::write(&script, body).expect("write fake awww script");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod fake awww script");
+    }
+    (script, marker)
+}
+
+fn test_image(name: &str) -> PathBuf {
+    let image = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("gui")
+        .join(format!("image-{name}-{}", std::process::id()))
+        .join("wallpaper.png");
+    std::fs::create_dir_all(image.parent().unwrap()).expect("create image dir");
+    std::fs::write(&image, b"png").expect("write image");
+    image
+}
+
+#[test]
+fn ashell_invalid_toml_keeps_old_value_and_blocks_apply() {
+    let source = b"language = \"en-US\"\n\n[system_info]\nindicators = [\"Cpu\"]\n";
+    let (mut app, path) = ashell_app_selected("ashell-invalid-toml", source);
+    let _ = app.update(Message::AshellText(
+        AshellField::Language,
+        "it-IT".to_owned(),
+    ));
+    let _ = app.update(Message::AshellText(
+        AshellField::SystemIndicators,
+        "[broken".to_owned(),
+    ));
+    assert!(app.form_error(Component::Ashell).is_some());
+    let draft = String::from_utf8(app.draft(Component::Ashell).unwrap().to_vec()).unwrap();
+    assert!(draft.contains("Cpu"), "{draft}");
+    assert!(!draft.contains("broken"), "{draft}");
+    let _ = app.update(Message::Apply(Component::Ashell));
+    assert_eq!(std::fs::read(&path).unwrap(), source);
+
+    let _ = app.update(Message::AshellText(
+        AshellField::SystemIndicators,
+        "[\"Cpu\", \"Memory\"]".to_owned(),
+    ));
+    assert!(app.form_error(Component::Ashell).is_none());
+    let _ = app.update(Message::Apply(Component::Ashell));
+    let config = AshellConfig::parse(std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(config.values().language.as_deref(), Some("it-IT"));
+    let indicators = config
+        .values()
+        .system_info
+        .as_ref()
+        .unwrap()
+        .indicators
+        .as_ref()
+        .unwrap()
+        .as_array()
+        .unwrap();
+    assert_eq!(indicators.len(), 2);
+}
+
+#[test]
+fn raffi_invalid_numbers_keep_old_values_and_block_apply() {
+    let source =
+        b"version: 1\ngeneral:\n  font_size: 20\n  window_width: 800\n  opacity: 0.9\n  preview:\n    font_size: 12\n    width_percent: 40\n";
+    let path = temp_config("raffi-invalid-numbers", source);
+    let mut app = App::for_test(
+        Args {
+            raffi_config: Some(path.clone()),
+            ..args()
+        },
+        Detection {
+            raffi: Some(PathBuf::from("/bin/raffi")),
+            ..Detection::default()
+        },
+    );
+    let _ = app.update(Message::SelectComponent(Component::Raffi));
+    for (field, invalid) in [
+        (RaffiField::FontSize, "large"),
+        (RaffiField::WindowWidth, "wide"),
+        (RaffiField::Opacity, "NaN"),
+        (RaffiField::PreviewFontSize, "huge"),
+        (RaffiField::PreviewWidth, "wide"),
+    ] {
+        let _ = app.update(Message::RaffiText(field, invalid.to_owned()));
+        assert!(
+            app.form_error(Component::Raffi).is_some(),
+            "expected error for {field:?}"
+        );
+        let draft = String::from_utf8(app.draft(Component::Raffi).unwrap().to_vec()).unwrap();
+        assert!(draft.contains("font_size: 20"), "{draft}");
+        assert!(draft.contains("window_width: 800"), "{draft}");
+        assert!(draft.contains("font_size: 12"), "{draft}");
+        assert!(!draft.contains(invalid), "{draft}");
+        let _ = app.update(Message::Apply(Component::Raffi));
+        assert_eq!(std::fs::read(&path).unwrap(), source);
+    }
+    let _ = app.update(Message::RaffiText(RaffiField::FontSize, "24".to_owned()));
+    let _ = app.update(Message::RaffiText(RaffiField::Theme, "light".to_owned()));
+    assert!(app.form_error(Component::Raffi).is_none());
+    let _ = app.update(Message::Apply(Component::Raffi));
+    let config = RaffiConfig::parse(std::fs::read_to_string(&path).unwrap()).unwrap();
+    let general = &config.values().general;
+    assert_eq!(general.font_size, Some(24));
+    assert_eq!(general.window_width, Some(800));
+    assert_eq!(general.opacity, Some(0.9));
+    assert_eq!(
+        general
+            .preview
+            .as_ref()
+            .and_then(|preview| preview.font_size),
+        Some(12)
+    );
+    assert_eq!(
+        general
+            .preview
+            .as_ref()
+            .and_then(|preview| preview.width_percent),
+        Some(40.0)
+    );
+    assert_eq!(general.theme.as_deref(), Some("light"));
+}
+
+#[test]
+fn stasis_invalid_numbers_keep_old_values_and_block_apply() {
+    let source = b"default:\n  debounce_seconds 5\n  low_power_when_idle_timeout 30\n  monitor_games true\n\n  startup:\n    timeout 10\n    notify_seconds_before 5\n    command \"true\"\n  end\nend\n";
+    let (mut app, path) = stasis_app("stasis-invalid-numbers", source);
+    let _ = app.update(Message::StasisBool(StasisField::MonitorGames, false));
+    for invalid in [
+        (Some(StasisField::DebounceSeconds), None),
+        (Some(StasisField::LowPowerTimeout), None),
+        (None, Some(StasisActionField::Timeout)),
+        (None, Some(StasisActionField::NotifySecondsBefore)),
+    ] {
+        if let Some(field) = invalid.0 {
+            let _ = app.update(Message::StasisText(field, "later".to_owned()));
+        } else if let Some(field) = invalid.1 {
+            let _ = app.update(Message::StasisActionText(
+                StasisActionScope::Default,
+                0,
+                field,
+                "later".to_owned(),
+            ));
+        }
+        assert!(app.form_error(Component::Stasis).is_some());
+        let draft = String::from_utf8(app.draft(Component::Stasis).unwrap().to_vec()).unwrap();
+        assert!(draft.contains("debounce_seconds 5"), "{draft}");
+        assert!(draft.contains("low_power_when_idle_timeout 30"), "{draft}");
+        assert!(draft.contains("timeout 10"), "{draft}");
+        assert!(draft.contains("notify_seconds_before 5"), "{draft}");
+        assert!(!draft.contains("later"), "{draft}");
+        let _ = app.update(Message::Apply(Component::Stasis));
+        assert_eq!(std::fs::read(&path).unwrap(), source);
+    }
+    let _ = app.update(Message::StasisText(
+        StasisField::DebounceSeconds,
+        "15".to_owned(),
+    ));
+    let _ = app.update(Message::StasisActionText(
+        StasisActionScope::Default,
+        0,
+        StasisActionField::Timeout,
+        "20".to_owned(),
+    ));
+    assert!(app.form_error(Component::Stasis).is_none());
+    let _ = app.update(Message::Apply(Component::Stasis));
+    let config = StasisConfig::parse(std::fs::read_to_string(&path).unwrap()).unwrap();
+    let defaults = &config.values().default;
+    assert_eq!(defaults.monitor_games, Some(false));
+    assert_eq!(defaults.debounce_seconds, Some(15));
+    assert_eq!(defaults.low_power_when_idle_timeout, Some(30));
+    assert_eq!(defaults.actions[0].timeout, Some(20));
+    assert_eq!(defaults.actions[0].notify_seconds_before, Some(5));
+}
+
+#[test]
+fn regreet_invalid_label_width_keeps_old_value_and_blocks_apply() {
+    let source = b"[widget.clock]\nlabel_width = 150\n";
+    let (mut app, path) = regreet_app("regreet-invalid-label-width", source);
+    let _ = app.update(Message::RegreetText(
+        RegreetField::Greeting,
+        "Welcome".to_owned(),
+    ));
+    let _ = app.update(Message::RegreetText(
+        RegreetField::ClockLabelWidth,
+        "wide".to_owned(),
+    ));
+    assert!(app.form_error(Component::Regreet).is_some());
+    let draft = String::from_utf8(app.draft(Component::Regreet).unwrap().to_vec()).unwrap();
+    assert!(draft.contains("label_width = 150"), "{draft}");
+    assert!(!draft.contains("wide"), "{draft}");
+    let _ = app.update(Message::Apply(Component::Regreet));
+    assert_eq!(std::fs::read(&path).unwrap(), source);
+
+    let _ = app.update(Message::RegreetText(
+        RegreetField::ClockLabelWidth,
+        "200".to_owned(),
+    ));
+    assert!(app.form_error(Component::Regreet).is_none());
+    let _ = app.update(Message::Apply(Component::Regreet));
+    let config = RegreetConfig::parse(std::fs::read_to_string(&path).unwrap()).unwrap();
+    let values = config.values();
+    assert_eq!(
+        values
+            .widget
+            .as_ref()
+            .and_then(|widget| widget.clock.as_ref())
+            .and_then(|clock| clock.label_width),
+        Some(200)
+    );
+    assert_eq!(
+        values
+            .appearance
+            .as_ref()
+            .and_then(|appearance| appearance.greeting_msg.as_deref()),
+        Some("Welcome")
+    );
+}
+
+#[test]
+fn ashell_keyboard_labels_parse_comma_separated_entries() {
+    let source = b"[keyboard_layout]\nlabels = { \"Italian\" = \"IT\", \"French\" = \"FR\" }\n";
+    let (mut app, path) = ashell_app_selected("ashell-keyboard-labels", source);
+    let _ = app.update(Message::AshellText(
+        AshellField::KeyboardLayoutLabels,
+        "Italian=IT, French=CA".to_owned(),
+    ));
+    assert!(app.form_error(Component::Ashell).is_none());
+    let draft = String::from_utf8(app.draft(Component::Ashell).unwrap().to_vec()).unwrap();
+    assert!(draft.contains("French"), "{draft}");
+    assert!(draft.contains("CA"), "{draft}");
+    let _ = app.update(Message::Apply(Component::Ashell));
+    let config = AshellConfig::parse(std::fs::read_to_string(&path).unwrap()).unwrap();
+    let labels = config
+        .values()
+        .keyboard_layout
+        .as_ref()
+        .and_then(|layout| layout.labels.as_ref())
+        .expect("keyboard labels");
+    assert_eq!(labels.len(), 2);
+    assert_eq!(labels.get("Italian").map(String::as_str), Some("IT"));
+    assert_eq!(labels.get("French").map(String::as_str), Some("CA"));
+
+    let _ = app.update(Message::AshellText(
+        AshellField::KeyboardLayoutLabels,
+        "Italian:IT".to_owned(),
+    ));
+    assert!(app.form_error(Component::Ashell).is_some());
+    let draft = String::from_utf8(app.draft(Component::Ashell).unwrap().to_vec()).unwrap();
+    assert!(draft.contains("Italian"), "{draft}");
+    assert!(draft.contains("French"), "{draft}");
+    let _ = app.update(Message::Apply(Component::Ashell));
+    let config = AshellConfig::parse(std::fs::read_to_string(&path).unwrap()).unwrap();
+    let labels = config
+        .values()
+        .keyboard_layout
+        .as_ref()
+        .and_then(|layout| layout.labels.as_ref())
+        .expect("keyboard labels retained");
+    assert_eq!(labels.len(), 2);
+    let _ = app.update(Message::AshellText(
+        AshellField::KeyboardLayoutLabels,
+        "Italian=IT, French=FR".to_owned(),
+    ));
+    assert!(app.form_error(Component::Ashell).is_none());
+    let _ = app.update(Message::Apply(Component::Ashell));
+    let config = AshellConfig::parse(std::fs::read_to_string(&path).unwrap()).unwrap();
+    let labels = config
+        .values()
+        .keyboard_layout
+        .as_ref()
+        .and_then(|layout| layout.labels.as_ref())
+        .expect("keyboard labels recovered");
+    assert_eq!(labels.len(), 2);
+    assert_eq!(labels.get("French").map(String::as_str), Some("FR"));
+}
+
+#[test]
+fn awww_invalid_niri_draft_blocks_runtime_and_shows_error() {
+    let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let niri_source =
+        b"spawn-at-startup \"awww-daemon\"\nspawn-at-startup \"awww\" \"img\" \"/old.jpg\"\n";
+    let niri = temp_niri("awww-invalid-niri", niri_source);
+    let image = test_image("awww-invalid-niri");
+    let (awww, marker) = fake_awww("invalid-niri");
+    let mut app = App::for_test(
+        Args {
+            niri_config: Some(niri.clone()),
+            ..args()
+        },
+        Detection {
+            niri: Some(workspace.join("tests/desktop-settings-cli/fixtures/fake-bin/niri")),
+            awww: Some(awww),
+            ..Detection::default()
+        },
+    );
+    let _ = app.update(Message::SelectComponent(Component::Awww));
+    let _ = app.update(Message::AwwwPath(image.display().to_string()));
+    app.set_draft(Component::Niri, b"not valid kdl {{{".to_vec());
+    let _ = app.update(Message::AwwwApply);
+    assert!(app.awww_error().is_some());
+    assert!(app.form_error(Component::Niri).is_some());
+    assert!(!marker.exists(), "awww must not run for invalid Niri");
+    assert_eq!(std::fs::read(&niri).unwrap(), niri_source);
+    assert!(app.awww_notice().is_none());
+}
+
+#[test]
+fn awww_external_change_opens_confirmation_before_runtime() {
+    let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let original =
+        b"spawn-at-startup \"awww-daemon\"\nspawn-at-startup \"awww\" \"img\" \"/old.jpg\"\n";
+    let external = b"spawn-at-startup \"foot\"\n";
+    let niri = temp_niri("awww-external-niri", original);
+    let image = test_image("awww-external-niri");
+    let (awww, marker) = fake_awww("external-niri");
+    let mut app = App::for_test(
+        Args {
+            niri_config: Some(niri.clone()),
+            ..args()
+        },
+        Detection {
+            niri: Some(workspace.join("tests/desktop-settings-cli/fixtures/fake-bin/niri")),
+            awww: Some(awww),
+            ..Detection::default()
+        },
+    );
+    let _ = app.update(Message::SelectComponent(Component::Awww));
+    let _ = app.update(Message::AwwwPath(image.display().to_string()));
+    std::fs::write(&niri, external).expect("external niri change");
+    let _ = app.update(Message::AwwwApply);
+    assert_eq!(std::fs::read(&niri).unwrap(), external);
+    assert!(app.is_dirty(Component::Niri));
+    assert!(!marker.exists(), "runtime must wait for overwrite confirm");
+    assert!(app.awww_notice().is_none());
+
+    let confirm = confirm_window(&mut app, ConfirmKind::Overwrite(Component::Niri));
+    let _ = app.update(Message::Confirm(confirm));
+    let rendered = std::fs::read_to_string(&niri).unwrap();
+    let canonical = std::fs::canonicalize(&image).unwrap();
+    assert!(
+        rendered.contains(&canonical.display().to_string()),
+        "{rendered}"
+    );
+    assert!(rendered.contains("awww-daemon"));
+    assert!(marker.exists(), "runtime should run after confirmation");
+}
+
+#[test]
+fn raffi_addon_validation_failure_keeps_state_consistent() {
+    let source = b"version: 1\ngeneral:\n  theme: dark\naddons: {}\n";
+    let path = temp_config("raffi-addon-failed-validation", source);
+    let mut app = App::for_test(
+        Args {
+            raffi_config: Some(path.clone()),
+            ..args()
+        },
+        Detection {
+            raffi: Some(PathBuf::from("/bin/raffi")),
+            ..Detection::default()
+        },
+    );
+    let _ = app.update(Message::SelectComponent(Component::Raffi));
+    assert!(app.form_error(Component::Raffi).is_none());
+    let before = app.draft(Component::Raffi).unwrap().to_vec();
+    let _ = app.update(Message::RaffiAddon("clipboard".to_owned(), true));
+    assert!(app.form_error(Component::Raffi).is_some());
+    assert!(!app.is_dirty(Component::Raffi));
+    assert_eq!(app.draft(Component::Raffi).unwrap(), before.as_slice());
+    let _ = app.update(Message::Apply(Component::Raffi));
+    assert_eq!(std::fs::read(&path).unwrap(), source);
+}

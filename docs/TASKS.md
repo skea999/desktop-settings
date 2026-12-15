@@ -1,7 +1,7 @@
 # desktop-settings — Implementation Plan
 
 **Status:** Phases 0–8 complete; Phase 9 backlogged
-**Updated:** 2026-12-09
+**Updated:** 2026-12-15
 **Spec:** [`docs/PROJECT.md`](PROJECT.md)
 
 ## How to use this plan
@@ -282,6 +282,28 @@ cover the same operations; tests pass in the container gate.
 
 `docs/coverage/README.md` lists every integration and the upstream groups that
 remain unmanaged. Move one partial integration to complete per release.
+
+## GUI review backlog
+
+Unreleased review blockers addressed:
+
+- [x] Invalid-input retention and visible form errors across Ashell raw-TOML
+  and numeric fields, Raffi/Stasis numeric fields (including Stasis action
+  numbers), ReGreet `widget.clock.label_width`, and all form components;
+  parse failures keep previous values, block Apply, and clear on recovery.
+- [x] Ashell keyboard layout labels use one comma-separated `name=label`
+  parse/render format with validation and duplicate checks.
+- [x] awww apply/remove validate and persist Niri before runtime changes,
+  propagate overwrite-confirmation tasks, and run wallpaper changes after
+  confirmation; Raffi addon toggles propagate apply tasks and keep state
+  consistent on validation failure.
+- [x] Removed the dead Niri text-handler no-op arm for animation off boolean
+  fields.
+- [x] GUI negative tests and recovery tests cover Ashell TOML/labels, Raffi
+  numbers/addons, Stasis numbers, ReGreet label width, and awww invalid-draft
+  and external-change confirmation paths.
+
+Deferred: no new review deferrals; existing open gaps remain listed below.
 
 ## Known gaps (open)
 

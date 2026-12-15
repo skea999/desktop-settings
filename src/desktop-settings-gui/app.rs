@@ -88,6 +88,7 @@ pub struct App {
     awww_picker: Option<window::Id>,
     awww_notice: Option<String>,
     awww_error: Option<String>,
+    pending_awww: Option<(PathBuf, PathBuf)>,
     apps: Vec<DesktopApp>,
     apps_search: String,
     apps_page: usize,
@@ -1632,6 +1633,16 @@ pub struct ValidationState {
     pub result: Result<ValidationReport, String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ApplyStatus {
+    Applied,
+    Unchanged,
+    Blocked,
+    ValidationFailed,
+    ExternalChange,
+    Failed,
+}
+
 impl GreetdField {
     fn placeholder(self) -> &'static str {
         match self {
@@ -1885,6 +1896,7 @@ impl App {
                 awww_picker: None,
                 awww_notice: None,
                 awww_error: None,
+                pending_awww: None,
                 apps: Vec::new(),
                 apps_search: String::new(),
                 apps_page: 0,
@@ -1942,6 +1954,7 @@ impl App {
             awww_picker: None,
             awww_notice: None,
             awww_error: None,
+            pending_awww: None,
             apps: Vec::new(),
             apps_search: String::new(),
             apps_page: 0,
@@ -1967,7 +1980,13 @@ impl App {
                 Task::none()
             }
             Message::WindowClosed(id) => {
-                self.windows.remove(&id);
+                let removed = self.windows.remove(&id);
+                if matches!(
+                    removed,
+                    Some(WindowKind::Confirm(ConfirmKind::Overwrite(Component::Niri)))
+                ) {
+                    self.pending_awww = None;
+                }
                 if self.awww_picker == Some(id) {
                     self.awww_picker = None;
                 }
@@ -2208,10 +2227,7 @@ impl App {
                 self.update_raffi_text(field, &value);
                 Task::none()
             }
-            Message::RaffiAddon(name, enabled) => {
-                self.toggle_raffi_addon(&name, enabled);
-                Task::none()
-            }
+            Message::RaffiAddon(name, enabled) => self.toggle_raffi_addon(&name, enabled),
             Message::RaffiWebAdd => {
                 self.raffi_web_add();
                 Task::none()
@@ -2234,14 +2250,8 @@ impl App {
                 Task::none()
             }
             Message::AwwwPick(path) => self.awww_pick(path),
-            Message::AwwwApply => {
-                self.apply_awww();
-                Task::none()
-            }
-            Message::AwwwRemove => {
-                self.remove_awww();
-                Task::none()
-            }
+            Message::AwwwApply => self.apply_awww(),
+            Message::AwwwRemove => self.remove_awww(),
             Message::OpenApps => {
                 if self.component_available(Component::Niri) {
                     self.open_apps();
@@ -2538,6 +2548,20 @@ impl App {
             .and_then(|editor| editor.notice.as_deref())
     }
 
+    /// Visible awww error, exposed for tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn awww_error(&self) -> Option<&str> {
+        self.awww_error.as_deref()
+    }
+
+    /// Visible awww notice, exposed for tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn awww_notice(&self) -> Option<&str> {
+        self.awww_notice.as_deref()
+    }
+
     /// Visible form error for one component, exposed for tests.
     #[must_use]
     pub fn form_error(&self, component: Component) -> Option<&str> {
@@ -2625,7 +2649,32 @@ impl App {
         let close = window::close(id);
         match kind {
             ConfirmKind::Overwrite(component) => {
-                Task::batch([close, self.apply_component(component, true)])
+                let task = self.apply_component(component, true);
+                if component == Component::Niri
+                    && let Some((awww, image)) = self.pending_awww.take()
+                {
+                    let persisted = self
+                        .editors
+                        .get(&Component::Niri)
+                        .is_some_and(|editor| !editor.dirty);
+                    if persisted {
+                        match wallpaper::set(&awww, &image) {
+                            Ok(()) => {
+                                self.awww_error = None;
+                                self.awww_notice = Some(self.tr("awww-applied", &[]));
+                            }
+                            Err(error) => {
+                                self.awww_notice = None;
+                                self.awww_error = Some(
+                                    self.tr("awww-runtime-failed", &[("error", error.as_str())]),
+                                );
+                            }
+                        }
+                    } else {
+                        self.pending_awww = Some((awww, image));
+                    }
+                }
+                Task::batch([close, task])
             }
             ConfirmKind::ResetDefaults(component) => {
                 self.set_draft(component, Vec::new());
@@ -2867,15 +2916,23 @@ impl App {
     }
 
     fn apply_component(&mut self, component: Component, overwrite: bool) -> Task<Message> {
+        self.apply_component_with_status(component, overwrite).0
+    }
+
+    fn apply_component_with_status(
+        &mut self,
+        component: Component,
+        overwrite: bool,
+    ) -> (Task<Message>, ApplyStatus) {
         self.ensure_editor(component);
         if self.form_error(component).is_some() {
-            return Task::none();
+            return (Task::none(), ApplyStatus::Blocked);
         }
         let Some(editor) = self.editors.get(&component) else {
-            return Task::none();
+            return (Task::none(), ApplyStatus::Failed);
         };
         if !editor.dirty && !overwrite {
-            return Task::none();
+            return (Task::none(), ApplyStatus::Unchanged);
         }
         let original = editor.original.clone();
         let draft = editor.draft.clone();
@@ -2883,7 +2940,7 @@ impl App {
             Ok(path) => path,
             Err(error) => {
                 self.set_read_error(component, error);
-                return Task::none();
+                return (Task::none(), ApplyStatus::Failed);
             }
         };
         let report = match self.run_validation(component, &draft) {
@@ -2894,7 +2951,7 @@ impl App {
                     result: Err(error.clone()),
                 });
                 self.set_read_error(component, error);
-                return Task::none();
+                return (Task::none(), ApplyStatus::ValidationFailed);
             }
         };
         if !report.is_valid() {
@@ -2902,7 +2959,7 @@ impl App {
                 component,
                 result: Ok(report),
             });
-            return Task::none();
+            return (Task::none(), ApplyStatus::ValidationFailed);
         }
 
         let privileged = match component {
@@ -2917,14 +2974,17 @@ impl App {
             return match privilege::apply_with_pkexec(
                 privileged, &path, &original, &draft, overwrite,
             ) {
-                Ok(outcome) => self.finish_apply(component, draft, report, outcome),
+                Ok(outcome) => (
+                    self.finish_apply(component, draft, report, outcome),
+                    ApplyStatus::Applied,
+                ),
                 Err(error) => {
                     self.validation = Some(ValidationState {
                         component,
                         result: Err(error.clone()),
                     });
                     self.set_read_error(component, error);
-                    Task::none()
+                    (Task::none(), ApplyStatus::Failed)
                 }
             };
         }
@@ -2933,17 +2993,55 @@ impl App {
             Ok(report_for_apply)
         });
         match result {
-            Ok(outcome) => self.finish_apply(component, draft, report, outcome),
-            Err(ApplyError::ExternalChange) => self.open_confirm(ConfirmKind::Overwrite(component)),
+            Ok(outcome) => (
+                self.finish_apply(component, draft, report, outcome),
+                ApplyStatus::Applied,
+            ),
+            Err(ApplyError::ExternalChange) => (
+                self.open_confirm(ConfirmKind::Overwrite(component)),
+                ApplyStatus::ExternalChange,
+            ),
             Err(error) => {
                 self.validation = Some(ValidationState {
                     component,
                     result: Err(error.to_string()),
                 });
                 self.set_read_error(component, error.to_string());
-                Task::none()
+                (Task::none(), ApplyStatus::Failed)
             }
         }
+    }
+
+    fn validation_error(&self, component: Component) -> Option<String> {
+        let state = self
+            .validation
+            .as_ref()
+            .filter(|state| state.component == component)?;
+        match &state.result {
+            Ok(report) if !report.is_valid() => {
+                let details = if report.stderr.trim().is_empty() {
+                    report.stdout.trim()
+                } else {
+                    report.stderr.trim()
+                };
+                Some(if details.is_empty() {
+                    report.exit_code.map_or_else(
+                        || "validation failed".to_owned(),
+                        |code| format!("validation failed with exit code {code}"),
+                    )
+                } else {
+                    details.to_owned()
+                })
+            }
+            Err(error) => Some(error.clone()),
+            _ => None,
+        }
+    }
+
+    fn application_error(&self, component: Component) -> Option<String> {
+        self.form_error(component)
+            .map(str::to_owned)
+            .or_else(|| self.validation_error(component))
     }
 
     fn finish_apply(
@@ -3108,7 +3206,6 @@ impl App {
                         }
                     };
             }
-            NiriField::WindowOpenOff | NiriField::WindowCloseOff => {}
             NiriField::WindowCloseMs => {
                 values.animations_window_close_ms = parsed_value!(
                     error,
@@ -4044,16 +4141,28 @@ impl App {
     }
 
     fn render_greetd_draft(&mut self) {
-        let Some(form) = &self.greetd_form else {
-            return;
+        let result = {
+            let Some(form) = &self.greetd_form else {
+                return;
+            };
+            greetd::apply::apply(&form.baseline, &form.values)
         };
-        let Ok(draft) = greetd::apply::apply(&form.baseline, &form.values) else {
-            return;
-        };
-        if let Some(editor) = self.editors.get_mut(&Component::Greetd) {
-            editor.draft = draft.into_bytes();
-            editor.dirty = editor.draft != editor.original;
-            editor.notice = None;
+        match result {
+            Ok(draft) => {
+                if let Some(form) = &mut self.greetd_form {
+                    form.error = None;
+                }
+                if let Some(editor) = self.editors.get_mut(&Component::Greetd) {
+                    editor.draft = draft.into_bytes();
+                    editor.dirty = editor.draft != editor.original;
+                    editor.notice = None;
+                }
+            }
+            Err(error) => {
+                if let Some(form) = &mut self.greetd_form {
+                    form.error = Some(error.to_string());
+                }
+            }
         }
     }
 
@@ -4094,6 +4203,7 @@ impl App {
         let Some(form) = &mut self.regreet_form else {
             return;
         };
+        let RegreetForm { values, error, .. } = form;
         let option = (!value.is_empty()).then(|| value.to_owned());
         let words = |value: &str| -> Option<Vec<String>> {
             let words: Vec<String> = value.split_whitespace().map(str::to_owned).collect();
@@ -4101,49 +4211,37 @@ impl App {
         };
         match field {
             RegreetField::BackgroundPath => {
-                form.values
-                    .background
-                    .get_or_insert_with(Default::default)
-                    .path = option;
+                values.background.get_or_insert_with(Default::default).path = option;
             }
             RegreetField::BackgroundFit => {
-                form.values
-                    .background
-                    .get_or_insert_with(Default::default)
-                    .fit = option;
+                values.background.get_or_insert_with(Default::default).fit = option;
             }
             RegreetField::GtkCursorTheme => {
-                form.values
+                values
                     .gtk
                     .get_or_insert_with(Default::default)
                     .cursor_theme_name = option;
             }
             RegreetField::GtkFont => {
-                form.values
-                    .gtk
-                    .get_or_insert_with(Default::default)
-                    .font_name = option;
+                values.gtk.get_or_insert_with(Default::default).font_name = option;
             }
             RegreetField::GtkIconTheme => {
-                form.values
+                values
                     .gtk
                     .get_or_insert_with(Default::default)
                     .icon_theme_name = option;
             }
             RegreetField::GtkTheme => {
-                form.values
-                    .gtk
-                    .get_or_insert_with(Default::default)
-                    .theme_name = option;
+                values.gtk.get_or_insert_with(Default::default).theme_name = option;
             }
             RegreetField::Greeting => {
-                form.values
+                values
                     .appearance
                     .get_or_insert_with(Default::default)
                     .greeting_msg = option;
             }
             RegreetField::ClockFormat => {
-                form.values
+                values
                     .widget
                     .get_or_insert_with(Default::default)
                     .clock
@@ -4151,7 +4249,7 @@ impl App {
                     .format = option;
             }
             RegreetField::ClockResolution => {
-                form.values
+                values
                     .widget
                     .get_or_insert_with(Default::default)
                     .clock
@@ -4159,7 +4257,7 @@ impl App {
                     .resolution = option;
             }
             RegreetField::ClockTimezone => {
-                form.values
+                values
                     .widget
                     .get_or_insert_with(Default::default)
                     .clock
@@ -4167,15 +4265,16 @@ impl App {
                     .timezone = option;
             }
             RegreetField::ClockLabelWidth => {
-                form.values
+                values
                     .widget
                     .get_or_insert_with(Default::default)
                     .clock
                     .get_or_insert_with(Default::default)
-                    .label_width = value.parse::<i64>().ok();
+                    .label_width =
+                    parsed_value!(error, parse_optional_i64, value, "widget.clock.label_width");
             }
             RegreetField::ClockLocale => {
-                form.values
+                values
                     .widget
                     .get_or_insert_with(Default::default)
                     .clock
@@ -4183,7 +4282,7 @@ impl App {
                     .locale = option;
             }
             RegreetField::ClockJustification => {
-                form.values
+                values
                     .widget
                     .get_or_insert_with(Default::default)
                     .clock
@@ -4191,7 +4290,7 @@ impl App {
                     .justification = option;
             }
             RegreetField::ClockValign => {
-                form.values
+                values
                     .widget
                     .get_or_insert_with(Default::default)
                     .clock
@@ -4199,7 +4298,7 @@ impl App {
                     .valign = option;
             }
             RegreetField::ClockHalign => {
-                form.values
+                values
                     .widget
                     .get_or_insert_with(Default::default)
                     .clock
@@ -4207,19 +4306,16 @@ impl App {
                     .halign = option;
             }
             RegreetField::Reboot => {
-                form.values
-                    .commands
-                    .get_or_insert_with(Default::default)
-                    .reboot = words(value);
+                values.commands.get_or_insert_with(Default::default).reboot = words(value);
             }
             RegreetField::Poweroff => {
-                form.values
+                values
                     .commands
                     .get_or_insert_with(Default::default)
                     .poweroff = words(value);
             }
             RegreetField::X11Prefix => {
-                form.values
+                values
                     .commands
                     .get_or_insert_with(Default::default)
                     .x11_prefix = words(value);
@@ -4292,16 +4388,28 @@ impl App {
                 .collect();
             form.values.env = (!env.is_empty()).then_some(env);
         }
-        let Some(form) = &self.regreet_form else {
-            return;
+        let result = {
+            let Some(form) = &self.regreet_form else {
+                return;
+            };
+            regreet::apply::apply(&form.baseline, &form.values)
         };
-        let Ok(draft) = regreet::apply::apply(&form.baseline, &form.values) else {
-            return;
-        };
-        if let Some(editor) = self.editors.get_mut(&Component::Regreet) {
-            editor.draft = draft.into_bytes();
-            editor.dirty = editor.draft != editor.original;
-            editor.notice = None;
+        match result {
+            Ok(draft) => {
+                if let Some(form) = &mut self.regreet_form {
+                    form.error = None;
+                }
+                if let Some(editor) = self.editors.get_mut(&Component::Regreet) {
+                    editor.draft = draft.into_bytes();
+                    editor.dirty = editor.draft != editor.original;
+                    editor.notice = None;
+                }
+            }
+            Err(error) => {
+                if let Some(form) = &mut self.regreet_form {
+                    form.error = Some(error.to_string());
+                }
+            }
         }
     }
 
@@ -4757,25 +4865,42 @@ impl App {
     }
 
     fn update_stasis_text(&mut self, field: StasisField, value: &str) {
-        if let Some(form) = &mut self.stasis_form {
-            Self::update_stasis_defaults_text(&mut form.values.default, field, value);
+        let result = if let Some(form) = &mut self.stasis_form {
+            Self::update_stasis_defaults_text(&mut form.values.default, field, value)
+        } else {
+            Ok(())
+        };
+        if let Err(message) = result {
+            if let Some(form) = &mut self.stasis_form {
+                form.error = Some(message);
+            }
+            return;
         }
         self.render_stasis_draft();
     }
 
-    fn update_stasis_defaults_text(defaults: &mut StasisDefaults, field: StasisField, value: &str) {
+    fn update_stasis_defaults_text(
+        defaults: &mut StasisDefaults,
+        field: StasisField,
+        value: &str,
+    ) -> Result<(), String> {
         let option = (!value.is_empty()).then(|| value.to_owned());
-        let number = |value: &str| value.parse::<u64>().ok();
         match field {
             StasisField::PreSuspendCommand => defaults.pre_suspend_command = option,
             StasisField::PrepareSleepCommand => defaults.prepare_sleep_command = option,
-            StasisField::DebounceSeconds => defaults.debounce_seconds = number(value),
+            StasisField::DebounceSeconds => {
+                defaults.debounce_seconds = parse_optional_u64(value, "debounce_seconds")?;
+            }
             StasisField::LidCloseAction => defaults.lid_close_action = option,
             StasisField::LidOpenAction => defaults.lid_open_action = option,
             StasisField::NotificationIcon => defaults.notification_icon = option,
-            StasisField::LowPowerTimeout => defaults.low_power_when_idle_timeout = number(value),
+            StasisField::LowPowerTimeout => {
+                defaults.low_power_when_idle_timeout =
+                    parse_optional_u64(value, "low_power_when_idle_timeout")?;
+            }
             _ => {}
         }
+        Ok(())
     }
 
     fn update_stasis_bool(&mut self, field: StasisField, value: bool) {
@@ -4951,18 +5076,20 @@ impl App {
                 let trimmed = value.trim();
                 (!trimmed.is_empty()).then(|| trimmed.to_owned())
             };
-            let number = || value.trim().parse::<u64>().ok();
             match field {
                 StasisActionField::Name => {
                     action.name = value.trim().to_owned();
                 }
-                StasisActionField::Timeout => action.timeout = number(),
+                StasisActionField::Timeout => {
+                    action.timeout = parse_optional_u64(value, "action.timeout")?;
+                }
                 StasisActionField::Command => action.command = text(),
                 StasisActionField::ResumeCommand => action.resume_command = text(),
                 StasisActionField::Notification => action.notification = text(),
                 StasisActionField::NotificationIcon => action.notification_icon = text(),
                 StasisActionField::NotifySecondsBefore => {
-                    action.notify_seconds_before = number();
+                    action.notify_seconds_before =
+                        parse_optional_u64(value, "action.notify_seconds_before")?;
                 }
             }
         }
@@ -5057,10 +5184,18 @@ impl App {
     }
 
     fn update_stasis_profile_text(&mut self, field: StasisField, value: &str) {
-        if let Some(form) = &mut self.stasis_form
+        let result = if let Some(form) = &mut self.stasis_form
             && let Some(profile) = Self::stasis_selected_profile_mut(form)
         {
-            Self::update_stasis_defaults_text(&mut profile.values, field, value);
+            Self::update_stasis_defaults_text(&mut profile.values, field, value)
+        } else {
+            Ok(())
+        };
+        if let Err(message) = result {
+            if let Some(form) = &mut self.stasis_form {
+                form.error = Some(message);
+            }
+            return;
         }
         self.render_stasis_draft();
     }
@@ -5222,8 +5357,9 @@ impl App {
         let Some(form) = &mut self.raffi_form else {
             return;
         };
+        let RaffiForm { values, error, .. } = form;
         let option = (!value.is_empty()).then(|| value.to_owned());
-        let general = &mut form.values.general;
+        let general = &mut values.general;
         match field {
             RaffiField::Theme => general.theme = option,
             RaffiField::FontFamily => general.font_family = option,
@@ -5250,13 +5386,23 @@ impl App {
                 general
                     .preview
                     .get_or_insert_with(Default::default)
-                    .font_size = value.parse::<u64>().ok();
+                    .font_size = parsed_value!(
+                    error,
+                    parse_optional_u64,
+                    value,
+                    "general.preview.font_size"
+                );
             }
             RaffiField::PreviewWidth => {
                 general
                     .preview
                     .get_or_insert_with(Default::default)
-                    .width_percent = value.parse::<f64>().ok();
+                    .width_percent = parsed_value!(
+                    error,
+                    parse_optional_f64,
+                    value,
+                    "general.preview.width_percent"
+                );
             }
             RaffiField::ThemeColor(index) => {
                 set_theme_color(
@@ -5287,12 +5433,27 @@ impl App {
                     option,
                 );
             }
-            RaffiField::FontSize => general.font_size = value.parse::<u64>().ok(),
-            RaffiField::WindowWidth => general.window_width = value.parse::<u64>().ok(),
-            RaffiField::WindowHeight => general.window_height = value.parse::<u64>().ok(),
-            RaffiField::Padding => general.padding = value.parse::<u64>().ok(),
-            RaffiField::MaxHistory => general.max_history = value.parse::<u64>().ok(),
-            RaffiField::Opacity => general.opacity = value.parse::<f64>().ok(),
+            RaffiField::FontSize => {
+                general.font_size = parsed_value!(error, parse_optional_u64, value, "font_size");
+            }
+            RaffiField::WindowWidth => {
+                general.window_width =
+                    parsed_value!(error, parse_optional_u64, value, "window_width");
+            }
+            RaffiField::WindowHeight => {
+                general.window_height =
+                    parsed_value!(error, parse_optional_u64, value, "window_height");
+            }
+            RaffiField::Padding => {
+                general.padding = parsed_value!(error, parse_optional_u64, value, "padding");
+            }
+            RaffiField::MaxHistory => {
+                general.max_history =
+                    parsed_value!(error, parse_optional_u64, value, "max_history");
+            }
+            RaffiField::Opacity => {
+                general.opacity = parsed_value!(error, parse_optional_f64, value, "opacity");
+            }
             RaffiField::ShowPreview
             | RaffiField::CloseOnAction
             | RaffiField::RaiseRunning
@@ -5322,23 +5483,65 @@ impl App {
         self.render_raffi_draft();
     }
 
-    fn toggle_raffi_addon(&mut self, name: &str, enabled: bool) {
+    fn toggle_raffi_addon(&mut self, name: &str, enabled: bool) -> Task<Message> {
         self.ensure_editor(Component::Raffi);
+        if self.form_error(Component::Raffi).is_some() {
+            return Task::none();
+        }
         let Some(editor) = self.editors.get(&Component::Raffi) else {
-            return;
+            return Task::none();
         };
         let Ok(source) = String::from_utf8(editor.draft.clone()) else {
-            return;
+            self.set_raffi_error("Raffi config is not UTF-8");
+            return Task::none();
         };
-        let Ok(updated) = raffi::addons::set_addon_enabled(&source, name, enabled) else {
-            return;
+        let updated = match raffi::addons::set_addon_enabled(&source, name, enabled) {
+            Ok(updated) => updated,
+            Err(error) => {
+                self.set_raffi_error(&error.to_string());
+                return Task::none();
+            }
         };
+        if let Err(error) = RaffiConfig::parse(updated.as_str()) {
+            self.set_raffi_error(&error.to_string());
+            return Task::none();
+        }
+        let previous = self
+            .editors
+            .get(&Component::Raffi)
+            .map(|editor| (editor.draft.clone(), editor.dirty, editor.notice.clone()));
         if let Some(editor) = self.editors.get_mut(&Component::Raffi) {
             editor.draft = updated.into_bytes();
             editor.dirty = editor.draft != editor.original;
             editor.notice = None;
         }
-        let _ = self.apply_component(Component::Raffi, false);
+        self.rebuild_raffi_form();
+        let (task, status) = self.apply_component_with_status(Component::Raffi, false);
+        if matches!(
+            status,
+            ApplyStatus::Blocked | ApplyStatus::ValidationFailed | ApplyStatus::Failed
+        ) {
+            let message = self
+                .application_error(Component::Raffi)
+                .unwrap_or_else(|| self.tr("raffi-addon-failed", &[]));
+            if let Some(editor) = self.editors.get_mut(&Component::Raffi)
+                && let Some((draft, dirty, notice)) = previous
+            {
+                editor.draft = draft;
+                editor.dirty = dirty;
+                editor.notice = notice;
+            }
+            self.rebuild_raffi_form();
+            self.set_raffi_error(&message);
+            return Task::none();
+        }
+        task
+    }
+
+    fn set_raffi_error(&mut self, message: &str) {
+        if let Some(form) = &mut self.raffi_form {
+            form.error = Some(message.to_owned());
+        }
     }
 
     fn raffi_web_add(&mut self) {
@@ -5360,9 +5563,11 @@ impl App {
     }
 
     fn raffi_web_text(&mut self, index: usize, field: WebSearchField, value: &str) {
-        if let Some(form) = &mut self.raffi_form
-            && let Some(search) = form.values.web_searches.get_mut(index)
-        {
+        if let Some(form) = &mut self.raffi_form {
+            let RaffiForm { values, error, .. } = form;
+            let Some(search) = values.web_searches.get_mut(index) else {
+                return;
+            };
             let text = (!value.is_empty()).then(|| value.to_owned());
             match field {
                 WebSearchField::Name => search.name = value.to_owned(),
@@ -5370,11 +5575,13 @@ impl App {
                 WebSearchField::Url => search.url = value.to_owned(),
                 WebSearchField::Icon => search.icon = text,
                 WebSearchField::CloseOnAction => {
-                    search.close_on_action = if value.is_empty() {
-                        None
-                    } else {
-                        value.parse::<bool>().ok()
-                    };
+                    match parse_optional_bool(value, "addons.web_searches.close_on_action") {
+                        Ok(parsed) => search.close_on_action = parsed,
+                        Err(message) => {
+                            *error = Some(message);
+                            return;
+                        }
+                    }
                 }
             }
         }
@@ -5382,16 +5589,28 @@ impl App {
     }
 
     fn render_raffi_draft(&mut self) {
-        let Some(form) = &self.raffi_form else {
-            return;
+        let result = {
+            let Some(form) = &self.raffi_form else {
+                return;
+            };
+            raffi::apply::apply(&form.baseline, &form.values)
         };
-        let Ok(draft) = raffi::apply::apply(&form.baseline, &form.values) else {
-            return;
-        };
-        if let Some(editor) = self.editors.get_mut(&Component::Raffi) {
-            editor.draft = draft.into_bytes();
-            editor.dirty = editor.draft != editor.original;
-            editor.notice = None;
+        match result {
+            Ok(draft) => {
+                if let Some(form) = &mut self.raffi_form {
+                    form.error = None;
+                }
+                if let Some(editor) = self.editors.get_mut(&Component::Raffi) {
+                    editor.draft = draft.into_bytes();
+                    editor.dirty = editor.draft != editor.original;
+                    editor.notice = None;
+                }
+            }
+            Err(error) => {
+                if let Some(form) = &mut self.raffi_form {
+                    form.error = Some(error.to_string());
+                }
+            }
         }
     }
 
@@ -5456,33 +5675,35 @@ impl App {
         }
     }
 
-    fn apply_awww(&mut self) {
+    fn apply_awww(&mut self) -> Task<Message> {
         self.awww_notice = None;
         self.awww_error = None;
+        self.pending_awww = None;
         let raw_image = PathBuf::from(self.awww_path.trim());
         if raw_image.as_os_str().is_empty() {
             self.awww_error = Some(self.tr("awww-missing-image", &[]));
-            return;
+            return Task::none();
         }
         let image = match wallpaper::resolve_image(&raw_image) {
             Ok(image) => image,
             Err(error) => {
                 self.awww_error = Some(error);
-                return;
+                return Task::none();
             }
         };
         let Some(awww) = self.detection.awww.clone() else {
             self.awww_error = Some(self.tr("awww-not-found", &[]));
-            return;
+            return Task::none();
         };
-        if let Err(error) = wallpaper::set(&awww, &image) {
-            self.awww_error = Some(error);
-            return;
-        }
 
         let mut persisted = false;
+        let mut task = Task::none();
         if self.detection.is_available(Component::Niri) {
             self.ensure_editor(Component::Niri);
+            if let Some(error) = self.form_error(Component::Niri) {
+                self.awww_error = Some(error.to_owned());
+                return Task::none();
+            }
             let source = self
                 .editors
                 .get(&Component::Niri)
@@ -5498,85 +5719,128 @@ impl App {
                                     if let Some(editor) = self.editors.get_mut(&Component::Niri) {
                                         editor.draft = proposed.into_bytes();
                                         editor.dirty = editor.draft != editor.original;
+                                        editor.notice = None;
                                     }
-                                    let _ = self.apply_component(Component::Niri, false);
-                                    persisted = self
-                                        .editors
-                                        .get(&Component::Niri)
-                                        .is_some_and(|editor| !editor.dirty);
+                                    let (apply_task, status) =
+                                        self.apply_component_with_status(Component::Niri, false);
+                                    task = apply_task;
+                                    match status {
+                                        ApplyStatus::Applied | ApplyStatus::Unchanged => {
+                                            persisted = true;
+                                        }
+                                        ApplyStatus::ExternalChange => {
+                                            self.pending_awww = Some((awww, image));
+                                            return task;
+                                        }
+                                        ApplyStatus::Blocked
+                                        | ApplyStatus::ValidationFailed
+                                        | ApplyStatus::Failed => {
+                                            self.awww_error = Some(
+                                                self.application_error(Component::Niri)
+                                                    .unwrap_or_else(|| {
+                                                        self.tr("awww-persist-failed", &[])
+                                                    }),
+                                            );
+                                            return task;
+                                        }
+                                    }
                                 }
-                                Err(error) => self.awww_error = Some(error.to_string()),
+                                Err(error) => {
+                                    self.awww_error = Some(error.to_string());
+                                    return Task::none();
+                                }
                             }
                         } else {
                             persisted = true;
                         }
                     }
-                    Err(error) => self.awww_error = Some(error.to_string()),
+                    Err(error) => {
+                        self.awww_error = Some(error.to_string());
+                        return Task::none();
+                    }
                 },
                 Some(Err(_)) | None => {
                     self.awww_error = Some(self.tr("awww-persist-failed", &[]));
+                    return Task::none();
                 }
             }
         }
 
-        if self.awww_error.is_none() {
-            self.awww_notice = Some(if persisted {
-                self.tr("awww-applied", &[])
+        if let Err(error) = wallpaper::set(&awww, &image) {
+            if persisted {
+                self.awww_error = Some(self.tr("awww-runtime-failed", &[("error", &error)]));
             } else {
-                self.tr("awww-applied-runtime", &[])
-            });
+                self.awww_error = Some(error);
+            }
+            return task;
         }
+        self.awww_notice = Some(if persisted {
+            self.tr("awww-applied", &[])
+        } else {
+            self.tr("awww-applied-runtime", &[])
+        });
+        task
     }
 
-    fn remove_awww(&mut self) {
+    fn remove_awww(&mut self) -> Task<Message> {
         self.awww_notice = None;
         self.awww_error = None;
+        self.pending_awww = None;
         if !self.component_available(Component::Awww) {
             self.awww_error = Some(self.tr("awww-not-found", &[]));
-            return;
+            return Task::none();
         }
         self.ensure_editor(Component::Niri);
+        if let Some(error) = self.form_error(Component::Niri) {
+            self.awww_error = Some(error.to_owned());
+            return Task::none();
+        }
         let source = self
             .editors
             .get(&Component::Niri)
             .map(|editor| String::from_utf8(editor.draft.clone()));
         let Some(Ok(source)) = source else {
             self.awww_error = Some(self.tr("awww-persist-failed", &[]));
-            return;
+            return Task::none();
         };
         let baseline = match NiriConfig::parse(source) {
             Ok(baseline) => baseline,
             Err(error) => {
                 self.awww_error = Some(error.to_string());
-                return;
+                return Task::none();
             }
         };
         let mut values = baseline.values().clone();
         if !niri::wallpaper::remove_entries(&mut values) {
             self.awww_notice = Some(self.tr("awww-nothing-remove", &[]));
-            return;
+            return Task::none();
         }
         let proposed = match niri::apply::apply(&baseline, &values) {
             Ok(proposed) => proposed,
             Err(error) => {
                 self.awww_error = Some(error.to_string());
-                return;
+                return Task::none();
             }
         };
         if let Some(editor) = self.editors.get_mut(&Component::Niri) {
             editor.draft = proposed.into_bytes();
             editor.dirty = editor.draft != editor.original;
+            editor.notice = None;
         }
-        let _ = self.apply_component(Component::Niri, false);
-        let persisted = self
-            .editors
-            .get(&Component::Niri)
-            .is_some_and(|editor| !editor.dirty);
-        if persisted {
-            self.awww_notice = Some(self.tr("awww-removed", &[]));
-        } else if self.awww_error.is_none() {
-            self.awww_error = Some(self.tr("awww-persist-failed", &[]));
+        let (task, status) = self.apply_component_with_status(Component::Niri, false);
+        match status {
+            ApplyStatus::Applied | ApplyStatus::Unchanged => {
+                self.awww_notice = Some(self.tr("awww-removed", &[]));
+            }
+            ApplyStatus::ExternalChange => return task,
+            ApplyStatus::Blocked | ApplyStatus::ValidationFailed | ApplyStatus::Failed => {
+                self.awww_error = Some(
+                    self.application_error(Component::Niri)
+                        .unwrap_or_else(|| self.tr("awww-persist-failed", &[])),
+                );
+            }
         }
+        task
     }
 
     fn open_apps(&mut self) {
@@ -5715,74 +5979,67 @@ impl App {
         let Some(form) = &mut self.ashell_form else {
             return;
         };
+        let AshellForm { values, error, .. } = form;
         let option = (!value.is_empty()).then(|| value.to_owned());
         match field {
-            AshellField::Language => form.values.language = option,
-            AshellField::Region => form.values.region = option,
-            AshellField::Position => form.values.position = option,
-            AshellField::Layer => form.values.layer = option,
+            AshellField::Language => values.language = option,
+            AshellField::Region => values.region = option,
+            AshellField::Position => values.position = option,
+            AshellField::Layer => values.layer = option,
             AshellField::LoggingLevel => {
-                form.values
-                    .logging
-                    .get_or_insert_with(Default::default)
-                    .level = option;
+                values.logging.get_or_insert_with(Default::default).level = option;
             }
             AshellField::LoggingTarget => {
-                form.values
-                    .logging
-                    .get_or_insert_with(Default::default)
-                    .target = option;
+                values.logging.get_or_insert_with(Default::default).target = option;
             }
             AshellField::LoggingDirectory => {
-                form.values
+                values
                     .logging
                     .get_or_insert_with(Default::default)
                     .directory = option;
             }
             AshellField::OsdTimeout => {
-                if let Ok(timeout) = value.parse::<u64>() {
-                    form.values.osd.get_or_insert_with(Default::default).timeout = Some(timeout);
-                }
+                values.osd.get_or_insert_with(Default::default).timeout =
+                    parsed_value!(error, parse_optional_u64, value, "osd.timeout");
             }
             AshellField::UpdatesCheckCommand => {
-                form.values
+                values
                     .updates
                     .get_or_insert_with(Default::default)
                     .check_cmd = option;
             }
             AshellField::UpdatesUpdateCommand => {
-                form.values
+                values
                     .updates
                     .get_or_insert_with(Default::default)
                     .update_cmd = option;
             }
             AshellField::UpdatesInterval => {
-                if let Ok(interval) = value.parse::<u64>() {
-                    form.values
-                        .updates
-                        .get_or_insert_with(Default::default)
-                        .interval = Some(interval);
-                }
+                values.updates.get_or_insert_with(Default::default).interval =
+                    parsed_value!(error, parse_optional_u64, value, "updates.interval");
             }
             AshellField::WorkspacesVisibility => {
-                form.values
+                values
                     .workspaces
                     .get_or_insert_with(Default::default)
                     .visibility_mode = option;
             }
             AshellField::WorkspacesIndicator => {
-                form.values
+                values
                     .workspaces
                     .get_or_insert_with(Default::default)
                     .indicator_format = option;
             }
             AshellField::WorkspacesMax => {
-                if let Ok(max) = value.parse::<u32>() {
-                    form.values
-                        .workspaces
-                        .get_or_insert_with(Default::default)
-                        .max_workspaces = Some(max);
-                }
+                values
+                    .workspaces
+                    .get_or_insert_with(Default::default)
+                    .max_workspaces = parsed_value!(
+                    error,
+                    parse_optional_u32,
+                    value,
+                    "workspaces.max_workspaces"
+                );
             }
             AshellField::WorkspacesNames => {
                 let names = value
@@ -5791,96 +6048,119 @@ impl App {
                     .filter(|name| !name.is_empty())
                     .map(str::to_owned)
                     .collect();
-                form.values
+                values
                     .workspaces
                     .get_or_insert_with(Default::default)
                     .workspace_names = Some(names);
             }
             AshellField::WorkspacesInvertScroll => {
-                form.values
+                values
                     .workspaces
                     .get_or_insert_with(Default::default)
                     .invert_scroll_direction = option;
             }
             AshellField::WindowTitleMode => {
-                form.values
+                values
                     .window_title
                     .get_or_insert_with(Default::default)
                     .mode = option;
             }
             AshellField::WindowTitleTruncate => {
-                if let Ok(length) = value.parse::<u32>() {
-                    form.values
-                        .window_title
-                        .get_or_insert_with(Default::default)
-                        .truncate_title_after_length = Some(length);
-                }
+                values
+                    .window_title
+                    .get_or_insert_with(Default::default)
+                    .truncate_title_after_length = parsed_value!(
+                    error,
+                    parse_optional_u32,
+                    value,
+                    "window_title.truncate_title_after_length"
+                );
             }
             AshellField::KeyboardLayoutLabels => {
-                let labels = value
-                    .lines()
-                    .filter_map(|line| line.split_once('='))
-                    .map(|(name, label)| (name.trim().to_owned(), label.trim().to_owned()))
-                    .collect();
-                form.values
-                    .keyboard_layout
-                    .get_or_insert_with(Default::default)
-                    .labels = Some(labels);
+                let labels = parsed_value!(
+                    error,
+                    parse_keyboard_layout_labels,
+                    value,
+                    "keyboard_layout.labels"
+                );
+                match labels {
+                    Some(labels) => {
+                        values
+                            .keyboard_layout
+                            .get_or_insert_with(Default::default)
+                            .labels = Some(labels);
+                    }
+                    None => {
+                        if let Some(layout) = &mut values.keyboard_layout {
+                            layout.labels = None;
+                        }
+                    }
+                }
             }
             AshellField::KeyboardLocksCaps => {
-                form.values
+                values
                     .keyboard_locks
                     .get_or_insert_with(Default::default)
                     .caps_lock = option;
             }
             AshellField::KeyboardLocksNum => {
-                form.values
+                values
                     .keyboard_locks
                     .get_or_insert_with(Default::default)
                     .num_lock = option;
             }
             AshellField::KeyboardLocksScroll => {
-                form.values
+                values
                     .keyboard_locks
                     .get_or_insert_with(Default::default)
                     .scroll_lock = option;
             }
             AshellField::SystemIndicators => {
-                form.values
+                values
                     .system_info
                     .get_or_insert_with(Default::default)
-                    .indicators = parse_toml_value(value);
+                    .indicators = parsed_value!(
+                    error,
+                    parse_optional_toml_value,
+                    value,
+                    "system_info.indicators"
+                );
             }
             AshellField::SystemInterval => {
-                if let Ok(interval) = value.parse::<u64>() {
-                    form.values
-                        .system_info
-                        .get_or_insert_with(Default::default)
-                        .interval = Some(interval);
-                }
+                values
+                    .system_info
+                    .get_or_insert_with(Default::default)
+                    .interval =
+                    parsed_value!(error, parse_optional_u64, value, "system_info.interval");
             }
             AshellField::SystemCpuWarn => {
-                if let Ok(threshold) = value.parse::<u32>() {
-                    form.values
-                        .system_info
-                        .get_or_insert_with(Default::default)
-                        .cpu
-                        .get_or_insert_with(Default::default)
-                        .warn_threshold = Some(threshold);
-                }
+                values
+                    .system_info
+                    .get_or_insert_with(Default::default)
+                    .cpu
+                    .get_or_insert_with(Default::default)
+                    .warn_threshold = parsed_value!(
+                    error,
+                    parse_optional_u32,
+                    value,
+                    "system_info.cpu.warn_threshold"
+                );
             }
             AshellField::SystemCpuAlert => {
-                if let Ok(threshold) = value.parse::<u32>() {
-                    form.values
-                        .system_info
-                        .get_or_insert_with(Default::default)
-                        .cpu
-                        .get_or_insert_with(Default::default)
-                        .alert_threshold = Some(threshold);
-                }
+                values
+                    .system_info
+                    .get_or_insert_with(Default::default)
+                    .cpu
+                    .get_or_insert_with(Default::default)
+                    .alert_threshold = parsed_value!(
+                    error,
+                    parse_optional_u32,
+                    value,
+                    "system_info.cpu.alert_threshold"
+                );
             }
             AshellField::SystemCpuFormat => {
-                form.values
+                values
                     .system_info
                     .get_or_insert_with(Default::default)
                     .cpu
@@ -5888,27 +6168,33 @@ impl App {
                     .format = option;
             }
             AshellField::SystemMemoryWarn => {
-                if let Ok(threshold) = value.parse::<u32>() {
-                    form.values
-                        .system_info
-                        .get_or_insert_with(Default::default)
-                        .memory
-                        .get_or_insert_with(Default::default)
-                        .warn_threshold = Some(threshold);
-                }
+                values
+                    .system_info
+                    .get_or_insert_with(Default::default)
+                    .memory
+                    .get_or_insert_with(Default::default)
+                    .warn_threshold = parsed_value!(
+                    error,
+                    parse_optional_u32,
+                    value,
+                    "system_info.memory.warn_threshold"
+                );
             }
             AshellField::SystemMemoryAlert => {
-                if let Ok(threshold) = value.parse::<u32>() {
-                    form.values
-                        .system_info
-                        .get_or_insert_with(Default::default)
-                        .memory
-                        .get_or_insert_with(Default::default)
-                        .alert_threshold = Some(threshold);
-                }
+                values
+                    .system_info
+                    .get_or_insert_with(Default::default)
+                    .memory
+                    .get_or_insert_with(Default::default)
+                    .alert_threshold = parsed_value!(
+                    error,
+                    parse_optional_u32,
+                    value,
+                    "system_info.memory.alert_threshold"
+                );
             }
             AshellField::SystemMemoryFormat => {
-                form.values
+                values
                     .system_info
                     .get_or_insert_with(Default::default)
                     .memory
@@ -5916,27 +6202,33 @@ impl App {
                     .format = option;
             }
             AshellField::SystemTemperatureWarn => {
-                if let Ok(threshold) = value.parse::<i32>() {
-                    form.values
-                        .system_info
-                        .get_or_insert_with(Default::default)
-                        .temperature
-                        .get_or_insert_with(Default::default)
-                        .warn_threshold = Some(threshold);
-                }
+                values
+                    .system_info
+                    .get_or_insert_with(Default::default)
+                    .temperature
+                    .get_or_insert_with(Default::default)
+                    .warn_threshold = parsed_value!(
+                    error,
+                    parse_optional_i32,
+                    value,
+                    "system_info.temperature.warn_threshold"
+                );
             }
             AshellField::SystemTemperatureAlert => {
-                if let Ok(threshold) = value.parse::<i32>() {
-                    form.values
-                        .system_info
-                        .get_or_insert_with(Default::default)
-                        .temperature
-                        .get_or_insert_with(Default::default)
-                        .alert_threshold = Some(threshold);
-                }
+                values
+                    .system_info
+                    .get_or_insert_with(Default::default)
+                    .temperature
+                    .get_or_insert_with(Default::default)
+                    .alert_threshold = parsed_value!(
+                    error,
+                    parse_optional_i32,
+                    value,
+                    "system_info.temperature.alert_threshold"
+                );
             }
             AshellField::SystemTemperatureSensor => {
-                form.values
+                values
                     .system_info
                     .get_or_insert_with(Default::default)
                     .temperature
@@ -5944,7 +6236,7 @@ impl App {
                     .sensor = option;
             }
             AshellField::SystemTemperatureUnits => {
-                form.values
+                values
                     .system_info
                     .get_or_insert_with(Default::default)
                     .temperature
@@ -5952,27 +6244,33 @@ impl App {
                     .units = option;
             }
             AshellField::SystemDiskWarn => {
-                if let Ok(threshold) = value.parse::<u32>() {
-                    form.values
-                        .system_info
-                        .get_or_insert_with(Default::default)
-                        .disk
-                        .get_or_insert_with(Default::default)
-                        .warn_threshold = Some(threshold);
-                }
+                values
+                    .system_info
+                    .get_or_insert_with(Default::default)
+                    .disk
+                    .get_or_insert_with(Default::default)
+                    .warn_threshold = parsed_value!(
+                    error,
+                    parse_optional_u32,
+                    value,
+                    "system_info.disk.warn_threshold"
+                );
             }
             AshellField::SystemDiskAlert => {
-                if let Ok(threshold) = value.parse::<u32>() {
-                    form.values
-                        .system_info
-                        .get_or_insert_with(Default::default)
-                        .disk
-                        .get_or_insert_with(Default::default)
-                        .alert_threshold = Some(threshold);
-                }
+                values
+                    .system_info
+                    .get_or_insert_with(Default::default)
+                    .disk
+                    .get_or_insert_with(Default::default)
+                    .alert_threshold = parsed_value!(
+                    error,
+                    parse_optional_u32,
+                    value,
+                    "system_info.disk.alert_threshold"
+                );
             }
             AshellField::SystemDiskFormat => {
-                form.values
+                values
                     .system_info
                     .get_or_insert_with(Default::default)
                     .disk
@@ -5986,7 +6284,7 @@ impl App {
                     .filter(|mount| !mount.is_empty())
                     .map(str::to_owned)
                     .collect();
-                form.values
+                values
                     .system_info
                     .get_or_insert_with(Default::default)
                     .disk
@@ -5994,48 +6292,60 @@ impl App {
                     .mounts = Some(mounts);
             }
             AshellField::NotificationsFormat => {
-                form.values
+                values
                     .notifications
                     .get_or_insert_with(Default::default)
                     .format = option;
             }
             AshellField::NotificationsToastPosition => {
-                form.values
+                values
                     .notifications
                     .get_or_insert_with(Default::default)
                     .toast_position = option;
             }
             AshellField::NotificationsToastTimeout => {
-                if let Ok(timeout) = value.parse::<u64>() {
-                    form.values
-                        .notifications
-                        .get_or_insert_with(Default::default)
-                        .toast_timeout = Some(timeout);
-                }
+                values
+                    .notifications
+                    .get_or_insert_with(Default::default)
+                    .toast_timeout = parsed_value!(
+                    error,
+                    parse_optional_u64,
+                    value,
+                    "notifications.toast_timeout"
+                );
             }
             AshellField::NotificationsToastLimit => {
-                if let Ok(limit) = value.parse::<u64>() {
-                    form.values
-                        .notifications
-                        .get_or_insert_with(Default::default)
-                        .toast_limit = Some(limit);
-                }
+                values
+                    .notifications
+                    .get_or_insert_with(Default::default)
+                    .toast_limit = parsed_value!(
+                    error,
+                    parse_optional_u64,
+                    value,
+                    "notifications.toast_limit"
+                );
             }
             AshellField::NotificationsToastMaxHeight => {
-                if let Ok(height) = value.parse::<u32>() {
-                    form.values
-                        .notifications
-                        .get_or_insert_with(Default::default)
-                        .toast_max_height = Some(height);
-                }
+                values
+                    .notifications
+                    .get_or_insert_with(Default::default)
+                    .toast_max_height = parsed_value!(
+                    error,
+                    parse_optional_u32,
+                    value,
+                    "notifications.toast_max_height"
+                );
             }
             AshellField::NotificationsHistoryLimit => {
-                if let Ok(limit) = value.parse::<u64>() {
-                    form.values
-                        .notifications
-                        .get_or_insert_with(Default::default)
-                        .history_limit = Some(limit);
-                }
+                values
+                    .notifications
+                    .get_or_insert_with(Default::default)
+                    .history_limit = parsed_value!(
+                    error,
+                    parse_optional_u64,
+                    value,
+                    "notifications.history_limit"
+                );
             }
             AshellField::NotificationsBlocklist => {
                 let blocklist = value
@@ -6044,7 +6354,7 @@ impl App {
                     .filter(|entry| !entry.is_empty())
                     .map(str::to_owned)
                     .collect();
-                form.values
+                values
                     .notifications
                     .get_or_insert_with(Default::default)
                     .blocklist = Some(blocklist);
@@ -6056,19 +6366,13 @@ impl App {
                     .filter(|entry| !entry.is_empty())
                     .map(str::to_owned)
                     .collect();
-                form.values
-                    .tray
-                    .get_or_insert_with(Default::default)
-                    .blocklist = Some(blocklist);
+                values.tray.get_or_insert_with(Default::default).blocklist = Some(blocklist);
             }
             AshellField::TrayRightClick => {
-                form.values
-                    .tray
-                    .get_or_insert_with(Default::default)
-                    .right_click = option;
+                values.tray.get_or_insert_with(Default::default).right_click = option;
             }
             AshellField::TempoClockFormat => {
-                form.values
+                values
                     .tempo
                     .get_or_insert_with(Default::default)
                     .clock_format = option;
@@ -6080,10 +6384,7 @@ impl App {
                     .filter(|entry| !entry.is_empty())
                     .map(str::to_owned)
                     .collect();
-                form.values
-                    .tempo
-                    .get_or_insert_with(Default::default)
-                    .formats = Some(formats);
+                values.tempo.get_or_insert_with(Default::default).formats = Some(formats);
             }
             AshellField::TempoTimezones => {
                 let timezones = value
@@ -6092,31 +6393,33 @@ impl App {
                     .filter(|entry| !entry.is_empty())
                     .map(str::to_owned)
                     .collect();
-                form.values
-                    .tempo
-                    .get_or_insert_with(Default::default)
-                    .timezones = Some(timezones);
+                values.tempo.get_or_insert_with(Default::default).timezones = Some(timezones);
             }
             AshellField::TempoWeatherLocation => {
-                form.values
+                values
                     .tempo
                     .get_or_insert_with(Default::default)
-                    .weather_location = parse_toml_value(value);
+                    .weather_location = parsed_value!(
+                    error,
+                    parse_optional_toml_value,
+                    value,
+                    "tempo.weather_location"
+                );
             }
             AshellField::TempoWeatherIndicator => {
-                form.values
+                values
                     .tempo
                     .get_or_insert_with(Default::default)
                     .weather_indicator = option;
             }
             AshellField::TempoWindSpeedUnit => {
-                form.values
+                values
                     .tempo
                     .get_or_insert_with(Default::default)
                     .wind_speed_unit = option;
             }
             AshellField::MediaIndicatorFormat => {
-                form.values
+                values
                     .media_player
                     .get_or_insert_with(Default::default)
                     .indicator_format = option;
@@ -6128,35 +6431,41 @@ impl App {
                     .filter(|entry| !entry.is_empty())
                     .map(str::to_owned)
                     .collect();
-                form.values
+                values
                     .media_player
                     .get_or_insert_with(Default::default)
                     .indicator_fields = Some(fields);
             }
             AshellField::MediaMaxTextLength => {
-                if let Ok(length) = value.parse::<u32>() {
-                    form.values
-                        .media_player
-                        .get_or_insert_with(Default::default)
-                        .max_text_length = Some(length);
-                }
+                values
+                    .media_player
+                    .get_or_insert_with(Default::default)
+                    .max_text_length = parsed_value!(
+                    error,
+                    parse_optional_u32,
+                    value,
+                    "media_player.max_text_length"
+                );
             }
             AshellField::MediaVisualizer => {
-                form.values
+                values
                     .media_player
                     .get_or_insert_with(Default::default)
                     .indicator_visualizer = option;
             }
             AshellField::MediaFramerate => {
-                if let Ok(framerate) = value.parse::<u32>() {
-                    form.values
-                        .media_player
-                        .get_or_insert_with(Default::default)
-                        .visualizer_framerate = Some(framerate);
-                }
+                values
+                    .media_player
+                    .get_or_insert_with(Default::default)
+                    .visualizer_framerate = parsed_value!(
+                    error,
+                    parse_optional_u32,
+                    value,
+                    "media_player.visualizer_framerate"
+                );
             }
             AshellField::MediaControlLeft => {
-                form.values
+                values
                     .media_player
                     .get_or_insert_with(Default::default)
                     .indicator_controls
@@ -6164,7 +6473,7 @@ impl App {
                     .left = option;
             }
             AshellField::MediaControlMiddle => {
-                form.values
+                values
                     .media_player
                     .get_or_insert_with(Default::default)
                     .indicator_controls
@@ -6172,7 +6481,7 @@ impl App {
                     .middle = option;
             }
             AshellField::MediaControlRight => {
-                form.values
+                values
                     .media_player
                     .get_or_insert_with(Default::default)
                     .indicator_controls
@@ -6180,7 +6489,7 @@ impl App {
                     .right = option;
             }
             AshellField::MediaControlScroll => {
-                form.values
+                values
                     .media_player
                     .get_or_insert_with(Default::default)
                     .indicator_controls
@@ -6188,247 +6497,301 @@ impl App {
                     .scroll = option;
             }
             AshellField::SettingsLockCmd => {
-                form.values
+                values
                     .settings
                     .get_or_insert_with(Default::default)
                     .lock_cmd = option;
             }
             AshellField::SettingsShutdownCmd => {
-                form.values
+                values
                     .settings
                     .get_or_insert_with(Default::default)
                     .shutdown_cmd = option;
             }
             AshellField::SettingsSuspendCmd => {
-                form.values
+                values
                     .settings
                     .get_or_insert_with(Default::default)
                     .suspend_cmd = option;
             }
             AshellField::SettingsHibernateCmd => {
-                form.values
+                values
                     .settings
                     .get_or_insert_with(Default::default)
                     .hibernate_cmd = option;
             }
             AshellField::SettingsRebootCmd => {
-                form.values
+                values
                     .settings
                     .get_or_insert_with(Default::default)
                     .reboot_cmd = option;
             }
             AshellField::SettingsLogoutCmd => {
-                form.values
+                values
                     .settings
                     .get_or_insert_with(Default::default)
                     .logout_cmd = option;
             }
             AshellField::SettingsBatteryFormat => {
-                form.values
+                values
                     .settings
                     .get_or_insert_with(Default::default)
                     .battery_format = option;
             }
             AshellField::SettingsPeripheralBatteryFormat => {
-                form.values
+                values
                     .settings
                     .get_or_insert_with(Default::default)
                     .peripheral_battery_format = option;
             }
             AshellField::SettingsAudioIndicatorFormat => {
-                form.values
+                values
                     .settings
                     .get_or_insert_with(Default::default)
                     .audio_indicator_format = option;
             }
             AshellField::SettingsMicrophoneIndicatorFormat => {
-                form.values
+                values
                     .settings
                     .get_or_insert_with(Default::default)
                     .microphone_indicator_format = option;
             }
             AshellField::SettingsNetworkIndicatorFormat => {
-                form.values
+                values
                     .settings
                     .get_or_insert_with(Default::default)
                     .network_indicator_format = option;
             }
             AshellField::SettingsNetworkBackend => {
-                form.values
+                values
                     .settings
                     .get_or_insert_with(Default::default)
                     .network_backend = option;
             }
             AshellField::SettingsBluetoothIndicatorFormat => {
-                form.values
+                values
                     .settings
                     .get_or_insert_with(Default::default)
                     .bluetooth_indicator_format = option;
             }
             AshellField::SettingsBrightnessIndicatorFormat => {
-                form.values
+                values
                     .settings
                     .get_or_insert_with(Default::default)
                     .brightness_indicator_format = option;
             }
             AshellField::SettingsAudioSinksMoreCmd => {
-                form.values
+                values
                     .settings
                     .get_or_insert_with(Default::default)
                     .audio_sinks_more_cmd = option;
             }
             AshellField::SettingsAudioSourcesMoreCmd => {
-                form.values
+                values
                     .settings
                     .get_or_insert_with(Default::default)
                     .audio_sources_more_cmd = option;
             }
             AshellField::SettingsAudioSinkPostSwitchCmd => {
-                form.values
+                values
                     .settings
                     .get_or_insert_with(Default::default)
                     .audio_sink_post_switch_cmd = option;
             }
             AshellField::SettingsAudioSourcePostSwitchCmd => {
-                form.values
+                values
                     .settings
                     .get_or_insert_with(Default::default)
                     .audio_source_post_switch_cmd = option;
             }
             AshellField::SettingsWifiMoreCmd => {
-                form.values
+                values
                     .settings
                     .get_or_insert_with(Default::default)
                     .wifi_more_cmd = option;
             }
             AshellField::SettingsVpnMoreCmd => {
-                form.values
+                values
                     .settings
                     .get_or_insert_with(Default::default)
                     .vpn_more_cmd = option;
             }
             AshellField::SettingsBluetoothMoreCmd => {
-                form.values
+                values
                     .settings
                     .get_or_insert_with(Default::default)
                     .bluetooth_more_cmd = option;
             }
             AshellField::SettingsVolumeStep => {
-                if let Ok(value) = value.parse::<u8>() {
-                    form.values
-                        .settings
-                        .get_or_insert_with(Default::default)
-                        .volume_step = Some(value);
-                }
+                values
+                    .settings
+                    .get_or_insert_with(Default::default)
+                    .volume_step =
+                    parsed_value!(error, parse_optional_u8, value, "settings.volume_step");
             }
             AshellField::SettingsMaxVolume => {
-                if let Ok(value) = value.parse::<u8>() {
-                    form.values
-                        .settings
-                        .get_or_insert_with(Default::default)
-                        .max_volume = Some(value);
-                }
+                values
+                    .settings
+                    .get_or_insert_with(Default::default)
+                    .max_volume =
+                    parsed_value!(error, parse_optional_u8, value, "settings.max_volume");
             }
             AshellField::SettingsPeripheralIndicators => {
-                form.values
+                values
                     .settings
                     .get_or_insert_with(Default::default)
-                    .peripheral_indicators = parse_toml_value(value);
+                    .peripheral_indicators = parsed_value!(
+                    error,
+                    parse_optional_toml_value,
+                    value,
+                    "settings.peripheral_indicators"
+                );
             }
             AshellField::SettingsIndicators => {
-                form.values
+                values
                     .settings
                     .get_or_insert_with(Default::default)
-                    .indicators = parse_toml_value(value);
+                    .indicators = parsed_value!(
+                    error,
+                    parse_optional_toml_value,
+                    value,
+                    "settings.indicators"
+                );
             }
             AshellField::AppearanceFontName => {
-                form.values
+                values
                     .appearance
                     .get_or_insert_with(Default::default)
                     .font_name = option;
             }
             AshellField::AppearanceFontWeight => {
-                form.values
+                values
                     .appearance
                     .get_or_insert_with(Default::default)
                     .font_weight = option;
             }
             AshellField::AppearanceScaleFactor => {
-                if let Ok(value) = value.parse::<f64>() {
-                    form.values
-                        .appearance
-                        .get_or_insert_with(Default::default)
-                        .scale_factor = Some(value);
-                }
+                values
+                    .appearance
+                    .get_or_insert_with(Default::default)
+                    .scale_factor =
+                    parsed_value!(error, parse_optional_f64, value, "appearance.scale_factor");
             }
             AshellField::AppearanceOpacity => {
-                form.values
+                values
                     .appearance
                     .get_or_insert_with(Default::default)
-                    .opacity = parse_toml_value(value);
+                    .opacity = parsed_value!(
+                    error,
+                    parse_optional_toml_value,
+                    value,
+                    "appearance.opacity"
+                );
             }
             AshellField::AppearanceBackgroundColor => {
-                form.values
+                values
                     .appearance
                     .get_or_insert_with(Default::default)
-                    .background_color = parse_toml_value(value);
+                    .background_color = parsed_value!(
+                    error,
+                    parse_optional_toml_value,
+                    value,
+                    "appearance.background_color"
+                );
             }
             AshellField::AppearancePrimaryColor => {
-                form.values
+                values
                     .appearance
                     .get_or_insert_with(Default::default)
-                    .primary_color = parse_toml_value(value);
+                    .primary_color = parsed_value!(
+                    error,
+                    parse_optional_toml_value,
+                    value,
+                    "appearance.primary_color"
+                );
             }
             AshellField::AppearanceSuccessColor => {
-                form.values
+                values
                     .appearance
                     .get_or_insert_with(Default::default)
-                    .success_color = parse_toml_value(value);
+                    .success_color = parsed_value!(
+                    error,
+                    parse_optional_toml_value,
+                    value,
+                    "appearance.success_color"
+                );
             }
             AshellField::AppearanceWarningColor => {
-                form.values
+                values
                     .appearance
                     .get_or_insert_with(Default::default)
-                    .warning_color = parse_toml_value(value);
+                    .warning_color = parsed_value!(
+                    error,
+                    parse_optional_toml_value,
+                    value,
+                    "appearance.warning_color"
+                );
             }
             AshellField::AppearanceDangerColor => {
-                form.values
+                values
                     .appearance
                     .get_or_insert_with(Default::default)
-                    .danger_color = parse_toml_value(value);
+                    .danger_color = parsed_value!(
+                    error,
+                    parse_optional_toml_value,
+                    value,
+                    "appearance.danger_color"
+                );
             }
             AshellField::AppearanceTextColor => {
-                form.values
+                values
                     .appearance
                     .get_or_insert_with(Default::default)
-                    .text_color = parse_toml_value(value);
+                    .text_color = parsed_value!(
+                    error,
+                    parse_optional_toml_value,
+                    value,
+                    "appearance.text_color"
+                );
             }
             AshellField::AppearanceWorkspaceColors => {
-                form.values
+                values
                     .appearance
                     .get_or_insert_with(Default::default)
-                    .workspace_colors = parse_toml_array(value);
+                    .workspace_colors = parsed_value!(
+                    error,
+                    parse_optional_toml_array,
+                    value,
+                    "appearance.workspace_colors"
+                );
             }
             AshellField::AppearanceSpecialWorkspaceColors => {
-                form.values
+                values
                     .appearance
                     .get_or_insert_with(Default::default)
-                    .special_workspace_colors = parse_toml_array(value);
+                    .special_workspace_colors = parsed_value!(
+                    error,
+                    parse_optional_toml_array,
+                    value,
+                    "appearance.special_workspace_colors"
+                );
             }
             AshellField::AppearanceBlur => {
-                form.values
-                    .appearance
-                    .get_or_insert_with(Default::default)
-                    .blur = option;
+                values.appearance.get_or_insert_with(Default::default).blur = option;
             }
             AshellField::AppearanceModules => {
-                form.values
+                values
                     .appearance
                     .get_or_insert_with(Default::default)
-                    .modules = parse_toml_value(value);
+                    .modules = parsed_value!(
+                    error,
+                    parse_optional_toml_value,
+                    value,
+                    "appearance.modules"
+                );
             }
             AshellField::AppearanceBarSurface => {
-                form.values
+                values
                     .appearance
                     .get_or_insert_with(Default::default)
                     .bar
@@ -6436,43 +6799,61 @@ impl App {
                     .surface = option;
             }
             AshellField::AppearanceBarRadius => {
-                form.values
+                values
                     .appearance
                     .get_or_insert_with(Default::default)
                     .bar
                     .get_or_insert_with(Default::default)
-                    .radius = parse_toml_value(value);
+                    .radius = parsed_value!(
+                    error,
+                    parse_optional_toml_value,
+                    value,
+                    "appearance.bar.radius"
+                );
             }
             AshellField::AppearanceBarMargin => {
-                form.values
+                values
                     .appearance
                     .get_or_insert_with(Default::default)
                     .bar
                     .get_or_insert_with(Default::default)
-                    .margin = parse_toml_value(value);
+                    .margin = parsed_value!(
+                    error,
+                    parse_optional_toml_value,
+                    value,
+                    "appearance.bar.margin"
+                );
             }
             AshellField::AppearanceBarPadding => {
-                form.values
+                values
                     .appearance
                     .get_or_insert_with(Default::default)
                     .bar
                     .get_or_insert_with(Default::default)
-                    .padding = parse_toml_value(value);
+                    .padding = parsed_value!(
+                    error,
+                    parse_optional_toml_value,
+                    value,
+                    "appearance.bar.padding"
+                );
             }
             AshellField::AppearanceBarBorderWidth => {
-                if let Ok(width) = value.parse::<f64>() {
-                    form.values
-                        .appearance
-                        .get_or_insert_with(Default::default)
-                        .bar
-                        .get_or_insert_with(Default::default)
-                        .border
-                        .get_or_insert_with(Default::default)
-                        .width = Some(width);
-                }
+                values
+                    .appearance
+                    .get_or_insert_with(Default::default)
+                    .bar
+                    .get_or_insert_with(Default::default)
+                    .border
+                    .get_or_insert_with(Default::default)
+                    .width = parsed_value!(
+                    error,
+                    parse_optional_f64,
+                    value,
+                    "appearance.bar.border.width"
+                );
             }
             AshellField::AppearanceBarBorderColor => {
-                form.values
+                values
                     .appearance
                     .get_or_insert_with(Default::default)
                     .bar
@@ -6482,32 +6863,25 @@ impl App {
                     .color = option;
             }
             AshellField::AppearanceMenuBackdrop => {
-                if let Ok(backdrop) = value.parse::<f64>() {
-                    form.values
-                        .appearance
-                        .get_or_insert_with(Default::default)
-                        .menu
-                        .get_or_insert_with(Default::default)
-                        .backdrop = Some(backdrop);
-                }
+                values
+                    .appearance
+                    .get_or_insert_with(Default::default)
+                    .menu
+                    .get_or_insert_with(Default::default)
+                    .backdrop =
+                    parsed_value!(error, parse_optional_f64, value, "appearance.menu.backdrop");
             }
             AshellField::ModulesLeft => {
-                form.values
-                    .modules
-                    .get_or_insert_with(Default::default)
-                    .left = parse_toml_value(value);
+                values.modules.get_or_insert_with(Default::default).left =
+                    parsed_value!(error, parse_optional_toml_value, value, "modules.left");
             }
             AshellField::ModulesCenter => {
-                form.values
-                    .modules
-                    .get_or_insert_with(Default::default)
-                    .center = parse_toml_value(value);
+                values.modules.get_or_insert_with(Default::default).center =
+                    parsed_value!(error, parse_optional_toml_value, value, "modules.center");
             }
             AshellField::ModulesRight => {
-                form.values
-                    .modules
-                    .get_or_insert_with(Default::default)
-                    .right = parse_toml_value(value);
+                values.modules.get_or_insert_with(Default::default).right =
+                    parsed_value!(error, parse_optional_toml_value, value, "modules.right");
             }
             AshellField::Outputs
             | AshellField::EscKey
@@ -6685,26 +7059,47 @@ impl App {
     }
 
     fn update_ashell_outputs(&mut self, value: &str) {
-        let Some(form) = &mut self.ashell_form else {
-            return;
+        let parsed = {
+            let Some(form) = &mut self.ashell_form else {
+                return;
+            };
+            match parse_optional_toml_value(value, "outputs") {
+                Ok(parsed) => parsed,
+                Err(message) => {
+                    form.error = Some(message);
+                    return;
+                }
+            }
         };
-        if let Some(outputs) = parse_toml_value(value) {
-            form.values.outputs = Some(outputs);
-            self.render_ashell_draft();
+        if let Some(form) = &mut self.ashell_form {
+            form.values.outputs = parsed;
         }
+        self.render_ashell_draft();
     }
 
     fn render_ashell_draft(&mut self) {
-        let Some(form) = &self.ashell_form else {
-            return;
+        let result = {
+            let Some(form) = &self.ashell_form else {
+                return;
+            };
+            ashell::apply::apply(&form.baseline, &form.values)
         };
-        let Ok(draft) = ashell::apply::apply(&form.baseline, &form.values) else {
-            return;
-        };
-        if let Some(editor) = self.editors.get_mut(&Component::Ashell) {
-            editor.draft = draft.into_bytes();
-            editor.dirty = editor.draft != editor.original;
-            editor.notice = None;
+        match result {
+            Ok(draft) => {
+                if let Some(form) = &mut self.ashell_form {
+                    form.error = None;
+                }
+                if let Some(editor) = self.editors.get_mut(&Component::Ashell) {
+                    editor.draft = draft.into_bytes();
+                    editor.dirty = editor.draft != editor.original;
+                    editor.notice = None;
+                }
+            }
+            Err(error) => {
+                if let Some(form) = &mut self.ashell_form {
+                    form.error = Some(error.to_string());
+                }
+            }
         }
     }
 
@@ -16254,6 +16649,14 @@ fn parse_optional_i32(value: &str, name: &str) -> Result<Option<i32>, String> {
     parse_optional_number::<i32>(value, name)
 }
 
+fn parse_optional_i64(value: &str, name: &str) -> Result<Option<i64>, String> {
+    parse_optional_number::<i64>(value, name)
+}
+
+fn parse_optional_u8(value: &str, name: &str) -> Result<Option<u8>, String> {
+    parse_optional_number::<u8>(value, name)
+}
+
 fn parse_optional_bool(value: &str, name: &str) -> Result<Option<bool>, String> {
     match parse_optional_number::<bool>(value, name) {
         Ok(value) => Ok(value),
@@ -16864,18 +17267,67 @@ fn toml_display(value: Option<&toml::Value>) -> String {
         .unwrap_or_default()
 }
 
-fn parse_toml_array(value: &str) -> Option<Vec<toml::Value>> {
-    match parse_toml_value(&format!("[{value}]"))? {
-        toml::Value::Array(values) => Some(values),
-        _ => None,
+fn parse_toml_value(value: &str) -> Result<toml::Value, String> {
+    let source = format!("__value = {value}");
+    let parsed =
+        toml::from_str::<toml::Value>(&source).map_err(|_| "value needs valid TOML".to_owned())?;
+    parsed
+        .get("__value")
+        .cloned()
+        .ok_or_else(|| "value needs valid TOML".to_owned())
+}
+
+fn parse_optional_toml_value(value: &str, name: &str) -> Result<Option<toml::Value>, String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    parse_toml_value(trimmed)
+        .map(Some)
+        .map_err(|_| format!("{name} needs a valid TOML value"))
+}
+
+fn parse_optional_toml_array(value: &str, name: &str) -> Result<Option<Vec<toml::Value>>, String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    match parse_toml_value(&format!("[{trimmed}]")) {
+        Ok(toml::Value::Array(values)) => Ok(Some(values)),
+        Ok(_) => Err(format!("{name} needs a TOML array")),
+        Err(_) => Err(format!("{name} needs a TOML array")),
     }
 }
 
-fn parse_toml_value(value: &str) -> Option<toml::Value> {
-    let source = format!("__value = {value}");
-    toml::from_str::<toml::Value>(&source)
-        .ok()
-        .and_then(|parsed| parsed.get("__value").cloned())
+fn parse_keyboard_layout_labels(
+    value: &str,
+    name: &str,
+) -> Result<Option<BTreeMap<String, String>>, String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    let mut labels = BTreeMap::new();
+    for entry in trimmed.split(',') {
+        let entry = entry.trim();
+        if entry.is_empty() {
+            continue;
+        }
+        let Some((layout, label)) = entry.split_once('=') else {
+            return Err(format!("{name} entry needs name=label: {entry}"));
+        };
+        let layout = layout.trim();
+        let label = label.trim();
+        if layout.is_empty() || label.is_empty() {
+            return Err(format!(
+                "{name} entry needs non-empty name and label: {entry}"
+            ));
+        }
+        if labels.insert(layout.to_owned(), label.to_owned()).is_some() {
+            return Err(format!("{name} has duplicate layout name: {layout}"));
+        }
+    }
+    Ok((!labels.is_empty()).then_some(labels))
 }
 
 fn overrides(args: &Args) -> PathOverrides {
