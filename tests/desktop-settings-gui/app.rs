@@ -7,7 +7,7 @@ use desktop_settings_gui::app::{
     AshellField, ButtonField, ConfirmKind, CustomModuleField, GreetdField, NiriAnimationField,
     NiriAnimationKind, NiriEnvField, NiriField, NiriLayerRuleField, NiriOutputField,
     NiriRuleMatchField, NiriWindowRuleField, NiriWorkspaceField, RaffiField, RegreetField,
-    StasisField, VeilaField, WebSearchField, WindowKind, page_bounds,
+    StasisField, VeilaField, VeilaListKind, WebSearchField, WindowKind, page_bounds,
 };
 use desktop_settings_gui::{App, Args, Message, Section};
 use desktop_settings_model::ashell::AshellConfig;
@@ -16,7 +16,7 @@ use desktop_settings_model::niri::NiriConfig;
 use desktop_settings_model::raffi::RaffiConfig;
 use desktop_settings_model::regreet::RegreetConfig;
 use desktop_settings_model::stasis::StasisConfig;
-use desktop_settings_model::veila::VeilaConfig;
+use desktop_settings_model::veila::{VeilaConfig, VeilaValues};
 
 fn args() -> Args {
     Args {
@@ -852,6 +852,841 @@ fn veila_fields_reach_the_file() {
     assert_eq!(idle.lock_after_seconds, Some(600));
 }
 
+fn veila_app(name: &str, source: &[u8]) -> (App, PathBuf) {
+    let path = temp_config(name, source);
+    let mut args = args();
+    args.veila_config = Some(path.clone());
+    let detection = Detection {
+        veila: Some(PathBuf::from("/bin/veila")),
+        ..Detection::default()
+    };
+    let mut app = App::for_test(args, detection);
+    let _ = app.update(Message::SelectComponent(Component::Veila));
+    (app, path)
+}
+
+fn veila_set_text(app: &mut App, path: &'static str, value: &str) {
+    let _ = app.update(Message::VeilaText(
+        VeilaField::PathText(path),
+        value.to_owned(),
+    ));
+}
+
+fn veila_set_number(app: &mut App, field: VeilaField, value: &str) {
+    let _ = app.update(Message::VeilaText(field, value.to_owned()));
+}
+
+fn veila_set_bool(app: &mut App, path: &'static str, value: bool) {
+    let _ = app.update(Message::VeilaBool(VeilaField::PathBool(path), value));
+}
+
+fn veila_set_choice(app: &mut App, path: &'static str, value: &str) {
+    let _ = app.update(Message::VeilaChoice(
+        VeilaField::PathChoice(path),
+        value.to_owned(),
+    ));
+}
+
+fn veila_set_row_text(
+    app: &mut App,
+    base: &'static str,
+    index: usize,
+    field_name: &'static str,
+    value: &str,
+) {
+    let _ = app.update(Message::VeilaText(
+        VeilaField::RowText(base, index, field_name),
+        value.to_owned(),
+    ));
+}
+
+fn veila_file_values(path: &std::path::Path) -> VeilaValues {
+    VeilaConfig::parse(std::fs::read_to_string(path).expect("read Veila"))
+        .expect("parse Veila")
+        .into_values()
+}
+
+#[test]
+fn veila_background_and_layered_gui_reach_the_file() {
+    let (mut app, path) = veila_app(
+        "veila-background-gui",
+        b"# keep\n[background]\nmode = \"solid\"\n",
+    );
+    veila_set_choice(&mut app, "background.mode", "layered");
+    veila_set_text(&mut app, "background.path", "/wall.png");
+    veila_set_text(&mut app, "background.video_path", "/loop.mp4");
+    veila_set_text(&mut app, "background.color", "#102030");
+    veila_set_choice(&mut app, "background.scaling", "fit");
+    veila_set_text(&mut app, "background.tint", "rgba(1, 2, 3, 0.5)");
+    veila_set_number(
+        &mut app,
+        VeilaField::PathU64("background.blur_strength"),
+        "5",
+    );
+    veila_set_number(
+        &mut app,
+        VeilaField::PathU64("background.dim_strength"),
+        "7",
+    );
+    veila_set_text(&mut app, "background.gradient.top_left", "#111111");
+    veila_set_text(&mut app, "background.gradient.bottom_right", "#222222");
+    veila_set_text(&mut app, "background.radial.center", "#333333");
+    veila_set_number(
+        &mut app,
+        VeilaField::PathU64("background.radial.radius"),
+        "70",
+    );
+    veila_set_choice(&mut app, "background.layered.base.mode", "radial");
+    veila_set_text(&mut app, "background.layered.base.color", "#444444");
+    veila_set_text(
+        &mut app,
+        "background.layered.base.gradient.top_left",
+        "#555555",
+    );
+    veila_set_text(&mut app, "background.layered.base.radial.center", "#666666");
+    veila_set_number(
+        &mut app,
+        VeilaField::PathU64("background.layered.base.radial.radius"),
+        "60",
+    );
+
+    let _ = app.update(Message::VeilaListAdd(VeilaListKind::BackgroundOutputs));
+    veila_set_row_text(&mut app, "background.outputs", 0, "name", "eDP-1");
+    veila_set_row_text(&mut app, "background.outputs", 0, "path", "/one.png");
+    let _ = app.update(Message::VeilaListAdd(VeilaListKind::BackgroundOutputs));
+    veila_set_row_text(&mut app, "background.outputs", 1, "name", "HDMI-A-1");
+    veila_set_row_text(&mut app, "background.outputs", 1, "path", "/two.png");
+    let _ = app.update(Message::VeilaListDelete(
+        VeilaListKind::BackgroundOutputs,
+        0,
+    ));
+
+    veila_set_bool(&mut app, "background.slideshow.enabled", true);
+    veila_set_text(&mut app, "background.slideshow.directory", "/walls");
+    veila_set_choice(&mut app, "background.slideshow.order", "random");
+    veila_set_choice(&mut app, "background.slideshow.mode", "lock_only");
+    veila_set_number(
+        &mut app,
+        VeilaField::PathU64("background.slideshow.change_every_seconds"),
+        "120",
+    );
+    let _ = app.update(Message::VeilaListAdd(VeilaListKind::SlideshowFiles));
+    veila_set_row_text(&mut app, "background.slideshow.files", 0, "", "/a.png");
+    let _ = app.update(Message::VeilaListAdd(VeilaListKind::SlideshowFiles));
+    veila_set_row_text(&mut app, "background.slideshow.files", 1, "", "/b.png");
+    let _ = app.update(Message::VeilaListDelete(VeilaListKind::SlideshowFiles, 0));
+
+    let _ = app.update(Message::VeilaListAdd(VeilaListKind::LayeredBlobs));
+    veila_set_row_text(&mut app, "background.layered.blobs", 0, "color", "#ffffff");
+    veila_set_number(
+        &mut app,
+        VeilaField::RowU8("background.layered.blobs", 0, "opacity"),
+        "42",
+    );
+    let _ = app.update(Message::Apply(Component::Veila));
+
+    let rendered = std::fs::read_to_string(&path).expect("read Veila");
+    assert!(rendered.contains("# keep"));
+    let values = veila_file_values(&path);
+    let background = values.background.as_ref().expect("background");
+    assert_eq!(background.mode.as_deref(), Some("layered"));
+    assert_eq!(background.path.as_deref(), Some("/wall.png"));
+    assert_eq!(background.video_path.as_deref(), Some("/loop.mp4"));
+    assert_eq!(background.color.as_deref(), Some("#102030"));
+    assert_eq!(background.scaling.as_deref(), Some("fit"));
+    assert_eq!(background.tint.as_deref(), Some("rgba(1, 2, 3, 0.5)"));
+    assert_eq!(background.blur_strength, Some(5));
+    assert_eq!(background.dim_strength, Some(7));
+    let gradient = background.gradient.as_ref().unwrap();
+    assert_eq!(gradient.top_left.as_deref(), Some("#111111"));
+    assert_eq!(gradient.bottom_right.as_deref(), Some("#222222"));
+    let radial = background.radial.as_ref().unwrap();
+    assert_eq!(radial.center.as_deref(), Some("#333333"));
+    assert_eq!(radial.radius, Some(70));
+    assert_eq!(background.outputs.len(), 1);
+    assert_eq!(background.outputs[0].name, "HDMI-A-1");
+    assert_eq!(background.outputs[0].path, "/two.png");
+    let slideshow = background.slideshow.as_ref().unwrap();
+    assert_eq!(slideshow.enabled, Some(true));
+    assert_eq!(slideshow.directory.as_deref(), Some("/walls"));
+    assert_eq!(slideshow.order.as_deref(), Some("random"));
+    assert_eq!(slideshow.mode.as_deref(), Some("lock_only"));
+    assert_eq!(slideshow.change_every_seconds, Some(120));
+    assert_eq!(slideshow.files, vec!["/b.png"]);
+    let layered = background.layered.as_ref().unwrap();
+    let base = layered.base.as_ref().unwrap();
+    assert_eq!(base.mode.as_deref(), Some("radial"));
+    assert_eq!(base.color.as_deref(), Some("#444444"));
+    assert_eq!(
+        base.gradient.as_ref().unwrap().top_left.as_deref(),
+        Some("#555555")
+    );
+    assert_eq!(
+        base.radial.as_ref().unwrap().center.as_deref(),
+        Some("#666666")
+    );
+    assert_eq!(base.radial.as_ref().unwrap().radius, Some(60));
+    assert_eq!(layered.blobs.len(), 1);
+    assert_eq!(layered.blobs[0].color.as_deref(), Some("#ffffff"));
+    assert_eq!(layered.blobs[0].opacity, Some(42));
+}
+
+#[test]
+fn veila_now_playing_gui_reaches_the_file() {
+    let (mut app, path) = veila_app(
+        "veila-now-playing-gui",
+        b"[now_playing]\ninclude_players = [\"spotify\"]\n",
+    );
+    let _ = app.update(Message::VeilaListAdd(VeilaListKind::NowPlayingInclude));
+    veila_set_row_text(&mut app, "now_playing.include_players", 1, "", "mpv");
+    let _ = app.update(Message::VeilaListAdd(VeilaListKind::NowPlayingExclude));
+    veila_set_row_text(&mut app, "now_playing.exclude_players", 0, "", "firefox");
+    let _ = app.update(Message::Apply(Component::Veila));
+
+    let values = veila_file_values(&path);
+    let now_playing = values.now_playing.as_ref().expect("now playing");
+    assert_eq!(now_playing.include_players, vec!["spotify", "mpv"]);
+    assert_eq!(now_playing.exclude_players, vec!["firefox"]);
+}
+
+#[test]
+fn veila_visuals_input_identity_and_indicators_gui_reach_the_file() {
+    let (mut app, path) = veila_app("veila-visuals-gui-1", b"");
+    veila_set_text(&mut app, "visuals.input.placeholder", "Pass");
+    veila_set_bool(&mut app, "visuals.input.reveal_on_interaction", true);
+    veila_set_choice(&mut app, "visuals.input.reveal_mode", "full");
+    veila_set_text(&mut app, "visuals.input.reveal_hint", "Hint");
+    veila_set_text(&mut app, "visuals.input.font_family", "Mono");
+    veila_set_number(
+        &mut app,
+        VeilaField::PathU16("visuals.input.font_weight"),
+        "500",
+    );
+    veila_set_choice(&mut app, "visuals.input.font_style", "italic");
+    veila_set_number(
+        &mut app,
+        VeilaField::PathU16("visuals.input.font_size"),
+        "18",
+    );
+    veila_set_text(&mut app, "visuals.input.background_color", "#010203");
+    veila_set_text(&mut app, "visuals.input.border_color", "#040506");
+    veila_set_number(&mut app, VeilaField::PathU16("visuals.input.width"), "310");
+    veila_set_number(&mut app, VeilaField::PathU16("visuals.input.height"), "54");
+    veila_set_number(&mut app, VeilaField::PathU16("visuals.input.radius"), "10");
+    veila_set_number(
+        &mut app,
+        VeilaField::PathU16("visuals.input.border_width"),
+        "2",
+    );
+    veila_set_text(&mut app, "visuals.input.mask_color", "#ffffff");
+    veila_set_choice(&mut app, "visuals.input.halign", "center");
+    veila_set_choice(&mut app, "visuals.input.valign", "bottom");
+    veila_set_number(&mut app, VeilaField::PathI16("visuals.input.x"), "-12");
+    veila_set_number(&mut app, VeilaField::PathI16("visuals.input.y"), "34");
+    veila_set_text(&mut app, "visuals.input.relative_to", "screen");
+
+    veila_set_bool(&mut app, "visuals.avatar.enabled", true);
+    veila_set_text(&mut app, "visuals.avatar.image_path", "/avatar.png");
+    veila_set_number(&mut app, VeilaField::PathU16("visuals.avatar.size"), "150");
+    veila_set_number(&mut app, VeilaField::PathU16("visuals.avatar.radius"), "75");
+    veila_set_text(&mut app, "visuals.avatar.background_color", "#111111");
+    veila_set_number(
+        &mut app,
+        VeilaField::PathU16("visuals.avatar.placeholder_padding"),
+        "28",
+    );
+    veila_set_text(&mut app, "visuals.avatar.ring_color", "#222222");
+    veila_set_number(
+        &mut app,
+        VeilaField::PathU16("visuals.avatar.ring_width"),
+        "2",
+    );
+    veila_set_text(&mut app, "visuals.avatar.icon_color", "#333333");
+    veila_set_choice(&mut app, "visuals.avatar.halign", "left");
+
+    veila_set_bool(&mut app, "visuals.username.enabled", true);
+    veila_set_text(&mut app, "visuals.username.text", "alice");
+    veila_set_text(&mut app, "visuals.username.font_family", "Sans");
+    veila_set_number(
+        &mut app,
+        VeilaField::PathU16("visuals.username.font_weight"),
+        "600",
+    );
+    veila_set_choice(&mut app, "visuals.username.font_style", "normal");
+    veila_set_text(&mut app, "visuals.username.color", "#444444");
+    veila_set_number(
+        &mut app,
+        VeilaField::PathU16("visuals.username.font_size"),
+        "28",
+    );
+
+    veila_set_bool(&mut app, "visuals.placeholder.enabled", true);
+    veila_set_text(&mut app, "visuals.placeholder.color", "#555555");
+    veila_set_choice(&mut app, "visuals.reveal.mode", "hidden");
+    veila_set_text(&mut app, "visuals.reveal.text", "hidden");
+    veila_set_text(&mut app, "visuals.reveal.color", "#666666");
+    veila_set_text(&mut app, "visuals.reveal.font_family", "Sans");
+    veila_set_number(
+        &mut app,
+        VeilaField::PathU16("visuals.reveal.font_weight"),
+        "400",
+    );
+    veila_set_choice(&mut app, "visuals.reveal.font_style", "italic");
+    veila_set_number(
+        &mut app,
+        VeilaField::PathU16("visuals.reveal.font_size"),
+        "16",
+    );
+    veila_set_bool(&mut app, "visuals.status.enabled", true);
+    veila_set_choice(&mut app, "visuals.status.mode", "external");
+    veila_set_text(&mut app, "visuals.status.color", "#777777");
+    veila_set_text(&mut app, "visuals.status.pending_color", "#888888");
+    veila_set_text(&mut app, "visuals.status.rejected_color", "#999999");
+    veila_set_bool(&mut app, "visuals.eye.enabled", true);
+    veila_set_text(&mut app, "visuals.eye.color", "#aaaaaa");
+    veila_set_bool(&mut app, "visuals.caps_lock.enabled", false);
+    veila_set_text(&mut app, "visuals.caps_lock.color", "#bbbbbb");
+    let _ = app.update(Message::Apply(Component::Veila));
+
+    let values = veila_file_values(&path);
+    let visuals = values.visuals.as_ref().expect("visuals");
+    let input = visuals.input.as_ref().unwrap();
+    assert_eq!(input.placeholder.as_deref(), Some("Pass"));
+    assert_eq!(input.reveal_on_interaction, Some(true));
+    assert_eq!(input.reveal_mode.as_deref(), Some("full"));
+    assert_eq!(input.font_family.as_deref(), Some("Mono"));
+    assert_eq!(input.font_weight, Some(500));
+    assert_eq!(input.font_style.as_deref(), Some("italic"));
+    assert_eq!(input.font_size, Some(18));
+    assert_eq!(input.mask_color.as_deref(), Some("#ffffff"));
+    assert_eq!(input.position.halign.as_deref(), Some("center"));
+    assert_eq!(input.position.valign.as_deref(), Some("bottom"));
+    assert_eq!(input.position.x, Some(-12));
+    assert_eq!(input.position.y, Some(34));
+    assert_eq!(input.position.relative_to.as_deref(), Some("screen"));
+    let avatar = visuals.avatar.as_ref().unwrap();
+    assert_eq!(avatar.image_path.as_deref(), Some("/avatar.png"));
+    assert_eq!(avatar.ring_width, Some(2));
+    assert_eq!(avatar.position.halign.as_deref(), Some("left"));
+    let username = visuals.username.as_ref().unwrap();
+    assert_eq!(username.text.as_deref(), Some("alice"));
+    assert_eq!(username.font_weight, Some(600));
+    assert_eq!(
+        visuals.placeholder.as_ref().unwrap().color.as_deref(),
+        Some("#555555")
+    );
+    let reveal = visuals.reveal.as_ref().unwrap();
+    assert_eq!(reveal.mode.as_deref(), Some("hidden"));
+    assert_eq!(reveal.font_size, Some(16));
+    let status = visuals.status.as_ref().unwrap();
+    assert_eq!(status.mode.as_deref(), Some("external"));
+    assert_eq!(status.rejected_color.as_deref(), Some("#999999"));
+    assert_eq!(
+        visuals.eye.as_ref().unwrap().color.as_deref(),
+        Some("#aaaaaa")
+    );
+    assert_eq!(visuals.caps_lock.as_ref().unwrap().enabled, Some(false));
+}
+
+#[test]
+fn veila_visuals_clock_widgets_and_power_gui_reach_the_file() {
+    let (mut app, path) = veila_app("veila-visuals-gui-2", b"");
+    veila_set_bool(&mut app, "visuals.clock.enabled", true);
+    veila_set_text(&mut app, "visuals.clock.font_family", "Geom");
+    veila_set_number(
+        &mut app,
+        VeilaField::PathU16("visuals.clock.font_weight"),
+        "600",
+    );
+    veila_set_choice(&mut app, "visuals.clock.font_style", "normal");
+    veila_set_choice(&mut app, "visuals.clock.style", "stacked");
+    veila_set_choice(&mut app, "visuals.clock.format", "12h");
+    veila_set_number(
+        &mut app,
+        VeilaField::PathU16("visuals.clock.meridiem_font_size"),
+        "22",
+    );
+    veila_set_number(
+        &mut app,
+        VeilaField::PathI16("visuals.clock.meridiem_x"),
+        "6",
+    );
+    veila_set_number(
+        &mut app,
+        VeilaField::PathI16("visuals.clock.meridiem_y"),
+        "7",
+    );
+    veila_set_text(&mut app, "visuals.clock.color", "#111111");
+    veila_set_number(
+        &mut app,
+        VeilaField::PathU16("visuals.clock.font_size"),
+        "88",
+    );
+    veila_set_choice(&mut app, "visuals.clock.halign", "center");
+    veila_set_bool(&mut app, "visuals.date.enabled", true);
+    veila_set_choice(&mut app, "visuals.date.format", "iso");
+    veila_set_text(&mut app, "visuals.date.font_family", "Geom");
+    veila_set_number(
+        &mut app,
+        VeilaField::PathU16("visuals.date.font_weight"),
+        "600",
+    );
+    veila_set_choice(&mut app, "visuals.date.font_style", "normal");
+    veila_set_text(&mut app, "visuals.date.color", "#222222");
+    veila_set_number(
+        &mut app,
+        VeilaField::PathU16("visuals.date.font_size"),
+        "18",
+    );
+    veila_set_number(&mut app, VeilaField::PathI16("visuals.date.y"), "140");
+
+    for (base, size, weight) in [
+        ("visuals.keyboard", "16", "46"),
+        ("visuals.battery", "20", "46"),
+    ] {
+        let enabled = if base == "visuals.keyboard" {
+            "visuals.keyboard.enabled"
+        } else {
+            "visuals.battery.enabled"
+        };
+        let background_color = if base == "visuals.keyboard" {
+            "visuals.keyboard.background_color"
+        } else {
+            "visuals.battery.background_color"
+        };
+        let background_size = if base == "visuals.keyboard" {
+            "visuals.keyboard.background_size"
+        } else {
+            "visuals.battery.background_size"
+        };
+        let radius = if base == "visuals.keyboard" {
+            "visuals.keyboard.radius"
+        } else {
+            "visuals.battery.radius"
+        };
+        let color = if base == "visuals.keyboard" {
+            "visuals.keyboard.color"
+        } else {
+            "visuals.battery.color"
+        };
+        let size_path = if base == "visuals.keyboard" {
+            "visuals.keyboard.size"
+        } else {
+            "visuals.battery.size"
+        };
+        veila_set_bool(&mut app, enabled, true);
+        veila_set_text(&mut app, background_color, "#333333");
+        veila_set_number(&mut app, VeilaField::PathU16(background_size), weight);
+        veila_set_number(&mut app, VeilaField::PathU16(radius), "23");
+        veila_set_text(&mut app, color, "#444444");
+        veila_set_number(&mut app, VeilaField::PathU16(size_path), size);
+    }
+    veila_set_bool(&mut app, "visuals.power_status.enabled", true);
+    veila_set_choice(&mut app, "visuals.power_status.halign", "right");
+    for (prefix, confirm) in [
+        ("visuals.power.suspend", false),
+        ("visuals.power.reboot", true),
+        ("visuals.power.poweroff", true),
+    ] {
+        let path = match prefix {
+            "visuals.power.suspend" => (
+                "visuals.power.suspend.enabled",
+                "visuals.power.suspend.background_color",
+                "visuals.power.suspend.background_size",
+                "visuals.power.suspend.color",
+                "visuals.power.suspend.radius",
+                "visuals.power.suspend.size",
+                "visuals.power.suspend.confirm",
+            ),
+            "visuals.power.reboot" => (
+                "visuals.power.reboot.enabled",
+                "visuals.power.reboot.background_color",
+                "visuals.power.reboot.background_size",
+                "visuals.power.reboot.color",
+                "visuals.power.reboot.radius",
+                "visuals.power.reboot.size",
+                "visuals.power.reboot.confirm",
+            ),
+            _ => (
+                "visuals.power.poweroff.enabled",
+                "visuals.power.poweroff.background_color",
+                "visuals.power.poweroff.background_size",
+                "visuals.power.poweroff.color",
+                "visuals.power.poweroff.radius",
+                "visuals.power.poweroff.size",
+                "visuals.power.poweroff.confirm",
+            ),
+        };
+        veila_set_bool(&mut app, path.0, true);
+        veila_set_text(&mut app, path.1, "#555555");
+        veila_set_number(&mut app, VeilaField::PathU16(path.2), "46");
+        veila_set_text(&mut app, path.3, "#666666");
+        veila_set_number(&mut app, VeilaField::PathU16(path.4), "23");
+        veila_set_number(&mut app, VeilaField::PathU16(path.5), "20");
+        veila_set_bool(&mut app, path.6, confirm);
+    }
+    veila_set_bool(&mut app, "visuals.grid.enabled", true);
+    veila_set_number(
+        &mut app,
+        VeilaField::PathU16("visuals.grid.cell_size"),
+        "40",
+    );
+    veila_set_text(&mut app, "visuals.grid.color", "#777777");
+    veila_set_number(
+        &mut app,
+        VeilaField::PathU8("visuals.grid.major_every"),
+        "4",
+    );
+    veila_set_text(&mut app, "visuals.grid.major_color", "#888888");
+    let _ = app.update(Message::Apply(Component::Veila));
+
+    let values = veila_file_values(&path);
+    let visuals = values.visuals.as_ref().expect("visuals");
+    let clock = visuals.clock.as_ref().unwrap();
+    assert_eq!(clock.style.as_deref(), Some("stacked"));
+    assert_eq!(clock.format.as_deref(), Some("12h"));
+    assert_eq!(clock.meridiem_x, Some(6));
+    assert_eq!(clock.meridiem_y, Some(7));
+    assert_eq!(clock.position.halign.as_deref(), Some("center"));
+    let date = visuals.date.as_ref().unwrap();
+    assert_eq!(date.format.as_deref(), Some("iso"));
+    assert_eq!(date.position.y, Some(140));
+    let keyboard = visuals.keyboard.as_ref().unwrap();
+    assert_eq!(keyboard.background_size, Some(46));
+    assert_eq!(keyboard.size, Some(16));
+    let battery = visuals.battery.as_ref().unwrap();
+    assert_eq!(battery.size, Some(20));
+    assert_eq!(
+        visuals
+            .power_status
+            .as_ref()
+            .unwrap()
+            .position
+            .halign
+            .as_deref(),
+        Some("right")
+    );
+    let power = visuals.power.as_ref().unwrap();
+    assert_eq!(power.suspend.as_ref().unwrap().enabled, Some(true));
+    assert_eq!(power.suspend.as_ref().unwrap().confirm, Some(false));
+    assert_eq!(power.reboot.as_ref().unwrap().confirm, Some(true));
+    assert_eq!(power.poweroff.as_ref().unwrap().size, Some(20));
+    let grid = visuals.grid.as_ref().unwrap();
+    assert_eq!(grid.cell_size, Some(40));
+    assert_eq!(grid.major_every, Some(4));
+    assert_eq!(grid.major_color.as_deref(), Some("#888888"));
+}
+
+#[test]
+fn veila_visuals_weather_now_playing_outputs_and_palette_gui_reach_the_file() {
+    let (mut app, path) = veila_app("veila-visuals-gui-3", b"");
+    veila_set_bool(&mut app, "visuals.weather.icon.enabled", true);
+    veila_set_number(
+        &mut app,
+        VeilaField::PathU16("visuals.weather.icon.size"),
+        "40",
+    );
+    veila_set_number(
+        &mut app,
+        VeilaField::PathU8("visuals.weather.icon.opacity"),
+        "80",
+    );
+    veila_set_choice(&mut app, "visuals.weather.icon.halign", "left");
+    veila_set_bool(&mut app, "visuals.weather.temperature.enabled", true);
+    veila_set_number(
+        &mut app,
+        VeilaField::PathU16("visuals.weather.temperature.font_size"),
+        "40",
+    );
+    veila_set_text(&mut app, "visuals.weather.temperature.font_family", "Geom");
+    veila_set_number(
+        &mut app,
+        VeilaField::PathU16("visuals.weather.temperature.font_weight"),
+        "600",
+    );
+    veila_set_choice(&mut app, "visuals.weather.temperature.font_style", "normal");
+    veila_set_number(
+        &mut app,
+        VeilaField::PathU16("visuals.weather.temperature.letter_spacing"),
+        "2",
+    );
+    veila_set_text(&mut app, "visuals.weather.temperature.color", "#111111");
+    veila_set_bool(&mut app, "visuals.weather.location.enabled", false);
+    veila_set_number(
+        &mut app,
+        VeilaField::PathU16("visuals.weather.location.font_size"),
+        "22",
+    );
+    veila_set_text(&mut app, "visuals.weather.location.font_family", "Sans");
+    veila_set_number(
+        &mut app,
+        VeilaField::PathU16("visuals.weather.location.font_weight"),
+        "400",
+    );
+    veila_set_choice(&mut app, "visuals.weather.location.font_style", "italic");
+    veila_set_text(&mut app, "visuals.weather.location.color", "#222222");
+    veila_set_bool(&mut app, "visuals.now_playing.enabled", true);
+    veila_set_number(
+        &mut app,
+        VeilaField::PathU16("visuals.now_playing.fade_duration_ms"),
+        "320",
+    );
+    veila_set_bool(&mut app, "visuals.now_playing.artwork.enabled", true);
+    veila_set_number(
+        &mut app,
+        VeilaField::PathU16("visuals.now_playing.artwork.size"),
+        "44",
+    );
+    veila_set_number(
+        &mut app,
+        VeilaField::PathU16("visuals.now_playing.artwork.radius"),
+        "8",
+    );
+    veila_set_number(
+        &mut app,
+        VeilaField::PathU8("visuals.now_playing.artwork.opacity"),
+        "90",
+    );
+    veila_set_text(
+        &mut app,
+        "visuals.now_playing.artwork.relative_to",
+        "now_playing",
+    );
+    for (base, enabled, width, color, family, size, weight, style, x_path) in [
+        (
+            "visuals.now_playing.artist",
+            "visuals.now_playing.artist.enabled",
+            "visuals.now_playing.artist.width",
+            "visuals.now_playing.artist.color",
+            "visuals.now_playing.artist.font_family",
+            "visuals.now_playing.artist.font_size",
+            "visuals.now_playing.artist.font_weight",
+            "visuals.now_playing.artist.font_style",
+            "visuals.now_playing.artist.x",
+        ),
+        (
+            "visuals.now_playing.title",
+            "visuals.now_playing.title.enabled",
+            "visuals.now_playing.title.width",
+            "visuals.now_playing.title.color",
+            "visuals.now_playing.title.font_family",
+            "visuals.now_playing.title.font_size",
+            "visuals.now_playing.title.font_weight",
+            "visuals.now_playing.title.font_style",
+            "visuals.now_playing.title.x",
+        ),
+    ] {
+        let _ = base;
+        veila_set_bool(&mut app, enabled, true);
+        veila_set_number(&mut app, VeilaField::PathU16(width), "318");
+        veila_set_text(&mut app, color, "#333333");
+        veila_set_text(&mut app, family, "Sans");
+        veila_set_number(&mut app, VeilaField::PathU16(size), "16");
+        veila_set_number(&mut app, VeilaField::PathU16(weight), "400");
+        veila_set_choice(&mut app, style, "normal");
+        veila_set_number(&mut app, VeilaField::PathI16(x_path), "65");
+    }
+    veila_set_choice(&mut app, "visuals.outputs.ui_mode", "single");
+    veila_set_text(&mut app, "visuals.outputs.ui_output", "eDP-1");
+    veila_set_text(&mut app, "visuals.palette.foreground", "#ffffff");
+    veila_set_text(&mut app, "visuals.palette.muted", "#aaaaaa");
+    veila_set_text(&mut app, "visuals.palette.pending", "#bbbbbb");
+    veila_set_text(&mut app, "visuals.palette.rejected", "#cccccc");
+    let _ = app.update(Message::Apply(Component::Veila));
+
+    let values = veila_file_values(&path);
+    let visuals = values.visuals.as_ref().expect("visuals");
+    let weather = visuals.weather.as_ref().unwrap();
+    assert_eq!(weather.icon.as_ref().unwrap().opacity, Some(80));
+    assert_eq!(
+        weather.icon.as_ref().unwrap().position.halign.as_deref(),
+        Some("left")
+    );
+    assert_eq!(
+        weather.temperature.as_ref().unwrap().letter_spacing,
+        Some(2)
+    );
+    assert_eq!(weather.location.as_ref().unwrap().enabled, Some(false));
+    let now_playing = visuals.now_playing.as_ref().unwrap();
+    assert_eq!(now_playing.fade_duration_ms, Some(320));
+    let artwork = now_playing.artwork.as_ref().unwrap();
+    assert_eq!(artwork.opacity, Some(90));
+    assert_eq!(artwork.position.relative_to.as_deref(), Some("now_playing"));
+    assert_eq!(now_playing.artist.as_ref().unwrap().position.x, Some(65));
+    assert_eq!(now_playing.title.as_ref().unwrap().width, Some(318));
+    assert_eq!(
+        visuals.outputs.as_ref().unwrap().ui_mode.as_deref(),
+        Some("single")
+    );
+    assert_eq!(
+        visuals.palette.as_ref().unwrap().rejected.as_deref(),
+        Some("#cccccc")
+    );
+}
+
+#[test]
+fn veila_visuals_backdrop_and_layer_gui_reach_the_file() {
+    let (mut app, path) = veila_app("veila-visuals-gui-4", b"");
+    let _ = app.update(Message::VeilaListAdd(VeilaListKind::VisualsBackdrop));
+    let _ = app.update(Message::VeilaText(
+        VeilaField::RowText("visuals.backdrop", 0, "name"),
+        "card".to_owned(),
+    ));
+    let _ = app.update(Message::VeilaBool(
+        VeilaField::RowBool("visuals.backdrop", 0, "enabled"),
+        true,
+    ));
+    let _ = app.update(Message::VeilaChoice(
+        VeilaField::RowChoice("visuals.backdrop", 0, "show_when"),
+        "weather".to_owned(),
+    ));
+    let _ = app.update(Message::VeilaChoice(
+        VeilaField::RowChoice("visuals.backdrop", 0, "mode"),
+        "solid".to_owned(),
+    ));
+    veila_set_row_text(&mut app, "visuals.backdrop", 0, "color", "#111111");
+    veila_set_row_text(&mut app, "visuals.backdrop", 0, "border_color", "#222222");
+    let _ = app.update(Message::VeilaText(
+        VeilaField::RowU8("visuals.backdrop", 0, "blur_strength"),
+        "10".to_owned(),
+    ));
+    let _ = app.update(Message::VeilaText(
+        VeilaField::RowU16("visuals.backdrop", 0, "radius"),
+        "8".to_owned(),
+    ));
+    let _ = app.update(Message::VeilaText(
+        VeilaField::RowU16("visuals.backdrop", 0, "border_width"),
+        "1".to_owned(),
+    ));
+    let _ = app.update(Message::VeilaBool(
+        VeilaField::RowBool("visuals.backdrop", 0, "full_width"),
+        true,
+    ));
+    let _ = app.update(Message::VeilaBool(
+        VeilaField::RowBool("visuals.backdrop", 0, "full_height"),
+        false,
+    ));
+    for (field_name, value) in [
+        ("inset_top", "1"),
+        ("inset_bottom", "2"),
+        ("inset_left", "3"),
+        ("inset_right", "4"),
+        ("width", "300"),
+        ("height", "60"),
+    ] {
+        let _ = app.update(Message::VeilaText(
+            VeilaField::RowU16("visuals.backdrop", 0, field_name),
+            value.to_owned(),
+        ));
+    }
+    for (field_name, value) in [("rotate", "90"), ("z", "4")] {
+        let _ = app.update(Message::VeilaText(
+            VeilaField::RowI16("visuals.backdrop", 0, field_name),
+            value.to_owned(),
+        ));
+    }
+    let _ = app.update(Message::VeilaChoice(
+        VeilaField::RowChoice("visuals.backdrop", 0, "halign"),
+        "right".to_owned(),
+    ));
+    let _ = app.update(Message::VeilaChoice(
+        VeilaField::RowChoice("visuals.backdrop", 0, "valign"),
+        "top".to_owned(),
+    ));
+    veila_set_row_text(&mut app, "visuals.backdrop", 0, "relative_to", "input");
+    let _ = app.update(Message::VeilaText(
+        VeilaField::RowI16("visuals.backdrop", 0, "x"),
+        "-20".to_owned(),
+    ));
+    let _ = app.update(Message::VeilaText(
+        VeilaField::RowI16("visuals.backdrop", 0, "y"),
+        "10".to_owned(),
+    ));
+    let _ = app.update(Message::VeilaListAdd(VeilaListKind::VisualsBackdrop));
+    let _ = app.update(Message::VeilaListDelete(VeilaListKind::VisualsBackdrop, 1));
+
+    let _ = app.update(Message::VeilaListAdd(VeilaListKind::VisualsLayer));
+    veila_set_row_text(&mut app, "visuals.layer", 0, "name", "header");
+    let _ = app.update(Message::VeilaBool(
+        VeilaField::RowBool("visuals.layer", 0, "enabled"),
+        true,
+    ));
+    let _ = app.update(Message::VeilaChoice(
+        VeilaField::RowChoice("visuals.layer", 0, "kind"),
+        "icon".to_owned(),
+    ));
+    veila_set_row_text(&mut app, "visuals.layer", 0, "text", "logo");
+    veila_set_row_text(&mut app, "visuals.layer", 0, "font_family", "Mono");
+    let _ = app.update(Message::VeilaText(
+        VeilaField::RowU16("visuals.layer", 0, "font_weight"),
+        "600".to_owned(),
+    ));
+    let _ = app.update(Message::VeilaChoice(
+        VeilaField::RowChoice("visuals.layer", 0, "font_style"),
+        "italic".to_owned(),
+    ));
+    let _ = app.update(Message::VeilaText(
+        VeilaField::RowU16("visuals.layer", 0, "font_size"),
+        "20".to_owned(),
+    ));
+    veila_set_row_text(&mut app, "visuals.layer", 0, "color", "#333333");
+    veila_set_row_text(&mut app, "visuals.layer", 0, "background_color", "#444444");
+    for (field_name, value) in [
+        ("width", "100"),
+        ("height", "30"),
+        ("padding", "4"),
+        ("radius", "6"),
+    ] {
+        let _ = app.update(Message::VeilaText(
+            VeilaField::RowU16("visuals.layer", 0, field_name),
+            value.to_owned(),
+        ));
+    }
+    let _ = app.update(Message::VeilaText(
+        VeilaField::RowI16("visuals.layer", 0, "z"),
+        "9".to_owned(),
+    ));
+    let _ = app.update(Message::VeilaChoice(
+        VeilaField::RowChoice("visuals.layer", 0, "halign"),
+        "left".to_owned(),
+    ));
+    veila_set_row_text(&mut app, "visuals.layer", 0, "relative_to", "backdrop");
+    let _ = app.update(Message::Apply(Component::Veila));
+
+    let values = veila_file_values(&path);
+    let visuals = values.visuals.as_ref().expect("visuals");
+    assert_eq!(visuals.backdrop.len(), 1);
+    let backdrop = &visuals.backdrop[0];
+    assert_eq!(backdrop.name.as_deref(), Some("card"));
+    assert_eq!(backdrop.enabled, Some(true));
+    assert_eq!(backdrop.show_when.as_deref(), Some("weather"));
+    assert_eq!(backdrop.mode.as_deref(), Some("solid"));
+    assert_eq!(backdrop.color.as_deref(), Some("#111111"));
+    assert_eq!(backdrop.blur_strength, Some(10));
+    assert_eq!(backdrop.radius, Some(8));
+    assert_eq!(backdrop.full_width, Some(true));
+    assert_eq!(backdrop.full_height, Some(false));
+    assert_eq!(backdrop.inset_right, Some(4));
+    assert_eq!(backdrop.rotate, Some(90));
+    assert_eq!(backdrop.z, Some(4));
+    assert_eq!(backdrop.position.halign.as_deref(), Some("right"));
+    assert_eq!(backdrop.position.valign.as_deref(), Some("top"));
+    assert_eq!(backdrop.position.x, Some(-20));
+    assert_eq!(backdrop.position.y, Some(10));
+    assert_eq!(backdrop.position.relative_to.as_deref(), Some("input"));
+    assert_eq!(visuals.layer.len(), 1);
+    let layer = &visuals.layer[0];
+    assert_eq!(layer.name.as_deref(), Some("header"));
+    assert_eq!(layer.kind.as_deref(), Some("icon"));
+    assert_eq!(layer.text.as_deref(), Some("logo"));
+    assert_eq!(layer.font_weight, Some(600));
+    assert_eq!(layer.font_style.as_deref(), Some("italic"));
+    assert_eq!(layer.padding, Some(4));
+    assert_eq!(layer.z, Some(9));
+    assert_eq!(layer.position.halign.as_deref(), Some("left"));
+    assert_eq!(layer.position.relative_to.as_deref(), Some("backdrop"));
+}
+
 #[test]
 fn stasis_fields_reach_the_file() {
     let path = temp_config(
@@ -1451,6 +2286,14 @@ fn niri_rule_new_fields_excludes_and_shadow_offsets_reach_the_file() {
         true,
     ));
     for (field, value) in [
+        (NiriWindowRuleField::BorderWidth, "2"),
+        (NiriWindowRuleField::BorderActiveColor, "#aa0000"),
+        (NiriWindowRuleField::BorderInactiveColor, "#00aa00"),
+        (NiriWindowRuleField::BorderUrgentColor, "#0000aa"),
+        (NiriWindowRuleField::FocusRingWidth, "3"),
+        (NiriWindowRuleField::FocusRingActiveColor, "#bb0000"),
+        (NiriWindowRuleField::FocusRingInactiveColor, "#00bb00"),
+        (NiriWindowRuleField::FocusRingUrgentColor, "#0000bb"),
         (NiriWindowRuleField::TabIndicatorActiveColor, "#ff0000"),
         (NiriWindowRuleField::TabIndicatorInactiveColor, "#00ff00"),
         (NiriWindowRuleField::TabIndicatorUrgentColor, "#0000ff"),
@@ -1509,6 +2352,14 @@ fn niri_rule_new_fields_excludes_and_shadow_offsets_reach_the_file() {
     let rendered = std::fs::read_to_string(&path).unwrap();
     for marker in [
         "exclude title=\"~\" is-floating=true",
+        "border",
+        "active-color \"#aa0000\"",
+        "inactive-color \"#00aa00\"",
+        "urgent-color \"#0000aa\"",
+        "focus-ring",
+        "active-color \"#bb0000\"",
+        "inactive-color \"#00bb00\"",
+        "urgent-color \"#0000bb\"",
         "tab-indicator",
         "active-color \"#ff0000\"",
         "inactive-color \"#00ff00\"",
@@ -1529,6 +2380,20 @@ fn niri_rule_new_fields_excludes_and_shadow_offsets_reach_the_file() {
     ] {
         assert!(rendered.contains(marker), "missing {marker}: {rendered}");
     }
+    let parsed = NiriConfig::parse(rendered).expect("parse rule GUI output");
+    let rule = &parsed.values().window_rules[0];
+    assert_eq!(rule.border_width, Some(2.0));
+    assert_eq!(rule.border_active_color.as_deref(), Some("#aa0000"));
+    assert_eq!(rule.border_inactive_color.as_deref(), Some("#00aa00"));
+    assert_eq!(rule.border_urgent_color.as_deref(), Some("#0000aa"));
+    assert_eq!(rule.focus_ring_width, Some(3.0));
+    assert_eq!(rule.focus_ring_active_color.as_deref(), Some("#bb0000"));
+    assert_eq!(rule.focus_ring_inactive_color.as_deref(), Some("#00bb00"));
+    assert_eq!(rule.focus_ring_urgent_color.as_deref(), Some("#0000bb"));
+    assert_eq!(
+        rule.tab_indicator.as_ref().unwrap().active_color.as_deref(),
+        Some("#ff0000")
+    );
 }
 
 #[test]
@@ -1565,7 +2430,14 @@ fn niri_all_gui_groups_reach_the_file() {
         NiriField::TabletMapOutput,
         "eDP-1".to_owned(),
     ));
-    let _ = app.update(Message::NiriBool(NiriField::TouchDrag, true));
+    let _ = app.update(Message::NiriText(
+        NiriField::TouchMapOutput,
+        "eDP-1".to_owned(),
+    ));
+    let _ = app.update(Message::NiriText(
+        NiriField::TouchCalibration,
+        "1, 0, 0, 0, 1, 0".to_owned(),
+    ));
     let _ = app.update(Message::NiriText(
         NiriField::InputModKey,
         "Super".to_owned(),
@@ -1597,6 +2469,16 @@ fn niri_all_gui_groups_reach_the_file() {
     ] {
         assert!(rendered.contains(marker), "missing {marker}: {rendered}");
     }
+    let parsed = NiriConfig::parse(rendered).expect("parse all GUI output");
+    let values = parsed.values();
+    assert_eq!(values.input_touch.map_to_output.as_deref(), Some("eDP-1"));
+    assert_eq!(
+        values.input_touch.calibration_matrix,
+        Some(vec![1.0, 0.0, 0.0, 0.0, 1.0, 0.0])
+    );
+    assert_eq!(values.touchpad_tap, Some(true));
+    assert_eq!(values.input_trackpoint.natural_scroll, Some(true));
+    assert_eq!(values.input_trackball.left_handed, Some(true));
 }
 
 #[test]
@@ -1640,18 +2522,13 @@ fn niri_layout_style_gui_reaches_the_file() {
         let _ = app.update(Message::NiriText(field, value.to_owned()));
     }
     for field in [
-        NiriField::LayoutBorderOff,
         NiriField::LayoutBorderOn,
-        NiriField::LayoutFocusRingOff,
         NiriField::LayoutFocusRingOn,
-        NiriField::LayoutShadowOff,
         NiriField::LayoutShadowOn,
         NiriField::LayoutShadowDrawBehind,
         NiriField::LayoutTabIndicatorOff,
-        NiriField::LayoutTabIndicatorOn,
         NiriField::LayoutTabIndicatorHideSingle,
         NiriField::LayoutTabIndicatorPlaceWithinColumn,
-        NiriField::LayoutInsertHintOff,
         NiriField::LayoutInsertHintOn,
         NiriField::LayoutAlwaysCenterSingleColumn,
         NiriField::LayoutEmptyWorkspaceAboveFirst,
@@ -1834,8 +2711,10 @@ fn niri_input_extras_and_misc_gui_reach_the_file() {
     let _ = app.update(Message::Apply(Component::Niri));
 
     let rendered = std::fs::read_to_string(&path).unwrap();
+    assert!(rendered.contains("drag true"), "{rendered}");
     let parsed = NiriConfig::parse(rendered).expect("parse input extras GUI output");
     let values = parsed.values();
+    assert_eq!(values.touchpad_drag, Some(true));
     assert_eq!(values.touchpad_click_method.as_deref(), Some("clickfinger"));
     assert_eq!(values.touchpad_scroll_button, Some(273));
     assert_eq!(
@@ -1884,6 +2763,70 @@ fn niri_input_extras_and_misc_gui_reach_the_file() {
     assert_eq!(
         shadow.offset.as_ref().and_then(|offset| offset.y),
         Some(4.0)
+    );
+}
+
+#[test]
+fn niri_bool_argument_fields_round_trip_through_gui() {
+    let path = temp_niri("niri-bool-args-gui", b"layout {\n    gaps 8\n}\n");
+    let mut app = niri_app(path.clone());
+    let _ = app.update(Message::SelectComponent(Component::Niri));
+    let _ = app.update(Message::NiriBool(NiriField::LayoutShadowDrawBehind, true));
+    let _ = app.update(Message::NiriBool(NiriField::TouchpadDrag, true));
+    let _ = app.update(Message::Apply(Component::Niri));
+    let rendered = std::fs::read_to_string(&path).unwrap();
+    assert!(rendered.contains("draw-behind-window true"), "{rendered}");
+    assert!(rendered.contains("drag true"), "{rendered}");
+    let parsed = NiriConfig::parse(rendered).expect("parse bool args");
+    assert_eq!(parsed.values().layout_shadow_draw_behind_window, Some(true));
+    assert_eq!(parsed.values().touchpad_drag, Some(true));
+
+    let _ = app.update(Message::NiriBool(NiriField::LayoutShadowDrawBehind, false));
+    let _ = app.update(Message::NiriBool(NiriField::TouchpadDrag, false));
+    let _ = app.update(Message::Apply(Component::Niri));
+    let rendered = std::fs::read_to_string(&path).unwrap();
+    assert!(rendered.contains("draw-behind-window false"), "{rendered}");
+    assert!(rendered.contains("drag false"), "{rendered}");
+    let parsed = NiriConfig::parse(rendered).expect("parse false bool args");
+    assert_eq!(
+        parsed.values().layout_shadow_draw_behind_window,
+        Some(false)
+    );
+    assert_eq!(parsed.values().touchpad_drag, Some(false));
+}
+
+#[test]
+fn niri_gui_invalid_values_do_not_apply() {
+    let path = temp_niri("niri-invalid-gui", b"layout {\n    gaps 8\n}\n");
+    let mut app = niri_app(path.clone());
+    let _ = app.update(Message::SelectComponent(Component::Niri));
+    let _ = app.update(Message::NiriText(
+        NiriField::LayoutTabIndicatorLength,
+        "NaN".to_owned(),
+    ));
+    let _ = app.update(Message::NiriText(
+        NiriField::TouchCalibration,
+        "NaN, 0, 0, 0, 1, 0".to_owned(),
+    ));
+    let _ = app.update(Message::NiriBool(NiriField::LayoutBorderOff, true));
+    let _ = app.update(Message::NiriBool(NiriField::LayoutBorderOn, true));
+    let _ = app.update(Message::Apply(Component::Niri));
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "layout {\n    gaps 8\n}\n"
+    );
+
+    let path = temp_niri("niri-invalid-gui-touch", b"layout {\n    gaps 8\n}\n");
+    let mut app = niri_app(path.clone());
+    let _ = app.update(Message::SelectComponent(Component::Niri));
+    let _ = app.update(Message::NiriText(
+        NiriField::TouchCalibration,
+        "NaN, 0, 0, 0, 1, 0".to_owned(),
+    ));
+    let _ = app.update(Message::Apply(Component::Niri));
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "layout {\n    gaps 8\n}\n"
     );
 }
 

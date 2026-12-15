@@ -6,4 +6,38 @@ fi
 [ "$1" = "validate" ] || exit 2
 [ "$2" = "-c" ] || exit 2
 [ -f "$3" ] || exit 2
-exit 0
+if [ -x /usr/bin/niri ] && ! /bin/grep -Eq '^[[:space:]]*include[[:space:]]' "$3"; then
+    exec /usr/bin/niri "$@"
+fi
+# Fallback checks when the real binary is unavailable.
+if /bin/grep -Eq '^[[:space:]]*draw-behind-window[[:space:]]*$' "$3"; then
+    exit 1
+fi
+if /bin/grep -Eq '^[[:space:]]*drag[[:space:]]*$' "$3"; then
+    exit 1
+fi
+if /usr/bin/awk '
+BEGIN { group = ""; depth = 0 }
+{
+    if (group != "" && $0 ~ /^[[:space:]]*(color|tap|dwt|dwtp|drag-lock|natural-scroll|left-handed|click-method|accel-speed|accel-profile|scroll-method|scroll-button|scroll-button-lock|tap-button-map|scroll-factor)[[:space:]]/) {
+        exit 1
+    }
+    opens = gsub(/\{/, "{")
+    closes = gsub(/\}/, "}")
+    if ($0 ~ /^[[:space:]]*(border|focus-ring)[[:space:]]*\{/) {
+        group = "border"
+        depth = opens - closes
+        if (depth <= 0) group = ""
+    } else if ($0 ~ /^[[:space:]]*touch[[:space:]]*\{/) {
+        group = "touch"
+        depth = opens - closes
+        if (depth <= 0) group = ""
+    } else if (group != "") {
+        depth += opens - closes
+        if (depth <= 0) group = ""
+    }
+}' "$3"; then
+    exit 0
+else
+    exit 1
+fi

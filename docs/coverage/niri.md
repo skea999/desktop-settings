@@ -43,10 +43,14 @@ Implemented groups:
   overrides preserved), draw-border-with-background, corner radius/clip,
   float/block-out/VRR, default column display/floating position, scroll factor,
   tiled state, defaults, opacity, shadow incl. offset. Rule identity includes
-  every match predicate; duplicate identical match identities are rejected.
+  every match predicate and excludes; only byte-identical duplicate identities
+  are rejected, and existing duplicates do not block unrelated edits.
 - **layer rules:** namespace + at-startup match, excludes, opacity, block-out,
   radius, backdrop, float, shadow incl. offset. Rule identity includes
-  at-startup; duplicate identical match identities are rejected.
+  at-startup and excludes; only byte-identical duplicate identities are
+  rejected.
+- **touchscreen:** off, map-to-output and calibration-matrix (same schema as
+  upstream `Touch`, never touchpad fields).
 - **debug:** 17 flags, preview-render, DRM device paths and ignore list.
 
 Deferred / preserved untouched explicitly:
@@ -54,8 +58,8 @@ Deferred / preserved untouched explicitly:
 | Group | Deferred items |
 |---|---|
 | layout | border/focus-ring/tab-indicator/insert-hint gradients; per-output `layout {}` and per-workspace `layout {}` override blocks |
-| animations | spring parameters (`spring damping-ratio= stiffness= epsilon=`), `custom-shader`, extra cubic-bezier control-point arguments (base curve string is editable); `vertical-view-movement` does not exist in upstream 25.11 |
-| input | touch `map-to-output` and `calibration-matrix`; scroll-factor split horizontal=/vertical= properties (scalar base is editable) |
+| animations | spring parameters (`spring damping-ratio= stiffness= epsilon=`) are preserved untouched, but combining spring with curve/duration-ms edits is rejected; `custom-shader`, extra cubic-bezier control-point arguments (multi-argument curve forms stay unmanaged); `vertical-view-movement` does not exist in upstream 25.11 |
+| input | scroll-factor split horizontal=/vertical= property forms are preserved untouched (scalar base is editable) |
 | recent-windows | `binds {}` and bind filter/scope properties |
 | output | output `layout {}` override blocks |
 | rules | gradient colour overrides (solid colours editable); unknown match predicates keep the rule unmanaged and untouched |
@@ -63,9 +67,13 @@ Deferred / preserved untouched explicitly:
 Rule order is editable: per-item `item niri window-rules|layer-rules move` reorders
 the matching KDL nodes while leaving unmanaged rules and unknown child nodes in
 place. When two rules share app-id/title (or namespace) but differ in match
-flags, `--index` addresses a specific rule; plain `--key` reports ambiguity.
+flags or excludes, `--index` addresses a specific rule; plain `--key`/`--rule`
+reports ambiguity. Rule exclude operations accept `--rule-index` to resolve that
+ambiguity.
 
 All managed groups have CLI parity (`set` scalar paths and per-item `item`
 commands for outputs, environment, spawn, binds, workspaces, window rules, layer
-rules, and rule excludes). GUI forms cover every new scalar group, and model,
-CLI, GUI and i18n tests assert parsed values.
+rules, rule excludes, preset column widths/heights, switch-event commands,
+output hot corners/modeline, and tablet/touch calibration matrices). GUI forms
+cover every new scalar group, and model, CLI, GUI and i18n tests assert parsed
+values.

@@ -308,21 +308,14 @@ fn parse_values(doc: &KdlDocument) -> NiriValues {
         workspaces: workspaces(doc),
         window_rules: window_rules(doc),
         layer_rules: layer_rules(doc),
-        overview_backdrop_color: child(doc, "overview", "backdrop-color")
-            .and_then(|node| node.entries().first())
-            .and_then(|entry| entry.value().as_string())
-            .map(str::to_owned),
+        overview_backdrop_color: string(child(doc, "overview", "backdrop-color")),
         overview_workspace_shadow: shadow_from_node(child(doc, "overview", "workspace-shadow")),
         debug: debug(doc),
     }
 }
 
 fn single_number(node: Option<&KdlNode>) -> Option<f64> {
-    let node = node?;
-    if node.entries().len() != 1 {
-        return None;
-    }
-    number(Some(node))
+    number(node)
 }
 
 fn property_number(node: Option<&KdlNode>, name: &str) -> Option<f64> {
@@ -366,16 +359,17 @@ fn preset_sizes(doc: &KdlDocument, name: &str) -> Option<Vec<String>> {
     let mut sizes = Vec::new();
     if let Some(children) = node.children() {
         for child in children.nodes() {
-            let value = child.entries().first().map(|entry| match entry.value() {
+            let Some(value) = value(child) else {
+                continue;
+            };
+            let value = match value {
                 KdlValue::Float(value) => value.to_string(),
                 KdlValue::Integer(value) => value.to_string(),
                 KdlValue::String(value) => value.clone(),
                 KdlValue::Bool(value) => value.to_string(),
                 KdlValue::Null => "null".to_owned(),
-            });
-            if let Some(value) = value {
-                sizes.push(format!("{} {value}", child.name().value()));
-            }
+            };
+            sizes.push(format!("{} {value}", child.name().value()));
         }
     }
     Some(sizes)
@@ -385,19 +379,12 @@ fn rule_size_node(node: &KdlNode) -> NiriRuleSize {
     let fixed = node
         .children()
         .and_then(|children| children.get("fixed"))
-        .and_then(|child| child.entries().first())
-        .and_then(|entry| entry.value().as_integer())
+        .and_then(|child| integer(Some(child)))
         .and_then(|value| u32::try_from(value).ok());
     let proportion = node
         .children()
         .and_then(|children| children.get("proportion"))
-        .and_then(|child| child.entries().first())
-        .and_then(|entry| {
-            entry
-                .value()
-                .as_float()
-                .or_else(|| entry.value().as_integer().map(|value| value as f64))
-        });
+        .and_then(|child| number(Some(child)));
     NiriRuleSize { fixed, proportion }
 }
 
@@ -409,11 +396,7 @@ fn entry_number(entry: &KdlEntry) -> Option<f64> {
 }
 
 fn rule_text(node: &KdlNode, key: &str) -> Option<String> {
-    node.children()
-        .and_then(|children| children.get(key))
-        .and_then(|child| child.entries().first())
-        .and_then(|entry| entry.value().as_string())
-        .map(str::to_owned)
+    string(node.children().and_then(|children| children.get(key)))
 }
 
 fn parse_rule_match(node: &KdlNode, layer: bool) -> Option<NiriRuleMatch> {
@@ -518,14 +501,15 @@ fn layer_rules(doc: &KdlDocument) -> Vec<NiriLayerRule> {
 }
 
 fn rule_flag(node: &KdlNode, name: &str) -> Option<bool> {
-    node.children()
-        .and_then(|children| children.get(name))
-        .map(|child| {
-            child
-                .entries()
-                .first()
-                .is_none_or(|entry| entry.value().as_bool().unwrap_or(true))
-        })
+    flag(node.children().and_then(|children| children.get(name)))
+}
+
+fn rule_scroll_factor(node: &KdlNode) -> Option<f64> {
+    let child = node.children()?.get("scroll-factor")?;
+    if child.entries().iter().any(|entry| entry.name().is_some()) {
+        return None;
+    }
+    number(Some(child))
 }
 
 fn window_rules(doc: &KdlDocument) -> Vec<NiriWindowRule> {
@@ -573,9 +557,13 @@ fn window_rules(doc: &KdlDocument) -> Vec<NiriWindowRule> {
                         .and_then(|children| children.get("max-height")),
                 ),
                 border_width: group_number(node, "border", "width"),
-                border_color: group_string(node, "border", "color"),
+                border_active_color: group_string(node, "border", "active-color"),
+                border_inactive_color: group_string(node, "border", "inactive-color"),
+                border_urgent_color: group_string(node, "border", "urgent-color"),
                 focus_ring_width: group_number(node, "focus-ring", "width"),
-                focus_ring_color: group_string(node, "focus-ring", "color"),
+                focus_ring_active_color: group_string(node, "focus-ring", "active-color"),
+                focus_ring_inactive_color: group_string(node, "focus-ring", "inactive-color"),
+                focus_ring_urgent_color: group_string(node, "focus-ring", "urgent-color"),
                 tab_indicator: tab_indicator(node),
                 draw_border_with_background: flag("draw-border-with-background"),
                 default_column_width: rule_size(node, "default-column-width"),
@@ -593,7 +581,7 @@ fn window_rules(doc: &KdlDocument) -> Vec<NiriWindowRule> {
                 baba_is_float: flag("baba-is-float"),
                 block_out_from: text("block-out-from"),
                 variable_refresh_rate: flag("variable-refresh-rate"),
-                scroll_factor: number_value("scroll-factor"),
+                scroll_factor: rule_scroll_factor(node),
                 tiled_state: flag("tiled-state"),
                 opacity: number_value("opacity"),
                 shadow: rule_shadow(node),
@@ -610,13 +598,7 @@ fn window_rules(doc: &KdlDocument) -> Vec<NiriWindowRule> {
 }
 
 fn debug(doc: &KdlDocument) -> NiriDebug {
-    let get = |key: &str| {
-        child(doc, "debug", key).map(|node| {
-            node.entries()
-                .first()
-                .is_none_or(|entry| entry.value().as_bool().unwrap_or(true))
-        })
-    };
+    let get = |key: &str| flag(child(doc, "debug", key));
     NiriDebug {
         dbus_interfaces_in_non_session_instances: get("dbus-interfaces-in-non-session-instances"),
         wait_for_frame_completion_before_queueing: get("wait-for-frame-completion-before-queueing"),
@@ -637,14 +619,8 @@ fn debug(doc: &KdlDocument) -> NiriDebug {
         honor_xdg_activation_with_invalid_serial: get("honor-xdg-activation-with-invalid-serial"),
         deactivate_unfocused_windows: get("deactivate-unfocused-windows"),
         skip_cursor_only_updates_during_vrr: get("skip-cursor-only-updates-during-vrr"),
-        preview_render: child(doc, "debug", "preview-render")
-            .and_then(|node| node.entries().first())
-            .and_then(|entry| entry.value().as_string())
-            .map(str::to_owned),
-        render_drm_device: child(doc, "debug", "render-drm-device")
-            .and_then(|node| node.entries().first())
-            .and_then(|entry| entry.value().as_string())
-            .map(str::to_owned),
+        preview_render: string(child(doc, "debug", "preview-render")),
+        render_drm_device: string(child(doc, "debug", "render-drm-device")),
         ignored_drm_devices: doc
             .get("debug")
             .and_then(|debug| debug.children())
@@ -653,12 +629,7 @@ fn debug(doc: &KdlDocument) -> NiriDebug {
                     .nodes()
                     .iter()
                     .filter(|node| node.name().value() == "ignore-drm-device")
-                    .filter_map(|node| {
-                        node.entries()
-                            .first()
-                            .and_then(|entry| entry.value().as_string())
-                            .map(str::to_owned)
-                    })
+                    .filter_map(|node| string(Some(node)))
                     .collect()
             })
             .unwrap_or_default(),
@@ -678,32 +649,15 @@ fn shadow_offset(node: &KdlNode) -> NiriRuleShadowOffset {
 }
 
 fn shadow_from_children(shadow: &KdlDocument) -> Option<NiriRuleShadow> {
-    let flag = |key: &str| {
-        shadow.get(key).map(|child| {
-            child
-                .entries()
-                .first()
-                .is_none_or(|entry| entry.value().as_bool().unwrap_or(true))
-        })
-    };
-    let number = |key: &str| {
-        shadow
-            .get(key)
-            .and_then(|child| child.entries().first())
-            .and_then(entry_number)
-    };
-    let color = shadow
-        .get("color")
-        .and_then(|child| child.entries().first())
-        .and_then(|entry| entry.value().as_string())
-        .map(str::to_owned);
+    let flag_value = |key: &str| flag(shadow.get(key));
+    let number_value = |key: &str| number(shadow.get(key));
     Some(NiriRuleShadow {
-        off: flag("off"),
-        on: flag("on"),
+        off: flag_value("off"),
+        on: flag_value("on"),
         offset: shadow.get("offset").map(shadow_offset),
-        softness: number("softness"),
-        spread: number("spread"),
-        color,
+        softness: number_value("softness"),
+        spread: number_value("spread"),
+        color: string(shadow.get("color")),
     })
 }
 
@@ -742,13 +696,11 @@ fn workspaces(doc: &KdlDocument) -> Vec<NiriWorkspace> {
         .iter()
         .filter(|node| node.name().value() == "workspace")
         .filter_map(|node| {
-            let name = node.entries().first()?.value().as_string()?.to_owned();
-            let output = node
-                .children()
-                .and_then(|children| children.get("open-on-output"))
-                .and_then(|child| child.entries().first())
-                .and_then(|entry| entry.value().as_string())
-                .map(str::to_owned);
+            let name = value(node)?.as_string()?.to_owned();
+            let output = string(
+                node.children()
+                    .and_then(|children| children.get("open-on-output")),
+            );
             Some(NiriWorkspace {
                 name,
                 open_on_output: output,
@@ -757,50 +709,38 @@ fn workspaces(doc: &KdlDocument) -> Vec<NiriWorkspace> {
         .collect()
 }
 
+fn calibration_matrix(node: Option<&KdlNode>) -> Option<Vec<f64>> {
+    let node = node?;
+    let values: Vec<f64> = node
+        .entries()
+        .iter()
+        .filter(|entry| entry.name().is_none())
+        .filter_map(|entry| {
+            entry
+                .value()
+                .as_float()
+                .or_else(|| entry.value().as_integer().map(|value| value as f64))
+        })
+        .collect();
+    (!values.is_empty()).then_some(values)
+}
+
 fn tablet(doc: &KdlDocument) -> NiriTablet {
     let get = |key: &str| child(doc, "input", "tablet").and_then(|node| node.children()?.get(key));
     NiriTablet {
         off: flag(get("off")),
         map_to_output: string(get("map-to-output")),
         left_handed: flag(get("left-handed")),
-        calibration_matrix: get("calibration-matrix").and_then(|node| {
-            let values: Vec<f64> = node
-                .entries()
-                .iter()
-                .filter_map(|entry| {
-                    entry
-                        .value()
-                        .as_float()
-                        .or_else(|| entry.value().as_integer().map(|v| v as f64))
-                })
-                .collect();
-            (values.len() == 6).then_some(values)
-        }),
+        calibration_matrix: calibration_matrix(get("calibration-matrix")),
     }
 }
 
 fn touch(doc: &KdlDocument) -> NiriTouch {
     let get = |key: &str| child(doc, "input", "touch").and_then(|node| node.children()?.get(key));
-    let common = pointer(doc, "touch");
     NiriTouch {
-        off: common.off,
-        tap: flag(get("tap")),
-        dwt: flag(get("dwt")),
-        dwtp: flag(get("dwtp")),
-        drag_lock: flag(get("drag-lock")),
-        natural_scroll: common.natural_scroll,
-        left_handed: common.left_handed,
-        disabled_on_external_mouse: flag(get("disabled-on-external-mouse")),
-        middle_emulation: common.middle_emulation,
-        drag: flag(get("drag")),
-        click_method: string(get("click-method")),
-        accel_speed: common.accel_speed,
-        accel_profile: common.accel_profile,
-        scroll_method: common.scroll_method,
-        scroll_button: common.scroll_button,
-        scroll_button_lock: common.scroll_button_lock,
-        tap_button_map: string(get("tap-button-map")),
-        scroll_factor: number(get("scroll-factor")),
+        off: flag(get("off")),
+        calibration_matrix: calibration_matrix(get("calibration-matrix")),
+        map_to_output: string(get("map-to-output")),
     }
 }
 
@@ -832,7 +772,9 @@ fn nested<'a>(doc: &'a KdlDocument, section: &str, parent: &str, key: &str) -> O
 }
 
 fn value(node: &KdlNode) -> Option<&KdlValue> {
-    node.entries().first().map(kdl::KdlEntry::value)
+    let mut entries = node.entries().iter().filter(|entry| entry.name().is_none());
+    let first = entries.next()?;
+    entries.next().is_none().then(|| first.value())
 }
 
 fn number(node: Option<&KdlNode>) -> Option<f64> {
@@ -861,11 +803,14 @@ fn string(node: Option<&KdlNode>) -> Option<String> {
 
 fn flag(node: Option<&KdlNode>) -> Option<bool> {
     let node = node?;
-    Some(
-        node.entries()
-            .first()
-            .is_none_or(|entry| entry.value().as_bool().unwrap_or(true)),
-    )
+    let mut entries = node.entries().iter().filter(|entry| entry.name().is_none());
+    match entries.next() {
+        None => Some(true),
+        Some(entry) => entries
+            .next()
+            .is_none()
+            .then(|| entry.value().as_bool().unwrap_or(true)),
+    }
 }
 
 fn position(node: &KdlNode) -> NiriPosition {
@@ -942,17 +887,13 @@ fn outputs(doc: &KdlDocument) -> Vec<NiriOutput> {
 }
 
 fn output_flag(children: Option<&KdlDocument>, key: &str) -> Option<bool> {
-    let node = children?.get(key)?;
-    Some(
-        node.entries()
-            .first()
-            .is_none_or(|entry| entry.value().as_bool().unwrap_or(true)),
-    )
+    flag(children.and_then(|children| children.get(key)))
 }
 
 fn modeline_tokens(node: &KdlNode) -> Vec<String> {
     node.entries()
         .iter()
+        .filter(|entry| entry.name().is_none())
         .map(|entry| match entry.value() {
             KdlValue::Float(value) => value.to_string(),
             KdlValue::Integer(value) => value.to_string(),
@@ -970,6 +911,7 @@ fn switch_events(doc: &KdlDocument) -> NiriSwitchEvents {
         let command: Vec<String> = spawn
             .entries()
             .iter()
+            .filter(|entry| entry.name().is_none())
             .filter_map(|entry| entry.value().as_string().map(str::to_owned))
             .collect();
         (!command.is_empty()).then_some(command)
@@ -1021,6 +963,7 @@ fn spawn_at_startup(doc: &KdlDocument) -> Vec<NiriSpawn> {
             command: node
                 .entries()
                 .iter()
+                .filter(|entry| entry.name().is_none())
                 .filter_map(|entry| entry.value().as_string().map(str::to_owned))
                 .collect(),
         })
@@ -1048,6 +991,7 @@ fn keybinds(doc: &KdlDocument) -> Vec<NiriKeybind> {
                                     args: action
                                         .entries()
                                         .iter()
+                                        .filter(|entry| entry.name().is_none())
                                         .filter_map(|entry| {
                                             entry.value().as_string().map(str::to_owned)
                                         })

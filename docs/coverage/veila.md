@@ -1,18 +1,28 @@
 # Veila coverage
 
-Upstream: current Veila. Status: **partial**.
+Upstream: current Veila. Status: **config-complete** (typed model, GUI, and
+CLI for all declared groups); upstream runtime validation remains deferred.
 
-Implemented: `theme`; `[lock]` all declared fields; `[idle]`; `[battery]`;
-`[fingerprint]`; `[weather]`.
+Implemented groups:
 
-Missing groups:
-
-| Group | Fields / notes |
+| Group | Coverage |
 |---|---|
-| `[background]` | **model/CLI done:** mode, path, video_path, outputs, slideshow, color, scaling, gradient, radial, blur/dim/tint. **Missing:** layered, GUI |
-| `[visuals]` | avatar, backdrop, battery, caps_lock, clock, date, eye, grid, input, keyboard, layer, now_playing, outputs, palette, placeholder, power, power_status, reveal, status, username, weather |
-| `[now_playing]` | **model/CLI done:** include_players, exclude_players. **Missing:** GUI |
-| includes/themes | theme lookup and include files are read-only today |
+| `theme` | Text field, CLI `set` |
+| `[lock]` | All declared fields, GUI, CLI `set` |
+| `[idle]` | All declared fields, GUI, CLI `set` |
+| `[battery]` | All declared fields, GUI, CLI `set` |
+| `[fingerprint]` | All declared fields, GUI, CLI `set` |
+| `[weather]` | All declared fields, GUI, CLI `set` |
+| `[background]` | mode, path, video_path, color, scaling, gradient, radial, blur/dim/tint, layered base/gradient/radial, output rows, slideshow fields/files; GUI plus per-item CLI for `background-outputs`, `slideshow-files`, `layered-blobs` |
+| `[visuals]` | input, avatar, username, clock, date, placeholder, reveal, status, eye, caps_lock, keyboard, battery, power_status, power (suspend/reboot/poweroff), grid, weather (icon/temperature/location), backdrop rows, layer rows, now_playing (artwork/artist/title), outputs, palette; flattened position fields; GUI plus per-item CLI for `visuals-backdrop`, `visuals-layer` |
+| `[now_playing]` | include_players, exclude_players; GUI rows plus per-item CLI `now-playing-include`, `now-playing-exclude` |
 
-Open: sentinel/runtime validation stays in the backlog until upstream
-provides it.
+Deferred / limitations:
+
+- Theme and include files remain read-only; `desktop-settings` edits
+  `veila/config.toml` only.
+- Sentinel/runtime validation stays in the backlog until upstream provides it.
+  Local validation is typed TOML parsing, so enum values are stored as
+  validated-shape strings rather than rejected against a closed enum list.
+- Colors are edited as text (`#RRGGBB`, `#RRGGBBAA`, `rgb()`, `rgba()`). RGB
+  array color syntax accepted by upstream is not parsed by the typed model.

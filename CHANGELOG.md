@@ -2,6 +2,37 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.43.0] — 2026-12-15
+
+### Added
+
+- Veila background GUI and typed layered background (`base` plus blobs), with
+  per-item CLI for background outputs, slideshow files, and layered blobs.
+- Veila now-playing include/exclude GUI rows and per-item CLI commands.
+- Complete Veila `[visuals]` typed model, GUI for every group (including
+  flattened position fields, dropdowns, and backdrop/layer row CRUD), and
+  per-item CLI for backdrop and layer arrays.
+- Veila CLI scalar `set` validation through the expanded typed model; i18n
+  catalogs for both locales.
+
+### Fixed
+
+- Lossless TOML apply merges same-length arrays of tables per entry, keeping
+  unknown keys and comments inside affected entries.
+- Niri review fixes: lossless per-field rule edits preserve comments, unmodeled
+  border/focus-ring children, four-argument geometry-corner-radius and untouched
+  exclude nodes; rule border/focus-ring colours use active/inactive/urgent
+  colours; touchscreen uses only off/map-to-output/calibration-matrix;
+  draw-behind-window and touchpad drag write explicit booleans; scalar argument
+  replacement clears surplus arguments and preserves multi-argument colour and
+  cubic-bezier forms; validation rejects non-finite ranges, off/on conflicts,
+  spring/easing conflicts, bad modelines, hot corners, duplicate names, control
+  characters and invalid rule matches; rule identity includes excludes without
+  blocking existing duplicates; CLI exclude operations disambiguate with
+  `--rule-index`; per-item CLI covers presets, switch-event commands, output
+  hot corners/modeline and calibration matrices; duplicate GUI checkbox group
+  removed.
+
 ## [0.42.0] — 2026-12-15
 
 ### Added

@@ -68,6 +68,16 @@ fn merge_item(target: &mut Item, old: &Item, desired: &Item) {
         && let (Item::Table(old_table), Item::Table(desired_table)) = (old, desired)
     {
         merge_table(target_table, old_table, desired_table);
+    } else if let Item::ArrayOfTables(target_tables) = target
+        && let (Item::ArrayOfTables(old_tables), Item::ArrayOfTables(desired_tables)) =
+            (old, desired)
+        && old_tables.len() == desired_tables.len()
+        && target_tables.len() == old_tables.len()
+    {
+        for ((target, old), desired) in target_tables.iter_mut().zip(old_tables).zip(desired_tables)
+        {
+            merge_table(target, old, desired);
+        }
     } else {
         replace_item(target, desired);
     }

@@ -8,18 +8,19 @@ use std::collections::{HashMap, HashSet};
 use super::values::{
     NiriAnimation, NiriBindAction, NiriDebug, NiriEdgeGesture, NiriEnvVar, NiriFloatingPosition,
     NiriGestures, NiriHotCorners, NiriKeybind, NiriLayerRule, NiriOutput, NiriPosition,
-    NiriRuleMatch, NiriRuleShadow, NiriRuleSize, NiriSpawn, NiriStruts, NiriSwitchEvents,
-    NiriTabIndicatorRule, NiriTablet, NiriTouch, NiriTrackpoint, NiriValues, NiriVrr,
-    NiriWindowRule, NiriWorkspace,
+    NiriRuleMatch, NiriRuleShadow, NiriRuleShadowOffset, NiriRuleSize, NiriSpawn, NiriStruts,
+    NiriSwitchEvents, NiriTabIndicatorRule, NiriTablet, NiriTouch, NiriTrackpoint, NiriValues,
+    NiriVrr, NiriWindowRule, NiriWorkspace,
 };
 use crate::error::Error;
 
 /// Render `values` into the document, changing only fields that differ.
 pub fn apply(config: &NiriConfig, values: &NiriValues) -> Result<String, Error> {
-    validate(values)?;
     if &config.values == values {
         return Ok(config.source.clone());
     }
+    validate(values, &config.values)?;
+    check_animation_conflicts(&config.document, &config.values, values)?;
 
     let mut document = config.document.clone();
     apply_scalars(&mut document, &config.values, values);
@@ -38,12 +39,12 @@ pub fn apply(config: &NiriConfig, values: &NiriValues) -> Result<String, Error> 
     if values.overview_workspace_shadow != config.values.overview_workspace_shadow {
         let overview = ensure_path(&mut document, &["overview"]);
         let children = overview.ensure_children();
-        match values.overview_workspace_shadow.as_ref() {
-            Some(shadow) => apply_rule_shadow_named(children, "workspace-shadow", Some(shadow)),
-            None => children
-                .nodes_mut()
-                .retain(|node| node.name().value() != "workspace-shadow"),
-        }
+        apply_rule_shadow_named(
+            children,
+            "workspace-shadow",
+            config.values.overview_workspace_shadow.as_ref(),
+            values.overview_workspace_shadow.as_ref(),
+        );
     }
     if values.layer_rules != config.values.layer_rules {
         apply_layer_rules(
@@ -84,6 +85,129 @@ pub fn apply(config: &NiriConfig, values: &NiriValues) -> Result<String, Error> 
     apply_gestures(&mut document, &config.values.gestures, &values.gestures);
 
     Ok(document.to_string())
+}
+
+fn check_animation_conflicts(
+    document: &KdlDocument,
+    current: &NiriValues,
+    desired: &NiriValues,
+) -> Result<(), Error> {
+    let animations = document.get("animations").and_then(|node| node.children());
+    let Some(animations) = animations else {
+        return Ok(());
+    };
+    let groups = [
+        (
+            "window-open",
+            current.animations_window_open_ms,
+            current.animations_window_open_curve.as_deref(),
+            desired.animations_window_open_ms,
+            desired.animations_window_open_curve.as_deref(),
+        ),
+        (
+            "window-close",
+            current.animations_window_close_ms,
+            current.animations_window_close_curve.as_deref(),
+            desired.animations_window_close_ms,
+            desired.animations_window_close_curve.as_deref(),
+        ),
+        (
+            "workspace-switch",
+            current.animations_workspace_switch.duration_ms,
+            current.animations_workspace_switch.curve.as_deref(),
+            desired.animations_workspace_switch.duration_ms,
+            desired.animations_workspace_switch.curve.as_deref(),
+        ),
+        (
+            "horizontal-view-movement",
+            current.animations_horizontal_view_movement.duration_ms,
+            current.animations_horizontal_view_movement.curve.as_deref(),
+            desired.animations_horizontal_view_movement.duration_ms,
+            desired.animations_horizontal_view_movement.curve.as_deref(),
+        ),
+        (
+            "window-movement",
+            current.animations_window_movement.duration_ms,
+            current.animations_window_movement.curve.as_deref(),
+            desired.animations_window_movement.duration_ms,
+            desired.animations_window_movement.curve.as_deref(),
+        ),
+        (
+            "window-resize",
+            current.animations_window_resize.duration_ms,
+            current.animations_window_resize.curve.as_deref(),
+            desired.animations_window_resize.duration_ms,
+            desired.animations_window_resize.curve.as_deref(),
+        ),
+        (
+            "config-notification-open-close",
+            current
+                .animations_config_notification_open_close
+                .duration_ms,
+            current
+                .animations_config_notification_open_close
+                .curve
+                .as_deref(),
+            desired
+                .animations_config_notification_open_close
+                .duration_ms,
+            desired
+                .animations_config_notification_open_close
+                .curve
+                .as_deref(),
+        ),
+        (
+            "exit-confirmation-open-close",
+            current.animations_exit_confirmation_open_close.duration_ms,
+            current
+                .animations_exit_confirmation_open_close
+                .curve
+                .as_deref(),
+            desired.animations_exit_confirmation_open_close.duration_ms,
+            desired
+                .animations_exit_confirmation_open_close
+                .curve
+                .as_deref(),
+        ),
+        (
+            "screenshot-ui-open",
+            current.animations_screenshot_ui_open.duration_ms,
+            current.animations_screenshot_ui_open.curve.as_deref(),
+            desired.animations_screenshot_ui_open.duration_ms,
+            desired.animations_screenshot_ui_open.curve.as_deref(),
+        ),
+        (
+            "overview-open-close",
+            current.animations_overview_open_close.duration_ms,
+            current.animations_overview_open_close.curve.as_deref(),
+            desired.animations_overview_open_close.duration_ms,
+            desired.animations_overview_open_close.curve.as_deref(),
+        ),
+        (
+            "recent-windows-close",
+            current.animations_recent_windows_close.duration_ms,
+            current.animations_recent_windows_close.curve.as_deref(),
+            desired.animations_recent_windows_close.duration_ms,
+            desired.animations_recent_windows_close.curve.as_deref(),
+        ),
+    ];
+    for (name, current_ms, current_curve, desired_ms, desired_curve) in groups {
+        let has_spring = animations.get(name).is_some_and(|node| {
+            node.children()
+                .is_some_and(|children| children.get("spring").is_some())
+        });
+        if !has_spring {
+            continue;
+        }
+        let curve_conflict = desired_curve.is_some() && desired_curve != current_curve;
+        let duration_conflict = desired_ms.is_some() && desired_ms != current_ms;
+        if curve_conflict || duration_conflict {
+            return Err(Error::Invalid(format!(
+                "animation {name} uses spring and cannot mix curve or duration-ms"
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn apply_scalars(document: &mut KdlDocument, current: &NiriValues, desired: &NiriValues) {
@@ -456,11 +580,6 @@ fn apply_layout_extras(document: &mut KdlDocument, current: &NiriValues, desired
             current.layout_shadow_on,
         ),
         (
-            &["layout", "shadow", "draw-behind-window"][..],
-            desired.layout_shadow_draw_behind_window,
-            current.layout_shadow_draw_behind_window,
-        ),
-        (
             &["layout", "tab-indicator", "off"][..],
             desired.layout_tab_indicator_off,
             current.layout_tab_indicator_off,
@@ -504,6 +623,16 @@ fn apply_layout_extras(document: &mut KdlDocument, current: &NiriValues, desired
         if differs(desired_value, current_value) {
             set_flag(document, path, desired_value == Some(true));
         }
+    }
+    if differs(
+        desired.layout_shadow_draw_behind_window,
+        current.layout_shadow_draw_behind_window,
+    ) {
+        set_bool_arg(
+            document,
+            &["layout", "shadow", "draw-behind-window"],
+            desired.layout_shadow_draw_behind_window.expect("checked"),
+        );
     }
     for (path, desired_value, current_value) in [
         (
@@ -681,12 +810,12 @@ fn apply_layout_extras(document: &mut KdlDocument, current: &NiriValues, desired
     if desired.layout_default_column_width != current.layout_default_column_width {
         let layout = ensure_node(document, "layout");
         let children = layout.ensure_children();
-        match &desired.layout_default_column_width {
-            Some(size) => apply_rule_size_child(children, "default-column-width", Some(size)),
-            None => children
-                .nodes_mut()
-                .retain(|node| node.name().value() != "default-column-width"),
-        }
+        apply_rule_size_child(
+            children,
+            "default-column-width",
+            current.layout_default_column_width.as_ref(),
+            desired.layout_default_column_width.as_ref(),
+        );
     }
 }
 
@@ -826,11 +955,6 @@ fn apply_input_extras(document: &mut KdlDocument, current: &NiriValues, desired:
             current.touchpad_off,
         ),
         (
-            &["input", "touchpad", "drag"][..],
-            desired.touchpad_drag,
-            current.touchpad_drag,
-        ),
-        (
             &["input", "touchpad", "drag-lock"][..],
             desired.touchpad_drag_lock,
             current.touchpad_drag_lock,
@@ -894,6 +1018,13 @@ fn apply_input_extras(document: &mut KdlDocument, current: &NiriValues, desired:
         if differs(desired_value, current_value) {
             set_flag(document, path, desired_value == Some(true));
         }
+    }
+    if differs(desired.touchpad_drag, current.touchpad_drag) {
+        set_bool_arg(
+            document,
+            &["input", "touchpad", "drag"],
+            desired.touchpad_drag.expect("checked"),
+        );
     }
     for (path, desired_value, current_value) in [
         (
@@ -1187,10 +1318,7 @@ fn apply_outputs(document: &mut KdlDocument, current: &[NiriOutput], desired: &[
         if node.name().value() != "output" {
             return true;
         }
-        node.entries()
-            .first()
-            .and_then(|entry| entry.value().as_string())
-            .is_none_or(|name| names.contains(&name))
+        positional_string(node).is_none_or(|name| names.contains(&name.as_str()))
     });
 
     for output in desired {
@@ -1324,14 +1452,19 @@ fn set_output_modeline(node: &mut KdlNode, tokens: &[String]) {
     }
 }
 
+fn positional_string(node: &KdlNode) -> Option<String> {
+    let mut entries = node.entries().iter().filter(|entry| entry.name().is_none());
+    let first = entries.next()?;
+    entries
+        .next()
+        .is_none()
+        .then(|| first.value().as_string().map(str::to_owned))
+        .flatten()
+}
+
 fn ensure_output<'a>(document: &'a mut KdlDocument, name: &str) -> &'a mut KdlNode {
     let existing = document.nodes().iter().position(|node| {
-        node.name().value() == "output"
-            && node
-                .entries()
-                .first()
-                .and_then(|entry| entry.value().as_string())
-                == Some(name)
+        node.name().value() == "output" && positional_string(node).as_deref() == Some(name)
     });
     let index = match existing {
         Some(index) => index,
@@ -1588,6 +1721,11 @@ fn set_flag(document: &mut KdlDocument, path: &[&str], on: bool) {
     }
 }
 
+fn set_bool_arg(document: &mut KdlDocument, path: &[&str], value: bool) {
+    let node = ensure_path(document, path);
+    set_arg(node, KdlValue::Bool(value));
+}
+
 fn set_string(document: &mut KdlDocument, path: &[&str], value: &str) {
     let node = ensure_path(document, path);
     set_arg(node, KdlValue::String(value.to_owned()));
@@ -1611,14 +1749,37 @@ fn push_arg(node: &mut KdlNode, value: KdlValue) {
 }
 
 fn set_arg(node: &mut KdlNode, value: KdlValue) {
-    if let Some(entry) = node.entries_mut().first_mut() {
-        update_entry(entry, value);
+    if let Some(position) = node
+        .entries()
+        .iter()
+        .position(|entry| entry.name().is_none())
+    {
+        update_entry(&mut node.entries_mut()[position], value);
+        let mut seen = false;
+        node.entries_mut().retain(|entry| {
+            if entry.name().is_some() {
+                return true;
+            }
+            if seen {
+                return false;
+            }
+            seen = true;
+            true
+        });
     } else {
         node.push(value.clone());
         if let Some(entry) = node.entries_mut().last_mut() {
             update_entry(entry, value);
         }
     }
+}
+
+fn remove_property(node: &mut KdlNode, name: &str) {
+    node.entries_mut().retain(|entry| {
+        entry
+            .name()
+            .is_none_or(|entry_name| entry_name.value() != name)
+    });
 }
 
 fn set_property(node: &mut KdlNode, name: &str, value: KdlValue) {
@@ -1651,22 +1812,15 @@ fn update_entry(entry: &mut KdlEntry, value: KdlValue) {
 
 fn value_repr(value: &KdlValue) -> String {
     match value {
-        KdlValue::String(value) => {
-            let mut repr = String::from("\"");
-            for character in value.chars() {
-                match character {
-                    '\\' => repr.push_str("\\\\"),
-                    '"' => repr.push_str("\\\""),
-                    '\n' => repr.push_str("\\n"),
-                    '\r' => repr.push_str("\\r"),
-                    '\t' => repr.push_str("\\t"),
-                    _ => repr.push(character),
-                }
+        KdlValue::String(value) => format!("\"{}\"", escape_kdl(value)),
+        KdlValue::Integer(_) | KdlValue::Null => value.to_string(),
+        KdlValue::Float(value) => {
+            if value.is_finite() {
+                format!("{value:?}")
+            } else {
+                value.to_string()
             }
-            repr.push('"');
-            repr
         }
-        KdlValue::Integer(_) | KdlValue::Float(_) | KdlValue::Null => value.to_string(),
         KdlValue::Bool(value) => {
             if *value {
                 "true".to_owned()
@@ -1693,9 +1847,17 @@ fn differs_ref<T: PartialEq + ?Sized>(desired: Option<&T>, current: Option<&T>) 
     desired.is_some_and(|value| current != Some(value))
 }
 
-fn validate(values: &NiriValues) -> Result<(), Error> {
-    validate_rules(values)?;
+fn validate(values: &NiriValues, current: &NiriValues) -> Result<(), Error> {
+    validate_rules(values, current)?;
+    validate_strings(values)?;
+    validate_exclusivity(values)?;
     check_number(values.layout_gaps, 0.0, 65535.0, "layout.gaps")?;
+    check_number(
+        values.layout_tab_indicator_length_total_proportion,
+        0.0,
+        1.0,
+        "layout.tab-indicator.length.total-proportion",
+    )?;
     check_number(values.animations_slowdown, 0.0, 10.0, "animations.slowdown")?;
     check_number(
         values.touchpad_accel_speed,
@@ -1911,29 +2073,18 @@ fn validate(values: &NiriValues) -> Result<(), Error> {
             "layout.preset-window-heights",
         ),
     ] {
-        if let Some(sizes) = sizes {
-            for size in sizes {
-                let mut parts = size.split_whitespace();
-                let kind = parts.next().unwrap_or_default();
-                let value = parts.next().unwrap_or_default();
-                if !matches!(kind, "fixed" | "proportion")
-                    || value.parse::<f64>().is_err()
-                    || parts.next().is_some()
-                {
-                    return Err(Error::Invalid(format!(
-                        "{name} entries need fixed or proportion"
-                    )));
-                }
-            }
-        }
+        validate_preset_sizes(sizes.as_deref(), name)?;
     }
-    for output in &values.outputs {
-        if let Some(tokens) = &output.modeline
-            && tokens.len() != 11
-        {
-            return Err(Error::Invalid("output modeline needs 11 arguments".into()));
-        }
-    }
+    validate_rule_size(
+        values.layout_default_column_width.as_ref(),
+        "layout.default-column-width",
+    )?;
+    validate_hot_corners(&values.gestures.hot_corners, "gestures.hot-corners")?;
+    validate_outputs(values)?;
+    validate_workspaces(values)?;
+    validate_tablet(&values.input_tablet)?;
+    validate_touch(&values.input_touch)?;
+    validate_animations(values)?;
     for command in [
         &values.switch_events.lid_open,
         &values.switch_events.lid_close,
@@ -1948,6 +2099,298 @@ fn validate(values: &NiriValues) -> Result<(), Error> {
         }
         for argument in command {
             check_string(argument, 4096, "switch event argument")?;
+        }
+    }
+    Ok(())
+}
+
+fn validate_preset_sizes(sizes: Option<&[String]>, name: &str) -> Result<(), Error> {
+    let Some(sizes) = sizes else {
+        return Ok(());
+    };
+    for size in sizes {
+        check_string(size, 256, name)?;
+        let mut parts = size.split_whitespace();
+        let kind = parts.next().unwrap_or_default();
+        let value = parts.next().unwrap_or_default();
+        if parts.next().is_some() {
+            return Err(Error::Invalid(format!(
+                "{name} entries need fixed or proportion"
+            )));
+        }
+        match kind {
+            "fixed" => {
+                let value = value
+                    .parse::<i32>()
+                    .map_err(|_| Error::Invalid(format!("{name} fixed size must be an integer")))?;
+                if value < 0 {
+                    return Err(Error::Invalid(format!(
+                        "{name} fixed size cannot be negative"
+                    )));
+                }
+            }
+            "proportion" => {
+                let value = value
+                    .parse::<f64>()
+                    .map_err(|_| Error::Invalid(format!("{name} proportion needs a number")))?;
+                if !value.is_finite() || value < 0.0 {
+                    return Err(Error::Invalid(format!(
+                        "{name} proportion must be finite and non-negative"
+                    )));
+                }
+            }
+            _ => {
+                return Err(Error::Invalid(format!(
+                    "{name} entries need fixed or proportion"
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_rule_size(size: Option<&NiriRuleSize>, name: &str) -> Result<(), Error> {
+    let Some(size) = size else {
+        return Ok(());
+    };
+    if size.fixed.is_some() && size.proportion.is_some() {
+        return Err(Error::Invalid(format!(
+            "{name} cannot set both fixed and proportion"
+        )));
+    }
+    if let Some(proportion) = size.proportion
+        && (!proportion.is_finite() || proportion < 0.0)
+    {
+        return Err(Error::Invalid(format!(
+            "{name} proportion must be finite and non-negative"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_hot_corners(corners: &[String], name: &str) -> Result<(), Error> {
+    let mut seen = HashSet::new();
+    for corner in corners {
+        check_string(corner, 32, name)?;
+        if !matches!(
+            corner.as_str(),
+            "top-left" | "top-right" | "bottom-left" | "bottom-right"
+        ) {
+            return Err(Error::Invalid(format!(
+                "{name} contains unknown corner {corner}"
+            )));
+        }
+        if !seen.insert(corner.as_str()) {
+            return Err(Error::Invalid(format!(
+                "{name} contains duplicate corner {corner}"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn validate_outputs(values: &NiriValues) -> Result<(), Error> {
+    let mut names = HashSet::new();
+    for output in &values.outputs {
+        check_name(&output.name, 128, "output name")?;
+        if !names.insert(output.name.as_str()) {
+            return Err(Error::Invalid(format!(
+                "duplicate output name {}",
+                output.name
+            )));
+        }
+        check_optional_string(output.mode.as_deref(), 128, "output.mode")?;
+        check_optional_string(output.transform.as_deref(), 32, "output.transform")?;
+        check_number(output.scale, 0.0, 10.0, "output.scale")?;
+        check_optional_string(
+            output.background_color.as_deref(),
+            128,
+            "output.background-color",
+        )?;
+        check_optional_string(
+            output.backdrop_color.as_deref(),
+            128,
+            "output.backdrop-color",
+        )?;
+        if let Some(hot) = &output.hot_corners {
+            validate_hot_corners(&hot.corners, "output.hot-corners")?;
+            if hot.off && !hot.corners.is_empty() {
+                return Err(Error::Invalid(
+                    "output.hot-corners cannot be both off and enabled".into(),
+                ));
+            }
+        }
+        if let Some(tokens) = &output.modeline {
+            validate_modeline(tokens)?;
+        }
+    }
+    Ok(())
+}
+
+fn validate_modeline(tokens: &[String]) -> Result<(), Error> {
+    if tokens.len() != 11 {
+        return Err(Error::Invalid("output modeline needs 11 arguments".into()));
+    }
+    let clock = tokens[0]
+        .parse::<f64>()
+        .map_err(|_| Error::Invalid("output modeline clock must be a number".into()))?;
+    if !clock.is_finite() || clock <= 0.0 {
+        return Err(Error::Invalid(
+            "output modeline clock must be finite and positive".into(),
+        ));
+    }
+    for token in &tokens[1..=8] {
+        let value = token
+            .parse::<u16>()
+            .map_err(|_| Error::Invalid("output modeline dimensions must be integers".into()))?;
+        if value == 0 {
+            return Err(Error::Invalid(
+                "output modeline dimensions must be positive".into(),
+            ));
+        }
+    }
+    if !matches!(tokens[9].as_str(), "+hsync" | "-hsync") {
+        return Err(Error::Invalid(
+            "output modeline horizontal sync must be +hsync or -hsync".into(),
+        ));
+    }
+    if !matches!(tokens[10].as_str(), "+vsync" | "-vsync") {
+        return Err(Error::Invalid(
+            "output modeline vertical sync must be +vsync or -vsync".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_workspaces(values: &NiriValues) -> Result<(), Error> {
+    let mut names = HashSet::new();
+    for workspace in &values.workspaces {
+        check_name(&workspace.name, 128, "workspace name")?;
+        if !names.insert(workspace.name.as_str()) {
+            return Err(Error::Invalid(format!(
+                "duplicate workspace name {}",
+                workspace.name
+            )));
+        }
+        check_optional_string(
+            workspace.open_on_output.as_deref(),
+            128,
+            "workspace.open-on-output",
+        )?;
+    }
+    Ok(())
+}
+
+fn validate_tablet(tablet: &NiriTablet) -> Result<(), Error> {
+    check_optional_string(
+        tablet.map_to_output.as_deref(),
+        128,
+        "input.tablet.map-to-output",
+    )?;
+    validate_matrix(
+        tablet.calibration_matrix.as_deref(),
+        "input.tablet.calibration-matrix",
+    )
+}
+
+fn validate_touch(touch: &NiriTouch) -> Result<(), Error> {
+    check_optional_string(
+        touch.map_to_output.as_deref(),
+        128,
+        "input.touch.map-to-output",
+    )?;
+    validate_matrix(
+        touch.calibration_matrix.as_deref(),
+        "input.touch.calibration-matrix",
+    )
+}
+
+fn validate_matrix(matrix: Option<&[f64]>, name: &str) -> Result<(), Error> {
+    if let Some(matrix) = matrix {
+        if matrix.is_empty() || matrix.len() > 16 {
+            return Err(Error::Invalid(format!("{name} needs 1..=16 numbers")));
+        }
+        for value in matrix {
+            if !value.is_finite() {
+                return Err(Error::Invalid(format!("{name} must be finite")));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_animations(values: &NiriValues) -> Result<(), Error> {
+    check_optional_string(
+        values.animations_window_open_curve.as_deref(),
+        64,
+        "window-open.curve",
+    )?;
+    check_optional_string(
+        values.animations_window_close_curve.as_deref(),
+        64,
+        "window-close.curve",
+    )?;
+    for (curve, name) in [
+        (
+            values.animations_window_open_curve.as_deref(),
+            "window-open.curve",
+        ),
+        (
+            values.animations_window_close_curve.as_deref(),
+            "window-close.curve",
+        ),
+        (
+            values.animations_workspace_switch.curve.as_deref(),
+            "workspace-switch.curve",
+        ),
+        (
+            values.animations_horizontal_view_movement.curve.as_deref(),
+            "horizontal-view-movement.curve",
+        ),
+        (
+            values.animations_window_movement.curve.as_deref(),
+            "window-movement.curve",
+        ),
+        (
+            values.animations_window_resize.curve.as_deref(),
+            "window-resize.curve",
+        ),
+        (
+            values
+                .animations_config_notification_open_close
+                .curve
+                .as_deref(),
+            "config-notification-open-close.curve",
+        ),
+        (
+            values
+                .animations_exit_confirmation_open_close
+                .curve
+                .as_deref(),
+            "exit-confirmation-open-close.curve",
+        ),
+        (
+            values.animations_screenshot_ui_open.curve.as_deref(),
+            "screenshot-ui-open.curve",
+        ),
+        (
+            values.animations_overview_open_close.curve.as_deref(),
+            "overview-open-close.curve",
+        ),
+        (
+            values.animations_recent_windows_close.curve.as_deref(),
+            "recent-windows-close.curve",
+        ),
+    ] {
+        if let Some(curve) = curve
+            && !matches!(
+                curve,
+                "linear" | "ease-out-quad" | "ease-out-cubic" | "ease-out-expo"
+            )
+        {
+            return Err(Error::Invalid(format!(
+                "{name} must be linear, ease-out-quad, ease-out-cubic or ease-out-expo"
+            )));
         }
     }
     Ok(())
@@ -2010,6 +2453,11 @@ fn check_string(value: &str, max: usize, name: &str) -> Result<(), Error> {
     if value.len() > max {
         return Err(Error::Invalid(format!("{name} is too long")));
     }
+    if value.chars().any(char::is_control) {
+        return Err(Error::Invalid(format!(
+            "{name} contains control characters"
+        )));
+    }
     Ok(())
 }
 
@@ -2030,6 +2478,18 @@ fn check_u32(value: Option<u32>, max: u32, name: &str) -> Result<(), Error> {
 }
 
 fn validate_rule_match(matched: &NiriRuleMatch, layer: bool) -> Result<(), Error> {
+    for (value, name) in [
+        (matched.app_id.as_deref(), "rule match app-id"),
+        (matched.title.as_deref(), "rule match title"),
+        (matched.namespace.as_deref(), "rule match namespace"),
+    ] {
+        if let Some(value) = value {
+            check_string(value, 4096, name)?;
+            if value.is_empty() {
+                return Err(Error::Invalid(format!("{name} cannot be empty")));
+            }
+        }
+    }
     let has_any = matched.app_id.is_some()
         || matched.title.is_some()
         || matched.namespace.is_some()
@@ -2067,69 +2527,470 @@ fn validate_rule_match(matched: &NiriRuleMatch, layer: bool) -> Result<(), Error
     Ok(())
 }
 
-fn validate_rules(values: &NiriValues) -> Result<(), Error> {
-    let mut window_keys = HashSet::new();
+fn validate_rule_belonging_identity(window: bool, identity: &NiriRuleMatch) -> Result<(), Error> {
+    if window {
+        if identity.app_id.is_none() && identity.title.is_none() {
+            return Err(Error::Invalid(
+                "window-rule match needs app-id or title".to_owned(),
+            ));
+        }
+    } else if identity.namespace.is_none() {
+        return Err(Error::Invalid(
+            "layer-rule match needs namespace".to_owned(),
+        ));
+    }
+    validate_rule_match(identity, !window)
+}
+
+fn validate_shadow(shadow: &NiriRuleShadow, name: &str) -> Result<(), Error> {
+    check_exclusive(shadow.off, shadow.on, name)?;
+    if let Some(offset) = &shadow.offset {
+        check_number(offset.x, -65535.0, 65535.0, &format!("{name}.offset.x"))?;
+        check_number(offset.y, -65535.0, 65535.0, &format!("{name}.offset.y"))?;
+    }
+    check_number(shadow.softness, 0.0, 1024.0, &format!("{name}.softness"))?;
+    check_number(shadow.spread, -1024.0, 1024.0, &format!("{name}.spread"))?;
+    check_optional_string(shadow.color.as_deref(), 128, &format!("{name}.color"))?;
+    Ok(())
+}
+
+fn validate_rules(values: &NiriValues, current: &NiriValues) -> Result<(), Error> {
+    let current_window_keys = count_keys(current.window_rules.iter().map(window_rule_key));
+    let current_layer_keys = count_keys(current.layer_rules.iter().map(layer_rule_key));
+    let mut window_keys = HashMap::new();
     for rule in &values.window_rules {
-        if !window_keys.insert(window_rule_key(rule)) {
+        *window_keys.entry(window_rule_key(rule)).or_insert(0) += 1;
+        let identity = NiriRuleMatch {
+            app_id: rule.app_id.clone(),
+            title: rule.title.clone(),
+            is_active: rule.is_active,
+            is_focused: rule.is_focused,
+            is_active_in_column: rule.is_active_in_column,
+            is_floating: rule.is_floating,
+            is_window_cast_target: rule.is_window_cast_target,
+            is_urgent: rule.is_urgent,
+            at_startup: rule.at_startup,
+            ..NiriRuleMatch::default()
+        };
+        validate_rule_belonging_identity(true, &identity)?;
+        for exclude in &rule.excludes {
+            validate_rule_match(exclude, false)?;
+        }
+        check_optional_string(rule.open_on_output.as_deref(), 128, "rule.open-on-output")?;
+        check_optional_string(
+            rule.open_on_workspace.as_deref(),
+            128,
+            "rule.open-on-workspace",
+        )?;
+        check_optional_string(
+            rule.default_column_display.as_deref(),
+            32,
+            "rule.default-column-display",
+        )?;
+        check_optional_string(rule.block_out_from.as_deref(), 32, "rule.block-out-from")?;
+        check_u32(rule.min_width, 65535, "rule.min-width")?;
+        check_u32(rule.min_height, 65535, "rule.min-height")?;
+        check_u32(rule.max_width, 65535, "rule.max-width")?;
+        check_u32(rule.max_height, 65535, "rule.max-height")?;
+        check_number(rule.border_width, 0.0, 65535.0, "rule.border.width")?;
+        check_optional_string(
+            rule.border_active_color.as_deref(),
+            128,
+            "rule.border.active-color",
+        )?;
+        check_optional_string(
+            rule.border_inactive_color.as_deref(),
+            128,
+            "rule.border.inactive-color",
+        )?;
+        check_optional_string(
+            rule.border_urgent_color.as_deref(),
+            128,
+            "rule.border.urgent-color",
+        )?;
+        check_number(rule.focus_ring_width, 0.0, 65535.0, "rule.focus-ring.width")?;
+        check_optional_string(
+            rule.focus_ring_active_color.as_deref(),
+            128,
+            "rule.focus-ring.active-color",
+        )?;
+        check_optional_string(
+            rule.focus_ring_inactive_color.as_deref(),
+            128,
+            "rule.focus-ring.inactive-color",
+        )?;
+        check_optional_string(
+            rule.focus_ring_urgent_color.as_deref(),
+            128,
+            "rule.focus-ring.urgent-color",
+        )?;
+        if let Some(tab) = &rule.tab_indicator {
+            check_optional_string(tab.active_color.as_deref(), 128, "rule.tab.active-color")?;
+            check_optional_string(
+                tab.inactive_color.as_deref(),
+                128,
+                "rule.tab.inactive-color",
+            )?;
+            check_optional_string(tab.urgent_color.as_deref(), 128, "rule.tab.urgent-color")?;
+        }
+        validate_rule_size(
+            rule.default_column_width.as_ref(),
+            "rule.default-column-width",
+        )?;
+        validate_rule_size(
+            rule.default_window_height.as_ref(),
+            "rule.default-window-height",
+        )?;
+        if let Some(position) = &rule.default_floating_position {
+            validate_floating_position(position)?;
+        }
+        check_number(
+            rule.geometry_corner_radius,
+            0.0,
+            65535.0,
+            "rule.geometry-corner-radius",
+        )?;
+        check_number(rule.opacity, 0.0, 1.0, "rule.opacity")?;
+        check_number(rule.scroll_factor, 0.0, 100.0, "rule.scroll-factor")?;
+        if let Some(shadow) = &rule.shadow {
+            validate_shadow(shadow, "rule.shadow")?;
+        }
+    }
+    for (key, count) in window_keys {
+        if count > 1 && count > current_window_keys.get(&key).copied().unwrap_or(0) {
             return Err(Error::Invalid(
                 "duplicate window-rule match identity".to_owned(),
             ));
         }
+    }
+
+    let mut layer_keys = HashMap::new();
+    for rule in &values.layer_rules {
+        *layer_keys.entry(layer_rule_key(rule)).or_insert(0) += 1;
+        let identity = NiriRuleMatch {
+            namespace: rule.namespace.clone(),
+            at_startup: rule.at_startup,
+            ..NiriRuleMatch::default()
+        };
+        validate_rule_belonging_identity(false, &identity)?;
         for exclude in &rule.excludes {
-            validate_rule_match(exclude, false)?;
+            validate_rule_match(exclude, true)?;
         }
-        if let Some(position) = &rule.default_floating_position
-            && (position.x.is_none() || position.y.is_none())
-        {
-            return Err(Error::Invalid(
-                "default-floating-position needs both x and y".to_owned(),
-            ));
-        }
-        if let Some(opacity) = rule.opacity
-            && !(0.0..=1.0).contains(&opacity)
-        {
-            return Err(Error::Invalid(
-                "window rule opacity must be 0..1".to_owned(),
-            ));
-        }
-        if let Some(factor) = rule.scroll_factor
-            && !(0.0..=100.0).contains(&factor)
-        {
-            return Err(Error::Invalid(
-                "window rule scroll-factor must be 0..100".to_owned(),
-            ));
-        }
-        if let Some(radius) = rule.geometry_corner_radius
-            && radius < 0.0
-        {
-            return Err(Error::Invalid(
-                "window rule corner radius cannot be negative".to_owned(),
-            ));
+        check_optional_string(
+            rule.block_out_from.as_deref(),
+            32,
+            "layer-rule.block-out-from",
+        )?;
+        check_number(rule.opacity, 0.0, 1.0, "layer rule opacity")?;
+        check_number(
+            rule.geometry_corner_radius,
+            0.0,
+            65535.0,
+            "layer rule corner radius",
+        )?;
+        if let Some(shadow) = &rule.shadow {
+            validate_shadow(shadow, "layer-rule.shadow")?;
         }
     }
-    let mut layer_keys = HashSet::new();
-    for rule in &values.layer_rules {
-        if !layer_keys.insert(layer_rule_key(rule)) {
+    for (key, count) in layer_keys {
+        if count > 1 && count > current_layer_keys.get(&key).copied().unwrap_or(0) {
             return Err(Error::Invalid(
                 "duplicate layer-rule match identity".to_owned(),
             ));
         }
-        for exclude in &rule.excludes {
-            validate_rule_match(exclude, true)?;
-        }
-        if let Some(opacity) = rule.opacity
-            && !(0.0..=1.0).contains(&opacity)
-        {
-            return Err(Error::Invalid("layer rule opacity must be 0..1".to_owned()));
-        }
-        if let Some(radius) = rule.geometry_corner_radius
-            && radius < 0.0
-        {
+    }
+    Ok(())
+}
+
+fn count_keys(keys: impl Iterator<Item = String>) -> HashMap<String, usize> {
+    let mut counts = HashMap::new();
+    for key in keys {
+        *counts.entry(key).or_insert(0) += 1;
+    }
+    counts
+}
+
+fn validate_floating_position(position: &NiriFloatingPosition) -> Result<(), Error> {
+    if position.x.is_none() || position.y.is_none() {
+        return Err(Error::Invalid(
+            "default-floating-position needs both x and y".to_owned(),
+        ));
+    }
+    check_number(position.x, -65535.0, 65535.0, "default-floating-position.x")?;
+    check_number(position.y, -65535.0, 65535.0, "default-floating-position.y")?;
+    if let Some(relative_to) = position.relative_to.as_deref() {
+        check_string(relative_to, 32, "default-floating-position.relative-to")?;
+        if !matches!(
+            relative_to,
+            "top-left"
+                | "top-right"
+                | "bottom-left"
+                | "bottom-right"
+                | "top"
+                | "bottom"
+                | "left"
+                | "right"
+        ) {
             return Err(Error::Invalid(
-                "layer rule corner radius cannot be negative".to_owned(),
+                "default-floating-position.relative-to is invalid".to_owned(),
             ));
         }
     }
+    Ok(())
+}
+
+fn check_exclusive(off: Option<bool>, on: Option<bool>, name: &str) -> Result<(), Error> {
+    if off == Some(true) && on == Some(true) {
+        return Err(Error::Invalid(format!("{name} cannot be both off and on")));
+    }
+    Ok(())
+}
+
+fn validate_exclusivity(values: &NiriValues) -> Result<(), Error> {
+    check_exclusive(
+        values.layout_border_off,
+        values.layout_border_on,
+        "layout.border",
+    )?;
+    check_exclusive(
+        values.layout_focus_ring_off,
+        values.layout_focus_ring_on,
+        "layout.focus-ring",
+    )?;
+    check_exclusive(
+        values.layout_shadow_off,
+        values.layout_shadow_on,
+        "layout.shadow",
+    )?;
+    check_exclusive(
+        values.layout_tab_indicator_off,
+        values.layout_tab_indicator_on,
+        "layout.tab-indicator",
+    )?;
+    check_exclusive(
+        values.layout_insert_hint_off,
+        values.layout_insert_hint_on,
+        "layout.insert-hint",
+    )?;
+    check_exclusive(
+        values.xwayland_satellite_off,
+        values.xwayland_satellite_on,
+        "xwayland-satellite",
+    )?;
+    check_exclusive(
+        values.recent_windows_off,
+        values.recent_windows_on,
+        "recent-windows",
+    )?;
+    if let Some(shadow) = &values.overview_workspace_shadow {
+        validate_shadow(shadow, "overview.workspace-shadow")?;
+    }
+    Ok(())
+}
+
+fn validate_strings(values: &NiriValues) -> Result<(), Error> {
+    for (value, max, name) in [
+        (
+            values.layout_border_active_color.as_deref(),
+            128,
+            "layout.border.active-color",
+        ),
+        (
+            values.layout_border_inactive_color.as_deref(),
+            128,
+            "layout.border.inactive-color",
+        ),
+        (
+            values.layout_border_urgent_color.as_deref(),
+            128,
+            "layout.border.urgent-color",
+        ),
+        (
+            values.layout_focus_ring_active_color.as_deref(),
+            128,
+            "layout.focus-ring.active-color",
+        ),
+        (
+            values.layout_focus_ring_inactive_color.as_deref(),
+            128,
+            "layout.focus-ring.inactive-color",
+        ),
+        (
+            values.layout_focus_ring_urgent_color.as_deref(),
+            128,
+            "layout.focus-ring.urgent-color",
+        ),
+        (
+            values.layout_shadow_color.as_deref(),
+            128,
+            "layout.shadow.color",
+        ),
+        (
+            values.layout_shadow_inactive_color.as_deref(),
+            128,
+            "layout.shadow.inactive-color",
+        ),
+        (
+            values.layout_tab_indicator_position.as_deref(),
+            32,
+            "layout.tab-indicator.position",
+        ),
+        (
+            values.layout_tab_indicator_active_color.as_deref(),
+            128,
+            "layout.tab-indicator.active-color",
+        ),
+        (
+            values.layout_tab_indicator_inactive_color.as_deref(),
+            128,
+            "layout.tab-indicator.inactive-color",
+        ),
+        (
+            values.layout_tab_indicator_urgent_color.as_deref(),
+            128,
+            "layout.tab-indicator.urgent-color",
+        ),
+        (
+            values.layout_insert_hint_color.as_deref(),
+            128,
+            "layout.insert-hint.color",
+        ),
+        (
+            values.layout_center_focused_column.as_deref(),
+            32,
+            "layout.center-focused-column",
+        ),
+        (
+            values.layout_default_column_display.as_deref(),
+            32,
+            "layout.default-column-display",
+        ),
+        (
+            values.layout_background_color.as_deref(),
+            128,
+            "layout.background-color",
+        ),
+        (
+            values.touchpad_click_method.as_deref(),
+            32,
+            "input.touchpad.click-method",
+        ),
+        (
+            values.touchpad_scroll_method.as_deref(),
+            32,
+            "input.touchpad.scroll-method",
+        ),
+        (
+            values.touchpad_tap_button_map.as_deref(),
+            32,
+            "input.touchpad.tap-button-map",
+        ),
+        (
+            values.mouse_scroll_method.as_deref(),
+            32,
+            "input.mouse.scroll-method",
+        ),
+        (
+            values
+                .input_focus_follows_mouse_max_scroll_amount
+                .as_deref(),
+            32,
+            "input.focus-follows-mouse.max-scroll-amount",
+        ),
+        (
+            values.input_warp_mouse_to_focus_mode.as_deref(),
+            32,
+            "input.warp-mouse-to-focus.mode",
+        ),
+        (
+            values.keyboard_layout.as_deref(),
+            256,
+            "input.keyboard.xkb.layout",
+        ),
+        (
+            values.keyboard_xkb_rules.as_deref(),
+            256,
+            "input.keyboard.xkb.rules",
+        ),
+        (
+            values.keyboard_xkb_model.as_deref(),
+            256,
+            "input.keyboard.xkb.model",
+        ),
+        (
+            values.keyboard_xkb_variant.as_deref(),
+            256,
+            "input.keyboard.xkb.variant",
+        ),
+        (
+            values.keyboard_xkb_options.as_deref(),
+            4096,
+            "input.keyboard.xkb.options",
+        ),
+        (
+            values.keyboard_xkb_file.as_deref(),
+            4096,
+            "input.keyboard.xkb.file",
+        ),
+        (values.cursor_theme.as_deref(), 256, "cursor.theme"),
+        (values.screenshot_path.as_deref(), 4096, "screenshot-path"),
+        (
+            values.overview_backdrop_color.as_deref(),
+            128,
+            "overview.backdrop-color",
+        ),
+        (
+            values.xwayland_satellite_path.as_deref(),
+            4096,
+            "xwayland-satellite.path",
+        ),
+        (
+            values.recent_windows_highlight_active_color.as_deref(),
+            128,
+            "recent-windows.highlight.active-color",
+        ),
+        (
+            values.recent_windows_highlight_urgent_color.as_deref(),
+            128,
+            "recent-windows.highlight.urgent-color",
+        ),
+        (values.input_mod_key.as_deref(), 32, "input.mod-key"),
+        (
+            values.input_mod_key_nested.as_deref(),
+            32,
+            "input.mod-key-nested",
+        ),
+        (
+            values.debug.preview_render.as_deref(),
+            32,
+            "debug.preview-render",
+        ),
+        (
+            values.debug.render_drm_device.as_deref(),
+            4096,
+            "debug.render-drm-device",
+        ),
+    ] {
+        check_optional_string(value, max, name)?;
+    }
+    for item in &values.debug.ignored_drm_devices {
+        check_string(item, 4096, "debug.ignore-drm-device")?;
+    }
+    for variable in &values.environment {
+        check_name(&variable.name, 128, "environment name")?;
+        check_string(&variable.value, 4096, "environment value")?;
+    }
+    for keybind in &values.keybinds {
+        check_keybind(keybind)?;
+    }
+    check_edge_gesture(
+        &values.gestures.dnd_edge_view_scroll,
+        "dnd-edge-view-scroll",
+    )?;
+    check_edge_gesture(
+        &values.gestures.dnd_edge_workspace_switch,
+        "dnd-edge-workspace-switch",
+    )?;
     Ok(())
 }
 
@@ -2235,85 +3096,51 @@ fn apply_tablet(document: &mut KdlDocument, current: &NiriTablet, desired: &Niri
         );
     }
     if desired.calibration_matrix != current.calibration_matrix {
-        match &desired.calibration_matrix {
-            Some(matrix) => {
-                let node = ensure_path(document, &["input", "tablet", "calibration-matrix"]);
-                node.entries_mut().clear();
-                for value in matrix {
-                    node.push(KdlEntry::new(KdlValue::Float(*value)));
-                }
+        set_calibration_matrix(
+            document,
+            &["input", "tablet", "calibration-matrix"],
+            desired.calibration_matrix.as_deref(),
+        );
+    }
+}
+
+fn set_calibration_matrix(document: &mut KdlDocument, path: &[&str], matrix: Option<&[f64]>) {
+    match matrix {
+        Some(matrix) => {
+            let node = ensure_path(document, path);
+            node.entries_mut().clear();
+            for value in matrix {
+                push_arg(node, KdlValue::Float(*value));
             }
-            None => remove_path(document, &["input", "tablet", "calibration-matrix"]),
         }
+        None => remove_path(document, path),
     }
 }
 
 fn apply_touch(document: &mut KdlDocument, current: &NiriTouch, desired: &NiriTouch) {
-    for (desired, current, key) in [
-        (desired.off, current.off, "off"),
-        (desired.tap, current.tap, "tap"),
-        (desired.dwt, current.dwt, "dwt"),
-        (desired.dwtp, current.dwtp, "dwtp"),
-        (desired.drag_lock, current.drag_lock, "drag-lock"),
-        (
-            desired.natural_scroll,
-            current.natural_scroll,
-            "natural-scroll",
-        ),
-        (desired.left_handed, current.left_handed, "left-handed"),
-        (
-            desired.disabled_on_external_mouse,
-            current.disabled_on_external_mouse,
-            "disabled-on-external-mouse",
-        ),
-        (
-            desired.middle_emulation,
-            current.middle_emulation,
-            "middle-emulation",
-        ),
-    ] {
-        if differs(desired, current) {
-            set_flag(document, &["input", "touch", key], desired == Some(true));
-        }
+    if differs(desired.off, current.off) {
+        set_flag(
+            document,
+            &["input", "touch", "off"],
+            desired.off == Some(true),
+        );
     }
-    for (value, key) in [
-        (desired.click_method.as_deref(), "click-method"),
-        (desired.accel_profile.as_deref(), "accel-profile"),
-        (desired.scroll_method.as_deref(), "scroll-method"),
-        (desired.tap_button_map.as_deref(), "tap-button-map"),
-    ] {
-        match value {
-            Some(value) => set_string(document, &["input", "touch", key], value),
-            None => remove_path(document, &["input", "touch", key]),
-        }
+    if differs_ref(
+        desired.map_to_output.as_deref(),
+        current.map_to_output.as_deref(),
+    ) {
+        set_string(
+            document,
+            &["input", "touch", "map-to-output"],
+            desired.map_to_output.as_deref().expect("checked"),
+        );
     }
-    for (value, key) in [
-        (desired.accel_speed, "accel-speed"),
-        (desired.scroll_factor, "scroll-factor"),
-    ] {
-        match value {
-            Some(value) => set_number(document, &["input", "touch", key], value),
-            None => remove_path(document, &["input", "touch", key]),
-        }
-    }
-    match desired.scroll_button {
-        Some(value) => set_integer(document, &["input", "touch", "scroll-button"], value),
-        None => remove_path(document, &["input", "touch", "scroll-button"]),
-    }
-    for (value, key) in [
-        (desired.drag, "drag"),
-        (desired.scroll_button_lock, "scroll-button-lock"),
-    ] {
-        if differs(
-            value,
-            if key == "drag" {
-                current.drag
-            } else {
-                current.scroll_button_lock
-            },
-        ) {
-            set_flag(document, &["input", "touch", key], value == Some(true));
-        }
+    if desired.calibration_matrix != current.calibration_matrix {
+        set_calibration_matrix(
+            document,
+            &["input", "touch", "calibration-matrix"],
+            desired.calibration_matrix.as_deref(),
+        );
     }
 }
 
@@ -2323,10 +3150,7 @@ fn apply_workspaces(document: &mut KdlDocument, desired: &[NiriWorkspace]) {
         if node.name().value() != "workspace" {
             return true;
         }
-        node.entries()
-            .first()
-            .and_then(|entry| entry.value().as_string())
-            .is_none_or(|name| names.contains(&name))
+        positional_string(node).is_none_or(|name| names.contains(&name.as_str()))
     });
     for workspace in desired {
         let node = ensure_workspace(document, &workspace.name);
@@ -2339,12 +3163,7 @@ fn apply_workspaces(document: &mut KdlDocument, desired: &[NiriWorkspace]) {
 
 fn ensure_workspace<'a>(document: &'a mut KdlDocument, name: &str) -> &'a mut KdlNode {
     let index = document.nodes().iter().position(|node| {
-        node.name().value() == "workspace"
-            && node
-                .entries()
-                .first()
-                .and_then(|entry| entry.value().as_string())
-                == Some(name)
+        node.name().value() == "workspace" && positional_string(node).as_deref() == Some(name)
     });
     if let Some(index) = index {
         return &mut document.nodes_mut()[index];
@@ -2356,7 +3175,7 @@ fn ensure_workspace<'a>(document: &'a mut KdlDocument, name: &str) -> &'a mut Kd
     &mut document.nodes_mut()[index]
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct RuleMatchParts {
     app_id: Option<String>,
     title: Option<String>,
@@ -2394,8 +3213,7 @@ impl RuleMatchParts {
         }
     }
 
-    fn from_node(node: &KdlNode, layer: bool) -> Option<Self> {
-        let match_node = node.children()?.get("match")?;
+    fn from_match_node(match_node: &KdlNode, layer: bool) -> Option<Self> {
         let mut parts = Self::default();
         for entry in match_node.entries() {
             let name = entry.name()?.value();
@@ -2417,6 +3235,12 @@ impl RuleMatchParts {
                 _ => return None,
             }
         }
+        Some(parts)
+    }
+
+    fn from_node(node: &KdlNode, layer: bool) -> Option<Self> {
+        let match_node = node.children()?.get("match")?;
+        let parts = Self::from_match_node(match_node, layer)?;
         if layer {
             parts.namespace.as_ref()?;
         } else if parts.app_id.is_none() && parts.title.is_none() {
@@ -2465,22 +3289,65 @@ impl RuleMatchParts {
     }
 }
 
-fn window_rule_key(rule: &NiriWindowRule) -> String {
-    RuleMatchParts::from_rule(rule).key()
+fn rule_key_with_excludes(main: &RuleMatchParts, excludes: &[RuleMatchParts]) -> String {
+    let mut exclude_keys: Vec<String> = excludes.iter().map(RuleMatchParts::key).collect();
+    exclude_keys.sort();
+    let mut key = main.key();
+    key.push_str("|excludes=");
+    key.push_str(&exclude_keys.len().to_string());
+    key.push(':');
+    for exclude in exclude_keys {
+        key.push_str(&exclude.len().to_string());
+        key.push(':');
+        key.push_str(&exclude);
+    }
+    key
 }
 
-fn window_rule_node_key(node: &KdlNode) -> Option<String> {
-    (node.name().value() == "window-rule")
-        .then(|| RuleMatchParts::from_node(node, false).map(|parts| parts.key()))
-        .flatten()
-}
-
-fn window_rule_index(document: &KdlDocument, rule: &NiriWindowRule) -> Option<usize> {
-    let key = window_rule_key(rule);
-    document
+fn rule_excludes_from_node(node: &KdlNode, layer: bool) -> Option<Vec<RuleMatchParts>> {
+    let Some(children) = node.children() else {
+        return Some(Vec::new());
+    };
+    children
         .nodes()
         .iter()
-        .position(|node| window_rule_node_key(node).as_deref() == Some(key.as_str()))
+        .filter(|child| child.name().value() == "exclude")
+        .map(|child| RuleMatchParts::from_match_node(child, layer))
+        .collect()
+}
+
+fn node_rule_key(node: &KdlNode, name: &str, layer: bool) -> Option<String> {
+    if node.name().value() != name {
+        return None;
+    }
+    let main = RuleMatchParts::from_node(node, layer)?;
+    let excludes = rule_excludes_from_node(node, layer)?;
+    Some(rule_key_with_excludes(&main, &excludes))
+}
+
+fn window_rule_key(rule: &NiriWindowRule) -> String {
+    let excludes: Vec<RuleMatchParts> = rule.excludes.iter().map(match_parts_from_match).collect();
+    rule_key_with_excludes(&RuleMatchParts::from_rule(rule), &excludes)
+}
+
+fn layer_rule_key(rule: &NiriLayerRule) -> String {
+    let excludes: Vec<RuleMatchParts> = rule.excludes.iter().map(match_parts_from_match).collect();
+    rule_key_with_excludes(&RuleMatchParts::from_layer(rule), &excludes)
+}
+
+fn match_parts_from_match(matched: &NiriRuleMatch) -> RuleMatchParts {
+    RuleMatchParts {
+        app_id: matched.app_id.clone(),
+        title: matched.title.clone(),
+        namespace: matched.namespace.clone(),
+        is_active: matched.is_active,
+        is_focused: matched.is_focused,
+        is_active_in_column: matched.is_active_in_column,
+        is_floating: matched.is_floating,
+        is_window_cast_target: matched.is_window_cast_target,
+        is_urgent: matched.is_urgent,
+        at_startup: matched.at_startup,
+    }
 }
 
 fn reorder_managed_nodes(
@@ -2489,17 +3356,17 @@ fn reorder_managed_nodes(
     layer: bool,
     desired_keys: &[String],
 ) {
-    let key_of = |node: &KdlNode| {
-        (node.name().value() == node_name)
-            .then(|| RuleMatchParts::from_node(node, layer).map(|parts| parts.key()))
-            .flatten()
-    };
+    let key_of = |node: &KdlNode| node_rule_key(node, node_name, layer);
+    let mut desired_counts: HashMap<&str, usize> = HashMap::new();
+    for key in desired_keys {
+        *desired_counts.entry(key.as_str()).or_insert(0) += 1;
+    }
     let slots: Vec<usize> = document
         .nodes()
         .iter()
         .enumerate()
         .filter(|(_, node)| {
-            key_of(node).is_some_and(|key| desired_keys.iter().any(|desired| desired == &key))
+            key_of(node).is_some_and(|key| desired_counts.contains_key(key.as_str()))
         })
         .map(|(index, _)| index)
         .collect();
@@ -2513,12 +3380,17 @@ fn reorder_managed_nodes(
             new_node(node_name),
         ));
     }
-    let mut map: HashMap<String, KdlNode> = nodes
-        .into_iter()
-        .filter_map(|node| key_of(&node).map(|key| (key, node)))
-        .collect();
+    let mut queues: HashMap<String, std::collections::VecDeque<KdlNode>> = HashMap::new();
+    for node in nodes {
+        if let Some(key) = key_of(&node) {
+            queues.entry(key).or_default().push_back(node);
+        }
+    }
     for (&slot, key) in slots.iter().zip(desired_keys) {
-        if let Some(node) = map.remove(key) {
+        if let Some(node) = queues
+            .get_mut(key)
+            .and_then(std::collections::VecDeque::pop_front)
+        {
             document.nodes_mut()[slot] = node;
         }
     }
@@ -2605,48 +3477,286 @@ fn apply_rule_excludes(children: &mut KdlDocument, layer: bool, excludes: &[Niri
     }
 }
 
-fn apply_floating_position(children: &mut KdlDocument, position: Option<&NiriFloatingPosition>) {
-    match position {
-        Some(position) => {
-            let node = ensure_child(children, "default-floating-position");
-            node.entries_mut().retain(|entry| {
-                entry
-                    .name()
-                    .is_none_or(|name| !matches!(name.value(), "x" | "y" | "relative-to"))
-            });
-            if let Some(x) = position.x {
-                node.entries_mut().push(number_prop("x", x));
+fn apply_floating_position(
+    children: &mut KdlDocument,
+    current: Option<&NiriFloatingPosition>,
+    desired: Option<&NiriFloatingPosition>,
+) {
+    if current == desired {
+        return;
+    }
+    let current = current.cloned().unwrap_or_default();
+    let desired = desired.cloned().unwrap_or_default();
+    if desired.x == current.x
+        && desired.y == current.y
+        && desired.relative_to == current.relative_to
+    {
+        return;
+    }
+    if children.get("default-floating-position").is_none()
+        && desired.x.is_none()
+        && desired.y.is_none()
+        && desired.relative_to.is_none()
+    {
+        return;
+    }
+    if desired.x.is_none() && desired.y.is_none() && desired.relative_to.is_none() {
+        if let Some(node) = children.get_mut("default-floating-position") {
+            if current.x != desired.x {
+                remove_property(node, "x");
             }
-            if let Some(y) = position.y {
-                node.entries_mut().push(number_prop("y", y));
+            if current.y != desired.y {
+                remove_property(node, "y");
             }
-            if let Some(relative_to) = &position.relative_to {
-                node.entries_mut()
-                    .push(quoted_prop("relative-to", relative_to));
+            if current.relative_to != desired.relative_to {
+                remove_property(node, "relative-to");
             }
         }
-        None => children
-            .nodes_mut()
-            .retain(|node| node.name().value() != "default-floating-position"),
+        cleanup_rule_group(children, "default-floating-position");
+        return;
+    }
+    let node = ensure_child(children, "default-floating-position");
+    if current.x != desired.x {
+        match desired.x {
+            Some(x) => set_property(node, "x", number_value(x)),
+            None => remove_property(node, "x"),
+        }
+    }
+    if current.y != desired.y {
+        match desired.y {
+            Some(y) => set_property(node, "y", number_value(y)),
+            None => remove_property(node, "y"),
+        }
+    }
+    if current.relative_to != desired.relative_to {
+        match desired.relative_to.as_deref() {
+            Some(relative_to) => {
+                set_property(
+                    node,
+                    "relative-to",
+                    KdlValue::String(relative_to.to_owned()),
+                );
+            }
+            None => remove_property(node, "relative-to"),
+        }
     }
 }
 
-fn apply_rule_size_child(children: &mut KdlDocument, key: &str, size: Option<&NiriRuleSize>) {
-    match size {
-        Some(size) => {
-            let node = ensure_child(children, key);
+fn apply_rule_size_child(
+    children: &mut KdlDocument,
+    key: &str,
+    current: Option<&NiriRuleSize>,
+    desired: Option<&NiriRuleSize>,
+) {
+    if current == desired {
+        return;
+    }
+    let current = current.cloned().unwrap_or_default();
+    let desired = desired.cloned().unwrap_or_default();
+    if children
+        .nodes()
+        .iter()
+        .all(|node| node.name().value() != key)
+        && desired.fixed.is_none()
+        && desired.proportion.is_none()
+    {
+        return;
+    }
+    if desired.fixed.is_none() && desired.proportion.is_none() {
+        if let Some(node) = children.get_mut(key) {
             let inner = node.ensure_children();
-            inner
-                .nodes_mut()
-                .retain(|node| !matches!(node.name().value(), "fixed" | "proportion"));
-            if let Some(fixed) = size.fixed {
+            if current.fixed != desired.fixed {
+                inner
+                    .nodes_mut()
+                    .retain(|node| node.name().value() != "fixed");
+            }
+            if current.proportion != desired.proportion {
+                inner
+                    .nodes_mut()
+                    .retain(|node| node.name().value() != "proportion");
+            }
+        }
+        cleanup_rule_group(children, key);
+        return;
+    }
+    let node = ensure_child(children, key);
+    let inner = node.ensure_children();
+    if current.fixed != desired.fixed {
+        match desired.fixed {
+            Some(fixed) => {
                 let child = ensure_child(inner, "fixed");
                 set_arg(child, KdlValue::Integer(i128::from(fixed)));
             }
-            if let Some(proportion) = size.proportion {
+            None => inner
+                .nodes_mut()
+                .retain(|node| node.name().value() != "fixed"),
+        }
+    }
+    if current.proportion != desired.proportion {
+        match desired.proportion {
+            Some(proportion) => {
                 let child = ensure_child(inner, "proportion");
                 set_arg(child, KdlValue::Float(proportion));
             }
+            None => inner
+                .nodes_mut()
+                .retain(|node| node.name().value() != "proportion"),
+        }
+    }
+}
+
+fn cleanup_rule_group(children: &mut KdlDocument, group: &str) {
+    let remove = children.get(group).is_some_and(|node| {
+        node.entries().is_empty()
+            && node
+                .children()
+                .is_none_or(|children| children.nodes().is_empty())
+    });
+    if remove {
+        children
+            .nodes_mut()
+            .retain(|node| node.name().value() != group);
+    }
+}
+
+fn apply_rule_tab_indicator(
+    children: &mut KdlDocument,
+    current: Option<&NiriTabIndicatorRule>,
+    desired: Option<&NiriTabIndicatorRule>,
+) {
+    if current == desired {
+        return;
+    }
+    let current = current.cloned().unwrap_or_default();
+    let desired = desired.cloned().unwrap_or_default();
+    if desired.active_color == current.active_color
+        && desired.inactive_color == current.inactive_color
+        && desired.urgent_color == current.urgent_color
+    {
+        if desired.active_color.is_none()
+            && desired.inactive_color.is_none()
+            && desired.urgent_color.is_none()
+        {
+            if let Some(inner) = children
+                .get_mut("tab-indicator")
+                .and_then(|node| node.children_mut().as_mut())
+            {
+                inner.nodes_mut().retain(|node| {
+                    !matches!(
+                        node.name().value(),
+                        "active-color" | "inactive-color" | "urgent-color"
+                    )
+                });
+            }
+            cleanup_rule_group(children, "tab-indicator");
+        }
+        return;
+    }
+    if desired.active_color.is_none()
+        && desired.inactive_color.is_none()
+        && desired.urgent_color.is_none()
+        && children
+            .nodes()
+            .iter()
+            .all(|node| node.name().value() != "tab-indicator")
+    {
+        return;
+    }
+    if desired.active_color.is_none()
+        && desired.inactive_color.is_none()
+        && desired.urgent_color.is_none()
+    {
+        if let Some(inner) = children
+            .get_mut("tab-indicator")
+            .and_then(|node| node.children_mut().as_mut())
+        {
+            for (value, key) in [
+                (desired.active_color.as_deref(), "active-color"),
+                (desired.inactive_color.as_deref(), "inactive-color"),
+                (desired.urgent_color.as_deref(), "urgent-color"),
+            ] {
+                if value.is_none() {
+                    inner.nodes_mut().retain(|node| node.name().value() != key);
+                }
+            }
+        }
+        cleanup_rule_group(children, "tab-indicator");
+        return;
+    }
+    let node = ensure_child(children, "tab-indicator");
+    let inner = node.ensure_children();
+    for (current, desired, key) in [
+        (
+            current.active_color.as_deref(),
+            desired.active_color.as_deref(),
+            "active-color",
+        ),
+        (
+            current.inactive_color.as_deref(),
+            desired.inactive_color.as_deref(),
+            "inactive-color",
+        ),
+        (
+            current.urgent_color.as_deref(),
+            desired.urgent_color.as_deref(),
+            "urgent-color",
+        ),
+    ] {
+        if current != desired {
+            set_rule_child_string(inner, key, desired);
+        }
+    }
+}
+
+fn apply_opt_string_child(
+    children: &mut KdlDocument,
+    key: &str,
+    current: Option<&str>,
+    desired: Option<&str>,
+) {
+    if current == desired {
+        return;
+    }
+    set_rule_child_string(children, key, desired);
+}
+
+fn apply_opt_number_child(
+    children: &mut KdlDocument,
+    key: &str,
+    current: Option<f64>,
+    desired: Option<f64>,
+) {
+    if current == desired {
+        return;
+    }
+    set_rule_child_number(children, key, desired);
+}
+
+fn apply_opt_bool_child(
+    children: &mut KdlDocument,
+    key: &str,
+    current: Option<bool>,
+    desired: Option<bool>,
+) {
+    if current == desired {
+        return;
+    }
+    set_rule_child_bool(children, key, desired);
+}
+
+fn apply_opt_u32_child(
+    children: &mut KdlDocument,
+    key: &str,
+    current: Option<u32>,
+    desired: Option<u32>,
+) {
+    if current == desired {
+        return;
+    }
+    match desired {
+        Some(value) => {
+            let child = ensure_child(children, key);
+            set_arg(child, KdlValue::Integer(i128::from(value)));
         }
         None => children
             .nodes_mut()
@@ -2654,23 +3764,297 @@ fn apply_rule_size_child(children: &mut KdlDocument, key: &str, size: Option<&Ni
     }
 }
 
-fn apply_rule_tab_indicator(children: &mut KdlDocument, tab: Option<&NiriTabIndicatorRule>) {
-    match tab {
-        Some(tab) => {
-            let node = ensure_child(children, "tab-indicator");
-            let inner = node.ensure_children();
-            for (value, key) in [
-                (tab.active_color.as_deref(), "active-color"),
-                (tab.inactive_color.as_deref(), "inactive-color"),
-                (tab.urgent_color.as_deref(), "urgent-color"),
-            ] {
-                set_rule_child_string(inner, key, value);
+fn apply_rule_border_group(
+    children: &mut KdlDocument,
+    group: &str,
+    current_width: Option<f64>,
+    desired_width: Option<f64>,
+    current_colors: [Option<&str>; 3],
+    desired_colors: [Option<&str>; 3],
+) {
+    if current_width == desired_width && current_colors == desired_colors {
+        return;
+    }
+    let keys = ["active-color", "inactive-color", "urgent-color"];
+    let desired_any = desired_width.is_some() || desired_colors.iter().any(Option::is_some);
+    if children
+        .nodes()
+        .iter()
+        .all(|node| node.name().value() != group)
+        && !desired_any
+    {
+        return;
+    }
+    if !desired_any {
+        if let Some(node) = children.get_mut(group)
+            && let Some(inner) = node.children_mut()
+        {
+            if current_width != desired_width {
+                inner
+                    .nodes_mut()
+                    .retain(|node| node.name().value() != "width");
             }
+            for (index, key) in keys.iter().enumerate() {
+                if current_colors[index] != desired_colors[index] {
+                    inner.nodes_mut().retain(|node| node.name().value() != *key);
+                }
+            }
+        }
+        cleanup_rule_group(children, group);
+        return;
+    }
+    let node = ensure_child(children, group);
+    let inner = node.ensure_children();
+    if current_width != desired_width {
+        match desired_width {
+            Some(width) => {
+                let child = ensure_child(inner, "width");
+                set_arg(child, number_value(width));
+            }
+            None => inner
+                .nodes_mut()
+                .retain(|node| node.name().value() != "width"),
+        }
+    }
+    for (index, key) in keys.iter().enumerate() {
+        if current_colors[index] != desired_colors[index] {
+            match desired_colors[index] {
+                Some(color) => {
+                    let child = ensure_child(inner, key);
+                    set_arg(child, KdlValue::String(color.to_owned()));
+                }
+                None => inner.nodes_mut().retain(|node| node.name().value() != *key),
+            }
+        }
+    }
+}
+
+fn apply_rule_scroll_factor(
+    children: &mut KdlDocument,
+    current: Option<f64>,
+    desired: Option<f64>,
+) {
+    if current == desired {
+        return;
+    }
+    match desired {
+        Some(value) => {
+            let node = ensure_child(children, "scroll-factor");
+            if node.entries().iter().any(|entry| entry.name().is_some()) {
+                node.entries_mut().clear();
+            }
+            set_arg(node, number_value(value));
         }
         None => children
             .nodes_mut()
-            .retain(|node| node.name().value() != "tab-indicator"),
+            .retain(|node| node.name().value() != "scroll-factor"),
     }
+}
+
+fn apply_window_rule_fields(
+    children: &mut KdlDocument,
+    current: &NiriWindowRule,
+    desired: &NiriWindowRule,
+) {
+    if current.excludes != desired.excludes {
+        apply_rule_excludes(children, false, &desired.excludes);
+    }
+    for (key, current, desired) in [
+        (
+            "open-on-output",
+            current.open_on_output.as_deref(),
+            desired.open_on_output.as_deref(),
+        ),
+        (
+            "open-on-workspace",
+            current.open_on_workspace.as_deref(),
+            desired.open_on_workspace.as_deref(),
+        ),
+        (
+            "default-column-display",
+            current.default_column_display.as_deref(),
+            desired.default_column_display.as_deref(),
+        ),
+        (
+            "block-out-from",
+            current.block_out_from.as_deref(),
+            desired.block_out_from.as_deref(),
+        ),
+    ] {
+        apply_opt_string_child(children, key, current, desired);
+    }
+    for (key, current, desired) in [
+        (
+            "default-column-width",
+            current.default_column_width.as_ref(),
+            desired.default_column_width.as_ref(),
+        ),
+        (
+            "default-window-height",
+            current.default_window_height.as_ref(),
+            desired.default_window_height.as_ref(),
+        ),
+    ] {
+        apply_rule_size_child(children, key, current, desired);
+    }
+    apply_rule_shadow_named(
+        children,
+        "shadow",
+        current.shadow.as_ref(),
+        desired.shadow.as_ref(),
+    );
+    apply_rule_tab_indicator(
+        children,
+        current.tab_indicator.as_ref(),
+        desired.tab_indicator.as_ref(),
+    );
+    apply_floating_position(
+        children,
+        current.default_floating_position.as_ref(),
+        desired.default_floating_position.as_ref(),
+    );
+    for (key, current, desired) in [
+        ("opacity", current.opacity, desired.opacity),
+        (
+            "geometry-corner-radius",
+            current.geometry_corner_radius,
+            desired.geometry_corner_radius,
+        ),
+    ] {
+        apply_opt_number_child(children, key, current, desired);
+    }
+    apply_rule_scroll_factor(children, current.scroll_factor, desired.scroll_factor);
+    apply_rule_border_group(
+        children,
+        "border",
+        current.border_width,
+        desired.border_width,
+        [
+            current.border_active_color.as_deref(),
+            current.border_inactive_color.as_deref(),
+            current.border_urgent_color.as_deref(),
+        ],
+        [
+            desired.border_active_color.as_deref(),
+            desired.border_inactive_color.as_deref(),
+            desired.border_urgent_color.as_deref(),
+        ],
+    );
+    apply_rule_border_group(
+        children,
+        "focus-ring",
+        current.focus_ring_width,
+        desired.focus_ring_width,
+        [
+            current.focus_ring_active_color.as_deref(),
+            current.focus_ring_inactive_color.as_deref(),
+            current.focus_ring_urgent_color.as_deref(),
+        ],
+        [
+            desired.focus_ring_active_color.as_deref(),
+            desired.focus_ring_inactive_color.as_deref(),
+            desired.focus_ring_urgent_color.as_deref(),
+        ],
+    );
+    for (key, current, desired) in [
+        ("min-width", current.min_width, desired.min_width),
+        ("min-height", current.min_height, desired.min_height),
+        ("max-width", current.max_width, desired.max_width),
+        ("max-height", current.max_height, desired.max_height),
+    ] {
+        apply_opt_u32_child(children, key, current, desired);
+    }
+    for (key, current, desired) in [
+        (
+            "open-maximized",
+            current.open_maximized,
+            desired.open_maximized,
+        ),
+        (
+            "open-maximized-to-edges",
+            current.open_maximized_to_edges,
+            desired.open_maximized_to_edges,
+        ),
+        (
+            "open-fullscreen",
+            current.open_fullscreen,
+            desired.open_fullscreen,
+        ),
+        (
+            "open-floating",
+            current.open_floating,
+            desired.open_floating,
+        ),
+        ("open-focused", current.open_focused, desired.open_focused),
+        (
+            "draw-border-with-background",
+            current.draw_border_with_background,
+            desired.draw_border_with_background,
+        ),
+        (
+            "clip-to-geometry",
+            current.clip_to_geometry,
+            desired.clip_to_geometry,
+        ),
+        (
+            "baba-is-float",
+            current.baba_is_float,
+            desired.baba_is_float,
+        ),
+        (
+            "variable-refresh-rate",
+            current.variable_refresh_rate,
+            desired.variable_refresh_rate,
+        ),
+        ("tiled-state", current.tiled_state, desired.tiled_state),
+    ] {
+        apply_opt_bool_child(children, key, current, desired);
+    }
+}
+
+fn create_window_rule_node(rule: &NiriWindowRule) -> KdlNode {
+    let mut node = new_node("window-rule");
+    let mut match_node = new_node("match");
+    if let Some(app_id) = &rule.app_id {
+        match_node.entries_mut().push(quoted_prop("app-id", app_id));
+    }
+    if let Some(title) = &rule.title {
+        match_node.entries_mut().push(quoted_prop("title", title));
+    }
+    for (value, key) in [
+        (rule.is_active, "is-active"),
+        (rule.is_focused, "is-focused"),
+        (rule.is_active_in_column, "is-active-in-column"),
+        (rule.is_floating, "is-floating"),
+        (rule.is_window_cast_target, "is-window-cast-target"),
+        (rule.is_urgent, "is-urgent"),
+        (rule.at_startup, "at-startup"),
+    ] {
+        if let Some(value) = value {
+            match_node.entries_mut().push(bool_prop(key, value));
+        }
+    }
+    node.children_mut()
+        .get_or_insert_with(KdlDocument::new)
+        .nodes_mut()
+        .push(match_node);
+    let children = node.ensure_children();
+    apply_window_rule_fields(children, &NiriWindowRule::default(), rule);
+    node
+}
+
+fn managed_node_map(
+    document: &KdlDocument,
+    name: &str,
+    layer: bool,
+) -> HashMap<String, std::collections::VecDeque<usize>> {
+    let mut map: HashMap<String, std::collections::VecDeque<usize>> = HashMap::new();
+    for (index, node) in document.nodes().iter().enumerate() {
+        if let Some(key) = node_rule_key(node, name, layer) {
+            map.entry(key).or_default().push_back(index);
+        }
+    }
+    map
 }
 
 fn apply_window_rules(
@@ -2678,166 +4062,73 @@ fn apply_window_rules(
     current: &[NiriWindowRule],
     desired: &[NiriWindowRule],
 ) {
-    for removed in current.iter().filter(|rule| {
+    let mut node_map = managed_node_map(document, "window-rule", false);
+    let mut current_nodes: Vec<Option<usize>> = vec![None; current.len()];
+    for (index, rule) in current.iter().enumerate() {
         let key = window_rule_key(rule);
-        !desired
-            .iter()
-            .any(|candidate| window_rule_key(candidate) == key)
-    }) {
-        if let Some(index) = window_rule_index(document, removed) {
-            document.nodes_mut().remove(index);
+        if let Some(queue) = node_map.get_mut(&key) {
+            current_nodes[index] = queue.pop_front();
         }
     }
-    for rule in desired {
-        let index = window_rule_index(document, rule).unwrap_or_else(|| {
-            let mut node = new_node("window-rule");
-            let mut match_node = new_node("match");
-            if let Some(app_id) = &rule.app_id {
-                match_node.entries_mut().push(quoted_prop("app-id", app_id));
-            }
-            if let Some(title) = &rule.title {
-                match_node.entries_mut().push(quoted_prop("title", title));
-            }
-            node.children_mut()
-                .get_or_insert_with(KdlDocument::new)
-                .nodes_mut()
-                .push(match_node);
-            document.nodes_mut().push(node);
-            document.nodes().len() - 1
+    let mut current_by_key: HashMap<String, std::collections::VecDeque<usize>> = HashMap::new();
+    for (index, rule) in current.iter().enumerate() {
+        current_by_key
+            .entry(window_rule_key(rule))
+            .or_default()
+            .push_back(index);
+    }
+    let mut used_current = vec![false; current.len()];
+    let mut pairings: Vec<Option<(usize, usize, usize)>> = vec![None; desired.len()];
+    for (desired_index, rule) in desired.iter().enumerate() {
+        let key = window_rule_key(rule);
+        if let Some(current_index) = current_by_key
+            .get_mut(&key)
+            .and_then(std::collections::VecDeque::pop_front)
+            .filter(|index| !used_current[*index])
+            && let Some(node_index) = current_nodes[current_index]
+        {
+            used_current[current_index] = true;
+            pairings[desired_index] = Some((desired_index, current_index, node_index));
+        }
+    }
+    for (desired_index, rule) in desired.iter().enumerate() {
+        if pairings[desired_index].is_some() {
+            continue;
+        }
+        let main = RuleMatchParts::from_rule(rule).key();
+        let mut matches = current.iter().enumerate().filter(|(index, current_rule)| {
+            !used_current[*index] && RuleMatchParts::from_rule(current_rule).key() == main
         });
-        let node = &mut document.nodes_mut()[index];
+        if let Some((current_index, _)) = matches.next()
+            && matches.next().is_none()
+            && let Some(node_index) = current_nodes[current_index]
+        {
+            used_current[current_index] = true;
+            pairings[desired_index] = Some((desired_index, current_index, node_index));
+        }
+    }
+    let retained: Vec<(usize, usize, usize)> = pairings.iter().flatten().copied().collect();
+    for (desired_index, current_index, node_index) in retained {
+        let node = &mut document.nodes_mut()[node_index];
         let children = node.ensure_children();
-        let match_node = ensure_child(children, "match");
-        match_node.entries_mut().retain(|entry| {
-            entry.name().is_none_or(|name| {
-                !matches!(
-                    name.value(),
-                    "app-id"
-                        | "title"
-                        | "is-active"
-                        | "is-focused"
-                        | "is-active-in-column"
-                        | "is-floating"
-                        | "is-window-cast-target"
-                        | "is-urgent"
-                        | "at-startup"
-                )
-            })
-        });
-        if let Some(app_id) = &rule.app_id {
-            match_node.entries_mut().push(quoted_prop("app-id", app_id));
-        }
-        if let Some(title) = &rule.title {
-            match_node.entries_mut().push(quoted_prop("title", title));
-        }
-        for (value, key) in [
-            (rule.is_active, "is-active"),
-            (rule.is_focused, "is-focused"),
-            (rule.is_active_in_column, "is-active-in-column"),
-            (rule.is_floating, "is-floating"),
-            (rule.is_window_cast_target, "is-window-cast-target"),
-            (rule.is_urgent, "is-urgent"),
-            (rule.at_startup, "at-startup"),
-        ] {
-            if let Some(value) = value {
-                match_node.entries_mut().push(bool_prop(key, value));
-            }
-        }
-        apply_rule_excludes(children, false, &rule.excludes);
-        for (value, key) in [
-            (rule.open_on_output.as_deref(), "open-on-output"),
-            (rule.open_on_workspace.as_deref(), "open-on-workspace"),
-            (
-                rule.default_column_display.as_deref(),
-                "default-column-display",
-            ),
-            (rule.block_out_from.as_deref(), "block-out-from"),
-        ] {
-            set_rule_child_string(children, key, value);
-        }
-        for (size, key) in [
-            (rule.default_column_width.as_ref(), "default-column-width"),
-            (rule.default_window_height.as_ref(), "default-window-height"),
-        ] {
-            apply_rule_size_child(children, key, size);
-        }
-        apply_rule_shadow(children, rule.shadow.as_ref());
-        apply_rule_tab_indicator(children, rule.tab_indicator.as_ref());
-        apply_floating_position(children, rule.default_floating_position.as_ref());
-        for (value, key) in [
-            (rule.opacity, "opacity"),
-            (rule.geometry_corner_radius, "geometry-corner-radius"),
-            (rule.scroll_factor, "scroll-factor"),
-        ] {
-            set_rule_child_number(children, key, value);
-        }
-        for (group, width, color) in [
-            ("border", rule.border_width, rule.border_color.as_deref()),
-            (
-                "focus-ring",
-                rule.focus_ring_width,
-                rule.focus_ring_color.as_deref(),
-            ),
-        ] {
-            if width.is_none() && color.is_none() {
-                children
-                    .nodes_mut()
-                    .retain(|node| node.name().value() != group);
-            } else {
-                let node = ensure_child(children, group);
-                let inner = node.ensure_children();
-                match width {
-                    Some(width) => {
-                        let child = ensure_child(inner, "width");
-                        set_arg(child, KdlValue::Float(width));
-                    }
-                    None => inner
-                        .nodes_mut()
-                        .retain(|node| node.name().value() != "width"),
-                }
-                match color {
-                    Some(color) => {
-                        let child = ensure_child(inner, "color");
-                        set_arg(child, KdlValue::String(color.to_owned()));
-                    }
-                    None => inner
-                        .nodes_mut()
-                        .retain(|node| node.name().value() != "color"),
-                }
-            }
-        }
-        for (value, key) in [
-            (rule.min_width, "min-width"),
-            (rule.min_height, "min-height"),
-            (rule.max_width, "max-width"),
-            (rule.max_height, "max-height"),
-        ] {
-            match value {
-                Some(value) => {
-                    let child = ensure_child(children, key);
-                    set_arg(child, KdlValue::Integer(i128::from(value)));
-                }
-                None => children
-                    .nodes_mut()
-                    .retain(|node| node.name().value() != key),
-            }
-        }
-        for (value, key) in [
-            (rule.open_maximized, "open-maximized"),
-            (rule.open_maximized_to_edges, "open-maximized-to-edges"),
-            (rule.open_fullscreen, "open-fullscreen"),
-            (rule.open_floating, "open-floating"),
-            (rule.open_focused, "open-focused"),
-            (
-                rule.draw_border_with_background,
-                "draw-border-with-background",
-            ),
-            (rule.clip_to_geometry, "clip-to-geometry"),
-            (rule.baba_is_float, "baba-is-float"),
-            (rule.variable_refresh_rate, "variable-refresh-rate"),
-            (rule.tiled_state, "tiled-state"),
-        ] {
-            set_rule_child_bool(children, key, value);
+        apply_window_rule_fields(children, &current[current_index], &desired[desired_index]);
+    }
+    let mut remove_nodes: Vec<usize> = current_nodes
+        .iter()
+        .enumerate()
+        .filter(|(index, node)| node.is_some() && !used_current[*index])
+        .filter_map(|(_, node)| *node)
+        .collect();
+    remove_nodes.sort_unstable();
+    remove_nodes.dedup();
+    for node_index in remove_nodes.into_iter().rev() {
+        document.nodes_mut().remove(node_index);
+    }
+    for (desired_index, pair) in pairings.iter().enumerate() {
+        if pair.is_none() {
+            document
+                .nodes_mut()
+                .push(create_window_rule_node(&desired[desired_index]));
         }
     }
     let desired_keys: Vec<String> = desired.iter().map(window_rule_key).collect();
@@ -2872,107 +4163,222 @@ fn quoted_prop(name: &str, value: &str) -> KdlEntry {
     entry
 }
 
-fn number_prop(name: &str, value: f64) -> KdlEntry {
-    let value = number_value(value);
-    let repr = value_repr(&value);
-    let mut entry = KdlEntry::new_prop(name, value);
-    entry.set_format(KdlEntryFormat {
-        value_repr: repr,
-        leading: " ".to_owned(),
-        autoformat_keep: true,
-        ..KdlEntryFormat::default()
-    });
-    entry
-}
-
-fn apply_rule_shadow(children: &mut KdlDocument, shadow: Option<&NiriRuleShadow>) {
-    apply_rule_shadow_named(children, "shadow", shadow);
-}
-
 fn apply_rule_shadow_named(
     children: &mut KdlDocument,
     group: &str,
-    shadow: Option<&NiriRuleShadow>,
+    current: Option<&NiriRuleShadow>,
+    desired: Option<&NiriRuleShadow>,
 ) {
-    match shadow {
-        Some(shadow) => {
-            let node = ensure_child(children, group);
-            let inner = node.ensure_children();
-            if shadow.off == Some(true) {
-                let child = ensure_child(inner, "off");
-                child.entries_mut().clear();
-            } else {
+    if current == desired {
+        return;
+    }
+    let current = current.cloned().unwrap_or_default();
+    let desired = desired.cloned().unwrap_or_default();
+    let desired_any = desired.off == Some(true)
+        || desired.on == Some(true)
+        || desired.offset.is_some()
+        || desired.softness.is_some()
+        || desired.spread.is_some()
+        || desired.color.is_some();
+    if children
+        .nodes()
+        .iter()
+        .all(|node| node.name().value() != group)
+        && !desired_any
+    {
+        return;
+    }
+    if !desired_any {
+        if let Some(node) = children.get_mut(group)
+            && let Some(inner) = node.children_mut()
+        {
+            if current.off != desired.off {
                 inner
                     .nodes_mut()
                     .retain(|node| node.name().value() != "off");
             }
-            match shadow.on {
-                Some(true) => {
-                    let child = ensure_child(inner, "on");
-                    child.entries_mut().clear();
-                }
-                Some(false) | None => inner.nodes_mut().retain(|node| node.name().value() != "on"),
+            if current.on != desired.on {
+                inner.nodes_mut().retain(|node| node.name().value() != "on");
             }
-            match &shadow.offset {
-                Some(offset) => {
-                    let node = ensure_child(inner, "offset");
-                    node.entries_mut().retain(|entry| {
-                        entry
-                            .name()
-                            .is_none_or(|name| !matches!(name.value(), "x" | "y"))
-                    });
-                    if let Some(x) = offset.x {
-                        node.entries_mut().push(number_prop("x", x));
-                    }
-                    if let Some(y) = offset.y {
-                        node.entries_mut().push(number_prop("y", y));
-                    }
-                }
-                None => inner
+            if current.offset != desired.offset {
+                apply_shadow_offset(inner, current.offset.as_ref(), desired.offset.as_ref());
+            }
+            if current.softness != desired.softness {
+                inner
                     .nodes_mut()
-                    .retain(|node| node.name().value() != "offset"),
+                    .retain(|node| node.name().value() != "softness");
             }
-            for (value, key) in [(shadow.softness, "softness"), (shadow.spread, "spread")] {
-                match value {
-                    Some(value) => {
-                        let child = ensure_child(inner, key);
-                        set_arg(child, KdlValue::Float(value));
-                    }
-                    None => inner.nodes_mut().retain(|node| node.name().value() != key),
-                }
-            }
-            match shadow.color.as_deref() {
-                Some(color) => {
-                    let child = ensure_child(inner, "color");
-                    set_arg(child, KdlValue::String(color.to_owned()));
-                }
-                None => inner
+            if current.spread != desired.spread {
+                inner
                     .nodes_mut()
-                    .retain(|node| node.name().value() != "color"),
+                    .retain(|node| node.name().value() != "spread");
+            }
+            if current.color != desired.color {
+                inner
+                    .nodes_mut()
+                    .retain(|node| node.name().value() != "color");
             }
         }
-        None => children
-            .nodes_mut()
-            .retain(|node| node.name().value() != group),
+        cleanup_rule_group(children, group);
+        return;
+    }
+    let node = ensure_child(children, group);
+    let inner = node.ensure_children();
+    for (current, desired, key) in [
+        (current.off, desired.off, "off"),
+        (current.on, desired.on, "on"),
+    ] {
+        if current != desired {
+            if desired == Some(true) {
+                let child = ensure_child(inner, key);
+                child.entries_mut().clear();
+            } else {
+                inner.nodes_mut().retain(|node| node.name().value() != key);
+            }
+        }
+    }
+    if current.offset != desired.offset {
+        apply_shadow_offset(inner, current.offset.as_ref(), desired.offset.as_ref());
+    }
+    for (current, desired, key) in [
+        (current.softness, desired.softness, "softness"),
+        (current.spread, desired.spread, "spread"),
+    ] {
+        if current != desired {
+            match desired {
+                Some(value) => {
+                    let child = ensure_child(inner, key);
+                    set_arg(child, number_value(value));
+                }
+                None => inner.nodes_mut().retain(|node| node.name().value() != key),
+            }
+        }
+    }
+    if current.color != desired.color {
+        match desired.color.as_deref() {
+            Some(color) => {
+                let child = ensure_child(inner, "color");
+                set_arg(child, KdlValue::String(color.to_owned()));
+            }
+            None => inner
+                .nodes_mut()
+                .retain(|node| node.name().value() != "color"),
+        }
     }
 }
 
-fn layer_rule_key(rule: &NiriLayerRule) -> String {
-    RuleMatchParts::from_layer(rule).key()
-}
-
-fn layer_rule_node_key(node: &KdlNode) -> Option<String> {
-    (node.name().value() == "layer-rule")
-        .then(|| RuleMatchParts::from_node(node, true).map(|parts| parts.key()))
-        .flatten()
-}
-
-fn layer_rule_index(document: &KdlDocument, rule: &NiriLayerRule) -> Option<usize> {
-    let key = layer_rule_key(rule);
-    document
+fn apply_shadow_offset(
+    inner: &mut KdlDocument,
+    current: Option<&NiriRuleShadowOffset>,
+    desired: Option<&NiriRuleShadowOffset>,
+) {
+    if current == desired {
+        return;
+    }
+    let current = current.cloned().unwrap_or_default();
+    let desired = desired.cloned().unwrap_or_default();
+    let desired_any = desired.x.is_some() || desired.y.is_some();
+    if inner
         .nodes()
         .iter()
-        .position(|node| layer_rule_node_key(node).as_deref() == Some(key.as_str()))
+        .all(|node| node.name().value() != "offset")
+        && !desired_any
+    {
+        return;
+    }
+    if !desired_any {
+        if let Some(node) = inner.get_mut("offset") {
+            if current.x != desired.x {
+                remove_property(node, "x");
+            }
+            if current.y != desired.y {
+                remove_property(node, "y");
+            }
+        }
+        cleanup_rule_group(inner, "offset");
+        return;
+    }
+    let node = ensure_child(inner, "offset");
+    if current.x != desired.x {
+        match desired.x {
+            Some(x) => set_property(node, "x", number_value(x)),
+            None => remove_property(node, "x"),
+        }
+    }
+    if current.y != desired.y {
+        match desired.y {
+            Some(y) => set_property(node, "y", number_value(y)),
+            None => remove_property(node, "y"),
+        }
+    }
+}
+
+fn apply_layer_rule_fields(
+    children: &mut KdlDocument,
+    current: &NiriLayerRule,
+    desired: &NiriLayerRule,
+) {
+    if current.excludes != desired.excludes {
+        apply_rule_excludes(children, true, &desired.excludes);
+    }
+    apply_opt_string_child(
+        children,
+        "block-out-from",
+        current.block_out_from.as_deref(),
+        desired.block_out_from.as_deref(),
+    );
+    for (key, current, desired) in [
+        ("opacity", current.opacity, desired.opacity),
+        (
+            "geometry-corner-radius",
+            current.geometry_corner_radius,
+            desired.geometry_corner_radius,
+        ),
+    ] {
+        apply_opt_number_child(children, key, current, desired);
+    }
+    for (key, current, desired) in [
+        (
+            "place-within-backdrop",
+            current.place_within_backdrop,
+            desired.place_within_backdrop,
+        ),
+        (
+            "baba-is-float",
+            current.baba_is_float,
+            desired.baba_is_float,
+        ),
+    ] {
+        apply_opt_bool_child(children, key, current, desired);
+    }
+    apply_rule_shadow_named(
+        children,
+        "shadow",
+        current.shadow.as_ref(),
+        desired.shadow.as_ref(),
+    );
+}
+
+fn create_layer_rule_node(rule: &NiriLayerRule) -> KdlNode {
+    let mut node = new_node("layer-rule");
+    let mut match_node = new_node("match");
+    if let Some(namespace) = &rule.namespace {
+        match_node
+            .entries_mut()
+            .push(quoted_prop("namespace", namespace));
+    }
+    if let Some(at_startup) = rule.at_startup {
+        match_node
+            .entries_mut()
+            .push(bool_prop("at-startup", at_startup));
+    }
+    node.children_mut()
+        .get_or_insert_with(KdlDocument::new)
+        .nodes_mut()
+        .push(match_node);
+    let children = node.ensure_children();
+    apply_layer_rule_fields(children, &NiriLayerRule::default(), rule);
+    node
 }
 
 fn apply_layer_rules(
@@ -2980,58 +4386,74 @@ fn apply_layer_rules(
     current: &[NiriLayerRule],
     desired: &[NiriLayerRule],
 ) {
-    for removed in current.iter().filter(|rule| {
+    let mut node_map = managed_node_map(document, "layer-rule", true);
+    let mut current_nodes: Vec<Option<usize>> = vec![None; current.len()];
+    for (index, rule) in current.iter().enumerate() {
         let key = layer_rule_key(rule);
-        !desired
-            .iter()
-            .any(|candidate| layer_rule_key(candidate) == key)
-    }) {
-        if let Some(index) = layer_rule_index(document, removed) {
-            document.nodes_mut().remove(index);
+        if let Some(queue) = node_map.get_mut(&key) {
+            current_nodes[index] = queue.pop_front();
         }
     }
-    for rule in desired {
-        let index = layer_rule_index(document, rule).unwrap_or_else(|| {
-            let mut node = new_node("layer-rule");
-            let mut match_node = new_node("match");
-            if let Some(namespace) = &rule.namespace {
-                match_node
-                    .entries_mut()
-                    .push(quoted_prop("namespace", namespace));
-            }
-            node.children_mut()
-                .get_or_insert_with(KdlDocument::new)
-                .nodes_mut()
-                .push(match_node);
-            document.nodes_mut().push(node);
-            document.nodes().len() - 1
+    let mut current_by_key: HashMap<String, std::collections::VecDeque<usize>> = HashMap::new();
+    for (index, rule) in current.iter().enumerate() {
+        current_by_key
+            .entry(layer_rule_key(rule))
+            .or_default()
+            .push_back(index);
+    }
+    let mut used_current = vec![false; current.len()];
+    let mut pairings: Vec<Option<(usize, usize, usize)>> = vec![None; desired.len()];
+    for (desired_index, rule) in desired.iter().enumerate() {
+        let key = layer_rule_key(rule);
+        if let Some(current_index) = current_by_key
+            .get_mut(&key)
+            .and_then(std::collections::VecDeque::pop_front)
+            .filter(|index| !used_current[*index])
+            && let Some(node_index) = current_nodes[current_index]
+        {
+            used_current[current_index] = true;
+            pairings[desired_index] = Some((desired_index, current_index, node_index));
+        }
+    }
+    for (desired_index, rule) in desired.iter().enumerate() {
+        if pairings[desired_index].is_some() {
+            continue;
+        }
+        let main = RuleMatchParts::from_layer(rule).key();
+        let mut matches = current.iter().enumerate().filter(|(index, current_rule)| {
+            !used_current[*index] && RuleMatchParts::from_layer(current_rule).key() == main
         });
-        let node = &mut document.nodes_mut()[index];
+        if let Some((current_index, _)) = matches.next()
+            && matches.next().is_none()
+            && let Some(node_index) = current_nodes[current_index]
+        {
+            used_current[current_index] = true;
+            pairings[desired_index] = Some((desired_index, current_index, node_index));
+        }
+    }
+    for pair in pairings.iter().flatten() {
+        let (desired_index, current_index, node_index) = *pair;
+        let node = &mut document.nodes_mut()[node_index];
         let children = node.ensure_children();
-        let match_node = ensure_child(children, "match");
-        match_node
-            .entries_mut()
-            .retain(|entry| entry.name().is_none_or(|name| name.value() != "at-startup"));
-        if let Some(value) = rule.at_startup {
-            match_node
-                .entries_mut()
-                .push(bool_prop("at-startup", value));
+        apply_layer_rule_fields(children, &current[current_index], &desired[desired_index]);
+    }
+    let mut remove_nodes: Vec<usize> = current_nodes
+        .iter()
+        .enumerate()
+        .filter(|(index, node)| node.is_some() && !used_current[*index])
+        .filter_map(|(_, node)| *node)
+        .collect();
+    remove_nodes.sort_unstable();
+    remove_nodes.dedup();
+    for node_index in remove_nodes.into_iter().rev() {
+        document.nodes_mut().remove(node_index);
+    }
+    for (desired_index, pair) in pairings.iter().enumerate() {
+        if pair.is_none() {
+            document
+                .nodes_mut()
+                .push(create_layer_rule_node(&desired[desired_index]));
         }
-        apply_rule_excludes(children, true, &rule.excludes);
-        for (value, key) in [
-            (rule.opacity, "opacity"),
-            (rule.geometry_corner_radius, "geometry-corner-radius"),
-        ] {
-            set_rule_child_number(children, key, value);
-        }
-        set_rule_child_string(children, "block-out-from", rule.block_out_from.as_deref());
-        for (value, key) in [
-            (rule.place_within_backdrop, "place-within-backdrop"),
-            (rule.baba_is_float, "baba-is-float"),
-        ] {
-            set_rule_child_bool(children, key, value);
-        }
-        apply_rule_shadow(children, rule.shadow.as_ref());
     }
     let desired_keys: Vec<String> = desired.iter().map(layer_rule_key).collect();
     reorder_managed_nodes(document, "layer-rule", true, &desired_keys);

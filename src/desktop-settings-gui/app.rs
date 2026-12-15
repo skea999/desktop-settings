@@ -35,6 +35,7 @@ use iced::widget::{
     button, checkbox, column, container, pick_list, row, scrollable, text, text_input,
 };
 use iced::{Element, Fill, Length, Size, Subscription, Task, Theme, window};
+use serde_json::{Map as JsonMap, Value as JsonValue};
 
 use crate::cli::Args;
 use crate::theme;
@@ -271,6 +272,69 @@ pub enum VeilaField {
     WeatherLongitude,
     WeatherRefreshMinutes,
     WeatherUnit,
+    PathText(&'static str),
+    PathU8(&'static str),
+    PathU16(&'static str),
+    PathU64(&'static str),
+    PathI16(&'static str),
+    PathBool(&'static str),
+    PathChoice(&'static str),
+    RowText(&'static str, usize, &'static str),
+    RowU8(&'static str, usize, &'static str),
+    RowU16(&'static str, usize, &'static str),
+    RowI16(&'static str, usize, &'static str),
+    RowBool(&'static str, usize, &'static str),
+    RowChoice(&'static str, usize, &'static str),
+}
+
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VeilaListKind {
+    BackgroundOutputs,
+    SlideshowFiles,
+    LayeredBlobs,
+    NowPlayingInclude,
+    NowPlayingExclude,
+    VisualsBackdrop,
+    VisualsLayer,
+}
+
+impl VeilaListKind {
+    fn path(self) -> &'static str {
+        match self {
+            Self::BackgroundOutputs => "background.outputs",
+            Self::SlideshowFiles => "background.slideshow.files",
+            Self::LayeredBlobs => "background.layered.blobs",
+            Self::NowPlayingInclude => "now_playing.include_players",
+            Self::NowPlayingExclude => "now_playing.exclude_players",
+            Self::VisualsBackdrop => "visuals.backdrop",
+            Self::VisualsLayer => "visuals.layer",
+        }
+    }
+
+    fn default_item(self) -> JsonValue {
+        match self {
+            Self::BackgroundOutputs => serde_json::json!({"name": "", "path": ""}),
+            Self::SlideshowFiles | Self::NowPlayingInclude | Self::NowPlayingExclude => {
+                JsonValue::String(String::new())
+            }
+            Self::LayeredBlobs => serde_json::json!({
+                "color": "#ffffff",
+                "opacity": 18,
+                "x": 50,
+                "y": 50,
+                "size": 36
+            }),
+            Self::VisualsBackdrop => serde_json::json!({
+                "enabled": true,
+                "show_when": "always",
+                "mode": "blur"
+            }),
+            Self::VisualsLayer => {
+                serde_json::json!({"enabled": true, "kind": "text"})
+            }
+        }
+    }
 }
 
 impl VeilaField {
@@ -581,25 +645,10 @@ pub enum NiriField {
     TabletOff,
     TabletMapOutput,
     TabletLeftHanded,
-    TouchOff,
-    TouchTap,
-    TouchDwt,
-    TouchDwtp,
-    TouchDragLock,
-    TouchNaturalScroll,
-    TouchLeftHanded,
-    TouchDisabledOnExternalMouse,
-    TouchMiddleEmulation,
     TabletCalibration,
-    TouchDrag,
-    TouchClickMethod,
-    TouchAccelSpeed,
-    TouchAccelProfile,
-    TouchScrollMethod,
-    TouchScrollButton,
-    TouchScrollButtonLock,
-    TouchTapButtonMap,
-    TouchScrollFactor,
+    TouchOff,
+    TouchMapOutput,
+    TouchCalibration,
 }
 
 impl NiriField {
@@ -682,6 +731,8 @@ impl NiriField {
             Self::KeyboardXkbFile => "e.g. ~/.config/keymap.xkb",
             Self::TouchpadScrollButton | Self::MouseScrollButton => "button code, e.g. 273",
             Self::TouchpadScrollFactor | Self::MouseScrollFactor => "e.g. 1.0",
+            Self::TabletMapOutput | Self::TouchMapOutput => "e.g. eDP-1",
+            Self::TabletCalibration | Self::TouchCalibration => "6 comma separated numbers",
             Self::CursorHideAfterInactiveMs => "milliseconds, e.g. 1000",
             Self::SwitchLidOpen
             | Self::SwitchLidClose
@@ -778,9 +829,13 @@ pub enum NiriWindowRuleField {
     MaxWidth,
     MaxHeight,
     BorderWidth,
-    BorderColor,
+    BorderActiveColor,
+    BorderInactiveColor,
+    BorderUrgentColor,
     FocusRingWidth,
-    FocusRingColor,
+    FocusRingActiveColor,
+    FocusRingInactiveColor,
+    FocusRingUrgentColor,
     TabIndicatorActiveColor,
     TabIndicatorInactiveColor,
     TabIndicatorUrgentColor,
@@ -856,7 +911,12 @@ impl NiriWindowRuleField {
             Self::OpenOnWorkspace => "e.g. web",
             Self::MinWidth | Self::MinHeight | Self::MaxWidth | Self::MaxHeight => "e.g. 800",
             Self::BorderWidth | Self::FocusRingWidth => "e.g. 2",
-            Self::BorderColor | Self::FocusRingColor => "e.g. #ff0000",
+            Self::BorderActiveColor
+            | Self::BorderInactiveColor
+            | Self::BorderUrgentColor
+            | Self::FocusRingActiveColor
+            | Self::FocusRingInactiveColor
+            | Self::FocusRingUrgentColor => "e.g. #ff0000",
             Self::TabIndicatorActiveColor
             | Self::TabIndicatorInactiveColor
             | Self::TabIndicatorUrgentColor => "e.g. #ff0000",
@@ -1375,6 +1435,8 @@ pub enum Message {
     VeilaText(VeilaField, String),
     VeilaBool(VeilaField, bool),
     VeilaChoice(VeilaField, String),
+    VeilaListAdd(VeilaListKind),
+    VeilaListDelete(VeilaListKind, usize),
     StasisText(StasisField, String),
     StasisBool(StasisField, bool),
     RaffiText(RaffiField, String),
@@ -1708,6 +1770,14 @@ impl App {
             }
             Message::VeilaChoice(field, value) => {
                 self.update_veila_text(field, &value);
+                Task::none()
+            }
+            Message::VeilaListAdd(kind) => {
+                self.veila_list_add(kind);
+                Task::none()
+            }
+            Message::VeilaListDelete(kind, index) => {
+                self.veila_list_delete(kind, index);
                 Task::none()
             }
             Message::StasisText(field, value) => {
@@ -2627,21 +2697,12 @@ impl App {
             }
             NiriField::TabletMapOutput => values.input_tablet.map_to_output = string(),
             NiriField::TabletCalibration => {
-                let matrix: Vec<f64> = value
-                    .split(',')
-                    .map(str::trim)
-                    .filter(|item| !item.is_empty())
-                    .filter_map(|item| item.parse::<f64>().ok())
-                    .collect();
-                values.input_tablet.calibration_matrix = (matrix.len() == 6).then_some(matrix);
+                values.input_tablet.calibration_matrix = parse_calibration_matrix(value);
             }
-            NiriField::TouchClickMethod => values.input_touch.click_method = string(),
-            NiriField::TouchAccelSpeed => values.input_touch.accel_speed = value.parse().ok(),
-            NiriField::TouchAccelProfile => values.input_touch.accel_profile = string(),
-            NiriField::TouchScrollMethod => values.input_touch.scroll_method = string(),
-            NiriField::TouchScrollButton => values.input_touch.scroll_button = value.parse().ok(),
-            NiriField::TouchTapButtonMap => values.input_touch.tap_button_map = string(),
-            NiriField::TouchScrollFactor => values.input_touch.scroll_factor = value.parse().ok(),
+            NiriField::TouchMapOutput => values.input_touch.map_to_output = string(),
+            NiriField::TouchCalibration => {
+                values.input_touch.calibration_matrix = parse_calibration_matrix(value);
+            }
             NiriField::XwaylandPath => values.xwayland_satellite_path = string(),
             NiriField::EdgeWorkspaceSpeed => {
                 values.gestures.dnd_edge_workspace_switch.max_speed = value.parse().ok();
@@ -2832,17 +2893,7 @@ impl App {
             | NiriField::TrackballMiddleEmulation
             | NiriField::TabletOff
             | NiriField::TabletLeftHanded
-            | NiriField::TouchOff
-            | NiriField::TouchTap
-            | NiriField::TouchDwt
-            | NiriField::TouchDwtp
-            | NiriField::TouchDragLock
-            | NiriField::TouchNaturalScroll
-            | NiriField::TouchLeftHanded
-            | NiriField::TouchDisabledOnExternalMouse
-            | NiriField::TouchMiddleEmulation
-            | NiriField::TouchDrag
-            | NiriField::TouchScrollButtonLock => {}
+            | NiriField::TouchOff => {}
             _ => {}
         }
         self.render_niri_draft();
@@ -2909,20 +2960,6 @@ impl App {
             NiriField::TabletOff => values.input_tablet.off = Some(value),
             NiriField::TabletLeftHanded => values.input_tablet.left_handed = Some(value),
             NiriField::TouchOff => values.input_touch.off = Some(value),
-            NiriField::TouchTap => values.input_touch.tap = Some(value),
-            NiriField::TouchDwt => values.input_touch.dwt = Some(value),
-            NiriField::TouchDwtp => values.input_touch.dwtp = Some(value),
-            NiriField::TouchDragLock => values.input_touch.drag_lock = Some(value),
-            NiriField::TouchNaturalScroll => values.input_touch.natural_scroll = Some(value),
-            NiriField::TouchLeftHanded => values.input_touch.left_handed = Some(value),
-            NiriField::TouchDisabledOnExternalMouse => {
-                values.input_touch.disabled_on_external_mouse = Some(value);
-            }
-            NiriField::TouchMiddleEmulation => {
-                values.input_touch.middle_emulation = Some(value);
-            }
-            NiriField::TouchDrag => values.input_touch.drag = Some(value),
-            NiriField::TouchScrollButtonLock => values.input_touch.scroll_button_lock = Some(value),
             NiriField::LayoutBorderOff => values.layout_border_off = Some(value),
             NiriField::LayoutBorderOn => values.layout_border_on = Some(value),
             NiriField::LayoutFocusRingOff => values.layout_focus_ring_off = Some(value),
@@ -3409,6 +3446,9 @@ impl App {
     }
 
     fn update_veila_text(&mut self, field: VeilaField, value: &str) {
+        if self.update_veila_path_text(field, value) {
+            return;
+        }
         let Some(form) = &mut self.veila_form else {
             return;
         };
@@ -3525,11 +3565,15 @@ impl App {
             | VeilaField::BatteryEnabled
             | VeilaField::FingerprintEnabled
             | VeilaField::WeatherEnabled => {}
+            _ => {}
         }
         self.render_veila_draft();
     }
 
     fn update_veila_bool(&mut self, field: VeilaField, value: bool) {
+        if self.update_veila_path_bool(field, value) {
+            return;
+        }
         let Some(form) = &mut self.veila_form else {
             return;
         };
@@ -3609,6 +3653,114 @@ impl App {
             _ => {}
         }
         self.render_veila_draft();
+    }
+
+    fn update_veila_path_text(&mut self, field: VeilaField, value: &str) -> bool {
+        let optional_text = || (!value.is_empty()).then(|| JsonValue::String(value.to_owned()));
+        let (path, json_value) = match field {
+            VeilaField::PathText(path) => (path.to_owned(), optional_text()),
+            VeilaField::PathChoice(path) => {
+                (path.to_owned(), Some(JsonValue::String(value.to_owned())))
+            }
+            VeilaField::PathU8(path) => (
+                path.to_owned(),
+                value.parse::<u8>().ok().map(JsonValue::from),
+            ),
+            VeilaField::PathU16(path) => (
+                path.to_owned(),
+                value.parse::<u16>().ok().map(JsonValue::from),
+            ),
+            VeilaField::PathU64(path) => (
+                path.to_owned(),
+                value.parse::<u64>().ok().map(JsonValue::from),
+            ),
+            VeilaField::PathI16(path) => (
+                path.to_owned(),
+                value.parse::<i16>().ok().map(JsonValue::from),
+            ),
+            VeilaField::RowText(base, index, field_name) => {
+                let path = veila_row_path(base, index, field_name);
+                let json_value = if field_name.is_empty() {
+                    Some(JsonValue::String(value.to_owned()))
+                } else {
+                    optional_text()
+                };
+                (path, json_value)
+            }
+            VeilaField::RowChoice(base, index, field_name) => (
+                veila_row_path(base, index, field_name),
+                Some(JsonValue::String(value.to_owned())),
+            ),
+            VeilaField::RowU8(base, index, field_name) => (
+                veila_row_path(base, index, field_name),
+                value.parse::<u8>().ok().map(JsonValue::from),
+            ),
+            VeilaField::RowU16(base, index, field_name) => (
+                veila_row_path(base, index, field_name),
+                value.parse::<u16>().ok().map(JsonValue::from),
+            ),
+            VeilaField::RowI16(base, index, field_name) => (
+                veila_row_path(base, index, field_name),
+                value.parse::<i16>().ok().map(JsonValue::from),
+            ),
+            _ => return false,
+        };
+        self.set_veila_path(&path, json_value);
+        true
+    }
+
+    fn update_veila_path_bool(&mut self, field: VeilaField, value: bool) -> bool {
+        let path = match field {
+            VeilaField::PathBool(path) => path.to_owned(),
+            VeilaField::RowBool(base, index, field_name) => veila_row_path(base, index, field_name),
+            _ => return false,
+        };
+        self.set_veila_path(&path, Some(JsonValue::Bool(value)));
+        true
+    }
+
+    fn set_veila_path(&mut self, path: &str, value: Option<JsonValue>) {
+        let path = path.to_owned();
+        self.mutate_veila_values(move |root| json_set_path(root, &path, value));
+    }
+
+    fn mutate_veila_values(&mut self, mutate: impl FnOnce(&mut JsonValue)) {
+        let updated = {
+            let Some(form) = &self.veila_form else {
+                return;
+            };
+            let Ok(mut root) = serde_json::to_value(&form.values) else {
+                return;
+            };
+            mutate(&mut root);
+            prune_json(&mut root);
+            serde_json::from_value::<VeilaValues>(root).ok()
+        };
+        let Some(values) = updated else {
+            return;
+        };
+        if let Some(form) = &mut self.veila_form {
+            form.values = values;
+        }
+        self.render_veila_draft();
+    }
+
+    fn veila_list_add(&mut self, kind: VeilaListKind) {
+        self.mutate_veila_values(|root| {
+            if let Some(items) = json_array_mut(root, kind.path()) {
+                items.push(kind.default_item());
+            }
+        });
+    }
+
+    fn veila_list_delete(&mut self, kind: VeilaListKind, index: usize) {
+        self.mutate_veila_values(|root| {
+            if let Some(items) = json_array_mut(root, kind.path())
+                && index < items.len()
+            {
+                items.remove(index);
+            }
+        });
     }
 
     fn render_veila_draft(&mut self) {
@@ -5575,9 +5727,15 @@ impl App {
                 NiriWindowRuleField::MaxWidth => rule.max_width = value.parse().ok(),
                 NiriWindowRuleField::MaxHeight => rule.max_height = value.parse().ok(),
                 NiriWindowRuleField::BorderWidth => rule.border_width = value.parse().ok(),
-                NiriWindowRuleField::BorderColor => rule.border_color = text,
+                NiriWindowRuleField::BorderActiveColor => rule.border_active_color = text,
+                NiriWindowRuleField::BorderInactiveColor => rule.border_inactive_color = text,
+                NiriWindowRuleField::BorderUrgentColor => rule.border_urgent_color = text,
                 NiriWindowRuleField::FocusRingWidth => rule.focus_ring_width = value.parse().ok(),
-                NiriWindowRuleField::FocusRingColor => rule.focus_ring_color = text,
+                NiriWindowRuleField::FocusRingActiveColor => rule.focus_ring_active_color = text,
+                NiriWindowRuleField::FocusRingInactiveColor => {
+                    rule.focus_ring_inactive_color = text
+                }
+                NiriWindowRuleField::FocusRingUrgentColor => rule.focus_ring_urgent_color = text,
                 NiriWindowRuleField::TabIndicatorActiveColor => {
                     rule.tab_indicator
                         .get_or_insert_with(Default::default)
@@ -6017,12 +6175,7 @@ impl App {
                 };
             }
             NiriOutputField::Modeline => {
-                let tokens: Vec<String> = value
-                    .split_whitespace()
-                    .map(str::trim)
-                    .filter(|token| !token.is_empty())
-                    .map(str::to_owned)
-                    .collect();
+                let tokens = niri::split_argv(value);
                 output.modeline = (!tokens.is_empty()).then_some(tokens);
             }
             NiriOutputField::Off => output.off = value.parse().ok(),
@@ -7435,6 +7588,1811 @@ impl App {
             weather.and_then(|weather| weather.unit.clone()),
             VeilaField::WeatherUnit,
         ));
+        let json = serde_json::to_value(values).unwrap_or(JsonValue::Null);
+        macro_rules! position_rows {
+            ($json:expr, $base:literal) => {{
+                items = items.push(self.veila_path_choice(
+                    "veila-field-halign",
+                    concat!($base, ".halign"),
+                    VEILA_HORIZONTAL_ALIGN,
+                    $json,
+                ));
+                items = items.push(self.veila_path_choice(
+                    "veila-field-valign",
+                    concat!($base, ".valign"),
+                    VEILA_VERTICAL_ALIGN,
+                    $json,
+                ));
+                items = items.push(self.veila_path_input(
+                    "veila-field-x",
+                    concat!($base, ".x"),
+                    "0",
+                    VeilaField::PathI16,
+                    $json,
+                ));
+                items = items.push(self.veila_path_input(
+                    "veila-field-y",
+                    concat!($base, ".y"),
+                    "0",
+                    VeilaField::PathI16,
+                    $json,
+                ));
+                items = items.push(self.veila_path_input(
+                    "veila-field-relative-to",
+                    concat!($base, ".relative_to"),
+                    "input",
+                    VeilaField::PathText,
+                    $json,
+                ));
+            }};
+        }
+        macro_rules! now_playing_text_group {
+            ($json:expr, $base:literal, $heading:literal) => {{
+                items = items.push(text(self.tr($heading, &[])).size(16));
+                items = items.push(self.veila_path_bool(
+                    "veila-field-enabled",
+                    concat!($base, ".enabled"),
+                    true,
+                    $json,
+                ));
+                items = items.push(self.veila_path_input(
+                    "veila-field-width",
+                    concat!($base, ".width"),
+                    "318",
+                    VeilaField::PathU16,
+                    $json,
+                ));
+                items = items.push(self.veila_path_input(
+                    "veila-field-color",
+                    concat!($base, ".color"),
+                    "rgba(...)",
+                    VeilaField::PathText,
+                    $json,
+                ));
+                items = items.push(self.veila_path_input(
+                    "veila-field-font-family",
+                    concat!($base, ".font_family"),
+                    "Google Sans Flex",
+                    VeilaField::PathText,
+                    $json,
+                ));
+                items = items.push(self.veila_path_input(
+                    "veila-field-font-size",
+                    concat!($base, ".font_size"),
+                    "16",
+                    VeilaField::PathU16,
+                    $json,
+                ));
+                items = items.push(self.veila_path_input(
+                    "veila-field-font-weight",
+                    concat!($base, ".font_weight"),
+                    "400",
+                    VeilaField::PathU16,
+                    $json,
+                ));
+                items = items.push(self.veila_path_choice(
+                    "veila-field-font-style",
+                    concat!($base, ".font_style"),
+                    VEILA_FONT_STYLES,
+                    $json,
+                ));
+                position_rows!($json, $base);
+            }};
+        }
+        macro_rules! power_button_group {
+            ($json:expr, $base:literal, $heading:literal, $confirm_default:expr) => {{
+                items = items.push(text(self.tr($heading, &[])).size(16));
+                items = items.push(self.veila_path_bool(
+                    "veila-field-enabled",
+                    concat!($base, ".enabled"),
+                    false,
+                    $json,
+                ));
+                items = items.push(self.veila_path_input(
+                    "veila-field-background-color",
+                    concat!($base, ".background_color"),
+                    "rgba(...)",
+                    VeilaField::PathText,
+                    $json,
+                ));
+                items = items.push(self.veila_path_input(
+                    "veila-field-background-size",
+                    concat!($base, ".background_size"),
+                    "46",
+                    VeilaField::PathU16,
+                    $json,
+                ));
+                items = items.push(self.veila_path_input(
+                    "veila-field-color",
+                    concat!($base, ".color"),
+                    "rgba(...)",
+                    VeilaField::PathText,
+                    $json,
+                ));
+                items = items.push(self.veila_path_input(
+                    "veila-field-radius",
+                    concat!($base, ".radius"),
+                    "23",
+                    VeilaField::PathU16,
+                    $json,
+                ));
+                items = items.push(self.veila_path_input(
+                    "veila-field-size",
+                    concat!($base, ".size"),
+                    "20",
+                    VeilaField::PathU16,
+                    $json,
+                ));
+                items = items.push(self.veila_path_bool(
+                    "veila-field-confirm",
+                    concat!($base, ".confirm"),
+                    $confirm_default,
+                    $json,
+                ));
+                position_rows!($json, $base);
+            }};
+        }
+
+        items = items.push(text(self.tr("veila-background", &[])).size(20));
+        items = items.push(self.veila_path_choice(
+            "veila-background-mode",
+            "background.mode",
+            VEILA_BACKGROUND_MODES,
+            &json,
+        ));
+        for (label, path, placeholder) in [
+            (
+                "veila-background-path",
+                "background.path",
+                "/path/to/wallpaper",
+            ),
+            (
+                "veila-background-video-path",
+                "background.video_path",
+                "/path/to/video",
+            ),
+            ("veila-background-color", "background.color", "#rrggbb"),
+            ("veila-background-tint", "background.tint", "rgba(...)"),
+        ] {
+            items = items.push(self.veila_path_input(
+                label,
+                path,
+                placeholder,
+                VeilaField::PathText,
+                &json,
+            ));
+        }
+        items = items.push(self.veila_path_choice(
+            "veila-background-scaling",
+            "background.scaling",
+            VEILA_BACKGROUND_SCALINGS,
+            &json,
+        ));
+        for (label, path) in [
+            ("veila-background-blur-strength", "background.blur_strength"),
+            ("veila-background-dim-strength", "background.dim_strength"),
+        ] {
+            items = items.push(self.veila_path_input(
+                label,
+                path,
+                "0..255",
+                VeilaField::PathU64,
+                &json,
+            ));
+        }
+
+        items = items.push(text(self.tr("veila-background-outputs", &[])).size(16));
+        for index in 0..json_array_len(&json, "background.outputs") {
+            items = items.push(
+                column![
+                    row![
+                        self.veila_row_input(
+                            "veila-field-name",
+                            "background.outputs",
+                            index,
+                            "name",
+                            "eDP-1",
+                            VeilaField::RowText,
+                            &json,
+                        ),
+                        self.veila_row_delete(VeilaListKind::BackgroundOutputs, index),
+                    ]
+                    .spacing(8),
+                    self.veila_row_input(
+                        "veila-field-path",
+                        "background.outputs",
+                        index,
+                        "path",
+                        "/path/to/image",
+                        VeilaField::RowText,
+                        &json,
+                    ),
+                ]
+                .spacing(6),
+            );
+        }
+        items = items.push(self.veila_list_add_button(
+            "veila-background-outputs-add",
+            VeilaListKind::BackgroundOutputs,
+        ));
+
+        items = items.push(text(self.tr("veila-background-slideshow", &[])).size(20));
+        items = items.push(self.veila_path_bool(
+            "veila-background-slideshow-enabled",
+            "background.slideshow.enabled",
+            true,
+            &json,
+        ));
+        items = items.push(self.veila_path_input(
+            "veila-background-slideshow-directory",
+            "background.slideshow.directory",
+            "/path/to/wallpapers",
+            VeilaField::PathText,
+            &json,
+        ));
+        items = items.push(self.veila_path_choice(
+            "veila-background-slideshow-order",
+            "background.slideshow.order",
+            VEILA_SLIDESHOW_ORDERS,
+            &json,
+        ));
+        items = items.push(self.veila_path_choice(
+            "veila-background-slideshow-mode",
+            "background.slideshow.mode",
+            VEILA_SLIDESHOW_MODES,
+            &json,
+        ));
+        items = items.push(self.veila_path_input(
+            "veila-background-slideshow-change-every",
+            "background.slideshow.change_every_seconds",
+            "300",
+            VeilaField::PathU64,
+            &json,
+        ));
+        items = items.push(text(self.tr("veila-background-slideshow-files", &[])).size(16));
+        for index in 0..json_array_len(&json, "background.slideshow.files") {
+            items = items.push(
+                row![
+                    self.veila_row_input(
+                        "veila-field-path",
+                        "background.slideshow.files",
+                        index,
+                        "",
+                        "/path/to/image",
+                        VeilaField::RowText,
+                        &json,
+                    ),
+                    self.veila_row_delete(VeilaListKind::SlideshowFiles, index),
+                ]
+                .spacing(8),
+            );
+        }
+        items = items.push(self.veila_list_add_button(
+            "veila-background-slideshow-files-add",
+            VeilaListKind::SlideshowFiles,
+        ));
+
+        items = items.push(text(self.tr("veila-background-gradient", &[])).size(18));
+        for (label, path) in [
+            (
+                "veila-background-gradient-top-left",
+                "background.gradient.top_left",
+            ),
+            (
+                "veila-background-gradient-top-right",
+                "background.gradient.top_right",
+            ),
+            (
+                "veila-background-gradient-bottom-left",
+                "background.gradient.bottom_left",
+            ),
+            (
+                "veila-background-gradient-bottom-right",
+                "background.gradient.bottom_right",
+            ),
+        ] {
+            items = items.push(self.veila_path_input(
+                label,
+                path,
+                "#rrggbb",
+                VeilaField::PathText,
+                &json,
+            ));
+        }
+        items = items.push(text(self.tr("veila-background-radial", &[])).size(18));
+        for (label, path, placeholder) in [
+            (
+                "veila-background-radial-center",
+                "background.radial.center",
+                "#rrggbb",
+            ),
+            (
+                "veila-background-radial-edge",
+                "background.radial.edge",
+                "#rrggbb",
+            ),
+        ] {
+            items = items.push(self.veila_path_input(
+                label,
+                path,
+                placeholder,
+                VeilaField::PathText,
+                &json,
+            ));
+        }
+        for (label, path) in [
+            (
+                "veila-background-radial-center-x",
+                "background.radial.center_x",
+            ),
+            (
+                "veila-background-radial-center-y",
+                "background.radial.center_y",
+            ),
+            ("veila-background-radial-radius", "background.radial.radius"),
+        ] {
+            items =
+                items.push(self.veila_path_input(label, path, "50", VeilaField::PathU64, &json));
+        }
+
+        items = items.push(text(self.tr("veila-background-layered", &[])).size(20));
+        items = items.push(text(self.tr("veila-background-layered-base", &[])).size(18));
+        items = items.push(self.veila_path_choice(
+            "veila-background-layered-base-mode",
+            "background.layered.base.mode",
+            VEILA_LAYERED_BASE_MODES,
+            &json,
+        ));
+        items = items.push(self.veila_path_input(
+            "veila-background-layered-base-color",
+            "background.layered.base.color",
+            "#rrggbb",
+            VeilaField::PathText,
+            &json,
+        ));
+        items = items.push(text(self.tr("veila-background-gradient", &[])).size(16));
+        for (label, path) in [
+            (
+                "veila-background-gradient-top-left",
+                "background.layered.base.gradient.top_left",
+            ),
+            (
+                "veila-background-gradient-top-right",
+                "background.layered.base.gradient.top_right",
+            ),
+            (
+                "veila-background-gradient-bottom-left",
+                "background.layered.base.gradient.bottom_left",
+            ),
+            (
+                "veila-background-gradient-bottom-right",
+                "background.layered.base.gradient.bottom_right",
+            ),
+        ] {
+            items = items.push(self.veila_path_input(
+                label,
+                path,
+                "#rrggbb",
+                VeilaField::PathText,
+                &json,
+            ));
+        }
+        items = items.push(text(self.tr("veila-background-radial", &[])).size(16));
+        for (label, path, placeholder) in [
+            (
+                "veila-background-radial-center",
+                "background.layered.base.radial.center",
+                "#rrggbb",
+            ),
+            (
+                "veila-background-radial-edge",
+                "background.layered.base.radial.edge",
+                "#rrggbb",
+            ),
+        ] {
+            items = items.push(self.veila_path_input(
+                label,
+                path,
+                placeholder,
+                VeilaField::PathText,
+                &json,
+            ));
+        }
+        for (label, path) in [
+            (
+                "veila-background-radial-center-x",
+                "background.layered.base.radial.center_x",
+            ),
+            (
+                "veila-background-radial-center-y",
+                "background.layered.base.radial.center_y",
+            ),
+            (
+                "veila-background-radial-radius",
+                "background.layered.base.radial.radius",
+            ),
+        ] {
+            items =
+                items.push(self.veila_path_input(label, path, "50", VeilaField::PathU64, &json));
+        }
+        items = items.push(text(self.tr("veila-background-layered-blobs", &[])).size(18));
+        for index in 0..json_array_len(&json, "background.layered.blobs") {
+            items = items.push(
+                column![
+                    row![
+                        self.veila_row_input(
+                            "veila-field-color",
+                            "background.layered.blobs",
+                            index,
+                            "color",
+                            "#rrggbb",
+                            VeilaField::RowText,
+                            &json,
+                        ),
+                        self.veila_row_delete(VeilaListKind::LayeredBlobs, index),
+                    ]
+                    .spacing(8),
+                    row![
+                        self.veila_row_input(
+                            "veila-field-opacity",
+                            "background.layered.blobs",
+                            index,
+                            "opacity",
+                            "18",
+                            VeilaField::RowU8,
+                            &json,
+                        ),
+                        self.veila_row_input(
+                            "veila-field-x",
+                            "background.layered.blobs",
+                            index,
+                            "x",
+                            "50",
+                            VeilaField::RowU8,
+                            &json,
+                        ),
+                        self.veila_row_input(
+                            "veila-field-y",
+                            "background.layered.blobs",
+                            index,
+                            "y",
+                            "50",
+                            VeilaField::RowU8,
+                            &json,
+                        ),
+                        self.veila_row_input(
+                            "veila-field-size",
+                            "background.layered.blobs",
+                            index,
+                            "size",
+                            "36",
+                            VeilaField::RowU8,
+                            &json,
+                        ),
+                    ]
+                    .spacing(8),
+                ]
+                .spacing(6),
+            );
+        }
+        items = items.push(self.veila_list_add_button(
+            "veila-background-layered-blobs-add",
+            VeilaListKind::LayeredBlobs,
+        ));
+
+        items = items.push(text(self.tr("veila-now-playing", &[])).size(20));
+        for (heading, base, kind) in [
+            (
+                "veila-now-playing-include",
+                "now_playing.include_players",
+                VeilaListKind::NowPlayingInclude,
+            ),
+            (
+                "veila-now-playing-exclude",
+                "now_playing.exclude_players",
+                VeilaListKind::NowPlayingExclude,
+            ),
+        ] {
+            items = items.push(text(self.tr(heading, &[])).size(16));
+            for index in 0..json_array_len(&json, base) {
+                items = items.push(
+                    row![
+                        self.veila_row_input(
+                            "veila-field-value",
+                            base,
+                            index,
+                            "",
+                            "spotify",
+                            VeilaField::RowText,
+                            &json,
+                        ),
+                        self.veila_row_delete(kind, index),
+                    ]
+                    .spacing(8),
+                );
+            }
+            let add_label = if matches!(kind, VeilaListKind::NowPlayingInclude) {
+                "veila-now-playing-include-add"
+            } else {
+                "veila-now-playing-exclude-add"
+            };
+            items = items.push(self.veila_list_add_button(add_label, kind));
+        }
+
+        items = items.push(text(self.tr("veila-visuals", &[])).size(20));
+
+        items = items.push(text(self.tr("veila-visuals-input", &[])).size(18));
+        for (label, path, placeholder) in [
+            (
+                "veila-field-placeholder",
+                "visuals.input.placeholder",
+                "Password",
+            ),
+            (
+                "veila-field-reveal-hint",
+                "visuals.input.reveal_hint",
+                "Press any key",
+            ),
+            (
+                "veila-field-font-family",
+                "visuals.input.font_family",
+                "Google Sans Flex",
+            ),
+            (
+                "veila-field-background-color",
+                "visuals.input.background_color",
+                "rgba(...)",
+            ),
+            (
+                "veila-field-border-color",
+                "visuals.input.border_color",
+                "rgba(...)",
+            ),
+            (
+                "veila-field-mask-color",
+                "visuals.input.mask_color",
+                "#ffffff",
+            ),
+        ] {
+            items = items.push(self.veila_path_input(
+                label,
+                path,
+                placeholder,
+                VeilaField::PathText,
+                &json,
+            ));
+        }
+        items = items.push(self.veila_path_bool(
+            "veila-field-reveal-on-interaction",
+            "visuals.input.reveal_on_interaction",
+            false,
+            &json,
+        ));
+        items = items.push(self.veila_path_choice(
+            "veila-field-reveal-mode",
+            "visuals.input.reveal_mode",
+            VEILA_INPUT_REVEAL_MODES,
+            &json,
+        ));
+        items = items.push(self.veila_path_choice(
+            "veila-field-font-style",
+            "visuals.input.font_style",
+            VEILA_FONT_STYLES,
+            &json,
+        ));
+        for (label, path, placeholder) in [
+            (
+                "veila-field-font-weight",
+                "visuals.input.font_weight",
+                "400",
+            ),
+            ("veila-field-font-size", "visuals.input.font_size", "16"),
+            ("veila-field-width", "visuals.input.width", "310"),
+            ("veila-field-height", "visuals.input.height", "54"),
+            ("veila-field-radius", "visuals.input.radius", "10"),
+            (
+                "veila-field-border-width",
+                "visuals.input.border_width",
+                "0",
+            ),
+        ] {
+            items = items.push(self.veila_path_input(
+                label,
+                path,
+                placeholder,
+                VeilaField::PathU16,
+                &json,
+            ));
+        }
+        position_rows!(&json, "visuals.input");
+
+        items = items.push(text(self.tr("veila-visuals-avatar", &[])).size(18));
+        items = items.push(self.veila_path_bool(
+            "veila-field-enabled",
+            "visuals.avatar.enabled",
+            true,
+            &json,
+        ));
+        for (label, path, placeholder) in [
+            (
+                "veila-field-image-path",
+                "visuals.avatar.image_path",
+                "/path/avatar.png",
+            ),
+            (
+                "veila-field-background-color",
+                "visuals.avatar.background_color",
+                "rgba(...)",
+            ),
+            (
+                "veila-field-ring-color",
+                "visuals.avatar.ring_color",
+                "rgba(...)",
+            ),
+            (
+                "veila-field-icon-color",
+                "visuals.avatar.icon_color",
+                "rgba(...)",
+            ),
+        ] {
+            items = items.push(self.veila_path_input(
+                label,
+                path,
+                placeholder,
+                VeilaField::PathText,
+                &json,
+            ));
+        }
+        for (label, path, placeholder) in [
+            ("veila-field-size", "visuals.avatar.size", "150"),
+            ("veila-field-radius", "visuals.avatar.radius", "0"),
+            (
+                "veila-field-placeholder-padding",
+                "visuals.avatar.placeholder_padding",
+                "28",
+            ),
+            ("veila-field-ring-width", "visuals.avatar.ring_width", "0"),
+        ] {
+            items = items.push(self.veila_path_input(
+                label,
+                path,
+                placeholder,
+                VeilaField::PathU16,
+                &json,
+            ));
+        }
+        position_rows!(&json, "visuals.avatar");
+
+        items = items.push(text(self.tr("veila-visuals-username", &[])).size(18));
+        items = items.push(self.veila_path_bool(
+            "veila-field-enabled",
+            "visuals.username.enabled",
+            true,
+            &json,
+        ));
+        for (label, path, placeholder) in [
+            ("veila-field-text", "visuals.username.text", "username"),
+            (
+                "veila-field-font-family",
+                "visuals.username.font_family",
+                "Google Sans Flex",
+            ),
+            ("veila-field-color", "visuals.username.color", "rgba(...)"),
+        ] {
+            items = items.push(self.veila_path_input(
+                label,
+                path,
+                placeholder,
+                VeilaField::PathText,
+                &json,
+            ));
+        }
+        items = items.push(self.veila_path_choice(
+            "veila-field-font-style",
+            "visuals.username.font_style",
+            VEILA_FONT_STYLES,
+            &json,
+        ));
+        for (label, path, placeholder) in [
+            (
+                "veila-field-font-weight",
+                "visuals.username.font_weight",
+                "400",
+            ),
+            ("veila-field-font-size", "visuals.username.font_size", "28"),
+        ] {
+            items = items.push(self.veila_path_input(
+                label,
+                path,
+                placeholder,
+                VeilaField::PathU16,
+                &json,
+            ));
+        }
+        position_rows!(&json, "visuals.username");
+
+        items = items.push(text(self.tr("veila-visuals-clock", &[])).size(18));
+        items = items.push(self.veila_path_bool(
+            "veila-field-enabled",
+            "visuals.clock.enabled",
+            true,
+            &json,
+        ));
+        for (label, path, placeholder) in [
+            (
+                "veila-field-font-family",
+                "visuals.clock.font_family",
+                "Geom",
+            ),
+            ("veila-field-color", "visuals.clock.color", "rgba(...)"),
+        ] {
+            items = items.push(self.veila_path_input(
+                label,
+                path,
+                placeholder,
+                VeilaField::PathText,
+                &json,
+            ));
+        }
+        for (label, path, placeholder) in [
+            (
+                "veila-field-font-weight",
+                "visuals.clock.font_weight",
+                "600",
+            ),
+            ("veila-field-font-size", "visuals.clock.font_size", "88"),
+            (
+                "veila-field-meridiem-font-size",
+                "visuals.clock.meridiem_font_size",
+                "22",
+            ),
+        ] {
+            items = items.push(self.veila_path_input(
+                label,
+                path,
+                placeholder,
+                VeilaField::PathU16,
+                &json,
+            ));
+        }
+        for (label, path, placeholder) in [
+            ("veila-field-meridiem-x", "visuals.clock.meridiem_x", "6"),
+            ("veila-field-meridiem-y", "visuals.clock.meridiem_y", "7"),
+        ] {
+            items = items.push(self.veila_path_input(
+                label,
+                path,
+                placeholder,
+                VeilaField::PathI16,
+                &json,
+            ));
+        }
+        for (label, path, options) in [
+            (
+                "veila-field-font-style",
+                "visuals.clock.font_style",
+                VEILA_FONT_STYLES,
+            ),
+            (
+                "veila-field-style",
+                "visuals.clock.style",
+                VEILA_CLOCK_STYLES,
+            ),
+            (
+                "veila-field-format",
+                "visuals.clock.format",
+                VEILA_CLOCK_FORMATS,
+            ),
+        ] {
+            items = items.push(self.veila_path_choice(label, path, options, &json));
+        }
+        position_rows!(&json, "visuals.clock");
+
+        items = items.push(text(self.tr("veila-visuals-date", &[])).size(18));
+        items = items.push(self.veila_path_bool(
+            "veila-field-enabled",
+            "visuals.date.enabled",
+            true,
+            &json,
+        ));
+        items = items.push(self.veila_path_choice(
+            "veila-field-format",
+            "visuals.date.format",
+            VEILA_DATE_FORMATS,
+            &json,
+        ));
+        for (label, path, placeholder) in [
+            (
+                "veila-field-font-family",
+                "visuals.date.font_family",
+                "Geom",
+            ),
+            ("veila-field-color", "visuals.date.color", "rgba(...)"),
+        ] {
+            items = items.push(self.veila_path_input(
+                label,
+                path,
+                placeholder,
+                VeilaField::PathText,
+                &json,
+            ));
+        }
+        items = items.push(self.veila_path_choice(
+            "veila-field-font-style",
+            "visuals.date.font_style",
+            VEILA_FONT_STYLES,
+            &json,
+        ));
+        for (label, path, placeholder) in [
+            ("veila-field-font-weight", "visuals.date.font_weight", "600"),
+            ("veila-field-font-size", "visuals.date.font_size", "18"),
+        ] {
+            items = items.push(self.veila_path_input(
+                label,
+                path,
+                placeholder,
+                VeilaField::PathU16,
+                &json,
+            ));
+        }
+        position_rows!(&json, "visuals.date");
+
+        items = items.push(text(self.tr("veila-visuals-placeholder", &[])).size(18));
+        items = items.push(self.veila_path_bool(
+            "veila-field-enabled",
+            "visuals.placeholder.enabled",
+            true,
+            &json,
+        ));
+        items = items.push(self.veila_path_input(
+            "veila-field-color",
+            "visuals.placeholder.color",
+            "rgba(...)",
+            VeilaField::PathText,
+            &json,
+        ));
+
+        items = items.push(text(self.tr("veila-visuals-reveal", &[])).size(18));
+        items = items.push(self.veila_path_choice(
+            "veila-field-mode",
+            "visuals.reveal.mode",
+            VEILA_REVEAL_DISPLAY_MODES,
+            &json,
+        ));
+        for (label, path, placeholder) in [
+            (
+                "veila-field-text",
+                "visuals.reveal.text",
+                "Press any key or click to continue",
+            ),
+            ("veila-field-color", "visuals.reveal.color", "rgba(...)"),
+            (
+                "veila-field-font-family",
+                "visuals.reveal.font_family",
+                "Google Sans Flex",
+            ),
+        ] {
+            items = items.push(self.veila_path_input(
+                label,
+                path,
+                placeholder,
+                VeilaField::PathText,
+                &json,
+            ));
+        }
+        items = items.push(self.veila_path_choice(
+            "veila-field-font-style",
+            "visuals.reveal.font_style",
+            VEILA_FONT_STYLES,
+            &json,
+        ));
+        for (label, path, placeholder) in [
+            (
+                "veila-field-font-weight",
+                "visuals.reveal.font_weight",
+                "400",
+            ),
+            ("veila-field-font-size", "visuals.reveal.font_size", "16"),
+        ] {
+            items = items.push(self.veila_path_input(
+                label,
+                path,
+                placeholder,
+                VeilaField::PathU16,
+                &json,
+            ));
+        }
+
+        items = items.push(text(self.tr("veila-visuals-status", &[])).size(18));
+        items = items.push(self.veila_path_bool(
+            "veila-field-enabled",
+            "visuals.status.enabled",
+            true,
+            &json,
+        ));
+        items = items.push(self.veila_path_choice(
+            "veila-field-mode",
+            "visuals.status.mode",
+            VEILA_STATUS_DISPLAY_MODES,
+            &json,
+        ));
+        for (label, path) in [
+            ("veila-field-color", "visuals.status.color"),
+            ("veila-field-pending-color", "visuals.status.pending_color"),
+            (
+                "veila-field-rejected-color",
+                "visuals.status.rejected_color",
+            ),
+        ] {
+            items = items.push(self.veila_path_input(
+                label,
+                path,
+                "rgba(...)",
+                VeilaField::PathText,
+                &json,
+            ));
+        }
+        position_rows!(&json, "visuals.status");
+
+        for (heading, base, default) in [
+            ("veila-visuals-eye", "visuals.eye", true),
+            ("veila-visuals-caps-lock", "visuals.caps_lock", true),
+        ] {
+            items = items.push(text(self.tr(heading, &[])).size(18));
+            let enabled_path = if base == "visuals.eye" {
+                "visuals.eye.enabled"
+            } else {
+                "visuals.caps_lock.enabled"
+            };
+            let color_path = if base == "visuals.eye" {
+                "visuals.eye.color"
+            } else {
+                "visuals.caps_lock.color"
+            };
+            items = items.push(self.veila_path_bool(
+                "veila-field-enabled",
+                enabled_path,
+                default,
+                &json,
+            ));
+            items = items.push(self.veila_path_input(
+                "veila-field-color",
+                color_path,
+                "rgba(...)",
+                VeilaField::PathText,
+                &json,
+            ));
+        }
+
+        for (
+            heading,
+            base,
+            background_size_path,
+            background_color_path,
+            radius_path,
+            size_path,
+            color_path,
+        ) in [
+            (
+                "veila-visuals-keyboard",
+                "visuals.keyboard",
+                "visuals.keyboard.background_size",
+                "visuals.keyboard.background_color",
+                "visuals.keyboard.radius",
+                "visuals.keyboard.size",
+                "visuals.keyboard.color",
+            ),
+            (
+                "veila-visuals-battery",
+                "visuals.battery",
+                "visuals.battery.background_size",
+                "visuals.battery.background_color",
+                "visuals.battery.radius",
+                "visuals.battery.size",
+                "visuals.battery.color",
+            ),
+        ] {
+            items = items.push(text(self.tr(heading, &[])).size(18));
+            let enabled_path = if base == "visuals.keyboard" {
+                "visuals.keyboard.enabled"
+            } else {
+                "visuals.battery.enabled"
+            };
+            items =
+                items.push(self.veila_path_bool("veila-field-enabled", enabled_path, true, &json));
+            for (label, path, placeholder) in [
+                (
+                    "veila-field-background-color",
+                    background_color_path,
+                    "rgba(...)",
+                ),
+                ("veila-field-color", color_path, "rgba(...)"),
+            ] {
+                items = items.push(self.veila_path_input(
+                    label,
+                    path,
+                    placeholder,
+                    VeilaField::PathText,
+                    &json,
+                ));
+            }
+            for (label, path, placeholder) in [
+                ("veila-field-background-size", background_size_path, "46"),
+                ("veila-field-radius", radius_path, "23"),
+                ("veila-field-size", size_path, "16"),
+            ] {
+                items = items.push(self.veila_path_input(
+                    label,
+                    path,
+                    placeholder,
+                    VeilaField::PathU16,
+                    &json,
+                ));
+            }
+            let position_base = if base == "visuals.keyboard" {
+                "visuals.keyboard"
+            } else {
+                "visuals.battery"
+            };
+            if position_base == "visuals.keyboard" {
+                position_rows!(&json, "visuals.keyboard");
+            } else {
+                position_rows!(&json, "visuals.battery");
+            }
+        }
+
+        items = items.push(text(self.tr("veila-visuals-power-status", &[])).size(18));
+        items = items.push(self.veila_path_bool(
+            "veila-field-enabled",
+            "visuals.power_status.enabled",
+            false,
+            &json,
+        ));
+        position_rows!(&json, "visuals.power_status");
+
+        items = items.push(text(self.tr("veila-visuals-power", &[])).size(18));
+        power_button_group!(
+            &json,
+            "visuals.power.suspend",
+            "veila-visuals-power-suspend",
+            false
+        );
+        power_button_group!(
+            &json,
+            "visuals.power.reboot",
+            "veila-visuals-power-reboot",
+            true
+        );
+        power_button_group!(
+            &json,
+            "visuals.power.poweroff",
+            "veila-visuals-power-poweroff",
+            true
+        );
+
+        items = items.push(text(self.tr("veila-visuals-grid", &[])).size(18));
+        items = items.push(self.veila_path_bool(
+            "veila-field-enabled",
+            "visuals.grid.enabled",
+            false,
+            &json,
+        ));
+        items = items.push(self.veila_path_input(
+            "veila-field-cell-size",
+            "visuals.grid.cell_size",
+            "40",
+            VeilaField::PathU16,
+            &json,
+        ));
+        items = items.push(self.veila_path_input(
+            "veila-field-color",
+            "visuals.grid.color",
+            "rgba(...)",
+            VeilaField::PathText,
+            &json,
+        ));
+        items = items.push(self.veila_path_input(
+            "veila-field-major-every",
+            "visuals.grid.major_every",
+            "4",
+            VeilaField::PathU8,
+            &json,
+        ));
+        items = items.push(self.veila_path_input(
+            "veila-field-major-color",
+            "visuals.grid.major_color",
+            "rgba(...)",
+            VeilaField::PathText,
+            &json,
+        ));
+
+        items = items.push(text(self.tr("veila-visuals-weather", &[])).size(18));
+        items = items.push(text(self.tr("veila-visuals-weather-icon", &[])).size(16));
+        items = items.push(self.veila_path_bool(
+            "veila-field-enabled",
+            "visuals.weather.icon.enabled",
+            true,
+            &json,
+        ));
+        items = items.push(self.veila_path_input(
+            "veila-field-size",
+            "visuals.weather.icon.size",
+            "40",
+            VeilaField::PathU16,
+            &json,
+        ));
+        items = items.push(self.veila_path_input(
+            "veila-field-opacity",
+            "visuals.weather.icon.opacity",
+            "80",
+            VeilaField::PathU8,
+            &json,
+        ));
+        position_rows!(&json, "visuals.weather.icon");
+
+        items = items.push(text(self.tr("veila-visuals-weather-temperature", &[])).size(16));
+        items = items.push(self.veila_path_bool(
+            "veila-field-enabled",
+            "visuals.weather.temperature.enabled",
+            true,
+            &json,
+        ));
+        for (label, path, placeholder) in [
+            (
+                "veila-field-font-family",
+                "visuals.weather.temperature.font_family",
+                "Geom",
+            ),
+            (
+                "veila-field-color",
+                "visuals.weather.temperature.color",
+                "rgba(...)",
+            ),
+        ] {
+            items = items.push(self.veila_path_input(
+                label,
+                path,
+                placeholder,
+                VeilaField::PathText,
+                &json,
+            ));
+        }
+        items = items.push(self.veila_path_choice(
+            "veila-field-font-style",
+            "visuals.weather.temperature.font_style",
+            VEILA_FONT_STYLES,
+            &json,
+        ));
+        for (label, path, placeholder) in [
+            (
+                "veila-field-font-size",
+                "visuals.weather.temperature.font_size",
+                "40",
+            ),
+            (
+                "veila-field-font-weight",
+                "visuals.weather.temperature.font_weight",
+                "600",
+            ),
+            (
+                "veila-field-letter-spacing",
+                "visuals.weather.temperature.letter_spacing",
+                "0",
+            ),
+        ] {
+            items = items.push(self.veila_path_input(
+                label,
+                path,
+                placeholder,
+                VeilaField::PathU16,
+                &json,
+            ));
+        }
+        position_rows!(&json, "visuals.weather.temperature");
+
+        items = items.push(text(self.tr("veila-visuals-weather-location", &[])).size(16));
+        items = items.push(self.veila_path_bool(
+            "veila-field-enabled",
+            "visuals.weather.location.enabled",
+            true,
+            &json,
+        ));
+        for (label, path, placeholder) in [
+            (
+                "veila-field-font-family",
+                "visuals.weather.location.font_family",
+                "Google Sans Flex",
+            ),
+            (
+                "veila-field-color",
+                "visuals.weather.location.color",
+                "rgba(...)",
+            ),
+        ] {
+            items = items.push(self.veila_path_input(
+                label,
+                path,
+                placeholder,
+                VeilaField::PathText,
+                &json,
+            ));
+        }
+        items = items.push(self.veila_path_choice(
+            "veila-field-font-style",
+            "visuals.weather.location.font_style",
+            VEILA_FONT_STYLES,
+            &json,
+        ));
+        for (label, path, placeholder) in [
+            (
+                "veila-field-font-size",
+                "visuals.weather.location.font_size",
+                "22",
+            ),
+            (
+                "veila-field-font-weight",
+                "visuals.weather.location.font_weight",
+                "400",
+            ),
+        ] {
+            items = items.push(self.veila_path_input(
+                label,
+                path,
+                placeholder,
+                VeilaField::PathU16,
+                &json,
+            ));
+        }
+        position_rows!(&json, "visuals.weather.location");
+
+        items = items.push(text(self.tr("veila-visuals-backdrop", &[])).size(18));
+        for index in 0..json_array_len(&json, "visuals.backdrop") {
+            const BACKDROP: &str = "visuals.backdrop";
+            items = items.push(
+                column![
+                    row![
+                        self.veila_row_input(
+                            "veila-field-name",
+                            BACKDROP,
+                            index,
+                            "name",
+                            "card",
+                            VeilaField::RowText,
+                            &json,
+                        ),
+                        self.veila_row_delete(VeilaListKind::VisualsBackdrop, index),
+                    ]
+                    .spacing(8),
+                    self.veila_row_bool(
+                        "veila-field-enabled",
+                        BACKDROP,
+                        index,
+                        "enabled",
+                        true,
+                        &json,
+                    ),
+                    self.veila_row_choice(
+                        "veila-field-show-when",
+                        BACKDROP,
+                        index,
+                        "show_when",
+                        VEILA_BACKDROP_SHOW_WHEN,
+                        &json,
+                    ),
+                    self.veila_row_choice(
+                        "veila-field-mode",
+                        BACKDROP,
+                        index,
+                        "mode",
+                        VEILA_BACKDROP_MODES,
+                        &json,
+                    ),
+                    row![
+                        self.veila_row_input(
+                            "veila-field-color",
+                            BACKDROP,
+                            index,
+                            "color",
+                            "rgba(...)",
+                            VeilaField::RowText,
+                            &json,
+                        ),
+                        self.veila_row_input(
+                            "veila-field-border-color",
+                            BACKDROP,
+                            index,
+                            "border_color",
+                            "rgba(...)",
+                            VeilaField::RowText,
+                            &json,
+                        ),
+                    ]
+                    .spacing(8),
+                    row![
+                        self.veila_row_input(
+                            "veila-field-blur-strength",
+                            BACKDROP,
+                            index,
+                            "blur_strength",
+                            "12",
+                            VeilaField::RowU8,
+                            &json,
+                        ),
+                        self.veila_row_input(
+                            "veila-field-radius",
+                            BACKDROP,
+                            index,
+                            "radius",
+                            "10",
+                            VeilaField::RowU16,
+                            &json,
+                        ),
+                        self.veila_row_input(
+                            "veila-field-border-width",
+                            BACKDROP,
+                            index,
+                            "border_width",
+                            "0",
+                            VeilaField::RowU16,
+                            &json,
+                        ),
+                    ]
+                    .spacing(8),
+                    row![
+                        self.veila_row_bool(
+                            "veila-field-full-width",
+                            BACKDROP,
+                            index,
+                            "full_width",
+                            false,
+                            &json,
+                        ),
+                        self.veila_row_bool(
+                            "veila-field-full-height",
+                            BACKDROP,
+                            index,
+                            "full_height",
+                            false,
+                            &json,
+                        ),
+                    ]
+                    .spacing(8),
+                    row![
+                        self.veila_row_input(
+                            "veila-field-inset-top",
+                            BACKDROP,
+                            index,
+                            "inset_top",
+                            "0",
+                            VeilaField::RowU16,
+                            &json,
+                        ),
+                        self.veila_row_input(
+                            "veila-field-inset-bottom",
+                            BACKDROP,
+                            index,
+                            "inset_bottom",
+                            "0",
+                            VeilaField::RowU16,
+                            &json,
+                        ),
+                        self.veila_row_input(
+                            "veila-field-inset-left",
+                            BACKDROP,
+                            index,
+                            "inset_left",
+                            "0",
+                            VeilaField::RowU16,
+                            &json,
+                        ),
+                        self.veila_row_input(
+                            "veila-field-inset-right",
+                            BACKDROP,
+                            index,
+                            "inset_right",
+                            "0",
+                            VeilaField::RowU16,
+                            &json,
+                        ),
+                    ]
+                    .spacing(8),
+                    row![
+                        self.veila_row_input(
+                            "veila-field-width",
+                            BACKDROP,
+                            index,
+                            "width",
+                            "400",
+                            VeilaField::RowU16,
+                            &json,
+                        ),
+                        self.veila_row_input(
+                            "veila-field-height",
+                            BACKDROP,
+                            index,
+                            "height",
+                            "60",
+                            VeilaField::RowU16,
+                            &json,
+                        ),
+                        self.veila_row_input(
+                            "veila-field-rotate",
+                            BACKDROP,
+                            index,
+                            "rotate",
+                            "0",
+                            VeilaField::RowI16,
+                            &json,
+                        ),
+                        self.veila_row_input(
+                            "veila-field-z",
+                            BACKDROP,
+                            index,
+                            "z",
+                            "0",
+                            VeilaField::RowI16,
+                            &json,
+                        ),
+                    ]
+                    .spacing(8),
+                    row![
+                        self.veila_row_choice(
+                            "veila-field-halign",
+                            BACKDROP,
+                            index,
+                            "halign",
+                            VEILA_HORIZONTAL_ALIGN,
+                            &json,
+                        ),
+                        self.veila_row_choice(
+                            "veila-field-valign",
+                            BACKDROP,
+                            index,
+                            "valign",
+                            VEILA_VERTICAL_ALIGN,
+                            &json,
+                        ),
+                    ]
+                    .spacing(8),
+                    row![
+                        self.veila_row_input(
+                            "veila-field-x",
+                            BACKDROP,
+                            index,
+                            "x",
+                            "0",
+                            VeilaField::RowI16,
+                            &json,
+                        ),
+                        self.veila_row_input(
+                            "veila-field-y",
+                            BACKDROP,
+                            index,
+                            "y",
+                            "0",
+                            VeilaField::RowI16,
+                            &json,
+                        ),
+                        self.veila_row_input(
+                            "veila-field-relative-to",
+                            BACKDROP,
+                            index,
+                            "relative_to",
+                            "input",
+                            VeilaField::RowText,
+                            &json,
+                        ),
+                    ]
+                    .spacing(8),
+                ]
+                .spacing(6),
+            );
+        }
+        items =
+            items.push(self.veila_list_add_button(
+                "veila-visuals-backdrop-add",
+                VeilaListKind::VisualsBackdrop,
+            ));
+
+        items = items.push(text(self.tr("veila-visuals-layer", &[])).size(18));
+        for index in 0..json_array_len(&json, "visuals.layer") {
+            const LAYER: &str = "visuals.layer";
+            items = items.push(
+                column![
+                    row![
+                        self.veila_row_input(
+                            "veila-field-name",
+                            LAYER,
+                            index,
+                            "name",
+                            "header",
+                            VeilaField::RowText,
+                            &json,
+                        ),
+                        self.veila_row_delete(VeilaListKind::VisualsLayer, index),
+                    ]
+                    .spacing(8),
+                    row![
+                        self.veila_row_bool(
+                            "veila-field-enabled",
+                            LAYER,
+                            index,
+                            "enabled",
+                            true,
+                            &json,
+                        ),
+                        self.veila_row_choice(
+                            "veila-field-kind",
+                            LAYER,
+                            index,
+                            "kind",
+                            VEILA_LAYER_KINDS,
+                            &json,
+                        ),
+                    ]
+                    .spacing(8),
+                    row![
+                        self.veila_row_input(
+                            "veila-field-text",
+                            LAYER,
+                            index,
+                            "text",
+                            "text",
+                            VeilaField::RowText,
+                            &json,
+                        ),
+                        self.veila_row_input(
+                            "veila-field-font-family",
+                            LAYER,
+                            index,
+                            "font_family",
+                            "Rajdhani",
+                            VeilaField::RowText,
+                            &json,
+                        ),
+                    ]
+                    .spacing(8),
+                    row![
+                        self.veila_row_input(
+                            "veila-field-font-weight",
+                            LAYER,
+                            index,
+                            "font_weight",
+                            "400",
+                            VeilaField::RowU16,
+                            &json,
+                        ),
+                        self.veila_row_input(
+                            "veila-field-font-size",
+                            LAYER,
+                            index,
+                            "font_size",
+                            "24",
+                            VeilaField::RowU16,
+                            &json,
+                        ),
+                        self.veila_row_choice(
+                            "veila-field-font-style",
+                            LAYER,
+                            index,
+                            "font_style",
+                            VEILA_FONT_STYLES,
+                            &json,
+                        ),
+                    ]
+                    .spacing(8),
+                    row![
+                        self.veila_row_input(
+                            "veila-field-color",
+                            LAYER,
+                            index,
+                            "color",
+                            "rgba(...)",
+                            VeilaField::RowText,
+                            &json,
+                        ),
+                        self.veila_row_input(
+                            "veila-field-background-color",
+                            LAYER,
+                            index,
+                            "background_color",
+                            "rgba(...)",
+                            VeilaField::RowText,
+                            &json,
+                        ),
+                    ]
+                    .spacing(8),
+                    row![
+                        self.veila_row_input(
+                            "veila-field-width",
+                            LAYER,
+                            index,
+                            "width",
+                            "100",
+                            VeilaField::RowU16,
+                            &json,
+                        ),
+                        self.veila_row_input(
+                            "veila-field-height",
+                            LAYER,
+                            index,
+                            "height",
+                            "30",
+                            VeilaField::RowU16,
+                            &json,
+                        ),
+                        self.veila_row_input(
+                            "veila-field-padding",
+                            LAYER,
+                            index,
+                            "padding",
+                            "0",
+                            VeilaField::RowU16,
+                            &json,
+                        ),
+                        self.veila_row_input(
+                            "veila-field-radius",
+                            LAYER,
+                            index,
+                            "radius",
+                            "0",
+                            VeilaField::RowU16,
+                            &json,
+                        ),
+                    ]
+                    .spacing(8),
+                    row![
+                        self.veila_row_input(
+                            "veila-field-z",
+                            LAYER,
+                            index,
+                            "z",
+                            "0",
+                            VeilaField::RowI16,
+                            &json,
+                        ),
+                        self.veila_row_choice(
+                            "veila-field-halign",
+                            LAYER,
+                            index,
+                            "halign",
+                            VEILA_HORIZONTAL_ALIGN,
+                            &json,
+                        ),
+                        self.veila_row_choice(
+                            "veila-field-valign",
+                            LAYER,
+                            index,
+                            "valign",
+                            VEILA_VERTICAL_ALIGN,
+                            &json,
+                        ),
+                    ]
+                    .spacing(8),
+                    row![
+                        self.veila_row_input(
+                            "veila-field-x",
+                            LAYER,
+                            index,
+                            "x",
+                            "0",
+                            VeilaField::RowI16,
+                            &json,
+                        ),
+                        self.veila_row_input(
+                            "veila-field-y",
+                            LAYER,
+                            index,
+                            "y",
+                            "0",
+                            VeilaField::RowI16,
+                            &json,
+                        ),
+                        self.veila_row_input(
+                            "veila-field-relative-to",
+                            LAYER,
+                            index,
+                            "relative_to",
+                            "backdrop",
+                            VeilaField::RowText,
+                            &json,
+                        ),
+                    ]
+                    .spacing(8),
+                ]
+                .spacing(6),
+            );
+        }
+        items = items.push(
+            self.veila_list_add_button("veila-visuals-layer-add", VeilaListKind::VisualsLayer),
+        );
+
+        items = items.push(text(self.tr("veila-visuals-now-playing", &[])).size(18));
+        items = items.push(self.veila_path_bool(
+            "veila-field-enabled",
+            "visuals.now_playing.enabled",
+            true,
+            &json,
+        ));
+        items = items.push(self.veila_path_input(
+            "veila-field-fade-duration",
+            "visuals.now_playing.fade_duration_ms",
+            "320",
+            VeilaField::PathU16,
+            &json,
+        ));
+        items = items.push(text(self.tr("veila-visuals-now-playing-artwork", &[])).size(16));
+        items = items.push(self.veila_path_bool(
+            "veila-field-enabled",
+            "visuals.now_playing.artwork.enabled",
+            true,
+            &json,
+        ));
+        for (label, path, placeholder) in [
+            ("veila-field-size", "visuals.now_playing.artwork.size", "44"),
+            (
+                "veila-field-radius",
+                "visuals.now_playing.artwork.radius",
+                "8",
+            ),
+        ] {
+            items = items.push(self.veila_path_input(
+                label,
+                path,
+                placeholder,
+                VeilaField::PathU16,
+                &json,
+            ));
+        }
+        items = items.push(self.veila_path_input(
+            "veila-field-opacity",
+            "visuals.now_playing.artwork.opacity",
+            "90",
+            VeilaField::PathU8,
+            &json,
+        ));
+        position_rows!(&json, "visuals.now_playing.artwork");
+        now_playing_text_group!(
+            &json,
+            "visuals.now_playing.artist",
+            "veila-visuals-now-playing-artist"
+        );
+        now_playing_text_group!(
+            &json,
+            "visuals.now_playing.title",
+            "veila-visuals-now-playing-title"
+        );
+
+        items = items.push(text(self.tr("veila-visuals-outputs", &[])).size(18));
+        items = items.push(self.veila_path_choice(
+            "veila-field-ui-mode",
+            "visuals.outputs.ui_mode",
+            VEILA_OUTPUT_UI_MODES,
+            &json,
+        ));
+        items = items.push(self.veila_path_input(
+            "veila-field-ui-output",
+            "visuals.outputs.ui_output",
+            "eDP-1",
+            VeilaField::PathText,
+            &json,
+        ));
+
+        items = items.push(text(self.tr("veila-visuals-palette", &[])).size(18));
+        for (label, path) in [
+            ("veila-field-foreground", "visuals.palette.foreground"),
+            ("veila-field-muted", "visuals.palette.muted"),
+            ("veila-field-pending", "visuals.palette.pending"),
+            ("veila-field-rejected", "visuals.palette.rejected"),
+        ] {
+            items = items.push(self.veila_path_input(
+                label,
+                path,
+                "rgba(...)",
+                VeilaField::PathText,
+                &json,
+            ));
+        }
         items = items.push(self.view_editor_actions(Component::Veila, dirty));
         if let Some(state) = &self.validation
             && state.component == Component::Veila
@@ -7483,6 +9441,140 @@ impl App {
         ]
         .spacing(8)
         .into()
+    }
+
+    fn veila_path_input(
+        &self,
+        label: &str,
+        path: &'static str,
+        placeholder: &str,
+        make: fn(&'static str) -> VeilaField,
+        json: &JsonValue,
+    ) -> Element<'_, Message> {
+        let value = json_text(json, path);
+        let field = make(path);
+        row![
+            text(self.tr(label, &[])),
+            text_input(placeholder, &value)
+                .on_input(move |value| Message::VeilaText(field, value))
+                .width(Fill),
+        ]
+        .spacing(8)
+        .into()
+    }
+
+    fn veila_path_choice(
+        &self,
+        label: &str,
+        path: &'static str,
+        options: &[&str],
+        json: &JsonValue,
+    ) -> Element<'_, Message> {
+        let options: Vec<String> = options.iter().map(|option| (*option).to_owned()).collect();
+        let value = json_choice(json, path);
+        row![
+            text(self.tr(label, &[])),
+            pick_list(options, value, move |value| Message::VeilaChoice(
+                VeilaField::PathChoice(path),
+                value,
+            ))
+            .width(Fill),
+        ]
+        .spacing(8)
+        .into()
+    }
+
+    fn veila_path_bool(
+        &self,
+        label: &str,
+        path: &'static str,
+        default: bool,
+        json: &JsonValue,
+    ) -> Element<'_, Message> {
+        checkbox(json_bool(json, path, default))
+            .label(self.tr(label, &[]))
+            .on_toggle(move |value| Message::VeilaBool(VeilaField::PathBool(path), value))
+            .into()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn veila_row_input(
+        &self,
+        label: &str,
+        base: &'static str,
+        index: usize,
+        field_name: &'static str,
+        placeholder: &str,
+        make: fn(&'static str, usize, &'static str) -> VeilaField,
+        json: &JsonValue,
+    ) -> Element<'_, Message> {
+        let path = veila_row_path(base, index, field_name);
+        let value = json_text(json, &path);
+        let field = make(base, index, field_name);
+        row![
+            text(self.tr(label, &[])),
+            text_input(placeholder, &value)
+                .on_input(move |value| Message::VeilaText(field, value))
+                .width(Fill),
+        ]
+        .spacing(8)
+        .into()
+    }
+
+    fn veila_row_choice(
+        &self,
+        label: &str,
+        base: &'static str,
+        index: usize,
+        field_name: &'static str,
+        options: &[&str],
+        json: &JsonValue,
+    ) -> Element<'_, Message> {
+        let options: Vec<String> = options.iter().map(|option| (*option).to_owned()).collect();
+        let path = veila_row_path(base, index, field_name);
+        let value = json_choice(json, &path);
+        let field = VeilaField::RowChoice(base, index, field_name);
+        row![
+            text(self.tr(label, &[])),
+            pick_list(options, value, move |value| Message::VeilaChoice(
+                field, value
+            ))
+            .width(Fill),
+        ]
+        .spacing(8)
+        .into()
+    }
+
+    fn veila_row_bool(
+        &self,
+        label: &str,
+        base: &'static str,
+        index: usize,
+        field_name: &'static str,
+        default: bool,
+        json: &JsonValue,
+    ) -> Element<'_, Message> {
+        let path = veila_row_path(base, index, field_name);
+        checkbox(json_bool(json, &path, default))
+            .label(self.tr(label, &[]))
+            .on_toggle(move |value| {
+                Message::VeilaBool(VeilaField::RowBool(base, index, field_name), value)
+            })
+            .into()
+    }
+
+    fn veila_row_delete(&self, kind: VeilaListKind, index: usize) -> Element<'_, Message> {
+        button(text(self.tr("delete", &[])))
+            .style(theme::danger_button)
+            .on_press(Message::VeilaListDelete(kind, index))
+            .into()
+    }
+
+    fn veila_list_add_button(&self, label: &str, kind: VeilaListKind) -> Element<'_, Message> {
+        button(text(self.tr(label, &[])))
+            .style(theme::primary_button)
+            .on_press(Message::VeilaListAdd(kind))
+            .into()
     }
 
     fn view_regreet(&self) -> Element<'_, Message> {
@@ -8437,35 +10529,6 @@ impl App {
             );
         }
 
-        for (label, checked, field) in [
-            (
-                "niri-clipboard-disable-primary",
-                values.clipboard_disable_primary.unwrap_or(false),
-                NiriField::ClipboardDisablePrimary,
-            ),
-            (
-                "niri-xwayland-off",
-                values.xwayland_satellite_off.unwrap_or(false),
-                NiriField::XwaylandOff,
-            ),
-            (
-                "niri-disable-power-key",
-                values.input_disable_power_key.unwrap_or(false),
-                NiriField::InputDisablePowerKey,
-            ),
-            (
-                "niri-workspace-back-and-forth",
-                values.input_workspace_back_and_forth.unwrap_or(false),
-                NiriField::InputWorkspaceBackAndForth,
-            ),
-        ] {
-            items = items.push(
-                checkbox(checked)
-                    .label(self.tr(label, &[]))
-                    .on_toggle(move |value| Message::NiriBool(field, value)),
-            );
-        }
-
         items = items.push(text(self.tr("niri-layout-style", &[])).size(20));
         for (label, value, field) in [
             (
@@ -9297,62 +11360,34 @@ impl App {
             );
         }
         items = items.push(text(self.tr("niri-touch", &[])).size(20));
-        for (label, checked, field) in [
-            (
-                "niri-touch-off",
-                values.input_touch.off.unwrap_or(false),
-                NiriField::TouchOff,
-            ),
-            (
-                "niri-touch-tap",
-                values.input_touch.tap.unwrap_or(false),
-                NiriField::TouchTap,
-            ),
-            (
-                "niri-touch-dwt",
-                values.input_touch.dwt.unwrap_or(false),
-                NiriField::TouchDwt,
-            ),
-            (
-                "niri-touch-dwtp",
-                values.input_touch.dwtp.unwrap_or(false),
-                NiriField::TouchDwtp,
-            ),
-            (
-                "niri-touch-drag-lock",
-                values.input_touch.drag_lock.unwrap_or(false),
-                NiriField::TouchDragLock,
-            ),
-            (
-                "niri-touch-natural-scroll",
-                values.input_touch.natural_scroll.unwrap_or(false),
-                NiriField::TouchNaturalScroll,
-            ),
-            (
-                "niri-touch-left-handed",
-                values.input_touch.left_handed.unwrap_or(false),
-                NiriField::TouchLeftHanded,
-            ),
-            (
-                "niri-touch-disabled-external",
+        items = items.push(self.niri_text_field(
+            "niri-touch-map-output",
+            values.input_touch.map_to_output.clone().unwrap_or_default(),
+            NiriField::TouchMapOutput,
+        ));
+        items = items.push(
+            self.niri_text_field(
+                "niri-touch-calibration",
                 values
                     .input_touch
-                    .disabled_on_external_mouse
-                    .unwrap_or(false),
-                NiriField::TouchDisabledOnExternalMouse,
+                    .calibration_matrix
+                    .as_ref()
+                    .map(|matrix| {
+                        matrix
+                            .iter()
+                            .map(ToString::to_string)
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    })
+                    .unwrap_or_default(),
+                NiriField::TouchCalibration,
             ),
-            (
-                "niri-touch-middle-emulation",
-                values.input_touch.middle_emulation.unwrap_or(false),
-                NiriField::TouchMiddleEmulation,
-            ),
-        ] {
-            items = items.push(
-                checkbox(checked)
-                    .label(self.tr(label, &[]))
-                    .on_toggle(move |value| Message::NiriBool(field, value)),
-            );
-        }
+        );
+        items = items.push(
+            checkbox(values.input_touch.off.unwrap_or(false))
+                .label(self.tr("niri-touch-off", &[]))
+                .on_toggle(|value| Message::NiriBool(NiriField::TouchOff, value)),
+        );
         items = items.push(text(self.tr("niri-workspaces", &[])).size(20));
         for (index, workspace) in values.workspaces.iter().enumerate() {
             for (label, value, field) in [
@@ -9437,9 +11472,19 @@ impl App {
                     NiriWindowRuleField::BorderWidth,
                 ),
                 (
-                    "niri-rule-border-color",
-                    rule.border_color.clone().unwrap_or_default(),
-                    NiriWindowRuleField::BorderColor,
+                    "niri-rule-border-active-color",
+                    rule.border_active_color.clone().unwrap_or_default(),
+                    NiriWindowRuleField::BorderActiveColor,
+                ),
+                (
+                    "niri-rule-border-inactive-color",
+                    rule.border_inactive_color.clone().unwrap_or_default(),
+                    NiriWindowRuleField::BorderInactiveColor,
+                ),
+                (
+                    "niri-rule-border-urgent-color",
+                    rule.border_urgent_color.clone().unwrap_or_default(),
+                    NiriWindowRuleField::BorderUrgentColor,
                 ),
                 (
                     "niri-rule-focus-width",
@@ -9447,9 +11492,19 @@ impl App {
                     NiriWindowRuleField::FocusRingWidth,
                 ),
                 (
-                    "niri-rule-focus-color",
-                    rule.focus_ring_color.clone().unwrap_or_default(),
-                    NiriWindowRuleField::FocusRingColor,
+                    "niri-rule-focus-active-color",
+                    rule.focus_ring_active_color.clone().unwrap_or_default(),
+                    NiriWindowRuleField::FocusRingActiveColor,
+                ),
+                (
+                    "niri-rule-focus-inactive-color",
+                    rule.focus_ring_inactive_color.clone().unwrap_or_default(),
+                    NiriWindowRuleField::FocusRingInactiveColor,
+                ),
+                (
+                    "niri-rule-focus-urgent-color",
+                    rule.focus_ring_urgent_color.clone().unwrap_or_default(),
+                    NiriWindowRuleField::FocusRingUrgentColor,
                 ),
                 (
                     "niri-rule-tab-active",
@@ -9892,67 +11947,6 @@ impl App {
                         .width(Fill),
                 ]
                 .spacing(8),
-            );
-        }
-        for (label, value, field) in [
-            (
-                "niri-touch-click-method",
-                values.input_touch.click_method.clone().unwrap_or_default(),
-                NiriField::TouchClickMethod,
-            ),
-            (
-                "niri-touch-accel-speed",
-                number_text(values.input_touch.accel_speed),
-                NiriField::TouchAccelSpeed,
-            ),
-            (
-                "niri-touch-accel-profile",
-                values.input_touch.accel_profile.clone().unwrap_or_default(),
-                NiriField::TouchAccelProfile,
-            ),
-            (
-                "niri-touch-scroll-method",
-                values.input_touch.scroll_method.clone().unwrap_or_default(),
-                NiriField::TouchScrollMethod,
-            ),
-            (
-                "niri-touch-scroll-button",
-                number_text(values.input_touch.scroll_button),
-                NiriField::TouchScrollButton,
-            ),
-            (
-                "niri-touch-tap-map",
-                values
-                    .input_touch
-                    .tap_button_map
-                    .clone()
-                    .unwrap_or_default(),
-                NiriField::TouchTapButtonMap,
-            ),
-            (
-                "niri-touch-scroll-factor",
-                number_text(values.input_touch.scroll_factor),
-                NiriField::TouchScrollFactor,
-            ),
-        ] {
-            items = items.push(self.niri_text_field(label, value, field));
-        }
-        for (label, checked, field) in [
-            (
-                "niri-touch-drag",
-                values.input_touch.drag.unwrap_or(false),
-                NiriField::TouchDrag,
-            ),
-            (
-                "niri-touch-scroll-lock",
-                values.input_touch.scroll_button_lock.unwrap_or(false),
-                NiriField::TouchScrollButtonLock,
-            ),
-        ] {
-            items = items.push(
-                checkbox(checked)
-                    .label(self.tr(label, &[]))
-                    .on_toggle(move |value| Message::NiriBool(field, value)),
             );
         }
         items = items.push(
@@ -12212,42 +14206,18 @@ fn query_niri_version(niri: &Option<PathBuf>) -> Option<String> {
 }
 
 fn split_quoted(value: &str) -> Vec<String> {
-    let mut parts = Vec::new();
-    let mut current = String::new();
-    let mut quote = None;
-    let mut escaped = false;
-    for character in value.chars() {
-        if escaped {
-            current.push(character);
-            escaped = false;
-            continue;
-        }
-        if character == '\\' && quote != Some('\'') {
-            escaped = true;
-            continue;
-        }
-        if let Some(delimiter) = quote {
-            if character == delimiter {
-                quote = None;
-            } else {
-                current.push(character);
-            }
-            continue;
-        }
-        match character {
-            '"' | '\'' => quote = Some(character),
-            c if c.is_whitespace() => {
-                if !current.is_empty() {
-                    parts.push(std::mem::take(&mut current));
-                }
-            }
-            _ => current.push(character),
-        }
-    }
-    if !current.is_empty() {
-        parts.push(current);
-    }
-    parts
+    niri::split_argv(value)
+}
+
+fn parse_calibration_matrix(value: &str) -> Option<Vec<f64>> {
+    let matrix: Vec<f64> = value
+        .split(',')
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+        .map(|item| item.parse::<f64>())
+        .collect::<Result<_, _>>()
+        .ok()?;
+    (matrix.len() == 6).then_some(matrix)
 }
 
 fn split_actions(value: &str) -> Vec<&str> {
@@ -12478,6 +14448,210 @@ fn niri_animation_mut(
         NiriAnimationKind::OverviewOpenClose => Some(&mut values.animations_overview_open_close),
         NiriAnimationKind::RecentWindowsClose => Some(&mut values.animations_recent_windows_close),
     }
+}
+
+pub const VEILA_BACKGROUND_MODES: &[&str] =
+    &["bundled", "file", "gradient", "layered", "radial", "solid"];
+pub const VEILA_BACKGROUND_SCALINGS: &[&str] = &["fill", "fit", "center", "tile", "stretch"];
+pub const VEILA_SLIDESHOW_ORDERS: &[&str] = &["sequence", "random"];
+pub const VEILA_SLIDESHOW_MODES: &[&str] = &["timed", "lock_only"];
+pub const VEILA_LAYERED_BASE_MODES: &[&str] = &["gradient", "radial", "solid"];
+pub const VEILA_HORIZONTAL_ALIGN: &[&str] = &["center", "left", "right"];
+pub const VEILA_VERTICAL_ALIGN: &[&str] = &["top", "center", "bottom"];
+pub const VEILA_FONT_STYLES: &[&str] = &["normal", "italic"];
+pub const VEILA_INPUT_REVEAL_MODES: &[&str] = &["input", "full"];
+pub const VEILA_REVEAL_DISPLAY_MODES: &[&str] = &["shown", "hidden"];
+pub const VEILA_STATUS_DISPLAY_MODES: &[&str] = &["inline", "external", "hidden"];
+pub const VEILA_CLOCK_STYLES: &[&str] = &["standard", "stacked"];
+pub const VEILA_CLOCK_FORMATS: &[&str] = &["24h", "12h"];
+pub const VEILA_DATE_FORMATS: &[&str] = &[
+    "long",
+    "iso",
+    "dmy-dots",
+    "ymd-dots",
+    "mdy-slash",
+    "dmy-slash",
+    "short",
+];
+pub const VEILA_BACKDROP_MODES: &[&str] = &["solid", "blur"];
+pub const VEILA_BACKDROP_SHOW_WHEN: &[&str] = &["always", "battery", "now_playing", "weather"];
+pub const VEILA_LAYER_KINDS: &[&str] = &["text", "icon"];
+pub const VEILA_OUTPUT_UI_MODES: &[&str] = &["all", "single"];
+
+fn veila_row_path(base: &str, index: usize, field: &str) -> String {
+    if field.is_empty() {
+        format!("{base}[{index}]")
+    } else {
+        format!("{base}[{index}].{field}")
+    }
+}
+
+#[derive(Debug)]
+enum JsonPathToken {
+    Key(String),
+    Index(usize),
+}
+
+fn parse_json_path(path: &str) -> Vec<JsonPathToken> {
+    let mut tokens = Vec::new();
+    for segment in path.split('.').filter(|segment| !segment.is_empty()) {
+        let mut rest = segment;
+        while let Some(open) = rest.find('[') {
+            if open > 0 {
+                tokens.push(JsonPathToken::Key(rest[..open].to_owned()));
+            }
+            let after_open = &rest[open + 1..];
+            let Some(close) = after_open.find(']') else {
+                tokens.push(JsonPathToken::Key(rest[open..].to_owned()));
+                rest = "";
+                break;
+            };
+            match after_open[..close].parse::<usize>() {
+                Ok(index) => tokens.push(JsonPathToken::Index(index)),
+                Err(_) => {
+                    tokens.push(JsonPathToken::Key(rest[open..].to_owned()));
+                    rest = "";
+                    break;
+                }
+            }
+            rest = &after_open[close + 1..];
+        }
+        if !rest.is_empty() {
+            tokens.push(JsonPathToken::Key(rest.to_owned()));
+        }
+    }
+    tokens
+}
+
+fn json_get_path<'a>(root: &'a JsonValue, path: &str) -> Option<&'a JsonValue> {
+    let mut current = root;
+    for token in parse_json_path(path) {
+        current = match token {
+            JsonPathToken::Key(key) => current.as_object()?.get(&key)?,
+            JsonPathToken::Index(index) => current.as_array()?.get(index)?,
+        };
+    }
+    Some(current)
+}
+
+fn json_set_path(root: &mut JsonValue, path: &str, value: Option<JsonValue>) {
+    let tokens = parse_json_path(path);
+    json_set_tokens(root, &tokens, value);
+}
+
+fn json_set_tokens(root: &mut JsonValue, tokens: &[JsonPathToken], value: Option<JsonValue>) {
+    let Some((first, rest)) = tokens.split_first() else {
+        return;
+    };
+    match first {
+        JsonPathToken::Key(key) => {
+            if root.is_null() {
+                *root = JsonValue::Object(JsonMap::new());
+            }
+            let Some(object) = root.as_object_mut() else {
+                return;
+            };
+            if rest.is_empty() {
+                match value {
+                    Some(value) => {
+                        object.insert(key.clone(), value);
+                    }
+                    None => {
+                        object.remove(key);
+                    }
+                }
+            } else {
+                let entry = object.entry(key.clone()).or_insert(JsonValue::Null);
+                json_set_tokens(entry, rest, value);
+            }
+        }
+        JsonPathToken::Index(index) => {
+            let Some(array) = root.as_array_mut() else {
+                return;
+            };
+            let Some(entry) = array.get_mut(*index) else {
+                return;
+            };
+            if rest.is_empty() {
+                *entry = value.unwrap_or(JsonValue::Null);
+            } else {
+                json_set_tokens(entry, rest, value);
+            }
+        }
+    }
+}
+
+fn json_array_mut<'a>(root: &'a mut JsonValue, path: &str) -> Option<&'a mut Vec<JsonValue>> {
+    let mut current = root;
+    for token in parse_json_path(path) {
+        match token {
+            JsonPathToken::Key(key) => {
+                if current.is_null() {
+                    *current = JsonValue::Object(JsonMap::new());
+                }
+                current = current
+                    .as_object_mut()?
+                    .entry(key)
+                    .or_insert(JsonValue::Null);
+            }
+            JsonPathToken::Index(index) => {
+                current = current.as_array_mut()?.get_mut(index)?;
+            }
+        }
+    }
+    if current.is_null() {
+        *current = JsonValue::Array(Vec::new());
+    }
+    current.as_array_mut()
+}
+
+fn prune_json(value: &mut JsonValue) {
+    match value {
+        JsonValue::Object(map) => {
+            map.retain(|_, entry| !entry.is_null());
+            for entry in map.values_mut() {
+                prune_json(entry);
+            }
+            map.retain(|_, entry| match entry {
+                JsonValue::Object(child) => !child.is_empty(),
+                JsonValue::Array(child) => !child.is_empty(),
+                _ => true,
+            });
+        }
+        JsonValue::Array(items) => {
+            for item in items {
+                prune_json(item);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn json_text(root: &JsonValue, path: &str) -> String {
+    match json_get_path(root, path) {
+        Some(JsonValue::String(value)) => value.clone(),
+        Some(JsonValue::Number(value)) => value.to_string(),
+        Some(JsonValue::Bool(value)) => value.to_string(),
+        _ => String::new(),
+    }
+}
+
+fn json_choice(root: &JsonValue, path: &str) -> Option<String> {
+    json_get_path(root, path)
+        .and_then(JsonValue::as_str)
+        .map(str::to_owned)
+}
+
+fn json_bool(root: &JsonValue, path: &str, default: bool) -> bool {
+    json_get_path(root, path)
+        .and_then(JsonValue::as_bool)
+        .unwrap_or(default)
+}
+
+fn json_array_len(root: &JsonValue, path: &str) -> usize {
+    json_get_path(root, path)
+        .and_then(JsonValue::as_array)
+        .map_or(0, Vec::len)
 }
 
 fn is_image_path(path: &std::path::Path) -> bool {

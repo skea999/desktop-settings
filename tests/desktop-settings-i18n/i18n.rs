@@ -72,6 +72,34 @@ fn catalogs_have_identical_keys() {
 }
 
 #[test]
+fn veila_background_and_visuals_keys_exist_in_both_locales() {
+    let keys = [
+        "veila-background",
+        "veila-background-layered-base-mode",
+        "veila-background-slideshow-files-add",
+        "veila-now-playing-include-add",
+        "veila-visuals",
+        "veila-visuals-backdrop-add",
+        "veila-visuals-layer-add",
+        "veila-field-halign",
+        "veila-field-relative-to",
+        "veila-field-opacity",
+        "veila-field-letter-spacing",
+        "veila-visuals-weather-temperature",
+    ];
+    for locale in [Locale::EnUs, Locale::ItIt] {
+        let translator = Translator::new(locale).expect("load catalog");
+        for key in keys {
+            assert!(
+                translator.try_text(key).is_some(),
+                "missing {key} in {}",
+                locale.tag()
+            );
+        }
+    }
+}
+
+#[test]
 fn every_gui_catalog_key_exists_in_both_locales() {
     let source = include_str!("../../src/desktop-settings-gui/app.rs");
     let mut keys = BTreeSet::new();

@@ -134,6 +134,9 @@ pub enum Command {
         /// Parent rule identity for rule exclude operations.
         #[arg(long, value_name = "NAME")]
         rule: Option<String>,
+        /// Parent rule index for ambiguous rule exclude operations.
+        #[arg(long, value_name = "INDEX")]
+        rule_index: Option<usize>,
         /// JSON object for add/update.
         #[arg(long, value_name = "JSON")]
         data: Option<String>,
@@ -204,10 +207,27 @@ pub enum ItemKind {
     LayerRules,
     WindowExcludes,
     LayerExcludes,
+    LayoutPresetColumnWidths,
+    LayoutPresetWindowHeights,
+    SwitchLidOpen,
+    SwitchLidClose,
+    SwitchTabletModeOn,
+    SwitchTabletModeOff,
+    OutputHotCorners,
+    OutputModeline,
+    TabletCalibrationMatrix,
+    TouchCalibrationMatrix,
     CustomModules,
     CustomButtons,
     Env,
     WebSearch,
+    BackgroundOutputs,
+    SlideshowFiles,
+    LayeredBlobs,
+    NowPlayingInclude,
+    NowPlayingExclude,
+    VisualsBackdrop,
+    VisualsLayer,
 }
 
 /// Applications subcommands.
@@ -374,6 +394,7 @@ fn execute(cli: Cli) -> Result<ExitCode, CliError> {
             key,
             index,
             rule,
+            rule_index,
             data,
             to,
             config,
@@ -385,6 +406,7 @@ fn execute(cli: Cli) -> Result<ExitCode, CliError> {
             key.as_deref(),
             index,
             rule.as_deref(),
+            rule_index,
             data.as_deref(),
             to,
             config.as_deref(),
@@ -788,7 +810,9 @@ fn set_niri_value(values: &mut NiriValues, path: &str, value: &str) -> Result<()
     let number = || {
         value
             .parse::<f64>()
-            .map_err(|_| failure(format!("{path} needs a number")))
+            .ok()
+            .filter(|number| number.is_finite())
+            .ok_or_else(|| failure(format!("{path} needs a finite number")))
     };
     let integer = || {
         value
@@ -998,40 +1022,13 @@ fn set_niri_value(values: &mut NiriValues, path: &str, value: &str) -> Result<()
         "input.tablet.map-to-output" => values.input_tablet.map_to_output = Some(string()),
         "input.tablet.left-handed" => values.input_tablet.left_handed = Some(boolean()?),
         "input.tablet.calibration-matrix" => {
-            let matrix: Vec<f64> = value
-                .split(',')
-                .map(str::trim)
-                .filter(|item| !item.is_empty())
-                .map(|item| item.parse::<f64>())
-                .collect::<Result<_, _>>()
-                .map_err(|_| failure("calibration-matrix needs 6 numbers"))?;
-            if matrix.len() != 6 {
-                return Err(failure("calibration-matrix needs 6 numbers"));
-            }
-            values.input_tablet.calibration_matrix = Some(matrix);
+            values.input_tablet.calibration_matrix = Some(parse_calibration_matrix(value)?);
         }
         "input.touch.off" => values.input_touch.off = Some(boolean()?),
-        "input.touch.tap" => values.input_touch.tap = Some(boolean()?),
-        "input.touch.dwt" => values.input_touch.dwt = Some(boolean()?),
-        "input.touch.dwtp" => values.input_touch.dwtp = Some(boolean()?),
-        "input.touch.drag-lock" => values.input_touch.drag_lock = Some(boolean()?),
-        "input.touch.natural-scroll" => values.input_touch.natural_scroll = Some(boolean()?),
-        "input.touch.left-handed" => values.input_touch.left_handed = Some(boolean()?),
-        "input.touch.disabled-on-external-mouse" => {
-            values.input_touch.disabled_on_external_mouse = Some(boolean()?);
+        "input.touch.map-to-output" => values.input_touch.map_to_output = Some(string()),
+        "input.touch.calibration-matrix" => {
+            values.input_touch.calibration_matrix = Some(parse_calibration_matrix(value)?);
         }
-        "input.touch.middle-emulation" => values.input_touch.middle_emulation = Some(boolean()?),
-        "input.touch.drag" => values.input_touch.drag = Some(boolean()?),
-        "input.touch.click-method" => values.input_touch.click_method = Some(string()),
-        "input.touch.accel-speed" => values.input_touch.accel_speed = Some(number()?),
-        "input.touch.accel-profile" => values.input_touch.accel_profile = Some(string()),
-        "input.touch.scroll-method" => values.input_touch.scroll_method = Some(string()),
-        "input.touch.scroll-button" => values.input_touch.scroll_button = Some(integer()?),
-        "input.touch.scroll-button-lock" => {
-            values.input_touch.scroll_button_lock = Some(boolean()?);
-        }
-        "input.touch.tap-button-map" => values.input_touch.tap_button_map = Some(string()),
-        "input.touch.scroll-factor" => values.input_touch.scroll_factor = Some(number()?),
         "cursor.xcursor-size" => values.cursor_size = Some(integer()?),
         "cursor.xcursor-theme" => values.cursor_theme = Some(string()),
         "cursor.hide-when-typing" => values.cursor_hide_when_typing = Some(boolean()?),
@@ -1091,20 +1088,16 @@ fn set_niri_value(values: &mut NiriValues, path: &str, value: &str) -> Result<()
         "xwayland-satellite.on" => values.xwayland_satellite_on = Some(boolean()?),
         "xwayland-satellite.path" => values.xwayland_satellite_path = Some(string()),
         "switch-events.lid-open" => {
-            values.switch_events.lid_open =
-                Some(value.split_whitespace().map(str::to_owned).collect());
+            values.switch_events.lid_open = Some(niri::split_argv(value));
         }
         "switch-events.lid-close" => {
-            values.switch_events.lid_close =
-                Some(value.split_whitespace().map(str::to_owned).collect());
+            values.switch_events.lid_close = Some(niri::split_argv(value));
         }
         "switch-events.tablet-mode-on" => {
-            values.switch_events.tablet_mode_on =
-                Some(value.split_whitespace().map(str::to_owned).collect());
+            values.switch_events.tablet_mode_on = Some(niri::split_argv(value));
         }
         "switch-events.tablet-mode-off" => {
-            values.switch_events.tablet_mode_off =
-                Some(value.split_whitespace().map(str::to_owned).collect());
+            values.switch_events.tablet_mode_off = Some(niri::split_argv(value));
         }
         "recent-windows.off" => values.recent_windows_off = Some(boolean()?),
         "recent-windows.on" => values.recent_windows_on = Some(boolean()?),
@@ -1210,6 +1203,20 @@ fn niri_animation_mut<'a>(
     }
 }
 
+fn parse_calibration_matrix(value: &str) -> Result<Vec<f64>, CliError> {
+    let matrix: Vec<f64> = value
+        .split(',')
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+        .map(|item| item.parse::<f64>())
+        .collect::<Result<_, _>>()
+        .map_err(|_| failure("calibration-matrix needs 6 numbers"))?;
+    if matrix.len() != 6 || matrix.iter().any(|value| !value.is_finite()) {
+        return Err(failure("calibration-matrix needs 6 finite numbers"));
+    }
+    Ok(matrix)
+}
+
 fn parse_rule_size_value(
     value: &str,
     path: &str,
@@ -1230,14 +1237,15 @@ fn parse_rule_size_value(
         }));
     }
     if let Some(proportion) = value.strip_prefix("proportion:") {
+        let parsed = proportion
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|number| number.is_finite())
+            .ok_or_else(|| failure(format!("{path} needs a finite number")))?;
         return Ok(Some(desktop_settings_model::niri::NiriRuleSize {
             fixed: None,
-            proportion: Some(
-                proportion
-                    .trim()
-                    .parse()
-                    .map_err(|_| failure(format!("{path} needs a number")))?,
-            ),
+            proportion: Some(parsed),
         }));
     }
     Err(failure(format!("{path} needs fixed:N or proportion:N")))
@@ -1303,6 +1311,7 @@ fn item_command(
     key: Option<&str>,
     index: Option<usize>,
     rule: Option<&str>,
+    rule_index: Option<usize>,
     data: Option<&str>,
     to: Option<usize>,
     config: Option<&Path>,
@@ -1347,8 +1356,15 @@ fn item_command(
         }
     };
     if matches!(kind, ItemKind::WindowExcludes | ItemKind::LayerExcludes) {
-        mutate_rule_excludes(&mut root, component, kind, rule, action, index, data, to)?;
+        mutate_rule_excludes(
+            &mut root, component, kind, rule, rule_index, action, index, data, to,
+        )?;
     } else {
+        if rule_index.is_some() {
+            return Err(failure(
+                "--rule-index is only available for rule exclude operations",
+            ));
+        }
         mutate_item(&mut root, component, kind, action, key, index, data, to)?;
     }
     let proposed = match component {
@@ -1418,6 +1434,7 @@ fn mutate_rule_excludes(
     component: ComponentArg,
     kind: ItemKind,
     rule: Option<&str>,
+    rule_index: Option<usize>,
     action: ItemAction,
     index: Option<usize>,
     data: Option<&str>,
@@ -1430,7 +1447,6 @@ fn mutate_rule_excludes(
             component.label()
         )));
     }
-    let rule = rule.ok_or_else(|| failure("this operation needs --rule"))?;
     let rules_key = if kind == ItemKind::WindowExcludes {
         "window_rules"
     } else {
@@ -1440,24 +1456,38 @@ fn mutate_rule_excludes(
         .get_mut(rules_key)
         .and_then(serde_json::Value::as_array_mut)
         .ok_or_else(|| failure(format!("no {rules_key} list")))?;
-    let primary = if kind == ItemKind::WindowExcludes {
-        "app_id"
+    let rule_index = if let Some(index) = rule_index {
+        if index >= rules.len() {
+            return Err(failure(format!("rule index {index} is out of range")));
+        }
+        index
     } else {
-        "namespace"
+        let rule = rule.ok_or_else(|| failure("this operation needs --rule or --rule-index"))?;
+        let primary = if kind == ItemKind::WindowExcludes {
+            "app_id"
+        } else {
+            "namespace"
+        };
+        let matches: Vec<usize> = rules
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| {
+                item.get(primary).and_then(serde_json::Value::as_str) == Some(rule)
+                    || (kind == ItemKind::WindowExcludes
+                        && item.get("title").and_then(serde_json::Value::as_str) == Some(rule))
+            })
+            .map(|(index, _)| index)
+            .collect();
+        match matches.as_slice() {
+            [] => return Err(failure(format!("rule {rule} not found"))),
+            [index] => *index,
+            _ => {
+                return Err(failure(format!(
+                    "rule {rule} is ambiguous; use --rule-index to select a rule"
+                )));
+            }
+        }
     };
-    let rule_index = rules
-        .iter()
-        .position(|item| item.get(primary).and_then(serde_json::Value::as_str) == Some(rule))
-        .or_else(|| {
-            (kind == ItemKind::WindowExcludes)
-                .then(|| {
-                    rules.iter().position(|item| {
-                        item.get("title").and_then(serde_json::Value::as_str) == Some(rule)
-                    })
-                })
-                .flatten()
-        })
-        .ok_or_else(|| failure(format!("rule {rule} not found")))?;
     let target = &mut rules[rule_index];
     let object = target
         .as_object_mut()
@@ -1528,9 +1558,12 @@ fn mutate_item(
     if kind == ItemKind::Env {
         return mutate_env(root, action, key, data);
     }
+    if matches!(kind, ItemKind::OutputHotCorners | ItemKind::OutputModeline) {
+        return mutate_output_array(root, kind, action, key, index, data, to);
+    }
     match action {
         ItemAction::Add => {
-            let item = parse_item(data)?;
+            let item = parse_item_for(kind, data)?;
             let items = item_array(root, kind)?;
             if let Some(identity) = item_identity(kind, &item)
                 && items.iter().any(|existing| {
@@ -1539,16 +1572,24 @@ fn mutate_item(
             {
                 return Err(failure(format!("{} already exists", identity)));
             }
-            if kind != ItemKind::Spawn && item_key(kind, &item).is_none() {
+            if !kind.is_new_veila()
+                && kind != ItemKind::Spawn
+                && !kind.is_niri_array()
+                && item_key(kind, &item).is_none()
+            {
                 return Err(failure(format!("{} needs a name/key", kind.label())));
             }
             items.push(item);
         }
         ItemAction::Update => {
-            let patch = parse_item(data)?;
+            let patch = parse_item_for(kind, data)?;
             let items = item_array(root, kind)?;
             let position = item_position(kind, items, key, index)?;
-            merge_json(&mut items[position], &patch);
+            if kind.is_string_list() {
+                items[position] = patch;
+            } else {
+                merge_json(&mut items[position], &patch);
+            }
             if let Some(identity) = item_identity(kind, &items[position])
                 && items.iter().enumerate().any(|(other, item)| {
                     other != position
@@ -1559,9 +1600,15 @@ fn mutate_item(
             }
         }
         ItemAction::Delete => {
-            let items = item_array(root, kind)?;
-            let position = item_position(kind, items, key, index)?;
-            items.remove(position);
+            let empty = {
+                let items = item_array(root, kind)?;
+                let position = item_position(kind, items, key, index)?;
+                items.remove(position);
+                items.is_empty()
+            };
+            if empty && kind.is_niri_array() {
+                set_json_path_null(root, kind.path());
+            }
         }
         ItemAction::Move => {
             let destination = to.ok_or_else(|| failure("move needs --to"))?;
@@ -1630,20 +1677,31 @@ fn item_array(
     root: &mut serde_json::Value,
     kind: ItemKind,
 ) -> Result<&mut Vec<serde_json::Value>, CliError> {
+    let path = kind.path();
     let mut current = root;
-    for segment in kind.path() {
+    for (position, segment) in path.iter().enumerate() {
+        let is_leaf = position + 1 == path.len();
         if current.is_null() {
             *current = serde_json::json!({});
         }
         let object = current
             .as_object_mut()
             .ok_or_else(|| failure(format!("{} is not an object", kind.label())))?;
-        current = object
-            .entry((*segment).to_owned())
-            .or_insert_with(|| serde_json::Value::Array(Vec::new()));
-    }
-    if current.is_null() {
-        *current = serde_json::Value::Array(Vec::new());
+        let entry = object.entry((*segment).to_owned()).or_insert_with(|| {
+            if is_leaf {
+                serde_json::Value::Array(Vec::new())
+            } else {
+                serde_json::json!({})
+            }
+        });
+        if entry.is_null() {
+            *entry = if is_leaf {
+                serde_json::Value::Array(Vec::new())
+            } else {
+                serde_json::json!({})
+            };
+        }
+        current = entry;
     }
     current
         .as_array_mut()
@@ -1656,7 +1714,7 @@ fn item_position(
     key: Option<&str>,
     index: Option<usize>,
 ) -> Result<usize, CliError> {
-    if kind == ItemKind::Spawn || index.is_some() {
+    if kind.requires_index() || index.is_some() {
         let index = index.ok_or_else(|| failure("this item needs --index"))?;
         if index >= items.len() {
             return Err(failure(format!("index {index} is out of range")));
@@ -1687,21 +1745,104 @@ fn item_key(kind: ItemKind, item: &serde_json::Value) -> Option<String> {
             .or_else(|| item.get("title").and_then(serde_json::Value::as_str))
             .map(str::to_owned);
     }
+    if kind.is_string_list() {
+        return item.as_str().map(str::to_owned);
+    }
     let field = match kind {
         ItemKind::Binds => "key",
         ItemKind::Workspaces => "name",
         ItemKind::LayerRules => "namespace",
-        ItemKind::Spawn | ItemKind::Env | ItemKind::WindowExcludes | ItemKind::LayerExcludes => {
+        ItemKind::Spawn
+        | ItemKind::Env
+        | ItemKind::WindowExcludes
+        | ItemKind::LayerExcludes
+        | ItemKind::LayeredBlobs
+        | ItemKind::TabletCalibrationMatrix
+        | ItemKind::TouchCalibrationMatrix
+        | ItemKind::OutputHotCorners
+        | ItemKind::OutputModeline => {
             return None;
         }
+        ItemKind::SlideshowFiles
+        | ItemKind::NowPlayingInclude
+        | ItemKind::NowPlayingExclude
+        | ItemKind::LayoutPresetColumnWidths
+        | ItemKind::LayoutPresetWindowHeights
+        | ItemKind::SwitchLidOpen
+        | ItemKind::SwitchLidClose
+        | ItemKind::SwitchTabletModeOn
+        | ItemKind::SwitchTabletModeOff => unreachable!("handled by is_string_list"),
         ItemKind::WebSearch
         | ItemKind::Outputs
         | ItemKind::Environment
         | ItemKind::CustomModules
-        | ItemKind::CustomButtons => "name",
+        | ItemKind::CustomButtons
+        | ItemKind::BackgroundOutputs
+        | ItemKind::VisualsBackdrop
+        | ItemKind::VisualsLayer => "name",
         ItemKind::WindowRules => unreachable!("handled above"),
     };
     item.get(field)?.as_str().map(str::to_owned)
+}
+
+fn match_identity_parts(item: &serde_json::Value) -> String {
+    fn part(out: &mut String, name: &str, value: Option<String>) {
+        out.push_str(name);
+        out.push('=');
+        match value {
+            Some(value) => {
+                out.push_str(&value.len().to_string());
+                out.push(':');
+                out.push_str(&value);
+            }
+            None => out.push('-'),
+        }
+        out.push(';');
+    }
+    let text = |field: &str| {
+        item.get(field)
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned)
+    };
+    let flag = |field: &str| {
+        item.get(field)
+            .and_then(serde_json::Value::as_bool)
+            .map(|value| value.to_string())
+    };
+    let mut key = String::new();
+    for field in ["app_id", "title", "namespace"] {
+        part(&mut key, field, text(field));
+    }
+    for field in [
+        "is_active",
+        "is_focused",
+        "is_active_in_column",
+        "is_window_cast_target",
+        "is_floating",
+        "is_urgent",
+        "at_startup",
+    ] {
+        part(&mut key, field, flag(field));
+    }
+    key
+}
+
+fn rule_excludes_identity(item: &serde_json::Value) -> String {
+    let mut keys: Vec<String> = item
+        .get("excludes")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(match_identity_parts)
+        .collect();
+    keys.sort();
+    let mut out = format!("excludes={}:", keys.len());
+    for key in keys {
+        out.push_str(&key.len().to_string());
+        out.push(':');
+        out.push_str(&key);
+    }
+    out
 }
 
 fn item_identity(kind: ItemKind, item: &serde_json::Value) -> Option<String> {
@@ -1734,30 +1875,39 @@ fn item_identity(kind: ItemKind, item: &serde_json::Value) -> Option<String> {
         if app_id.is_none() && title.is_none() {
             return None;
         }
-        let mut key = String::new();
-        part(&mut key, "app-id", app_id);
-        part(&mut key, "title", title);
-        for field in [
-            "is_active",
-            "is_focused",
-            "is_active_in_column",
-            "is_window_cast_target",
-            "is_floating",
-            "is_urgent",
-            "at_startup",
-        ] {
-            part(&mut key, field, field_bool(field));
-        }
+        let mut key = match_identity_parts(item);
+        key.push('|');
+        key.push_str(&rule_excludes_identity(item));
         return Some(key);
     }
     if kind == ItemKind::LayerRules {
-        let namespace = field_text("namespace")?;
+        field_text("namespace")?;
         let mut key = String::new();
-        part(&mut key, "namespace", Some(namespace));
+        part(&mut key, "namespace", field_text("namespace"));
         part(&mut key, "at-startup", field_bool("at_startup"));
+        key.push('|');
+        key.push_str(&rule_excludes_identity(item));
         return Some(key);
     }
     item_key(kind, item)
+}
+
+fn set_json_path_null(root: &mut serde_json::Value, path: &[&str]) -> bool {
+    let Some((last, parents)) = path.split_last() else {
+        return false;
+    };
+    let mut current = root;
+    for segment in parents {
+        let Some(next) = current.get_mut(*segment) else {
+            return false;
+        };
+        current = next;
+    }
+    let Some(slot) = current.get_mut(*last) else {
+        return false;
+    };
+    *slot = serde_json::Value::Null;
+    true
 }
 
 fn parse_item(data: Option<&str>) -> Result<serde_json::Value, CliError> {
@@ -1768,6 +1918,138 @@ fn parse_item(data: Option<&str>) -> Result<serde_json::Value, CliError> {
         return Err(failure("item data must be a JSON object"));
     }
     Ok(value)
+}
+
+fn parse_item_for(kind: ItemKind, data: Option<&str>) -> Result<serde_json::Value, CliError> {
+    if kind.is_number_list() {
+        let data = data.ok_or_else(|| failure("this operation needs --data"))?;
+        let value: serde_json::Value = serde_json::from_str(data)
+            .map_err(|error| failure(format!("invalid item JSON: {error}")))?;
+        return match &value {
+            serde_json::Value::Number(number) if number.as_f64().is_some_and(f64::is_finite) => {
+                Ok(value)
+            }
+            serde_json::Value::Object(map) => {
+                if let Some(serde_json::Value::Number(number)) = map.get("value")
+                    && number.as_f64().is_some_and(f64::is_finite)
+                {
+                    return Ok(serde_json::Value::Number(number.clone()));
+                }
+                Err(failure("number item data needs a finite number"))
+            }
+            _ => Err(failure("number item data must be a finite JSON number")),
+        };
+    }
+    if !kind.is_string_list() {
+        return parse_item(data);
+    }
+    let data = data.ok_or_else(|| failure("this operation needs --data"))?;
+    let value: serde_json::Value = serde_json::from_str(data)
+        .map_err(|error| failure(format!("invalid item JSON: {error}")))?;
+    match &value {
+        serde_json::Value::String(_) => Ok(value),
+        serde_json::Value::Object(map) => {
+            for field in ["value", "path", "name"] {
+                if let Some(serde_json::Value::String(text)) = map.get(field) {
+                    return Ok(serde_json::Value::String(text.clone()));
+                }
+            }
+            Err(failure("string list item data needs a string"))
+        }
+        _ => Err(failure("string list item data must be a JSON string")),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn mutate_output_array(
+    root: &mut serde_json::Value,
+    kind: ItemKind,
+    action: ItemAction,
+    key: Option<&str>,
+    index: Option<usize>,
+    data: Option<&str>,
+    to: Option<usize>,
+) -> Result<(), CliError> {
+    let output_name = key.ok_or_else(|| failure("this operation needs --key OUTPUT"))?;
+    let outputs = root
+        .get_mut("outputs")
+        .and_then(serde_json::Value::as_array_mut)
+        .ok_or_else(|| failure("no outputs list"))?;
+    let output = outputs
+        .iter_mut()
+        .find(|output| output.get("name").and_then(serde_json::Value::as_str) == Some(output_name))
+        .ok_or_else(|| failure(format!("output {output_name} not found")))?;
+    let object = output
+        .as_object_mut()
+        .ok_or_else(|| failure("output is not an object"))?;
+    let items = if kind == ItemKind::OutputHotCorners {
+        let hot = object
+            .entry("hot_corners")
+            .or_insert_with(|| serde_json::json!({"off": false, "corners": []}));
+        if hot.is_null() {
+            *hot = serde_json::json!({"off": false, "corners": []});
+        }
+        let hot_object = hot
+            .as_object_mut()
+            .ok_or_else(|| failure("output hot_corners is not an object"))?;
+        if action == ItemAction::Add {
+            hot_object.insert("off".to_owned(), serde_json::Value::Bool(false));
+        }
+        hot_object
+            .entry("corners")
+            .or_insert_with(|| serde_json::Value::Array(Vec::new()))
+            .as_array_mut()
+            .ok_or_else(|| failure("output hot corners is not a list"))?
+    } else {
+        let modeline = object
+            .entry("modeline")
+            .or_insert_with(|| serde_json::Value::Array(Vec::new()));
+        if modeline.is_null() {
+            *modeline = serde_json::Value::Array(Vec::new());
+        }
+        modeline
+            .as_array_mut()
+            .ok_or_else(|| failure("output modeline is not a list"))?
+    };
+    match action {
+        ItemAction::Add => {
+            let item = parse_item_for(kind, data)?;
+            if kind == ItemKind::OutputHotCorners && items.iter().any(|existing| existing == &item)
+            {
+                return Err(failure("hot corner already exists"));
+            }
+            items.push(item);
+        }
+        ItemAction::Update => {
+            let position = index.ok_or_else(|| failure("this item needs --index"))?;
+            let slot = items
+                .get_mut(position)
+                .ok_or_else(|| failure(format!("index {position} is out of range")))?;
+            *slot = parse_item_for(kind, data)?;
+        }
+        ItemAction::Delete => {
+            let position = index.ok_or_else(|| failure("this item needs --index"))?;
+            if position >= items.len() {
+                return Err(failure(format!("index {position} is out of range")));
+            }
+            items.remove(position);
+        }
+        ItemAction::Move => {
+            let position = index.ok_or_else(|| failure("this item needs --index"))?;
+            let destination = to.ok_or_else(|| failure("move needs --to"))?;
+            if position >= items.len() {
+                return Err(failure(format!("index {position} is out of range")));
+            }
+            if destination >= items.len() {
+                return Err(failure(format!(
+                    "destination index {destination} is out of range"
+                )));
+            }
+            let item = items.remove(position);
+            items.insert(destination, item);
+        }
+    }
+    Ok(())
 }
 
 impl ItemKind {
@@ -1782,10 +2064,27 @@ impl ItemKind {
             Self::LayerRules => "layer rules",
             Self::WindowExcludes => "window rule excludes",
             Self::LayerExcludes => "layer rule excludes",
+            Self::LayoutPresetColumnWidths => "preset column widths",
+            Self::LayoutPresetWindowHeights => "preset window heights",
+            Self::SwitchLidOpen => "lid-open command",
+            Self::SwitchLidClose => "lid-close command",
+            Self::SwitchTabletModeOn => "tablet-mode-on command",
+            Self::SwitchTabletModeOff => "tablet-mode-off command",
+            Self::OutputHotCorners => "output hot corners",
+            Self::OutputModeline => "output modeline",
+            Self::TabletCalibrationMatrix => "tablet calibration matrix",
+            Self::TouchCalibrationMatrix => "touch calibration matrix",
             Self::CustomModules => "custom modules",
             Self::CustomButtons => "custom buttons",
             Self::Env => "environment variables",
             Self::WebSearch => "web searches",
+            Self::BackgroundOutputs => "background outputs",
+            Self::SlideshowFiles => "slideshow files",
+            Self::LayeredBlobs => "layered blobs",
+            Self::NowPlayingInclude => "now playing include players",
+            Self::NowPlayingExclude => "now playing exclude players",
+            Self::VisualsBackdrop => "visuals backdrop",
+            Self::VisualsLayer => "visuals layer",
         }
     }
 
@@ -1799,7 +2098,17 @@ impl ItemKind {
             | Self::WindowRules
             | Self::LayerRules
             | Self::WindowExcludes
-            | Self::LayerExcludes => {
+            | Self::LayerExcludes
+            | Self::LayoutPresetColumnWidths
+            | Self::LayoutPresetWindowHeights
+            | Self::SwitchLidOpen
+            | Self::SwitchLidClose
+            | Self::SwitchTabletModeOn
+            | Self::SwitchTabletModeOff
+            | Self::OutputHotCorners
+            | Self::OutputModeline
+            | Self::TabletCalibrationMatrix
+            | Self::TouchCalibrationMatrix => {
                 matches!(component, ComponentArg::Niri)
             }
             Self::CustomModules | Self::CustomButtons => {
@@ -1807,6 +2116,13 @@ impl ItemKind {
             }
             Self::Env => matches!(component, ComponentArg::Regreet),
             Self::WebSearch => matches!(component, ComponentArg::Raffi),
+            Self::BackgroundOutputs
+            | Self::SlideshowFiles
+            | Self::LayeredBlobs
+            | Self::NowPlayingInclude
+            | Self::NowPlayingExclude
+            | Self::VisualsBackdrop
+            | Self::VisualsLayer => matches!(component, ComponentArg::Veila),
         }
     }
 
@@ -1821,11 +2137,91 @@ impl ItemKind {
             Self::LayerRules => &["layer_rules"],
             Self::WindowExcludes => &["window_rules"],
             Self::LayerExcludes => &["layer_rules"],
+            Self::LayoutPresetColumnWidths => &["layout_preset_column_widths"],
+            Self::LayoutPresetWindowHeights => &["layout_preset_window_heights"],
+            Self::SwitchLidOpen => &["switch_events", "lid_open"],
+            Self::SwitchLidClose => &["switch_events", "lid_close"],
+            Self::SwitchTabletModeOn => &["switch_events", "tablet_mode_on"],
+            Self::SwitchTabletModeOff => &["switch_events", "tablet_mode_off"],
+            Self::OutputHotCorners => &["outputs"],
+            Self::OutputModeline => &["outputs"],
+            Self::TabletCalibrationMatrix => &["input_tablet", "calibration_matrix"],
+            Self::TouchCalibrationMatrix => &["input_touch", "calibration_matrix"],
             Self::CustomModules => &["CustomModule"],
             Self::CustomButtons => &["settings", "CustomButton"],
             Self::Env => &["env"],
             Self::WebSearch => &["web_searches"],
+            Self::BackgroundOutputs => &["background", "outputs"],
+            Self::SlideshowFiles => &["background", "slideshow", "files"],
+            Self::LayeredBlobs => &["background", "layered", "blobs"],
+            Self::NowPlayingInclude => &["now_playing", "include_players"],
+            Self::NowPlayingExclude => &["now_playing", "exclude_players"],
+            Self::VisualsBackdrop => &["visuals", "backdrop"],
+            Self::VisualsLayer => &["visuals", "layer"],
         }
+    }
+
+    fn is_string_list(self) -> bool {
+        matches!(
+            self,
+            Self::SlideshowFiles
+                | Self::NowPlayingInclude
+                | Self::NowPlayingExclude
+                | Self::LayoutPresetColumnWidths
+                | Self::LayoutPresetWindowHeights
+                | Self::SwitchLidOpen
+                | Self::SwitchLidClose
+                | Self::SwitchTabletModeOn
+                | Self::SwitchTabletModeOff
+                | Self::OutputHotCorners
+                | Self::OutputModeline
+        )
+    }
+
+    fn is_number_list(self) -> bool {
+        matches!(
+            self,
+            Self::TabletCalibrationMatrix | Self::TouchCalibrationMatrix
+        )
+    }
+
+    fn is_niri_array(self) -> bool {
+        matches!(
+            self,
+            Self::LayoutPresetColumnWidths
+                | Self::LayoutPresetWindowHeights
+                | Self::SwitchLidOpen
+                | Self::SwitchLidClose
+                | Self::SwitchTabletModeOn
+                | Self::SwitchTabletModeOff
+                | Self::OutputHotCorners
+                | Self::OutputModeline
+                | Self::TabletCalibrationMatrix
+                | Self::TouchCalibrationMatrix
+        )
+    }
+
+    fn requires_index(self) -> bool {
+        matches!(
+            self,
+            Self::Spawn
+                | Self::LayeredBlobs
+                | Self::TabletCalibrationMatrix
+                | Self::TouchCalibrationMatrix
+        )
+    }
+
+    fn is_new_veila(self) -> bool {
+        matches!(
+            self,
+            Self::BackgroundOutputs
+                | Self::SlideshowFiles
+                | Self::LayeredBlobs
+                | Self::NowPlayingInclude
+                | Self::NowPlayingExclude
+                | Self::VisualsBackdrop
+                | Self::VisualsLayer
+        )
     }
 }
 

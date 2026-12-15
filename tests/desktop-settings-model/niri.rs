@@ -403,17 +403,39 @@ fn reads_and_writes_trackball() {
 
 #[test]
 fn reads_and_writes_tablet_and_touch() {
-    let source = "input {\n    tablet {\n        map-to-output \"eDP-1\"\n        left-handed\n    }\n    touch {\n        tap\n        dwt\n    }\n}\n";
+    let source = "input {\n    tablet {\n        map-to-output \"eDP-1\"\n        left-handed\n    }\n    touch {\n        off\n        calibration-matrix 1.0 0.0 0.0 0.0 1.0 0.0\n        map-to-output \"eDP-1\"\n    }\n}\n";
     let config = NiriConfig::parse(source).expect("parse niri");
     assert_eq!(config.values().input_tablet.left_handed, Some(true));
-    assert_eq!(config.values().input_touch.tap, Some(true));
+    assert_eq!(config.values().input_touch.off, Some(true));
+    assert_eq!(
+        config.values().input_touch.map_to_output.as_deref(),
+        Some("eDP-1")
+    );
+    assert_eq!(
+        config
+            .values()
+            .input_touch
+            .calibration_matrix
+            .as_ref()
+            .unwrap()
+            .len(),
+        6
+    );
 
     let mut desired = config.values().clone();
-    desired.input_touch.middle_emulation = Some(true);
+    desired.input_touch.map_to_output = Some("DP-1".to_owned());
+    desired.input_touch.calibration_matrix = Some(vec![1.0, 0.0, 0.0, 0.0, 1.0, 0.0]);
     desired.input_tablet.off = Some(true);
     let rendered = apply(&config, &desired).expect("apply niri");
     let reparsed = NiriConfig::parse(rendered).expect("reparse");
-    assert_eq!(reparsed.values().input_touch.middle_emulation, Some(true));
+    assert_eq!(
+        reparsed.values().input_touch.map_to_output.as_deref(),
+        Some("DP-1")
+    );
+    assert_eq!(
+        reparsed.values().input_touch.calibration_matrix,
+        desired.input_touch.calibration_matrix
+    );
 }
 
 #[test]
@@ -484,17 +506,22 @@ fn reads_and_writes_window_rule_sizes() {
 
 #[test]
 fn reads_and_writes_window_rule_border() {
-    let source = "window-rule {\n    match app-id=\"firefox\"\n    border {\n        width 2\n        color \"#ff0000\"\n    }\n}\n";
+    let source = "window-rule {\n    match app-id=\"firefox\"\n    border {\n        width 2\n        active-color \"#ff0000\"\n        inactive-color \"#00ff00\"\n        urgent-color \"#0000ff\"\n    }\n}\n";
     let config = NiriConfig::parse(source).expect("parse niri");
-    assert_eq!(config.values().window_rules[0].border_width, Some(2.0));
+    let rule = &config.values().window_rules[0];
+    assert_eq!(rule.border_width, Some(2.0));
+    assert_eq!(rule.border_active_color.as_deref(), Some("#ff0000"));
+    assert_eq!(rule.border_inactive_color.as_deref(), Some("#00ff00"));
+    assert_eq!(rule.border_urgent_color.as_deref(), Some("#0000ff"));
     let mut desired = config.values().clone();
     desired.window_rules[0].focus_ring_width = Some(3.0);
+    desired.window_rules[0].focus_ring_active_color = Some("#abcdef".to_owned());
     let rendered = apply(&config, &desired).expect("apply");
     let reparsed = NiriConfig::parse(rendered).expect("reparse");
-    assert_eq!(
-        reparsed.values().window_rules[0].focus_ring_width,
-        Some(3.0)
-    );
+    let rule = &reparsed.values().window_rules[0];
+    assert_eq!(rule.focus_ring_width, Some(3.0));
+    assert_eq!(rule.focus_ring_active_color.as_deref(), Some("#abcdef"));
+    assert_eq!(rule.border_active_color.as_deref(), Some("#ff0000"));
 }
 
 #[test]
@@ -639,7 +666,7 @@ fn reads_and_writes_window_rule_match_flags() {
 
 #[test]
 fn reads_and_writes_tablet_calibration_and_touch_extras() {
-    let source = "input {\n    tablet {\n        calibration-matrix 1 0 0 0 1 0\n    }\n    touch {\n        click-method \"button-areas\"\n        accel-speed 0.2\n        scroll-method \"edge\"\n        drag\n    }\n}\n";
+    let source = "input {\n    tablet {\n        calibration-matrix 1.0 0.0 0.0 0.0 1.0 0.0\n    }\n    touch {\n        off\n        calibration-matrix 1.0 0.0 0.0 0.0 1.0 0.0\n        map-to-output \"eDP-1\"\n    }\n}\n";
     let config = NiriConfig::parse(source).expect("parse niri");
     assert_eq!(
         config
@@ -652,14 +679,26 @@ fn reads_and_writes_tablet_calibration_and_touch_extras() {
         6
     );
     assert_eq!(
-        config.values().input_touch.click_method.as_deref(),
-        Some("button-areas")
+        config
+            .values()
+            .input_touch
+            .calibration_matrix
+            .as_ref()
+            .unwrap(),
+        &[1.0, 0.0, 0.0, 0.0, 1.0, 0.0]
     );
     let mut desired = config.values().clone();
-    desired.input_touch.scroll_factor = Some(1.5);
+    desired.input_touch.calibration_matrix = Some(vec![0.5, 0.0, 0.0, 0.0, 0.5, 0.0]);
     let rendered = apply(&config, &desired).expect("apply");
     let reparsed = NiriConfig::parse(rendered).expect("reparse");
-    assert_eq!(reparsed.values().input_touch.scroll_factor, Some(1.5));
+    assert_eq!(
+        reparsed.values().input_touch.calibration_matrix,
+        desired.input_touch.calibration_matrix
+    );
+    assert_eq!(
+        reparsed.values().input_touch.map_to_output.as_deref(),
+        Some("eDP-1")
+    );
 }
 
 #[test]
@@ -865,17 +904,14 @@ fn layout_style_and_preset_fields_round_trip() {
     let config = parsed();
     let mut values = config.values().clone();
     values.layout_border_off = Some(true);
-    values.layout_border_on = Some(true);
     values.layout_border_active_color = Some("#112233".to_owned());
     values.layout_border_inactive_color = Some("#223344".to_owned());
     values.layout_border_urgent_color = Some("#334455".to_owned());
-    values.layout_focus_ring_off = Some(true);
     values.layout_focus_ring_on = Some(true);
     values.layout_focus_ring_active_color = Some("#445566".to_owned());
     values.layout_focus_ring_inactive_color = Some("#556677".to_owned());
     values.layout_focus_ring_urgent_color = Some("#667788".to_owned());
     values.layout_shadow_off = Some(true);
-    values.layout_shadow_on = Some(true);
     values.layout_shadow_offset_x = Some(3.0);
     values.layout_shadow_offset_y = Some(-4.0);
     values.layout_shadow_softness = Some(12.0);
@@ -883,7 +919,6 @@ fn layout_style_and_preset_fields_round_trip() {
     values.layout_shadow_draw_behind_window = Some(true);
     values.layout_shadow_color = Some("#00000080".to_owned());
     values.layout_shadow_inactive_color = Some("#00000040".to_owned());
-    values.layout_tab_indicator_off = Some(true);
     values.layout_tab_indicator_on = Some(true);
     values.layout_tab_indicator_hide_when_single_tab = Some(true);
     values.layout_tab_indicator_place_within_column = Some(true);
@@ -897,7 +932,6 @@ fn layout_style_and_preset_fields_round_trip() {
     values.layout_tab_indicator_inactive_color = Some("#00aa00".to_owned());
     values.layout_tab_indicator_urgent_color = Some("#0000aa".to_owned());
     values.layout_insert_hint_off = Some(true);
-    values.layout_insert_hint_on = Some(true);
     values.layout_insert_hint_color = Some("#ffcc0080".to_owned());
     values.layout_preset_column_widths =
         Some(vec!["proportion 0.5".to_owned(), "fixed 1920".to_owned()]);
@@ -1014,7 +1048,6 @@ fn output_misc_switch_events_and_recent_windows_round_trip() {
     values.switch_events.tablet_mode_on = Some(vec!["true".to_owned()]);
     values.switch_events.tablet_mode_off = Some(vec!["false".to_owned()]);
     values.recent_windows_off = Some(true);
-    values.recent_windows_on = Some(true);
     values.recent_windows_debounce_ms = Some(500);
     values.recent_windows_open_delay_ms = Some(100);
     values.recent_windows_highlight_active_color = Some("#999999ff".to_owned());
@@ -1152,6 +1185,571 @@ layer-rule {
         "window-rule nodes were not reordered:\n{rendered}"
     );
     assert!(rendered.contains("unknown-match=true"), "{rendered}");
+}
+
+#[test]
+fn rule_edit_preserves_unmodeled_fields_and_formatting() {
+    let source = r##"window-rule {
+    match app-id="firefox"
+    exclude title="~" // keep exclude comment
+    geometry-corner-radius 10 20 30 40
+    border {
+        width 2
+        // keep border comment
+        active-gradient from="#000000" to="#ffffff"
+    }
+    focus-ring {
+        width 3
+        inactive-gradient from="#111111" to="#222222"
+    }
+    opacity 0.9
+}
+window-rule {
+    match app-id="untouched"
+    opacity 0.4
+}
+"##;
+    let config = NiriConfig::parse(source).expect("parse");
+    assert_eq!(config.values().window_rules[0].geometry_corner_radius, None);
+    let mut desired = config.values().clone();
+    desired.window_rules[0].opacity = Some(0.8);
+
+    let rendered = apply(&config, &desired).expect("apply");
+    assert!(
+        rendered.contains("geometry-corner-radius 10 20 30 40"),
+        "{rendered}"
+    );
+    assert!(rendered.contains("// keep exclude comment"), "{rendered}");
+    assert!(rendered.contains("// keep border comment"), "{rendered}");
+    assert!(
+        rendered.contains("active-gradient from=\"#000000\" to=\"#ffffff\""),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("inactive-gradient from=\"#111111\" to=\"#222222\""),
+        "{rendered}"
+    );
+    assert!(rendered.contains("opacity 0.8"), "{rendered}");
+    assert!(
+        rendered.contains("window-rule {\n    match app-id=\"untouched\"\n    opacity 0.4\n}"),
+        "{rendered}"
+    );
+}
+
+#[test]
+fn multi_arg_colors_and_cubic_bezier_are_unmanaged_and_preserved() {
+    let source = r##"window-rule {
+    match app-id="firefox"
+    border {
+        active-color 0.1 0.2 0.3 1.0
+    }
+    opacity 0.9
+}
+animations {
+    window-open {
+        duration-ms 120
+        curve "cubic-bezier" 0.1 0.2 0.3 1.0
+    }
+}
+"##;
+    let config = NiriConfig::parse(source).expect("parse multi-arg forms");
+    assert_eq!(config.values().window_rules[0].border_active_color, None);
+    assert_eq!(config.values().animations_window_open_curve, None);
+
+    let mut desired = config.values().clone();
+    desired.window_rules[0].opacity = Some(0.7);
+    desired.window_rules[0].border_width = Some(2.0);
+    desired.animations_window_open_ms = Some(200);
+    let rendered = apply(&config, &desired).expect("apply");
+    assert!(
+        rendered.contains("active-color 0.1 0.2 0.3 1.0"),
+        "{rendered}"
+    );
+    assert!(rendered.contains("width 2"), "{rendered}");
+    assert!(
+        rendered.contains("curve \"cubic-bezier\" 0.1 0.2 0.3 1.0"),
+        "{rendered}"
+    );
+    assert_eq!(
+        NiriConfig::parse(&rendered)
+            .expect("reparse")
+            .values()
+            .window_rules[0]
+            .border_active_color,
+        None
+    );
+}
+
+#[test]
+fn bool_argument_fields_write_explicit_true_false() {
+    let config = NiriConfig::parse("").expect("parse empty");
+    let mut desired = NiriValues {
+        layout_shadow_draw_behind_window: Some(true),
+        touchpad_drag: Some(true),
+        ..NiriValues::default()
+    };
+    let rendered = apply(&config, &desired).expect("apply true bool args");
+    assert!(rendered.contains("draw-behind-window true"), "{rendered}");
+    assert!(rendered.contains("drag true"), "{rendered}");
+    let reparsed = NiriConfig::parse(&rendered).expect("reparse");
+    assert_eq!(
+        reparsed.values().layout_shadow_draw_behind_window,
+        Some(true)
+    );
+    assert_eq!(reparsed.values().touchpad_drag, Some(true));
+
+    let next = NiriConfig::parse(&rendered).expect("reparse");
+    desired.layout_shadow_draw_behind_window = Some(false);
+    desired.touchpad_drag = Some(false);
+    let rendered = apply(&next, &desired).expect("apply false bool args");
+    assert!(rendered.contains("draw-behind-window false"), "{rendered}");
+    assert!(rendered.contains("drag false"), "{rendered}");
+    let reparsed = NiriConfig::parse(&rendered).expect("reparse false");
+    assert_eq!(
+        reparsed.values().layout_shadow_draw_behind_window,
+        Some(false)
+    );
+    assert_eq!(reparsed.values().touchpad_drag, Some(false));
+}
+
+#[test]
+fn positional_args_replace_and_clear_surplus_arguments() {
+    let source = "layout {\n    gaps extra=1 8 9\n}\n";
+    let config = NiriConfig::parse(source).expect("parse surplus args");
+    assert_eq!(config.values().layout_gaps, None);
+    let mut desired = config.values().clone();
+    desired.layout_gaps = Some(16.0);
+    let rendered = apply(&config, &desired).expect("apply gaps");
+    assert!(rendered.contains("extra=1"), "{rendered}");
+    assert!(rendered.contains("gaps extra=1 16"), "{rendered}");
+    assert_eq!(
+        NiriConfig::parse(&rendered)
+            .expect("reparse")
+            .values()
+            .layout_gaps,
+        Some(16.0)
+    );
+
+    let source = "layout {\n    gaps extra=1 8\n}\n";
+    let config = NiriConfig::parse(source).expect("parse named plus positional");
+    assert_eq!(config.values().layout_gaps, Some(8.0));
+    let mut desired = config.values().clone();
+    desired.layout_gaps = Some(20.0);
+    let rendered = apply(&config, &desired).expect("apply gaps");
+    assert!(rendered.contains("gaps extra=1 20"), "{rendered}");
+}
+
+#[test]
+fn non_base_scroll_factor_property_form_is_preserved() {
+    let source = r#"window-rule {
+    match app-id="firefox"
+    scroll-factor horizontal=0.5 vertical=1.5
+    opacity 0.9
+}
+"#;
+    let config = NiriConfig::parse(source).expect("parse scroll-factor properties");
+    assert_eq!(config.values().window_rules[0].scroll_factor, None);
+    let mut desired = config.values().clone();
+    desired.window_rules[0].opacity = Some(0.6);
+    let rendered = apply(&config, &desired).expect("edit opacity");
+    assert!(
+        rendered.contains("scroll-factor horizontal=0.5 vertical=1.5"),
+        "{rendered}"
+    );
+    assert_eq!(
+        NiriConfig::parse(&rendered)
+            .expect("reparse")
+            .values()
+            .window_rules[0]
+            .scroll_factor,
+        None
+    );
+}
+
+#[test]
+fn validation_rejects_control_chars_and_bad_values() {
+    let config = NiriConfig::parse("").expect("parse empty");
+    let invalid = [
+        NiriValues {
+            screenshot_path: Some("bad\u{7}path".to_owned()),
+            ..NiriValues::default()
+        },
+        NiriValues {
+            layout_tab_indicator_length_total_proportion: Some(f64::NAN),
+            ..NiriValues::default()
+        },
+        NiriValues {
+            layout_tab_indicator_length_total_proportion: Some(1.5),
+            ..NiriValues::default()
+        },
+        NiriValues {
+            layout_preset_column_widths: Some(vec!["fixed 1.5".to_owned()]),
+            ..NiriValues::default()
+        },
+        NiriValues {
+            layout_preset_column_widths: Some(vec!["fixed NaN".to_owned()]),
+            ..NiriValues::default()
+        },
+        NiriValues {
+            layout_preset_window_heights: Some(vec!["proportion NaN".to_owned()]),
+            ..NiriValues::default()
+        },
+        NiriValues {
+            layout_preset_window_heights: Some(vec!["proportion inf".to_owned()]),
+            ..NiriValues::default()
+        },
+        NiriValues {
+            layout_default_column_width: Some(NiriRuleSize {
+                fixed: Some(100),
+                proportion: Some(0.5),
+            }),
+            ..NiriValues::default()
+        },
+        NiriValues {
+            gestures: desktop_settings_model::niri::NiriGestures {
+                hot_corners: vec!["middle".to_owned()],
+                ..Default::default()
+            },
+            ..NiriValues::default()
+        },
+        NiriValues {
+            outputs: vec![
+                NiriOutput {
+                    name: "eDP-1".to_owned(),
+                    ..Default::default()
+                },
+                NiriOutput {
+                    name: "eDP-1".to_owned(),
+                    ..Default::default()
+                },
+            ],
+            ..NiriValues::default()
+        },
+        NiriValues {
+            workspaces: vec![
+                NiriWorkspace {
+                    name: "web".to_owned(),
+                    open_on_output: None,
+                },
+                NiriWorkspace {
+                    name: "web".to_owned(),
+                    open_on_output: None,
+                },
+            ],
+            ..NiriValues::default()
+        },
+        NiriValues {
+            layout_border_off: Some(true),
+            layout_border_on: Some(true),
+            ..NiriValues::default()
+        },
+        NiriValues {
+            recent_windows_off: Some(true),
+            recent_windows_on: Some(true),
+            ..NiriValues::default()
+        },
+        NiriValues {
+            animations_window_open_curve: Some("cubic-bezier".to_owned()),
+            ..NiriValues::default()
+        },
+    ];
+    for values in invalid {
+        assert!(
+            matches!(apply(&config, &values), Err(Error::Invalid(_))),
+            "accepted invalid values: {values:?}"
+        );
+    }
+}
+
+#[test]
+fn validation_rejects_bad_positions_modelines_and_shadows() {
+    let config = NiriConfig::parse("").expect("parse empty");
+    let valid_rule = NiriWindowRule {
+        app_id: Some("firefox".to_owned()),
+        ..NiriWindowRule::default()
+    };
+    let invalid_rules = [
+        NiriWindowRule::default(),
+        NiriWindowRule {
+            default_floating_position: Some(NiriFloatingPosition {
+                x: Some(f64::NAN),
+                y: Some(0.0),
+                relative_to: None,
+            }),
+            ..valid_rule.clone()
+        },
+        NiriWindowRule {
+            default_floating_position: Some(NiriFloatingPosition {
+                x: Some(0.0),
+                y: Some(0.0),
+                relative_to: Some("diagonal".to_owned()),
+            }),
+            ..valid_rule.clone()
+        },
+        NiriWindowRule {
+            shadow: Some(NiriRuleShadow {
+                offset: Some(NiriRuleShadowOffset {
+                    x: Some(f64::INFINITY),
+                    y: Some(0.0),
+                }),
+                ..Default::default()
+            }),
+            ..valid_rule.clone()
+        },
+        NiriWindowRule {
+            shadow: Some(NiriRuleShadow {
+                off: Some(true),
+                on: Some(true),
+                ..Default::default()
+            }),
+            ..valid_rule.clone()
+        },
+    ];
+    for rule in invalid_rules {
+        let values = NiriValues {
+            window_rules: vec![rule],
+            ..NiriValues::default()
+        };
+        assert!(
+            matches!(apply(&config, &values), Err(Error::Invalid(_))),
+            "accepted invalid rule"
+        );
+    }
+    let invalid_outputs = [
+        NiriOutput {
+            name: "eDP-1".to_owned(),
+            hot_corners: Some(NiriHotCorners {
+                off: false,
+                corners: vec!["diagonal".to_owned()],
+            }),
+            ..Default::default()
+        },
+        NiriOutput {
+            name: "eDP-1".to_owned(),
+            modeline: Some(vec!["173".to_owned(), "1920".to_owned()]),
+            ..Default::default()
+        },
+        NiriOutput {
+            name: "eDP-1".to_owned(),
+            modeline: Some(vec![
+                "173".to_owned(),
+                "1920".to_owned(),
+                "2048".to_owned(),
+                "2248".to_owned(),
+                "2576".to_owned(),
+                "1080".to_owned(),
+                "1083".to_owned(),
+                "1088".to_owned(),
+                "1120".to_owned(),
+                "-vsync".to_owned(),
+                "-hsync".to_owned(),
+            ]),
+            ..Default::default()
+        },
+    ];
+    for output in invalid_outputs {
+        let values = NiriValues {
+            outputs: vec![output],
+            ..NiriValues::default()
+        };
+        assert!(
+            matches!(apply(&config, &values), Err(Error::Invalid(_))),
+            "accepted invalid output"
+        );
+    }
+    let values = NiriValues {
+        layer_rules: vec![NiriLayerRule::default()],
+        ..NiriValues::default()
+    };
+    assert!(matches!(apply(&config, &values), Err(Error::Invalid(_))));
+}
+
+#[test]
+fn spring_and_easing_conflicts_are_rejected() {
+    let source = "animations {\n    window-open {\n        spring damping-ratio=1.0 stiffness=1000 epsilon=0.0001\n    }\n}\n";
+    let config = NiriConfig::parse(source).expect("parse spring");
+    let mut desired = config.values().clone();
+    desired.animations_window_open_curve = Some("linear".to_owned());
+    let error = apply(&config, &desired).expect_err("spring + curve");
+    assert!(matches!(error, Error::Invalid(_)));
+    let mut desired = config.values().clone();
+    desired.animations_window_open_ms = Some(150);
+    let error = apply(&config, &desired).expect_err("spring + duration");
+    assert!(matches!(error, Error::Invalid(_)));
+}
+
+#[test]
+fn rules_with_same_match_and_different_excludes_are_distinct() {
+    let source = r#"window-rule {
+    match app-id="firefox"
+    exclude title="A"
+    opacity 0.9
+}
+window-rule {
+    match app-id="firefox"
+    exclude title="B"
+    opacity 0.8
+}
+"#;
+    let config = NiriConfig::parse(source).expect("parse rules with excludes");
+    assert_eq!(config.values().window_rules.len(), 2);
+    let mut desired = config.values().clone();
+    desired.window_rules[1].opacity = Some(0.6);
+    let rendered = apply(&config, &desired).expect("edit distinct exclude rule");
+    let reparsed = NiriConfig::parse(&rendered).expect("reparse");
+    assert_eq!(reparsed.values().window_rules, desired.window_rules);
+
+    let mut duplicate = desired.clone();
+    duplicate
+        .window_rules
+        .push(duplicate.window_rules[0].clone());
+    assert!(matches!(apply(&config, &duplicate), Err(Error::Invalid(_))));
+}
+
+#[test]
+fn existing_duplicate_rules_do_not_block_unrelated_edits() {
+    let source = r#"window-rule {
+    match app-id="firefox"
+    opacity 0.9
+}
+window-rule {
+    match app-id="firefox"
+    opacity 0.5
+}
+layout {
+    gaps 8
+}
+"#;
+    let config = NiriConfig::parse(source).expect("parse duplicate rules");
+    assert_eq!(config.values().window_rules.len(), 2);
+    let mut desired = config.values().clone();
+    desired.layout_gaps = Some(16.0);
+    let rendered = apply(&config, &desired).expect("edit unrelated scalar");
+    assert_eq!(
+        NiriConfig::parse(&rendered)
+            .expect("reparse")
+            .values()
+            .window_rules,
+        config.values().window_rules
+    );
+    let unchanged = apply(&config, config.values()).expect("unchanged duplicate");
+    assert_eq!(unchanged, source);
+
+    let duplicate = NiriValues {
+        window_rules: vec![
+            NiriWindowRule {
+                app_id: Some("firefox".to_owned()),
+                opacity: Some(0.9),
+                ..Default::default()
+            },
+            NiriWindowRule {
+                app_id: Some("firefox".to_owned()),
+                opacity: Some(0.5),
+                ..Default::default()
+            },
+            NiriWindowRule {
+                app_id: Some("firefox".to_owned()),
+                opacity: Some(0.1),
+                ..Default::default()
+            },
+        ],
+        ..NiriValues::default()
+    };
+    assert!(matches!(
+        apply(&NiriConfig::parse("").expect("empty"), &duplicate),
+        Err(Error::Invalid(_))
+    ));
+}
+
+#[test]
+fn unmanaged_rule_with_unknown_exclude_is_not_overwritten() {
+    let source = r#"window-rule {
+    match app-id="firefox"
+    exclude unknown-prop=true
+    opacity 0.9
+}
+"#;
+    let config = NiriConfig::parse(source).expect("parse unmanaged rule");
+    assert!(config.values().window_rules.is_empty());
+    let desired = NiriValues {
+        window_rules: vec![NiriWindowRule {
+            app_id: Some("firefox".to_owned()),
+            opacity: Some(0.5),
+            ..Default::default()
+        }],
+        ..NiriValues::default()
+    };
+    let rendered = apply(&config, &desired).expect("add managed rule");
+    assert!(rendered.contains("exclude unknown-prop=true"), "{rendered}");
+    assert!(rendered.contains("opacity 0.9"), "{rendered}");
+    assert!(rendered.contains("opacity 0.5"), "{rendered}");
+    let reparsed = NiriConfig::parse(&rendered).expect("reparse");
+    assert_eq!(reparsed.values().window_rules.len(), 1);
+    assert_eq!(reparsed.values().window_rules[0].opacity, Some(0.5));
+}
+
+#[test]
+fn rendered_config_passes_real_niri_validate_when_available() {
+    use std::process::Command;
+
+    if Command::new("niri").arg("--version").output().is_err() {
+        return;
+    }
+    let source = r##"layout {
+    gaps 8
+    shadow {
+        draw-behind-window true
+    }
+}
+input {
+    touchpad {
+        drag false
+    }
+    touch {
+        off
+        calibration-matrix 1.0 0.0 0.0 0.0 1.0 0.0
+        map-to-output "eDP-1"
+    }
+}
+window-rule {
+    match app-id="firefox"
+    border {
+        width 2
+        active-color "#ff0000"
+        inactive-color "#00ff00"
+        urgent-color "#0000ff"
+    }
+    focus-ring {
+        width 3
+        active-color "#abcdef"
+    }
+    shadow {
+        draw-behind-window false
+    }
+}
+"##;
+    let config = NiriConfig::parse(source).expect("parse real config");
+    let mut desired = config.values().clone();
+    desired.layout_shadow_draw_behind_window = Some(false);
+    desired.touchpad_drag = Some(true);
+    desired.window_rules[0].focus_ring_inactive_color = Some("#123456".to_owned());
+    desired.window_rules[0].border_urgent_color = Some("#0000ff".to_owned());
+    desired.window_rules[0].geometry_corner_radius = Some(12.0);
+    let rendered = apply(&config, &desired).expect("render real config");
+    let path = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("niri-real-validate.kdl");
+    std::fs::write(&path, rendered).expect("write temp config");
+    let output = Command::new("niri")
+        .arg("validate")
+        .arg("-c")
+        .arg(&path)
+        .output()
+        .expect("run niri validate");
+    let _ = std::fs::remove_file(&path);
+    assert!(
+        output.status.success(),
+        "niri validate failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 #[test]

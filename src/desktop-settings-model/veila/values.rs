@@ -1,10 +1,12 @@
 //! Typed Veila configuration values.
 //!
-//! The managed subset covers the theme plus the lock, idle, battery,
-//! fingerprint, and weather groups. Background, visuals, and now-playing
-//! declarations stay untouched in the document.
+//! The managed model covers the theme plus the lock, idle, battery,
+//! fingerprint, weather, background, layered background, now-playing, and
+//! visuals declarations.
 
 use serde::{Deserialize, Serialize};
+
+use super::visuals::Visuals;
 
 /// Typed `veila/config.toml` view.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -18,22 +20,25 @@ pub struct VeilaValues {
     pub weather: Option<Weather>,
     pub background: Option<Background>,
     pub now_playing: Option<NowPlaying>,
+    pub visuals: Option<Visuals>,
 }
 
 /// Screen background.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Background {
-    /// `image`, `video`, `color`, `gradient`, `layered`, or `radial`.
+    /// `bundled`, `file`, `gradient`, `layered`, `radial`, or `solid`.
     pub mode: Option<String>,
     pub path: Option<String>,
     pub video_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub outputs: Vec<BackgroundOutput>,
     pub slideshow: Option<Slideshow>,
     pub color: Option<String>,
-    /// `fill`, `fit`, `stretch`, `center`, or `tile`.
+    /// `fill`, `fit`, `center`, `tile`, or `stretch`.
     pub scaling: Option<String>,
     pub gradient: Option<Gradient>,
+    pub layered: Option<Layered>,
     pub radial: Option<Radial>,
     pub blur_strength: Option<u64>,
     pub dim_strength: Option<u64>,
@@ -54,6 +59,7 @@ pub struct BackgroundOutput {
 pub struct Slideshow {
     pub enabled: Option<bool>,
     pub directory: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<String>,
     pub order: Option<String>,
     pub mode: Option<String>,
@@ -81,11 +87,44 @@ pub struct Radial {
     pub radius: Option<u64>,
 }
 
+/// Layered background composed of a base and blobs.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Layered {
+    pub base: Option<LayeredBase>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blobs: Vec<LayeredBlob>,
+}
+
+/// Base layer of a layered background.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LayeredBase {
+    /// `gradient`, `radial`, or `solid`.
+    pub mode: Option<String>,
+    pub color: Option<String>,
+    pub gradient: Option<Gradient>,
+    pub radial: Option<Radial>,
+}
+
+/// One blob of a layered background.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LayeredBlob {
+    pub color: Option<String>,
+    pub opacity: Option<u8>,
+    pub x: Option<u8>,
+    pub y: Option<u8>,
+    pub size: Option<u8>,
+}
+
 /// Now-playing player filters.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct NowPlaying {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub include_players: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub exclude_players: Vec<String>,
 }
 

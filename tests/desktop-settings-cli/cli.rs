@@ -1044,6 +1044,320 @@ fn veila_show_set_validate_and_apply() {
 }
 
 #[test]
+fn veila_set_visuals_and_layered_paths_validate() {
+    let path = temp_config(
+        "veila-set-groups",
+        b"[background]\nmode = \"layered\"\n\n[now_playing]\ninclude_players = [\"spotify\"]\n",
+    );
+    for (key, value) in [
+        ("background.layered.base.mode", "\"radial\""),
+        ("background.layered.base.color", "\"#101010\""),
+        ("background.layered.base.radial.radius", "70"),
+        ("visuals.input.placeholder", "\"Pass\""),
+        ("visuals.input.font_size", "16"),
+        ("visuals.input.halign", "\"center\""),
+        ("visuals.clock.format", "\"12h\""),
+        ("visuals.clock.meridiem_x", "4"),
+        ("visuals.weather.icon.opacity", "70"),
+        ("visuals.power.suspend.enabled", "true"),
+        ("visuals.now_playing.enabled", "true"),
+        ("visuals.outputs.ui_mode", "\"single\""),
+        ("visuals.palette.foreground", "\"#ffffff\""),
+        ("now_playing.exclude_players", "[\"mpv\"]"),
+    ] {
+        let output = run(&[
+            "set",
+            "veila",
+            "--path",
+            key,
+            "--value",
+            value,
+            "--config",
+            path.to_str().unwrap(),
+        ]);
+        assert!(output.status.success(), "{key}: {}", stderr(&output));
+    }
+    let rendered = fs::read_to_string(&path).expect("read Veila");
+    for marker in [
+        "base",
+        "mode = \"radial\"",
+        "placeholder = \"Pass\"",
+        "format = \"12h\"",
+        "ui_mode = \"single\"",
+        "exclude_players",
+    ] {
+        assert!(rendered.contains(marker), "{marker}: {rendered}");
+    }
+    let invalid = run(&[
+        "set",
+        "veila",
+        "--path",
+        "visuals.grid.major_every",
+        "--value",
+        "\"many\"",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+    assert_eq!(invalid.status.code(), Some(1));
+    let validate = run(&["validate", "veila", "--config", path.to_str().unwrap()]);
+    assert!(validate.status.success(), "{}", stderr(&validate));
+}
+
+#[test]
+fn veila_background_outputs_and_slideshow_files_items() {
+    let path = temp_config(
+        "veila-background-items",
+        b"[background]\nmode = \"file\"\npath = \"/old.png\"\n",
+    );
+    for data in [
+        "{\"name\":\"eDP-1\",\"path\":\"/one.png\"}",
+        "{\"name\":\"HDMI-A-1\",\"path\":\"/two.png\"}",
+    ] {
+        let output = run_item(
+            "veila",
+            "background-outputs",
+            "add",
+            &["--data", data],
+            &path,
+        );
+        assert!(output.status.success(), "{}", stderr(&output));
+    }
+    let update = run_item(
+        "veila",
+        "background-outputs",
+        "update",
+        &["--key", "eDP-1", "--data", "{\"path\":\"/changed.png\"}"],
+        &path,
+    );
+    assert!(update.status.success(), "{}", stderr(&update));
+    let moved = run_item(
+        "veila",
+        "background-outputs",
+        "move",
+        &["--key", "eDP-1", "--to", "1"],
+        &path,
+    );
+    assert!(moved.status.success(), "{}", stderr(&moved));
+    let deleted = run_item(
+        "veila",
+        "background-outputs",
+        "delete",
+        &["--key", "HDMI-A-1"],
+        &path,
+    );
+    assert!(deleted.status.success(), "{}", stderr(&deleted));
+    let rendered = fs::read_to_string(&path).expect("read outputs");
+    assert!(rendered.contains("eDP-1"));
+    assert!(rendered.contains("/changed.png"));
+    assert!(!rendered.contains("HDMI-A-1"));
+
+    let add_file = run_item(
+        "veila",
+        "slideshow-files",
+        "add",
+        &["--data", "\"/a.png\""],
+        &path,
+    );
+    assert!(add_file.status.success(), "{}", stderr(&add_file));
+    let add_file = run_item(
+        "veila",
+        "slideshow-files",
+        "add",
+        &["--data", "\"/b.png\""],
+        &path,
+    );
+    assert!(add_file.status.success(), "{}", stderr(&add_file));
+    let update_file = run_item(
+        "veila",
+        "slideshow-files",
+        "update",
+        &["--index", "0", "--data", "\"/c.png\""],
+        &path,
+    );
+    assert!(update_file.status.success(), "{}", stderr(&update_file));
+    let move_file = run_item(
+        "veila",
+        "slideshow-files",
+        "move",
+        &["--index", "0", "--to", "1"],
+        &path,
+    );
+    assert!(move_file.status.success(), "{}", stderr(&move_file));
+    let delete_file = run_item(
+        "veila",
+        "slideshow-files",
+        "delete",
+        &["--key", "/b.png"],
+        &path,
+    );
+    assert!(delete_file.status.success(), "{}", stderr(&delete_file));
+    let rendered = fs::read_to_string(&path).expect("read slideshow");
+    assert!(rendered.contains("/c.png"));
+    assert!(!rendered.contains("/b.png"));
+}
+
+#[test]
+fn veila_layered_blobs_items() {
+    let path = temp_config("veila-blob-items", b"[background]\nmode = \"layered\"\n");
+    for data in [
+        "{\"color\":\"#ff0000\",\"opacity\":30,\"x\":10,\"y\":20,\"size\":40}",
+        "{\"color\":\"#00ff00\",\"opacity\":50,\"x\":60,\"y\":70,\"size\":80}",
+    ] {
+        let output = run_item("veila", "layered-blobs", "add", &["--data", data], &path);
+        assert!(output.status.success(), "{}", stderr(&output));
+    }
+    let update = run_item(
+        "veila",
+        "layered-blobs",
+        "update",
+        &["--index", "0", "--data", "{\"opacity\":90}"],
+        &path,
+    );
+    assert!(update.status.success(), "{}", stderr(&update));
+    let moved = run_item(
+        "veila",
+        "layered-blobs",
+        "move",
+        &["--index", "0", "--to", "1"],
+        &path,
+    );
+    assert!(moved.status.success(), "{}", stderr(&moved));
+    let deleted = run_item("veila", "layered-blobs", "delete", &["--index", "0"], &path);
+    assert!(deleted.status.success(), "{}", stderr(&deleted));
+    let rendered = fs::read_to_string(&path).expect("read blobs");
+    assert!(rendered.contains("[[background.layered.blobs]]"));
+    assert!(rendered.contains("opacity = 90"));
+    assert!(!rendered.contains("#00ff00"));
+}
+
+#[test]
+fn veila_now_playing_and_visuals_list_items() {
+    let path = temp_config("veila-list-items", b"[now_playing]\ninclude_players = []\n");
+    let add = run_item(
+        "veila",
+        "now-playing-include",
+        "add",
+        &["--data", "\"spotify\""],
+        &path,
+    );
+    assert!(add.status.success(), "{}", stderr(&add));
+    let add = run_item(
+        "veila",
+        "now-playing-include",
+        "add",
+        &["--data", "\"vlc\""],
+        &path,
+    );
+    assert!(add.status.success(), "{}", stderr(&add));
+    let update = run_item(
+        "veila",
+        "now-playing-include",
+        "update",
+        &["--key", "vlc", "--data", "\"mpv\""],
+        &path,
+    );
+    assert!(update.status.success(), "{}", stderr(&update));
+    let delete = run_item(
+        "veila",
+        "now-playing-include",
+        "delete",
+        &["--key", "spotify"],
+        &path,
+    );
+    assert!(delete.status.success(), "{}", stderr(&delete));
+    let add = run_item(
+        "veila",
+        "now-playing-exclude",
+        "add",
+        &["--data", "\"firefox\""],
+        &path,
+    );
+    assert!(add.status.success(), "{}", stderr(&add));
+
+    let add_backdrop = run_item(
+        "veila",
+        "visuals-backdrop",
+        "add",
+        &[
+            "--data",
+            "{\"name\":\"card\",\"enabled\":true,\"show_when\":\"weather\"}",
+        ],
+        &path,
+    );
+    assert!(add_backdrop.status.success(), "{}", stderr(&add_backdrop));
+    let add_backdrop = run_item(
+        "veila",
+        "visuals-backdrop",
+        "add",
+        &["--data", "{\"name\":\"second\",\"mode\":\"solid\"}"],
+        &path,
+    );
+    assert!(add_backdrop.status.success(), "{}", stderr(&add_backdrop));
+    let update_backdrop = run_item(
+        "veila",
+        "visuals-backdrop",
+        "update",
+        &["--key", "card", "--data", "{\"blur_strength\":10,\"z\":2}"],
+        &path,
+    );
+    assert!(
+        update_backdrop.status.success(),
+        "{}",
+        stderr(&update_backdrop)
+    );
+    let move_backdrop = run_item(
+        "veila",
+        "visuals-backdrop",
+        "move",
+        &["--key", "card", "--to", "1"],
+        &path,
+    );
+    assert!(move_backdrop.status.success(), "{}", stderr(&move_backdrop));
+
+    let add_layer = run_item(
+        "veila",
+        "visuals-layer",
+        "add",
+        &[
+            "--data",
+            "{\"name\":\"header\",\"kind\":\"text\",\"text\":\"Hi\"}",
+        ],
+        &path,
+    );
+    assert!(add_layer.status.success(), "{}", stderr(&add_layer));
+    let update_layer = run_item(
+        "veila",
+        "visuals-layer",
+        "update",
+        &["--key", "header", "--data", "{\"font_size\":20,\"z\":1}"],
+        &path,
+    );
+    assert!(update_layer.status.success(), "{}", stderr(&update_layer));
+    let delete_backdrop = run_item(
+        "veila",
+        "visuals-backdrop",
+        "delete",
+        &["--key", "second"],
+        &path,
+    );
+    assert!(
+        delete_backdrop.status.success(),
+        "{}",
+        stderr(&delete_backdrop)
+    );
+
+    let rendered = fs::read_to_string(&path).expect("read list config");
+    assert!(rendered.contains("mpv"));
+    assert!(!rendered.contains("spotify"));
+    assert!(rendered.contains("firefox"));
+    assert!(rendered.contains("[[visuals.backdrop]]"));
+    assert!(rendered.contains("blur_strength = 10"));
+    assert!(rendered.contains("[[visuals.layer]]"));
+    assert!(rendered.contains("font_size = 20"));
+    assert!(!rendered.contains("second"));
+}
+
+#[test]
 fn regreet_show_set_validate_apply_and_env_items() {
     let path = temp_config(
         "regreet",
@@ -1302,7 +1616,8 @@ fn niri_tablet_and_touch_are_settable() {
     let path = temp_config("niri-tablet", b"layout {\n    gaps 8\n}\n");
     for (key, value) in [
         ("input.tablet.map-to-output", "\"eDP-1\""),
-        ("input.touch.tap", "true"),
+        ("input.touch.map-to-output", "\"eDP-1\""),
+        ("input.touch.calibration-matrix", "1,0,0,0,1,0"),
     ] {
         let output = run(&[
             "set",
@@ -1316,7 +1631,13 @@ fn niri_tablet_and_touch_are_settable() {
         ]);
         assert!(output.status.success(), "{}", stderr(&output));
     }
-    assert!(fs::read_to_string(&path).unwrap().contains("tablet"));
+    let rendered = fs::read_to_string(&path).unwrap();
+    assert!(rendered.contains("tablet"), "{rendered}");
+    assert!(rendered.contains("touch"), "{rendered}");
+    assert!(
+        rendered.contains("calibration-matrix 1.0 0.0 0.0 0.0 1.0 0.0"),
+        "{rendered}"
+    );
 }
 
 #[test]
@@ -1411,7 +1732,7 @@ fn niri_every_scalar_path_is_settable() {
         ("animations.off", "true"),
         ("animations.slowdown", "2"),
         ("animations.window-open.duration-ms", "200"),
-        ("animations.window-open.curve", "\"ease-out\""),
+        ("animations.window-open.curve", "\"ease-out-quad\""),
         ("animations.window-close.duration-ms", "150"),
         ("animations.window-close.curve", "\"linear\""),
         ("input.keyboard.xkb.layout", "\"us\""),
@@ -1458,11 +1779,8 @@ fn niri_every_scalar_path_is_settable() {
         ("input.trackball.left-handed", "true"),
         ("input.tablet.map-to-output", "\"eDP-1\""),
         ("input.tablet.calibration-matrix", "1,0,0,0,1,0"),
-        ("input.touch.click-method", "\"button-areas\""),
-        ("input.touch.accel-speed", "0.2"),
-        ("input.touch.scroll-method", "\"edge\""),
-        ("input.touch.scroll-factor", "1.5"),
-        ("input.touch.drag", "true"),
+        ("input.touch.map-to-output", "\"eDP-1\""),
+        ("input.touch.calibration-matrix", "1,0,0,0,1,0"),
         ("debug.enable-overlay-planes", "true"),
         ("debug.preview-render", "\"screencast\""),
         ("debug.render-drm-device", "\"/dev/dri/renderD129\""),
@@ -1500,18 +1818,6 @@ fn niri_every_scalar_path_is_settable() {
         ("input.tablet.off", "true"),
         ("input.tablet.left-handed", "true"),
         ("input.touch.off", "true"),
-        ("input.touch.tap", "true"),
-        ("input.touch.dwt", "true"),
-        ("input.touch.dwtp", "true"),
-        ("input.touch.drag-lock", "true"),
-        ("input.touch.natural-scroll", "true"),
-        ("input.touch.left-handed", "true"),
-        ("input.touch.disabled-on-external-mouse", "true"),
-        ("input.touch.middle-emulation", "true"),
-        ("input.touch.accel-profile", "\"adaptive\""),
-        ("input.touch.scroll-button", "2"),
-        ("input.touch.scroll-button-lock", "true"),
-        ("input.touch.tap-button-map", "\"left-right\""),
     ];
     for (key, value) in cases {
         let output = run(&[
@@ -1556,7 +1862,7 @@ fn niri_item_commands_cover_workspaces_and_rules() {
     );
     assert!(add_workspace.status.success(), "{}", stderr(&add_workspace));
 
-    let rule = "{\"app_id\":\"firefox\",\"title\":\"Gmail\",\"is_active\":true,\"is_focused\":true,\"open_on_output\":\"eDP-1\",\"open_on_workspace\":\"web\",\"open_maximized\":true,\"open_maximized_to_edges\":true,\"open_fullscreen\":false,\"open_floating\":true,\"open_focused\":true,\"min_width\":400,\"min_height\":300,\"max_width\":1600,\"max_height\":900,\"border_width\":2,\"border_color\":\"#ff0000\",\"focus_ring_width\":3,\"focus_ring_color\":\"#00ff00\",\"default_column_width\":{\"fixed\":1200},\"default_window_height\":{\"proportion\":0.5},\"opacity\":0.9,\"shadow\":{\"off\":false,\"softness\":10,\"spread\":2,\"color\":\"#000000\"}}";
+    let rule = "{\"app_id\":\"firefox\",\"title\":\"Gmail\",\"is_active\":true,\"is_focused\":true,\"open_on_output\":\"eDP-1\",\"open_on_workspace\":\"web\",\"open_maximized\":true,\"open_maximized_to_edges\":true,\"open_fullscreen\":false,\"open_floating\":true,\"open_focused\":true,\"min_width\":400,\"min_height\":300,\"max_width\":1600,\"max_height\":900,\"border_width\":2,\"border_active_color\":\"#ff0000\",\"border_inactive_color\":\"#00ff01\",\"border_urgent_color\":\"#00ff02\",\"focus_ring_width\":3,\"focus_ring_active_color\":\"#00ff00\",\"focus_ring_inactive_color\":\"#00ff03\",\"focus_ring_urgent_color\":\"#00ff04\",\"default_column_width\":{\"fixed\":1200},\"default_window_height\":{\"proportion\":0.5},\"opacity\":0.9,\"shadow\":{\"off\":false,\"softness\":10,\"spread\":2,\"color\":\"#000000\"}}";
     let add_rule = run_item("niri", "window-rules", "add", &["--data", rule], &path);
     assert!(add_rule.status.success(), "{}", stderr(&add_rule));
 
@@ -1580,6 +1886,15 @@ fn niri_item_commands_cover_workspaces_and_rules() {
     ] {
         assert!(rendered.contains(marker), "missing {marker}: {rendered}");
     }
+    let config = desktop_settings_model::niri::NiriConfig::parse(rendered).expect("parse items");
+    let rule = &config.values().window_rules[0];
+    assert_eq!(rule.border_width, Some(2.0));
+    assert_eq!(rule.border_active_color.as_deref(), Some("#ff0000"));
+    assert_eq!(rule.border_inactive_color.as_deref(), Some("#00ff01"));
+    assert_eq!(rule.border_urgent_color.as_deref(), Some("#00ff02"));
+    assert_eq!(rule.focus_ring_active_color.as_deref(), Some("#00ff00"));
+    assert_eq!(rule.focus_ring_inactive_color.as_deref(), Some("#00ff03"));
+    assert_eq!(rule.focus_ring_urgent_color.as_deref(), Some("#00ff04"));
 
     let update = run_item(
         "niri",
@@ -1787,16 +2102,13 @@ fn niri_new_scalar_paths_set_parsed_values() {
     let path = temp_config("niri-new-paths", b"layout {\n    gaps 8\n}\n");
     let cases = [
         ("layout.border.off", "true"),
-        ("layout.border.on", "true"),
         ("layout.border.active-color", "\"#ff0000\""),
         ("layout.border.inactive-color", "\"#00ff00\""),
         ("layout.border.urgent-color", "\"#0000ff\""),
-        ("layout.focus-ring.off", "true"),
         ("layout.focus-ring.on", "true"),
         ("layout.focus-ring.active-color", "\"#ff0001\""),
         ("layout.focus-ring.inactive-color", "\"#00ff01\""),
         ("layout.focus-ring.urgent-color", "\"#0000ff01\""),
-        ("layout.shadow.off", "true"),
         ("layout.shadow.on", "true"),
         ("layout.shadow.offset.x", "3"),
         ("layout.shadow.offset.y", "4"),
@@ -1806,7 +2118,6 @@ fn niri_new_scalar_paths_set_parsed_values() {
         ("layout.shadow.color", "\"#00000080\""),
         ("layout.shadow.inactive-color", "\"#00000040\""),
         ("layout.tab-indicator.off", "true"),
-        ("layout.tab-indicator.on", "true"),
         ("layout.tab-indicator.hide-when-single-tab", "true"),
         ("layout.tab-indicator.place-within-column", "true"),
         ("layout.tab-indicator.gap", "6"),
@@ -1818,7 +2129,6 @@ fn niri_new_scalar_paths_set_parsed_values() {
         ("layout.tab-indicator.active-color", "\"#aa0000\""),
         ("layout.tab-indicator.inactive-color", "\"#00aa00\""),
         ("layout.tab-indicator.urgent-color", "\"#0000aa\""),
-        ("layout.insert-hint.off", "true"),
         ("layout.insert-hint.on", "true"),
         ("layout.insert-hint.color", "\"#ffcc0080\""),
         ("layout.preset-column-widths", "proportion 0.5, fixed 1920"),
@@ -1878,6 +2188,8 @@ fn niri_new_scalar_paths_set_parsed_values() {
         ("input.touchpad.disabled-on-external-mouse", "true"),
         ("input.touchpad.middle-emulation", "true"),
         ("input.touchpad.scroll-factor", "1.25"),
+        ("input.touch.map-to-output", "\"eDP-1\""),
+        ("input.touch.calibration-matrix", "1,0,0,0,1,0"),
         ("input.mouse.off", "true"),
         ("input.mouse.scroll-method", "\"on-button-down\""),
         ("input.mouse.scroll-button", "274"),
@@ -1904,7 +2216,6 @@ fn niri_new_scalar_paths_set_parsed_values() {
         ("switch-events.tablet-mode-on", "true"),
         ("switch-events.tablet-mode-off", "false"),
         ("recent-windows.off", "true"),
-        ("recent-windows.on", "true"),
         ("recent-windows.debounce-ms", "500"),
         ("recent-windows.open-delay-ms", "100"),
         ("recent-windows.highlight.active-color", "\"#999999ff\""),
@@ -1928,11 +2239,20 @@ fn niri_new_scalar_paths_set_parsed_values() {
         assert!(output.status.success(), "path {key}: {}", stderr(&output));
     }
     let rendered = fs::read_to_string(&path).expect("read niri new paths");
+    assert!(rendered.contains("draw-behind-window true"), "{rendered}");
+    assert!(rendered.contains("drag true"), "{rendered}");
     let config = NiriConfig::parse(rendered).expect("parse niri new paths");
     let values = config.values();
     assert_eq!(
         values.layout_border_active_color.as_deref(),
         Some("#ff0000")
+    );
+    assert_eq!(values.layout_shadow_draw_behind_window, Some(true));
+    assert_eq!(values.touchpad_drag, Some(true));
+    assert_eq!(values.input_touch.map_to_output.as_deref(), Some("eDP-1"));
+    assert_eq!(
+        values.input_touch.calibration_matrix,
+        Some(vec![1.0, 0.0, 0.0, 0.0, 1.0, 0.0])
     );
     assert_eq!(values.layout_shadow_offset_x, Some(3.0));
     assert_eq!(values.layout_shadow_offset_y, Some(4.0));
@@ -2144,6 +2464,414 @@ fn niri_output_extra_item_json_round_trips() {
         ["bottom-left"]
     );
     assert_eq!(output.modeline.as_ref().unwrap().len(), 11);
+}
+
+#[test]
+fn niri_rule_excludes_require_rule_index_for_same_name_variants() {
+    use desktop_settings_model::niri::NiriConfig;
+
+    let source = r#"window-rule {
+    match app-id="firefox" is-floating=true
+    opacity 0.9
+}
+window-rule {
+    match app-id="firefox" is-floating=false
+    opacity 0.5
+}
+layer-rule {
+    match namespace="notifications" at-startup=true
+    opacity 0.8
+}
+layer-rule {
+    match namespace="notifications" at-startup=false
+    opacity 0.4
+}
+"#;
+    let path = temp_config("niri-exclude-ambiguity", source.as_bytes());
+    let ambiguous = run_item(
+        "niri",
+        "window-excludes",
+        "add",
+        &["--rule", "firefox", "--data", "{\"title\":\"A\"}"],
+        &path,
+    );
+    assert!(!ambiguous.status.success());
+    assert!(stderr(&ambiguous).contains("ambiguous"));
+    let add = run_item(
+        "niri",
+        "window-excludes",
+        "add",
+        &["--rule-index", "1", "--data", "{\"title\":\"A\"}"],
+        &path,
+    );
+    assert!(add.status.success(), "{}", stderr(&add));
+
+    let ambiguous = run_item(
+        "niri",
+        "layer-excludes",
+        "add",
+        &[
+            "--rule",
+            "notifications",
+            "--data",
+            "{\"namespace\":\"osd\"}",
+        ],
+        &path,
+    );
+    assert!(!ambiguous.status.success());
+    let add_layer = run_item(
+        "niri",
+        "layer-excludes",
+        "add",
+        &["--rule-index", "0", "--data", "{\"namespace\":\"osd\"}"],
+        &path,
+    );
+    assert!(add_layer.status.success(), "{}", stderr(&add_layer));
+
+    let config = NiriConfig::parse(fs::read_to_string(&path).unwrap()).expect("parse excludes");
+    let values = config.values();
+    assert!(values.window_rules[0].excludes.is_empty());
+    assert_eq!(
+        values.window_rules[1].excludes[0].title.as_deref(),
+        Some("A")
+    );
+    assert_eq!(
+        values.layer_rules[0].excludes[0].namespace.as_deref(),
+        Some("osd")
+    );
+    assert!(values.layer_rules[1].excludes.is_empty());
+}
+
+#[test]
+fn niri_per_item_arrays_cover_presets_switch_events_outputs_and_calibration() {
+    use desktop_settings_model::niri::NiriConfig;
+
+    let source = r#"layout {
+    gaps 8
+}
+output "eDP-1" {
+    modeline 173.0 1920 2048 2248 2576 1080 1083 1088 1120 "-hsync" "+vsync"
+    hot-corners {
+        top-left
+    }
+}
+input {
+    tablet {
+    }
+    touch {
+    }
+}
+"#;
+    let path = temp_config("niri-new-arrays", source.as_bytes());
+    type Case<'a> = (
+        &'a str,
+        &'a str,
+        &'a str,
+        Option<&'a str>,
+        Option<&'a str>,
+        Option<&'a str>,
+    );
+    let cases: [Case; 26] = [
+        (
+            "layout-preset-column-widths",
+            "add",
+            "\"proportion 0.5\"",
+            None,
+            None,
+            None,
+        ),
+        (
+            "layout-preset-column-widths",
+            "add",
+            "\"fixed 1200\"",
+            None,
+            None,
+            None,
+        ),
+        (
+            "layout-preset-column-widths",
+            "update",
+            "\"fixed 1600\"",
+            Some("1"),
+            None,
+            None,
+        ),
+        (
+            "layout-preset-column-widths",
+            "move",
+            "",
+            Some("0"),
+            Some("1"),
+            None,
+        ),
+        (
+            "layout-preset-column-widths",
+            "delete",
+            "",
+            Some("0"),
+            None,
+            None,
+        ),
+        (
+            "layout-preset-window-heights",
+            "add",
+            "\"proportion 0.25\"",
+            None,
+            None,
+            None,
+        ),
+        (
+            "layout-preset-window-heights",
+            "delete",
+            "",
+            Some("0"),
+            None,
+            None,
+        ),
+        (
+            "switch-lid-open",
+            "add",
+            "\"notify-send\"",
+            None,
+            None,
+            None,
+        ),
+        ("switch-lid-open", "add", "\"open\"", None, None, None),
+        (
+            "switch-lid-open",
+            "update",
+            "\"close\"",
+            Some("1"),
+            None,
+            None,
+        ),
+        ("switch-lid-open", "move", "", Some("0"), Some("1"), None),
+        ("switch-lid-open", "delete", "", Some("0"), None, None),
+        (
+            "output-hot-corners",
+            "add",
+            "\"bottom-right\"",
+            None,
+            None,
+            Some("eDP-1"),
+        ),
+        (
+            "output-hot-corners",
+            "update",
+            "\"top-right\"",
+            Some("0"),
+            None,
+            Some("eDP-1"),
+        ),
+        (
+            "output-hot-corners",
+            "move",
+            "",
+            Some("0"),
+            Some("1"),
+            Some("eDP-1"),
+        ),
+        (
+            "output-hot-corners",
+            "delete",
+            "",
+            Some("0"),
+            None,
+            Some("eDP-1"),
+        ),
+        (
+            "output-modeline",
+            "update",
+            "\"1600\"",
+            Some("1"),
+            None,
+            Some("eDP-1"),
+        ),
+        (
+            "output-modeline",
+            "move",
+            "",
+            Some("1"),
+            Some("1"),
+            Some("eDP-1"),
+        ),
+        ("tablet-calibration-matrix", "add", "1.0", None, None, None),
+        ("tablet-calibration-matrix", "add", "0.0", None, None, None),
+        ("tablet-calibration-matrix", "add", "0.0", None, None, None),
+        ("tablet-calibration-matrix", "add", "0.0", None, None, None),
+        ("tablet-calibration-matrix", "add", "1.0", None, None, None),
+        ("tablet-calibration-matrix", "add", "0.0", None, None, None),
+        (
+            "tablet-calibration-matrix",
+            "update",
+            "0.5",
+            Some("1"),
+            None,
+            None,
+        ),
+        (
+            "tablet-calibration-matrix",
+            "move",
+            "",
+            Some("0"),
+            Some("1"),
+            None,
+        ),
+    ];
+    for (kind, action, data, index, to, key) in cases {
+        let mut args = Vec::new();
+        if let Some(key) = key {
+            args.extend(["--key", key]);
+        }
+        if let Some(index) = index {
+            args.extend(["--index", index]);
+        }
+        if let Some(to) = to {
+            args.extend(["--to", to]);
+        }
+        if !data.is_empty() {
+            args.extend(["--data", data]);
+        }
+        let output = run_item("niri", kind, action, &args, &path);
+        assert!(
+            output.status.success(),
+            "{kind} {action}: {}",
+            stderr(&output)
+        );
+    }
+    for (action, data) in [("add", "1.0"), ("add", "0.0")] {
+        let output = run_item(
+            "niri",
+            "touch-calibration-matrix",
+            action,
+            &["--data", data],
+            &path,
+        );
+        assert!(output.status.success(), "{}", stderr(&output));
+    }
+
+    let set = run(&[
+        "set",
+        "niri",
+        "--path",
+        "switch-events.lid-close",
+        "--value",
+        "notify-send \"hello world\"",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+    assert!(set.status.success(), "{}", stderr(&set));
+
+    let config = NiriConfig::parse(fs::read_to_string(&path).unwrap()).expect("parse arrays");
+    let values = config.values();
+    assert_eq!(
+        values.layout_preset_column_widths,
+        Some(vec!["proportion 0.5".to_owned()])
+    );
+    assert_eq!(values.layout_preset_window_heights, None);
+    assert_eq!(
+        values.switch_events.lid_open,
+        Some(vec!["notify-send".to_owned()])
+    );
+    assert_eq!(
+        values.switch_events.lid_close,
+        Some(vec!["notify-send".to_owned(), "hello world".to_owned()])
+    );
+    let output = &values.outputs[0];
+    assert_eq!(output.hot_corners.as_ref().unwrap().corners, ["top-right"]);
+    let modeline = output.modeline.as_ref().unwrap();
+    assert_eq!(modeline[0], "173");
+    assert_eq!(modeline[1], "1600");
+    assert_eq!(modeline[2], "2048");
+    assert_eq!(
+        values.input_tablet.calibration_matrix,
+        Some(vec![0.5, 1.0, 0.0, 0.0, 1.0, 0.0])
+    );
+    assert_eq!(values.input_touch.calibration_matrix, Some(vec![1.0, 0.0]));
+}
+
+#[test]
+fn niri_cli_rejects_invalid_new_values_and_missing_match() {
+    let path = temp_config("niri-invalid-new", b"layout {\n    gaps 8\n}\n");
+    for (key, value) in [
+        ("layout.tab-indicator.length.total-proportion", "NaN"),
+        ("layout.tab-indicator.length.total-proportion", "2.0"),
+        ("layout.preset-column-widths", "fixed 1.5"),
+        ("layout.preset-column-widths", "proportion inf"),
+        ("animations.window-open.curve", "\"cubic-bezier\""),
+        ("screenshot-path", "\"bad\u{7}path\""),
+    ] {
+        let output = run(&[
+            "set",
+            "niri",
+            "--path",
+            key,
+            "--value",
+            value,
+            "--config",
+            path.to_str().unwrap(),
+        ]);
+        assert!(!output.status.success(), "accepted {key}={value}");
+    }
+    let missing_match = run_item(
+        "niri",
+        "window-rules",
+        "add",
+        &["--data", "{\"opacity\":0.5}"],
+        &path,
+    );
+    assert!(!missing_match.status.success());
+    let missing_namespace = run_item(
+        "niri",
+        "layer-rules",
+        "add",
+        &["--data", "{\"opacity\":0.5}"],
+        &path,
+    );
+    assert!(!missing_namespace.status.success());
+}
+
+#[test]
+fn niri_validate_accepts_rendered_new_schema_config() {
+    let path = temp_config(
+        "niri-real-validate",
+        b"layout {\n    gaps 8\n}\nwindow-rule {\n    match app-id=\"firefox\"\n}\n",
+    );
+    for (key, value) in [
+        ("layout.shadow.draw-behind-window", "false"),
+        ("input.touchpad.drag", "true"),
+        ("layout.border.active-color", "\"#ff0000\""),
+        ("layout.focus-ring.inactive-color", "\"#00ff00\""),
+        ("input.touch.map-to-output", "\"eDP-1\""),
+        ("input.touch.calibration-matrix", "1,0,0,0,1,0"),
+    ] {
+        let set = run(&[
+            "set",
+            "niri",
+            "--path",
+            key,
+            "--value",
+            value,
+            "--config",
+            path.to_str().unwrap(),
+        ]);
+        assert!(set.status.success(), "{key}: {}", stderr(&set));
+    }
+    let add = run_item(
+        "niri",
+        "window-rules",
+        "update",
+        &[
+            "--key",
+            "firefox",
+            "--data",
+            "{\"border_width\":2,\"border_active_color\":\"#ff0000\",\"focus_ring_width\":3,\"focus_ring_active_color\":\"#abcdef\"}",
+        ],
+        &path,
+    );
+    assert!(add.status.success(), "{}", stderr(&add));
+    let validate = run(&["validate", "niri", "--config", path.to_str().unwrap()]);
+    assert!(validate.status.success(), "{}", stderr(&validate));
 }
 
 #[test]
