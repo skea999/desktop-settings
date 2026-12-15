@@ -1,23 +1,23 @@
 {
   "goal": "desktop-settings: a daemon-free Rust/iced GUI that edits ashell and Niri configuration with lossless writes, blocking validation, and explicit Apply.",
-  "status": "release-0.55.0",
+  "status": "release-0.56.0",
   "repository": "https://github.com/skea999/desktop-settings",
   "active_goals": [
-    "Phases 1-8 complete.",
-    "v0.3.0 released with per-item CLI list parity, expanded tests, tag-only Nix, and release assets.",
-    "GUI guided forms: dropdowns for enumerated values and inline examples for numeric/free-form inputs."
+    "Phases 1-11 complete; Phase 9 upstream follow-up backlogged.",
+    "v0.56.0 released with GUI error retention, awww/addon hardening, and Niri 25.11 coverage; compliance/CI/release fixes staged in Unreleased.",
+    "All declared integration groups implemented for ashell, Niri managed subset, greetd, ReGreet, Veila, Stasis, Raffi, awww, and XDG defaults."
   ],
   "decisions": [
     "Repository: public github.com/skea999/desktop-settings, current folder is project root.",
-    "License: GPL-3.0-or-later; ashell-derived code in ashell-validate keeps upstream attribution.",
+    "License: GPL-3.0-or-later; ashell-derived parser and ported tests in ashell-validate/tests keep upstream attribution and SPDX headers.",
     "Stack: Rust 2024, MSRV 1.89, iced 0.14, multi-window daemon, features wgpu + tiny-skia + wayland + tokio; iced fallback renderer is automatic.",
     "Build: Alpine 3.24 CI image, Rust 1.89.0, Niri 25.11-r2, pinned edge tools. Release binary currently static-pie musl.",
-    "Gate: full Ursine sequence in the Alpine image; cargo geiger runs --forbid-only because full traversal rebuilds the iced/wgpu graph.",
-    "Advisory ignores: RUSTSEC-2026-0253 (lru via cryoglyph), RUSTSEC-2026-0192 (ttf-parser via cosmic-text/winit), and target-only RUSTSEC-2024-0436 (paste via metal).",
+    "Gate: full Ursine sequence in the Alpine image; container runs harden source:ro, artifacts:rw, read-only rootfs with tmpfs /tmp where feasible, cap-drop ALL, no-new-privileges; make fmt formats via artifacts copy.",
+    "Advisory ignores: RUSTSEC-2026-0253 (lru via cryoglyph), RUSTSEC-2026-0192 (ttf-parser via cosmic-text/winit), and target-only RUSTSEC-2024-0436 (paste via metal). Advisory checks stay report-only; review date 2026-12-15, review by 2027-06-15.",
+    "Deny license/bans/sources graph covers x86_64 and aarch64 musl; unused allowed licenses are denied; allowlist pruned to licenses in use.",
     "CI mounts the project root read-only and only artifacts/ writable; verify passes in that mode.",
     "Distribution: no daemon, IPC server, auto-save, or background watcher.",
-    "Ashell UI: full 0.12.1 config coverage.",
-    "Niri UI: Ursine-parity managed subset, not the full Niri schema.",
+    "Ashell UI: full 0.12.1 config coverage. Niri UI: Ursine-parity managed subset with documented deferred preserved-only groups. Veila: complete declared config groups with deferred runtime validation.",
     "Component detection: Niri section needs niri on PATH; Ashell section needs ashell AND ashell-validate on PATH; config-file existence never enables a section.",
     "Workspace: six crates, split by responsibility. desktop-settings-gui (bin desktop-settings), desktop-settings-cli (bin dsctl), ashell-validate (bin ashell-validate), desktop-settings-core (detection, paths, prefs, validation orchestration, backup/atomic/apply), desktop-settings-model (typed AshellValues/NiriValues + lossless readers/appliers), desktop-settings-i18n (Fluent).",
     "Dependency direction: gui -> core -> model; cli -> core -> model; gui,cli -> i18n; ashell-validate standalone. No cycles. Shared versions in [workspace.dependencies], metadata in [workspace.package].",
@@ -29,27 +29,31 @@
     "Recovery: timestamped sibling backup, keep five, atomic replace, mode preservation, symlink resolution, external-change conflict detection.",
     "Windows: main window plus child windows for confirmations and long lists.",
     "i18n: English and Italian Fluent catalogs, ready for more languages.",
-    "Gate: full Ursine blocking gate plus Nix flake/package, Alpine container only.",
-    "Upstream follow-up: propose ashell config validate <path>; after merge ashell-validate may delegate to it.",
-    "Upstream monitoring: scripts/upstream-check.sh plus a weekly advisory GitHub workflow that opens or updates one issue.",
+    "Gate: full Ursine blocking gate plus Nix flake/package, Alpine container only. Duplicate-crate gate pins exact crate version rows and self-tests drift/unknown/stale cases.",
+    "Upstream monitoring: scripts/upstream-check.sh verifies pinned source checksums and reports latest release tags; weekly workflow opens/updates one issue on failure. Field diffing is manual; upstream-update.sh prints manual steps.",
+    "Release: tag guard checks Cargo.toml version, CHANGELOG entry, and clean tag; binary tarball includes NOTICE/UPSTREAM.toml; source tarball+sha256 and CycloneDX SBOMs are published; contents write scoped to publish job.",
+    "PII scanner covers email and phone only in tracked files and staged blobs; temp files live under artifacts/; hook loops are NUL-safe; benign upstream doc examples are exact allowlist entries.",
     "Test layout: crate roots keep compiled code only. All tests and fixtures live in the workspace tests/ tree, wired per crate with explicit [[test]] entries (Ursine pattern). No #[cfg(test)] modules in crate roots.",
     "CLI parity: every GUI capability has a headless dsctl equivalent; add both in the same change (DS-077).",
     "CLI parity is per item: every GUI list editor exposes dsctl add/update/delete/move commands. Whole-document apply --data is bulk/recovery only, never sufficient for list parity (ADR 0005)."
   ],
   "risks": [
-    "AshellValues model can drift from the ashell-validate parser; every Apply runs the binary, drift surfaces as visible rejection.",
+    "AshellValues model can drift from the ashell-validate parser; every Apply runs the binary, drift surfaces as visible rejection, and pins are checksum-verified for manual review.",
     "Full ashell hand-written model is large; typed structs per section plus full-field fixture tests.",
     "Lossless KDL editing is the highest technical risk; use spans, golden files, and byte-preservation tests.",
     "Niri validate output may change between versions; pin 25.11-r2 and show the detected version.",
     "wgpu may fail in the VM; iced's built-in tiny-skia fallback is enabled.",
-    "Three iced/wgpu dependency advisories are ignored until upstream bumps lru, ttf-parser, and metal/paste.",
+    "Three iced/wgpu dependency advisories are ignored until upstream bumps lru, ttf-parser, and metal/paste; advisory checks remain report-only with review date 2026-12-15 and review by 2027-06-15.",
     "Full cargo-geiger traversal is too slow for the iced/wgpu graph; the gate uses --forbid-only.",
     "Alpine 3.24 is newer than the generic template default; keep the container and Nix builds reproducible.",
+    "CI/dev container image still runs as root; runtime Docker hardening is in place, non-root image user remains documented in docs/TASKS.md.",
     "The upstream ashell validate command does not exist yet."
   ],
   "next_actions": [
-    "Compliance/CI packaging and docs cleanup (release attribution NOTICE/UPSTREAM/SBOM, headers, release guard/permissions, container hardening, duplicate version gate, stale docs, PII pre-commit fixes).",
-    "Performance backlog, Niri per-output/workspace layouts + recent-windows binds, Veila colors/enums."
+    "Remaining features: Niri per-output/workspace layout overrides + recent-windows binds, Veila RGB color arrays/closed enum validation.",
+    "Performance backlog from review: cache Apps effective defaults/discovery, incremental draft rebuilds, off-UI validation, reduce clones, CI caching.",
+    "Residual infra: Containerfile non-root user image rebuild.",
+    "Raffi launchers explicitly deferred; historical PII rewrite requires user confirmation."
   ],
   "upstream": {
     "ashell": {
@@ -62,7 +66,7 @@
       "target": "25.11-r2 (Alpine 3.24)",
       "tag": "v25.11",
       "source": "references/niri",
-      "policy": "no niri-config dependency; hand-written NiriValues subset; niri validate -c at runtime; diff managed sections for drift"
+      "policy": "no niri-config dependency; hand-written NiriValues subset; niri validate -c at runtime; verify pinned manifest checksum and review managed sections manually on pin changes"
     }
   }
 }

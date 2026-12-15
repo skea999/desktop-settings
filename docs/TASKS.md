@@ -1,6 +1,6 @@
 # desktop-settings — Implementation Plan
 
-**Status:** Phases 0–8 complete; Phase 9 backlogged
+**Status:** Phases 0–8 and 10–11 complete; Phase 9 backlogged
 **Updated:** 2026-12-15
 **Spec:** [`docs/PROJECT.md`](PROJECT.md)
 
@@ -307,15 +307,22 @@ Deferred: no new review deferrals; existing open gaps remain listed below.
 
 ## Known gaps (open)
 
-- Niri deferred items: gradients, spring parameters, per-output/workspace
-  layout overrides, recent-windows binds, and touch map/calibration fields
-  remain preserved-only (see `docs/coverage/niri.md`).
-- Veila partial groups still lack per-item CLI parity; Stasis profile blocks
-  are CLI-editable but have no GUI profile table yet.
+- Niri deferred items: per-output/workspace `layout {}` override blocks,
+  recent-windows binds and bind filters, scroll-factor split property forms,
+  and unknown rule match predicates remain preserved-only (see
+  `docs/coverage/niri.md`).
+- Veila's declared config groups have GUI and per-item CLI coverage
+  (`docs/coverage/veila.md`), but runtime/sentinel validation remains deferred
+  until upstream provides a validator. Stasis profile blocks are CLI-editable
+  but have no GUI profile table yet.
 - **Runtime validation for greetd, ReGreet, and Veila.** Their formats are
   checked structurally only. Upstream exposes no validation command. Do not
   add a runtime validator until upstream provides one or a safe contract
   exists. Reset to defaults stays disabled for every component except Ashell.
+- **CI/dev container image user.** `ci/Containerfile` still runs as root. The
+  Makefile and workflows harden `docker run` with a read-only rootfs, tmpfs
+  `/tmp`, dropped capabilities, no-new-privileges, and read-only source mounts;
+  a non-root image user remains to be added without breaking the toolchain.
 
 ## Dependency graph
 

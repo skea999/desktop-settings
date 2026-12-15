@@ -45,7 +45,9 @@ the authoritative parser. Maintain a small KDL model for the Ursine subset, with
 span-based edits that preserve comments, includes, and unknown nodes.
 
 Track upstream drift by diffing the managed declarations in `niri-config`
-source at the pinned and latest tags. Do not compile it.
+source at the pinned and latest tags (current implementation: checksum pin
+verification plus manual review; see implementation note below). Do not compile
+it.
 
 ### Future
 
@@ -73,7 +75,17 @@ validation path, and call the CLI.
 
 - Ashell updates are mechanical but can conflict in the patch. Conflicts point
   directly at schema changes.
-- Niri updates are reported by source diff, not by a Rust dependency.
+- Niri updates are tracked without a Rust dependency; the current check
+  verifies the pinned manifest checksum and managed declarations are reviewed
+  manually.
 - The app has no smithay, libinput, or udev build dependency.
 - Niri validation always reflects the installed binary version.
 - The upstream ashell CLI proposal is a tracked follow-up, not a blocker.
+
+## Implementation note
+
+Current `scripts/upstream-check.sh` verifies pinned file checksums and reports
+newer upstream release tags. Field-level diffing of the managed declarations is
+not implemented; managed declarations are reviewed manually when pins change.
+Decision text above keeps the original intent; implementation details are in
+`docs/PROJECT.md` section 5.7.

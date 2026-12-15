@@ -1,24 +1,43 @@
-# Duplicate crate names in the shipped musl graph.
+# Duplicate crate version rows in the shipped x86_64 musl graph.
 # Sources: iced/wgpu/winit/cosmic-text, proc-macros, and Niri's KDL v1 parser.
 # ashell contributes no crate to this workspace.
-# One crate name per line. Remove a line when the graph no longer duplicates it.
-# Any duplicate crate not listed here fails the gate.
+# Format: one "crate version" row per line. The gate fails on unknown crates,
+# stale rows, or version drift. Keep rows sorted; remove rows no longer present.
 # Audit and reasons: docs/coverage/dependency-duplicates.md
-calloop
-calloop-wayland-source
-foldhash
-font-types
-hashbrown
-kdl
-linux-raw-sys
-miette
-read-fonts
-rustc-hash
-rustix
-skrifa
-smithay-client-toolkit
-syn
-thiserror
-thiserror-impl
-unicode-width
-winnow
+calloop 0.13.0
+calloop 0.14.5
+calloop-wayland-source 0.3.0
+calloop-wayland-source 0.4.1
+foldhash 0.1.5
+foldhash 0.2.0
+font-types 0.10.1
+font-types 0.12.7
+hashbrown 0.15.5
+hashbrown 0.16.1
+hashbrown 0.17.2
+kdl 4.7.1
+kdl 6.5.0
+linux-raw-sys 0.12.1
+linux-raw-sys 0.4.15
+miette 5.10.0
+miette 7.6.0
+read-fonts 0.35.0
+read-fonts 0.41.0
+rustc-hash 1.1.0
+rustc-hash 2.1.3
+rustix 0.38.44
+rustix 1.1.6
+skrifa 0.37.0
+skrifa 0.44.0
+smithay-client-toolkit 0.19.2
+smithay-client-toolkit 0.20.0
+syn 2.0.119
+syn 3.0.10
+thiserror 1.0.69
+thiserror 2.0.21
+thiserror-impl 1.0.69
+thiserror-impl 2.0.21
+unicode-width 0.1.14
+unicode-width 0.2.3
+winnow 0.6.24
+winnow 1.0.5

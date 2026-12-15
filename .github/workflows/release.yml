@@ -10,14 +10,14 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   CARGO_TERM_COLOR: never
   CI_IMAGE: desktop-settings-ci:release
 
 jobs:
-  release:
+  build:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -25,37 +25,146 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Validate the release tag
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          set -eu
+          version=$(sed -n 's/^version = "\([^"]*\)"$/\1/p' Cargo.toml | head -1)
+          tag="${GITHUB_REF_NAME}"
+          if [ -z "$version" ] || [ "$tag" != "v$version" ]; then
+            echo "release: tag $tag does not match Cargo.toml version $version" >&2
+            exit 1
+          fi
+          if ! grep -qF "## [$version]" CHANGELOG.md; then
+            echo "release: CHANGELOG.md has no entry for $version" >&2
+            exit 1
+          fi
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "release: working tree is not clean" >&2
+            exit 1
+          fi
+          if [ "$(git describe --tags --exact-match HEAD)" != "$tag" ]; then
+            echo "release: HEAD does not point at tag $tag" >&2
+            exit 1
+          fi
+
       - name: Build the CI image
         run: docker build --file ci/Containerfile --tag "$CI_IMAGE" .
 
       - name: Create writable artifact directories
-        run: mkdir -p artifacts dist
+        run: mkdir -p artifacts
 
       - name: Verify and build in the container
         run: |
           docker run --rm --network=host \
+            --cap-drop=ALL \
+            --security-opt=no-new-privileges \
+            --read-only \
+            --tmpfs /tmp:rw,nosuid,nodev,mode=1777 \
             -v "$PWD:/work:ro" \
             -v "$PWD/artifacts:/work/artifacts:rw" \
             -w /work \
             -e CI=true \
+            -e HOME=/work/artifacts/home \
+            -e RUSTUP_HOME=/root/.rustup \
             -e CARGO_HOME=/work/artifacts/cargo-home \
             "$CI_IMAGE" \
-            sh -c 'git config --global --add safe.directory /work && sh scripts/verify.sh'
+            sh -c 'mkdir -p "$HOME" && git config --global --add safe.directory /work && sh scripts/verify.sh'
 
-      - name: Assemble the release tree
-        run: |
-          set -eu
-          version="${GITHUB_REF_NAME#v}"
-          package=$(sh scripts/release-package.sh "$version")
-          echo "package=${package}" >> "$GITHUB_ENV"
-
-      - name: Publish the GitHub release
+      - name: Assemble release assets
         if: startsWith(github.ref, 'refs/tags/')
         env:
-          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
         run: |
-          gh release create "$GITHUB_REF_NAME" \
-            "dist/${package}.tar.gz" \
-            "dist/${package}.tar.gz.sha256" \
-            --title "desktop-settings ${GITHUB_REF_NAME}" \
+          set -eu
+          version="${TAG#v}"
+          docker run --rm --network=host \
+            --cap-drop=ALL \
+            --security-opt=no-new-privileges \
+            --read-only \
+            --tmpfs /tmp:rw,nosuid,nodev,mode=1777 \
+            -v "$PWD:/work:ro" \
+            -v "$PWD/artifacts:/work/artifacts:rw" \
+            -w /work \
+            -e VERSION="$version" \
+            -e DIST_DIR=artifacts/dist \
+            -e TARGET=artifacts/target/release \
+            -e HOME=/work/artifacts/home \
+            -e RUSTUP_HOME=/root/.rustup \
+            -e CARGO_HOME=/work/artifacts/cargo-home \
+            "$CI_IMAGE" \
+            sh -c 'mkdir -p "$HOME" && git config --global --add safe.directory /work && sh scripts/release-package.sh "$VERSION"'
+          if [ ! -f "artifacts/dist/desktop-settings-${version}-x86_64-linux.tar.gz" ] ||
+            [ ! -f "artifacts/dist/desktop-settings-${version}-source.tar.gz" ]; then
+            echo "release: missing binary or source tarball" >&2
+            exit 1
+          fi
+          run_dir=$(find artifacts/container-dev -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort | tail -1)
+          sbom_dir="${run_dir}/sbom"
+          if [ -z "$run_dir" ] || [ ! -d "$sbom_dir" ]; then
+            echo "release: missing CycloneDX SBOM directory" >&2
+            exit 1
+          fi
+          copied=0
+          for file in "$sbom_dir"/*.cdx.json; do
+            [ -f "$file" ] || continue
+            cp "$file" "artifacts/dist/desktop-settings-${version}-$(basename "$file")"
+            copied=$((copied + 1))
+          done
+          if [ "$copied" -eq 0 ]; then
+            echo "release: no CycloneDX SBOM files found" >&2
+            exit 1
+          fi
+
+      - name: Upload release assets
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-assets
+          path: artifacts/dist
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download release assets
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-assets
+          path: dist
+
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          version="${TAG#v}"
+          shopt -s nullglob
+          assets=(dist/*)
+          if [ "${#assets[@]}" -eq 0 ]; then
+            echo "release: no assets to publish" >&2
+            exit 1
+          fi
+          gh release create "$TAG" "${assets[@]}" \
+            --repo "$REPO" \
+            --title "desktop-settings ${TAG}" \
             --generate-notes
+          gh release view "$TAG" --repo "$REPO" \
+            --json body --jq .body > dist/release-body.md
+          {
+            cat dist/release-body.md
+            printf '\n### Source and SBOM\n\n'
+            printf 'Source archive: [desktop-settings-%s-source.tar.gz](https://github.com/%s/releases/download/%s/desktop-settings-%s-source.tar.gz) ([sha256](https://github.com/%s/releases/download/%s/desktop-settings-%s-source.tar.gz.sha256))\n\n' \
+              "$version" "$REPO" "$TAG" "$version" "$REPO" "$TAG" "$version"
+            printf 'The binary tarball includes README.md, LICENSE, NOTICE, and UPSTREAM.toml. CycloneDX SBOMs are attached.\n'
+          } > dist/release-body-full.md
+          gh release edit "$TAG" --repo "$REPO" \
+            --notes-file dist/release-body-full.md

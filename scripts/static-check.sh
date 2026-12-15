@@ -47,8 +47,8 @@ rust_group() {
 
 repo_group() {
   need typos && run typos
-  run sh scripts/pii-scan.sh --self-test
-  run sh scripts/pii-scan.sh
+  run bash scripts/pii-scan.sh --self-test
+  run bash scripts/pii-scan.sh
   if have editorconfig-checker; then
     run editorconfig-checker -exclude '(^|/)(\.agents|\.opencode|references|artifacts|target|vendor)/|^Cargo\.lock$'
   elif have ec; then
@@ -110,6 +110,7 @@ deps_group() {
 }
 
 duplicates_group() {
+  run sh scripts/duplicates-gate.sh --self-test
   run sh scripts/duplicates-gate.sh
 }
 

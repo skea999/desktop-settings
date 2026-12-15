@@ -43,10 +43,9 @@ allowed() {
 }
 
 # Files staged for commit
-FILES=$(git diff --cached --name-only --diff-filter=ACMR)
 BLOCKED=0
 
-for FILE in $FILES; do
+while IFS= read -r -d '' FILE; do
   [ -f "$FILE" ] || continue
   for PATTERN in "${PATTERNS[@]}"; do
     MATCHES=$(git show ":${FILE}" | grep -nEi -- "$PATTERN" || true)
@@ -61,9 +60,9 @@ for FILE in $FILES; do
       fi
     done <<<"$MATCHES"
   done
-done
+done < <(git diff --cached --name-only --diff-filter=ACMR -z)
 
-if ! sh scripts/pii-scan.sh; then
+if ! bash scripts/pii-scan.sh --staged; then
   BLOCKED=1
 fi
 

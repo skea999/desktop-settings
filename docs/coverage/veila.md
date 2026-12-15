@@ -1,6 +1,6 @@
 # Veila coverage
 
-Upstream: current Veila. Status: **config-complete** (typed model, GUI, and
+Upstream: current Veila. Status: **complete** (typed model, GUI, and per-item
 CLI for all declared groups); upstream runtime validation remains deferred.
 
 Implemented groups:

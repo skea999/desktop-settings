@@ -1,6 +1,7 @@
 # Upstream proposal: `ashell config validate`
 
-**Status:** draft for an ashell issue. Do not submit without maintainer review.
+**Status:** draft for an ashell issue; not yet opened. Do not submit without
+maintainer review.
 
 ## Problem
 

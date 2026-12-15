@@ -15,7 +15,7 @@ The goal is to move every `partial` row to `complete`, one release at a time.
 | niri | 25.11 | partial | [niri.md](niri.md) |
 | greetd | current | complete | [greetd.md](greetd.md) |
 | ReGreet | current | complete | [regreet.md](regreet.md) |
-| Veila | current | partial | [veila.md](veila.md) |
+| Veila | current | complete | [veila.md](veila.md) |
 | Stasis | 1.4 | complete | [stasis.md](stasis.md) |
 | Raffi | current | partial | [raffi.md](raffi.md) |
 | awww | current | action-only | [awww.md](awww.md) |
@@ -23,5 +23,5 @@ The goal is to move every `partial` row to `complete`, one release at a time.
 
 Dependency duplicate audit: [dependency-duplicates.md](dependency-duplicates.md).
 
-Validators for greetd, ReGreet, and Veila remain in the backlog until
-upstream provides them.
+Runtime validation for greetd, ReGreet, and Veila remains deferred until
+upstream provides validators.

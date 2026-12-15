@@ -1,37 +1,39 @@
 # Handoff
 
 **Active state:** `state/session-state.json`
-**Release:** `v0.55.0`
+**Release:** `v0.56.0`
 **Changelog:** `CHANGELOG.md`
 
 ## Current position
 
-Unreleased review fixes keep CRLF line endings for Stasis/Raffi/mimeapps,
-escape or reject unsafe RUNE/YAML strings and regex quotes, replace Stasis
-delete+add profiles without carrying unknowns, merge inline TOML tables
-keywise, and reject unknown CLI JSON patch keys with ignored paths. All
-container gates pass.
+Unreleased compliance/CI/release fixes are staged for review:
 
-Unreleased Niri 25.11 work adds layout/rule gradients, animation springs and
-cubic-bezier curves, custom-shader, animations on/off clearing, output custom
-mode, and fixed-length modeline per-item handling; all container gates pass.
+- Release binary tarballs include `NOTICE` and `UPSTREAM.toml`; release
+  workflows publish a `git archive` source tarball with sha256 and CycloneDX
+  SBOMs, and the release body links the source archive. Nix installs README,
+  LICENSE, NOTICE, and UPSTREAM.toml under `share/doc/desktop-settings/`.
+- Release workflow validates tag/version, CHANGELOG entry, clean tag, and
+  scopes contents write to the publish job; `upstream.yml` scopes issues write
+  to its check job. Release packaging runs in the hardened container and
+  asserts staged files, tarball entries, and binary `--version` output.
+- Makefile and CI/release/upstream containers use read-only source mounts,
+  read-only rootfs with tmpfs `/tmp` where feasible, dropped capabilities, and
+  no-new-privileges; `make fmt` formats through an artifacts copy.
+- Duplicate-crate gate pins exact `crate version` rows and fails on drift,
+  unknown crates, or stale rows, with a self-test. Deny config prunes unused
+  licenses, denies unused allowances, covers both musl release targets, and
+  records advisory review dates.
+- PII scanner supports `--staged`, uses NUL-safe git file loops and staged blob
+  scans, keeps temp files under `artifacts/`, and documents its email/phone
+  only scope. Pre-commit loops are NUL-safe; `.gitignore` covers more key
+  files; `.info-scan-allow` records benign documentation examples.
+- Derived `ashell-validate` parser and ported upstream tests carry SPDX and
+  upstream attribution; NOTICE describes derived parser code and tests.
+- Docs reflect v0.56.0, accurate upstream pin/manual-review checks, Veila
+  complete declared-group coverage, and the remaining root container user.
 
-All backlogged integrations are implemented and released:
-
-- `v0.4.0` guided GUI forms for Ashell and Niri.
-- `v0.5.0` greetd terminal/general/session TOML.
-- `v0.6.0` ReGreet TOML with per-item `env` commands.
-- `v0.7.0` Veila theme/lock/idle/battery/fingerprint/weather subset.
-- `v0.8.0` Stasis managed scalar subset of the `default:` RUNE block.
-- `v0.9.0` Raffi managed scalar subset of the `general:` YAML mapping.
-- `v0.11.0` awww wallpaper picker: visible only with awww plus niri, rewrites
-  or removes the matching `awww img`/`swww img` and daemon startup entries.
-- `v0.12.1` Applications tab: XDG default associations via role dropdowns and
-  a searchable MIME table, writing only `~/.config/mimeapps.list`; effective
-  defaults include system and legacy files.
-
-`sh scripts/verify.sh` passes in the Alpine CI image for every release tag.
-Release tarball and sha256 are published per tag; Nix runs only on tags.
+Earlier releases up to `v0.53.0` and the v0.56.0 fixes are recorded in
+`CHANGELOG.md`; all backlogged integrations are implemented and released.
 
 ## Key decisions
 
@@ -47,12 +49,18 @@ Release tarball and sha256 are published per tag; Nix runs only on tags.
 
 ## Next work
 
+- Non-root user for `ci/Containerfile` (documented open gap; run-time
+  hardening is in place).
 - Raffi launchers are explicitly deferred backlog.
-- Complete partial integrations using `docs/coverage/` (Niri per-output
-  layout overrides and recent-windows binds remain deferred).
-- PII scan covers email and phone.
-- Duplicate audit: `docs/coverage/dependency-duplicates.md`; gate scoped to the shipped musl target.
-- `/etc/greetd` writes use the pkexec helper when the directory is not writable.
+- Complete remaining Niri partial items in `docs/coverage/niri.md` (per-output
+  and per-workspace layout overrides, recent-windows binds/filters, split
+  scroll-factor forms, unknown rule predicates).
+- PII scan covers email and phone only.
+- Duplicate audit: `docs/coverage/dependency-duplicates.md`; version-aware gate
+  scoped to the shipped x86_64 musl target.
+- `/etc/greetd` writes use the pkexec helper when the directory is not
+  writable.
+- Upstream proposal `docs/upstream-proposal.md` is a draft; issue not opened.
 
 ## Read next
 

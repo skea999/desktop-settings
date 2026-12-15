@@ -1,3 +1,10 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) Simone Camito (Zibo) and contributors
+// Copyright (C) 2026 skea999
+//
+// Ported from ashell `src/config.rs` tests at tag 0.12.1, commit
+// 650887e71225320d6602e089dc1d228602e1aee9; adapted to the public validator API.
+//
 //! Ported upstream `config.rs` tests, adapted to the public validator API.
 
 use ashell_validate::config::{

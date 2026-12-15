@@ -5,3 +5,10 @@
 
 .agents/skills/dast-scanning/SKILL.md:121  # upstream documentation example with a placeholder password
 .agents/skills/python-testing-patterns/resources/implementation-playbook.md:451  # upstream test example with a placeholder API key
+.agents/skills/python-testing-patterns/resources/implementation-playbook.md:181  # upstream test example with a placeholder API key
+.agents/skills/postgresql/SKILL.md:311  # upstream docker-compose example with a placeholder database URL
+.agents/skills/security-and-hardening/references/hardening-patterns.md:35  # upstream example reads a secret from the environment
+.agents/skills/security-and-hardening/references/hardening-patterns.md:38  # upstream example passes an environment secret to session middleware
+.agents/skills/security-and-hardening/references/hardening-patterns.md:124  # upstream example reads an API key from the environment
+.opencode/agents/information-scan.md:37  # documentation lists the private-key marker pattern as text
+.opencode/rules/information-scan.md:17  # policy lists the private-key marker pattern as text

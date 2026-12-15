@@ -26,9 +26,15 @@ coverage/
 
 # Environment and key material
 .env*
+!.env.example
 *.pem
 *.key
-!.env.example
+*.p12
+*.pfx
+*.kdbx
+id_rsa
+id_ed25519
+secrets.json
 
 # Editor
 .idea/

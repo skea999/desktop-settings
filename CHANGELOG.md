@@ -2,6 +2,49 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.56.0] — 2026-12-15
+
+### Added
+
+- Release binary tarballs now include `NOTICE` and `UPSTREAM.toml`, release
+  workflows publish a `git archive` source tarball with sha256 and CycloneDX
+  SBOMs, and the release body links the source archive. Nix installs
+  `README.md`, `LICENSE`, `NOTICE`, and `UPSTREAM.toml` under
+  `share/doc/desktop-settings/`.
+- Release workflow validates the tag against `Cargo.toml` and `CHANGELOG.md`,
+  rejects a dirty tag, scopes `contents: write` to the publish job, and
+  `upstream.yml` scopes `issues: write` to its check job.
+- `scripts/release-package.sh` asserts staged files, tarball contents, and
+  binary `--version` output; `scripts/duplicates-gate.sh` gains a self-test.
+- `scripts/pii-scan.sh` supports `--staged`, uses a NUL-safe tracked-file
+  loop, and keeps temp files under `artifacts/`; the pre-commit hook scans
+  staged blobs NUL-safely.
+
+### Changed
+
+- Container runs in the Makefile and CI/release/upstream workflows now use
+  read-only source mounts, read-only rootfs with tmpfs `/tmp` where feasible,
+  `--cap-drop=ALL`, and `--security-opt=no-new-privileges`; `make fmt` formats
+  through a container copy under `artifacts/`. The privileged-helper ownership
+  test covers the direct owner rule when capabilities prevent `chown`.
+- Duplicate-crate gate now pins exact `crate version` rows and fails on version
+  drift, unknown crates, and stale entries; deny license config prunes unused
+  licenses, denies unused allowances, and covers both musl release targets.
+- Upstream maintenance docs now describe the checksum/manual-review check
+  instead of unimplemented field diffing; README, ROADMAP, TASKS, coverage,
+  ADR note, and handoff/state reflect v0.55.0 status.
+- Derived `src/ashell-validate/config.rs` and ported
+  `tests/ashell-validate/upstream.rs` now carry SPDX and upstream attribution
+  headers; `NOTICE` describes the derived parser and tests.
+- `.gitignore` covers common key and credential files; `.info-scan-allow`
+  records benign documentation false positives with reasons; PII scanner scope
+  is documented as email and phone only.
+
+### Fixed
+
+- README status double comma; stale v0.3.0 status, Veila partial status, and
+  obsolete upstream field-diff claims in docs.
+
 ## [0.55.0] — 2026-12-15
 
 ### Fixed

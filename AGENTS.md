@@ -104,5 +104,6 @@ The gate runs with the project root read-only and only `artifacts/` writable.
 ## Deferred
 
 - Revisit the `lru`, `ttf-parser`, and `paste` advisory ignores when iced or
-  wgpu bump their pinned dependencies.
+  wgpu bump their pinned dependencies. Review date: 2026-12-15; review by
+  2027-06-15. Advisory checks stay report-only per user policy.
 - Delegate `ashell-validate` once upstream ships `ashell config validate`.

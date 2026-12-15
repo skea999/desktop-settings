@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use desktop_settings_core::fs::guard::MAX_CONFIG_BYTES;
 use desktop_settings_core::privilege::{
     INSTALLED_HELPER_PATH, PrivilegedComponent, apply_with_pkexec, create_private_upload,
-    helper_path, privileged_apply_in, validate_helper,
+    helper_path, privileged_apply_in, validate_helper, validate_helper_owner,
 };
 
 fn root(name: &str) -> PathBuf {
@@ -395,11 +395,23 @@ fn world_writable_helper_is_rejected() {
 #[test]
 fn non_root_owned_helper_is_rejected() {
     let path = helper_fixture("non-root", 0o755);
-    if is_root_owned(&path) {
-        chown(&path, Some(65_534), Some(65_534)).expect("change helper owner");
+    if is_root_owned(&path) && chown(&path, Some(65_534), Some(65_534)).is_err() {
+        // Containers with dropped capabilities cannot create another owner.
+        // The ownership rule is covered directly below.
+        return;
     }
     let error = validate_helper(&path).expect_err("non-root-owned helper must fail");
     assert!(error.contains("owned by root"), "{error}");
+    assert!(error.contains("install"), "{error}");
+}
+
+#[test]
+fn helper_owner_must_be_root() {
+    let path = Path::new("/usr/libexec/desktop-settings-privileged");
+    validate_helper_owner(path, 0).expect("root owner accepted");
+    let error = validate_helper_owner(path, 65_534).expect_err("non-root owner must fail");
+    assert!(error.contains("owned by root"), "{error}");
+    assert!(error.contains("uid 65534"), "{error}");
     assert!(error.contains("install"), "{error}");
 }
 

@@ -1,8 +1,8 @@
 # desktop-settings — Product Specification
 
-**Status:** implemented; v0.3.0 released
-**Version:** 0.2
-**Date:** 2026-12-09
+**Status:** implemented; v0.56.0 released
+**Version:** 0.56.0
+**Date:** 2026-12-15
 **Intent:** [`docs/intent/desktop-settings.md`](intent/desktop-settings.md)
 **Plan:** [`docs/TASKS.md`](TASKS.md)
 
@@ -182,13 +182,17 @@ TOML and KDL.
   `ashell-validate`.
 - **DS-063** Do not depend on the `niri-config` crate. The Niri managed subset
   is hand-written typed model code in the model crate, tested against `niri
-  validate` fixtures, and checked against upstream `niri-config` source with
-  `scripts/upstream-check.sh`.
-- **DS-064** A scheduled workflow runs the upstream checks weekly and opens or
-  updates one issue with added, removed, or changed fields. It never pushes code.
-- **DS-065** `scripts/upstream-update.sh ashell <tag>` replaces the ashell
-  reference used by the validator, updates pins, and runs the validator and
-  model fixture tests. Model updates follow validator updates.
+  validate` fixtures, and reviewed against upstream `niri-config` source when
+  the pin changes. `scripts/upstream-check.sh` verifies the pinned manifest
+  checksum.
+- **DS-064** A scheduled workflow runs `scripts/upstream-check.sh` weekly. It
+  verifies the pinned ashell and Niri file checksums, reports newer upstream
+  release tags, and opens or updates one issue when a pin check fails. It does
+  not diff schema fields automatically and never pushes code.
+- **DS-065** `scripts/upstream-update.sh ashell|niri <tag>` prints the manual
+  update steps and exits non-zero. Maintainers update `UPSTREAM.toml` pins,
+  review the derived parser or model against upstream source, and run the
+  validator and model fixture tests.
 - **DS-066** Track the future upstream ashell command `ashell config validate`.
   When it exists, `ashell-validate` may delegate to it; the GUI keeps using the
   standalone binary.
@@ -373,8 +377,9 @@ Each crate declares its tests with `[[test]] name = "..." path =
   (`NiriValues`), with lossless `kdl`-span readers and appliers.
 - Validation shells out to the installed `niri validate -c <temp>`.
 - The app never links `niri-config`, smithay, libinput, or udev.
-- Upstream drift is detected by diffing the managed declarations in
-  `niri-config` source.
+- The pinned `niri-config` manifest checksum is verified by
+  `scripts/upstream-check.sh`; managed declarations are reviewed manually when
+  the pin changes.
 
 ### 7.5 Dependencies
 
@@ -405,12 +410,14 @@ container:
 11. `gitleaks detect --source . --log-opts=--all --redact --no-banner`
 12. `cargo deny check advisories` (report only: iced/wgpu/winit stack)
 13. `cargo audit --deny warnings` (report only: iced/wgpu/winit stack)
-14. `cargo deny check licenses bans sources` (blocking)
+14. `cargo deny check licenses bans sources` (blocking; license/bans/sources
+    graph covers x86_64 and aarch64 musl)
 15. `cargo machete` (blocking)
 16. `cargo geiger` (blocking)
 17. `jscpd` with the 50-token, threshold-0 config (blocking)
-18. duplicate crate names outside `scripts/duplicate-crate-allowlist.txt`
-    on the shipped musl target (blocking; see
+18. duplicate crate version rows outside
+    `scripts/duplicate-crate-allowlist.txt` on the shipped musl target
+    (blocking; version drift, unknown crates, and stale rows fail; see
     `docs/coverage/dependency-duplicates.md`)
 19. `cargo cyclonedx` SBOM
 20. `markdownlint-cli2`
@@ -442,14 +449,18 @@ Additional application tests:
   image.
 - Nix flake exposes `packages.<system>.default` and `checks` for
   `x86_64-linux` and `aarch64-linux`.
-- Tagged releases publish a tarball containing `desktop-settings`, `dsctl`,
-  `ashell-validate`, the `libexec/desktop-settings-privileged` helper copy, the
-  polkit action policy, the desktop entry, the icon, README, LICENSE, and a
-  sha256 file. The helper and policy must be installed root-owned by the
-  package manager or an administrator; privileged greeter writes fail closed
-  without them.
+- Tagged releases publish a binary tarball containing `desktop-settings`,
+  `dsctl`, `ashell-validate`, the `libexec/desktop-settings-privileged` helper
+  copy, the polkit action policy, the desktop entry, the icon, README, LICENSE,
+  NOTICE, UPSTREAM.toml, and a sha256 file. They also publish a source tarball
+  `desktop-settings-<version>-source.tar.gz` with sha256 and the generated
+  CycloneDX SBOM files. The helper and policy must be installed root-owned by
+  the package manager or an administrator; privileged greeter writes fail
+  closed without them.
 - `ci.yml` runs the blocking gate on pushes to `main` and pull requests.
-  `nix.yml` runs only on `v*` tags; `release.yml` publishes on `v*` tags.
+  `nix.yml` runs only on `v*` tags; `release.yml` validates the tag against
+  `Cargo.toml` and `CHANGELOG.md`, checks the tag is clean, scopes contents
+  write to its publish job, and publishes on `v*` tags.
 
 ## 10. Acceptance Criteria
 
@@ -472,7 +483,7 @@ Additional application tests:
 
 | Risk | Impact | Mitigation |
 |------|--------|------------|
-| `AshellValues` model drifts from `ashell-validate` parser | Invalid writes or false rejections | Full-field fixture, round-trip tests, every Apply validated by the binary, upstream drift report |
+| `AshellValues` model drifts from `ashell-validate` parser | Invalid writes or false rejections | Full-field fixture, round-trip tests, every Apply validated by the binary, upstream pin check and manual schema review |
 | Full ashell hand-written model is large | Long implementation | Typed structs per section, fixture-driven tests, sections split in UI |
 | Lossless KDL editing is hard | Comments or includes damaged | Span-based text replacement, golden fixtures, property tests |
 | Niri output format changes | Validation mismatch | Target 25.11-r2, use official binary, record version in About |

@@ -1,7 +1,7 @@
 # Roadmap
 
-**Status:** alpha — v0.3.0 released
-**Updated:** 2026-12-09
+**Status:** alpha — v0.56.0 released
+**Updated:** 2026-12-15
 
 ## Milestones
 
@@ -30,16 +30,16 @@
 | Apply pipeline | P0 | Done | Lossless, backup, atomic |
 | Full gate | P0 | Done | Ursine parity |
 | Nix and release | P1 | Done | Package and tarball |
-| Upstream `ashell config validate` | P2 | Backlog | Issue opened; PR after maintainer reply. Proposal: `docs/upstream-proposal.md` |
-| `greetd` support | P2 | Backlog | Detection, typed config, GUI, per-item CLI, tests |
-| `greetd-regreet` support | P2 | Backlog | Detection, typed config, GUI, per-item CLI, tests |
-| `awww` support | P2 | Backlog | Detection, typed config, GUI, per-item CLI, tests |
-| `veila` support | P2 | Backlog | Detection, typed config, GUI, per-item CLI, tests |
-| `stasis` support | P2 | Backlog | Detection, typed config, GUI, per-item CLI, tests |
-| `raffi` support | P2 | Backlog | Detection, typed config, GUI, per-item CLI, tests |
+| Upstream `ashell config validate` | P2 | Backlog | Draft proposal; issue not yet opened. Proposal: `docs/upstream-proposal.md` |
+| `greetd` support | P2 | Done | Detection, typed config, GUI, per-item CLI, tests |
+| `greetd-regreet` support | P2 | Done | Detection, typed config, GUI, per-item CLI, tests |
+| `awww` support | P2 | Done | Detection, wallpaper picker, GUI, CLI, tests |
+| `veila` support | P2 | Done | Detection, typed config, GUI, per-item CLI, tests |
+| `stasis` support | P2 | Done | Detection, typed config, GUI, per-item CLI, tests |
+| `raffi` support | P2 | Done | Detection, typed config, GUI, per-item CLI, tests |
 
 ## Timeline
 
 No dates. Order and verification gates only.
 
-**Next review:** after maintainer reply on the upstream issue.
+**Next review:** after maintainer review of `docs/upstream-proposal.md`.

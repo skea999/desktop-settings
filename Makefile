@@ -3,6 +3,7 @@
 SHELL := /bin/sh
 CONTAINER ?= desktop-settings-ci:1
 CARGO_HOME ?= /work/artifacts/cargo-home
+DOCKER_RUN = docker run --rm --network=host --cap-drop=ALL --security-opt=no-new-privileges --read-only --tmpfs /tmp:rw,nosuid,nodev,mode=1777 -v "$(CURDIR):/work:ro" -v "$(CURDIR)/artifacts:/work/artifacts:rw" -w /work -e HOME=/work/artifacts/home -e RUSTUP_HOME=/root/.rustup -e CARGO_HOME=$(CARGO_HOME)
 
 help:
 	@printf '%s\n' \
@@ -18,31 +19,27 @@ container:
 	docker build -t $(CONTAINER) -f ci/Containerfile .
 
 build: container
-	docker run --rm --network=host \
-	  -v "$(CURDIR):/work" -w /work \
-	  -e CARGO_HOME=$(CARGO_HOME) \
-	  $(CONTAINER) cargo build --release --locked
+	@mkdir -p artifacts
+	$(DOCKER_RUN) $(CONTAINER) sh -c 'mkdir -p "$$HOME" && git config --global --add safe.directory /work && cargo build --release --locked'
 
 run:
 	./artifacts/target/release/desktop-settings
 
 check: container
-	docker run --rm --network=host \
-	  -v "$(CURDIR):/work" -w /work \
-	  -e CARGO_HOME=$(CARGO_HOME) \
-	  $(CONTAINER) sh scripts/verify.sh
+	@mkdir -p artifacts
+	$(DOCKER_RUN) -e CI=true $(CONTAINER) sh -c 'mkdir -p "$$HOME" && git config --global --add safe.directory /work && sh scripts/verify.sh'
 
 fmt: container
-	docker run --rm --network=host \
-	  -v "$(CURDIR):/work" -w /work \
-	  -e CARGO_HOME=$(CARGO_HOME) \
-	  $(CONTAINER) cargo fmt --all
+	@mkdir -p artifacts
+	rm -rf artifacts/format-work
+	$(DOCKER_RUN) $(CONTAINER) sh -c 'mkdir -p "$$HOME" /work/artifacts/format-work && cp -R /work/Cargo.toml /work/Cargo.lock /work/rust-toolchain.toml /work/rustfmt.toml /work/src /work/tests /work/artifacts/format-work/ && cd /work/artifacts/format-work && cargo fmt --all && chmod -R a+rwX /work/artifacts/format-work'
+	cp -R artifacts/format-work/src/. src/
+	cp -R artifacts/format-work/tests/. tests/
+	rm -rf artifacts/format-work
 
 upstream-check: container
-	docker run --rm --network=host \
-	  -v "$(CURDIR):/work" -w /work \
-	  -e CARGO_HOME=$(CARGO_HOME) \
-	  $(CONTAINER) sh scripts/upstream-check.sh
+	@mkdir -p artifacts
+	$(DOCKER_RUN) -e CI=true $(CONTAINER) sh -c 'mkdir -p "$$HOME" && git config --global --add safe.directory /work && sh scripts/upstream-check.sh'
 
 clean:
 	rm -rf artifacts/target artifacts/cargo-home artifacts/container-dev

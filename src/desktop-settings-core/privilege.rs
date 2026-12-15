@@ -68,15 +68,21 @@ pub fn validate_helper(path: &Path) -> Result<(), String> {
                 mode & 0o777
             ));
         }
-        if metadata.uid() != 0 {
-            return Err(format!(
-                "privileged helper {} must be owned by root (uid 0), not uid {}; {INSTALL_HINT}",
-                path.display(),
-                metadata.uid()
-            ));
-        }
+        validate_helper_owner(path, metadata.uid())?;
     }
     Ok(())
+}
+
+/// Enforce the root-ownership rule for the privileged helper.
+pub fn validate_helper_owner(path: &Path, uid: u32) -> Result<(), String> {
+    if uid == 0 {
+        Ok(())
+    } else {
+        Err(format!(
+            "privileged helper {} must be owned by root (uid 0), not uid {uid}; {INSTALL_HINT}",
+            path.display()
+        ))
+    }
 }
 
 /// Component accepted by the privileged helper.

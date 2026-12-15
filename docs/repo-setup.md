@@ -16,7 +16,9 @@ git config core.hooksPath .githooks
 chmod +x .githooks/pre-commit
 ```
 
-Pre-commit runs the pure-bash secrets and PII scan only. Lint, tests,
+Pre-commit runs the pure-bash secrets and PII scan only. The PII scanner covers
+email addresses and phone-like numbers in tracked files and staged blobs only;
+it does not detect names, postal addresses, or cities. Lint, tests,
 duplication, dependency, and security scans run in containerized CI.
 
 ## 3. Session memory

@@ -15,10 +15,14 @@ this program. If not, see <https://www.gnu.org/licenses/>.
 
 ## Upstream attribution
 
-The Ashell configuration schema is derived from ashell:
+The Ashell configuration parser and validation code in
+`src/ashell-validate/config.rs`, and the ported tests in
+`tests/ashell-validate/upstream.rs`, are derived from ashell `src/config.rs`:
 - Project: https://github.com/MalpenZibo/ashell
 - Copyright: Simone Camito (Zibo) and contributors
 - License: GPL-3.0-or-later
+- Upstream pin: tag `0.12.1`, commit
+  `650887e71225320d6602e089dc1d228602e1aee9`
 
 Niri configuration references and the `niri validate` integration target Niri:
 - Project: https://github.com/niri-wm/niri

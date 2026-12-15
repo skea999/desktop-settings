@@ -31,7 +31,7 @@
       };
       desktop-settings = pkgs.rustPlatform.buildRustPackage {
         pname = "desktop-settings";
-        version = "0.55.0";
+        version = "0.56.0";
         inherit src;
 
         cargoLock.lockFile = ./Cargo.lock;
@@ -56,7 +56,8 @@
           runHook preInstall
           mkdir -p $out/bin $out/libexec $out/share/applications \
             $out/share/icons/hicolor/scalable/apps \
-            $out/share/polkit-1/actions
+            $out/share/polkit-1/actions \
+            $out/share/doc/desktop-settings
           for bin in desktop-settings dsctl ashell-validate; do
             path=$(find target -type f -path "*/release/$bin" | head -1)
             if [ -z "$path" ]; then
@@ -73,6 +74,8 @@
             $out/share/icons/hicolor/scalable/apps/desktop-settings.svg
           install -m644 assets/org.desktop-settings.policy \
             $out/share/polkit-1/actions/
+          install -m644 README.md LICENSE NOTICE UPSTREAM.toml \
+            $out/share/doc/desktop-settings/
           runHook postInstall
         '';
 

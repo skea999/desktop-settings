@@ -45,13 +45,19 @@ jobs:
       - name: Verify in the container
         run: |
           docker run --rm --network=host \
+            --cap-drop=ALL \
+            --security-opt=no-new-privileges \
+            --read-only \
+            --tmpfs /tmp:rw,nosuid,nodev,mode=1777 \
             -v "$PWD:/work:ro" \
             -v "$PWD/artifacts:/work/artifacts:rw" \
             -w /work \
             -e CI=true \
+            -e HOME=/work/artifacts/home \
+            -e RUSTUP_HOME=/root/.rustup \
             -e CARGO_HOME=/work/artifacts/cargo-home \
             "$CI_IMAGE" \
-            sh -c 'git config --global --add safe.directory /work && sh scripts/verify.sh'
+            sh -c 'mkdir -p "$HOME" && git config --global --add safe.directory /work && sh scripts/verify.sh'
 
       - name: Show the latest run summary
         if: always()

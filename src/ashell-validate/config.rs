@@ -1,3 +1,12 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) Simone Camito (Zibo) and contributors
+// Copyright (C) 2026 skea999
+//
+// Derived from ashell `src/config.rs` at tag 0.12.1, commit
+// 650887e71225320d6602e089dc1d228602e1aee9.
+// Modifications: removed iced, watcher, theme, and font coupling; added
+// standalone validation shims and warning collection.
+//
 //! Ashell 0.12.1 configuration schema and validation.
 //!
 //! Derived from ashell `src/config.rs` at the pinned commit. Iced, watcher,
