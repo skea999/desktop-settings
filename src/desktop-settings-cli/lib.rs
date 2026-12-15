@@ -221,6 +221,33 @@ pub enum ItemKind {
     TouchCalibrationMatrix,
     CustomModules,
     CustomButtons,
+    #[value(alias = "module-left")]
+    ModulesLeft,
+    #[value(alias = "module-center")]
+    ModulesCenter,
+    #[value(alias = "module-right")]
+    ModulesRight,
+    #[value(alias = "notification-blocklist")]
+    NotificationsBlocklist,
+    TrayBlocklist,
+    #[value(alias = "disk-mounts", alias = "system-info-mounts")]
+    SystemInfoDiskMounts,
+    #[value(alias = "indicators")]
+    SettingsIndicators,
+    #[value(alias = "workspace-names")]
+    WorkspacesNames,
+    #[value(alias = "system-indicators")]
+    SystemInfoIndicators,
+    #[value(alias = "formats")]
+    TempoFormats,
+    #[value(alias = "timezones")]
+    TempoTimezones,
+    #[value(alias = "media-indicator-fields", alias = "indicator-fields")]
+    MediaPlayerIndicatorFields,
+    #[value(alias = "workspace-colors")]
+    AppearanceWorkspaceColors,
+    #[value(alias = "special-workspace-colors")]
+    AppearanceSpecialWorkspaceColors,
     Env,
     WebSearch,
     BackgroundOutputs,
@@ -1848,6 +1875,7 @@ fn mutate_item(
                     items.extend(values);
                 }
             } else {
+                validate_list_item(kind, &item)?;
                 if let Some(identity) = item_identity(kind, &item)
                     && items.iter().any(|existing| {
                         item_identity(kind, existing).as_deref() == Some(identity.as_str())
@@ -1855,12 +1883,12 @@ fn mutate_item(
                 {
                     return Err(failure(format!("{} already exists", identity)));
                 }
-                if kind.is_string_list() && item.as_str().is_some_and(|text| text.trim().is_empty())
-                {
-                    return Err(failure(format!("{} needs a non-empty value", kind.label())));
-                }
+                let unidentified_group = kind.is_ashell_module_list() && item.is_array();
                 if (kind.requires_name()
-                    || (!kind.is_new_veila() && kind != ItemKind::Spawn && !kind.is_niri_array()))
+                    || (!kind.is_new_veila()
+                        && kind != ItemKind::Spawn
+                        && !kind.is_niri_array()
+                        && !unidentified_group))
                     && item_key(kind, &item).is_none_or(|name| name.trim().is_empty())
                 {
                     return Err(failure(format!("{} needs a name/key", kind.label())));
@@ -1877,6 +1905,7 @@ fn mutate_item(
             } else {
                 merge_json(&mut items[position], &patch);
             }
+            validate_list_item(kind, &items[position])?;
             if kind.requires_name()
                 && item_key(kind, &items[position]).is_none_or(|name| name.trim().is_empty())
             {
@@ -2099,7 +2128,7 @@ fn item_position(
     let matches: Vec<usize> = items
         .iter()
         .enumerate()
-        .filter(|(_, item)| item_key(kind, item).as_deref() == Some(key))
+        .filter(|(_, item)| item_matches_key(kind, item, key))
         .map(|(index, _)| index)
         .collect();
     match matches.as_slice() {
@@ -2109,6 +2138,12 @@ fn item_position(
             "{key} is ambiguous; use --index to select a rule"
         ))),
     }
+}
+
+fn item_matches_key(kind: ItemKind, item: &serde_json::Value, key: &str) -> bool {
+    item_key(kind, item).as_deref() == Some(key)
+        || (kind == ItemKind::SystemInfoIndicators
+            && item.get("Name").and_then(serde_json::Value::as_str) == Some(key))
 }
 
 fn item_key(kind: ItemKind, item: &serde_json::Value) -> Option<String> {
@@ -2121,6 +2156,29 @@ fn item_key(kind: ItemKind, item: &serde_json::Value) -> Option<String> {
     }
     if kind.is_string_list() {
         return item.as_str().map(str::to_owned);
+    }
+    if kind.is_ashell_module_list() {
+        return item.as_str().map(str::to_owned);
+    }
+    if kind == ItemKind::SystemInfoIndicators {
+        return match item {
+            serde_json::Value::String(text) => Some(text.clone()),
+            serde_json::Value::Object(map) => map
+                .get("Disk")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned),
+            _ => None,
+        };
+    }
+    if kind.is_ashell_color_list() {
+        return match item {
+            serde_json::Value::String(text) => Some(text.clone()),
+            serde_json::Value::Object(map) => map
+                .get("base")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned),
+            _ => None,
+        };
     }
     let field = match kind {
         ItemKind::Binds => "key",
@@ -2151,7 +2209,23 @@ fn item_key(kind: ItemKind, item: &serde_json::Value) -> Option<String> {
         | ItemKind::MediaBlacklist
         | ItemKind::InhibitApps
         | ItemKind::SuspendInhibitApps
-        | ItemKind::SuspendInhibitMedia => unreachable!("handled by is_string_list"),
+        | ItemKind::SuspendInhibitMedia
+        | ItemKind::NotificationsBlocklist
+        | ItemKind::TrayBlocklist
+        | ItemKind::SystemInfoDiskMounts
+        | ItemKind::SettingsIndicators
+        | ItemKind::WorkspacesNames
+        | ItemKind::TempoFormats
+        | ItemKind::TempoTimezones
+        | ItemKind::MediaPlayerIndicatorFields => {
+            unreachable!("handled by is_string_list")
+        }
+        ItemKind::ModulesLeft
+        | ItemKind::ModulesCenter
+        | ItemKind::ModulesRight
+        | ItemKind::SystemInfoIndicators
+        | ItemKind::AppearanceWorkspaceColors
+        | ItemKind::AppearanceSpecialWorkspaceColors => unreachable!("handled above"),
         ItemKind::WebSearch
         | ItemKind::Outputs
         | ItemKind::Environment
@@ -2273,6 +2347,11 @@ fn item_identity(kind: ItemKind, item: &serde_json::Value) -> Option<String> {
         key.push_str(&rule_excludes_identity(item));
         return Some(key);
     }
+    if kind.is_ashell_module_list() && item.is_array() {
+        return serde_json::to_string(item)
+            .ok()
+            .map(|json| format!("group:{json}"));
+    }
     item_key(kind, item)
 }
 
@@ -2294,10 +2373,13 @@ fn set_json_path_null(root: &mut serde_json::Value, path: &[&str]) -> bool {
     true
 }
 
-fn parse_item(data: Option<&str>) -> Result<serde_json::Value, CliError> {
+fn parse_item_json(data: Option<&str>) -> Result<serde_json::Value, CliError> {
     let data = data.ok_or_else(|| failure("this operation needs --data"))?;
-    let value: serde_json::Value = serde_json::from_str(data)
-        .map_err(|error| failure(format!("invalid item JSON: {error}")))?;
+    serde_json::from_str(data).map_err(|error| failure(format!("invalid item JSON: {error}")))
+}
+
+fn parse_item(data: Option<&str>) -> Result<serde_json::Value, CliError> {
+    let value = parse_item_json(data)?;
     if !value.is_object() {
         return Err(failure("item data must be a JSON object"));
     }
@@ -2306,9 +2388,7 @@ fn parse_item(data: Option<&str>) -> Result<serde_json::Value, CliError> {
 
 fn parse_item_for(kind: ItemKind, data: Option<&str>) -> Result<serde_json::Value, CliError> {
     if kind.is_number_list() {
-        let data = data.ok_or_else(|| failure("this operation needs --data"))?;
-        let value: serde_json::Value = serde_json::from_str(data)
-            .map_err(|error| failure(format!("invalid item JSON: {error}")))?;
+        let value = parse_item_json(data)?;
         fn valid_number(value: &serde_json::Value) -> bool {
             value.as_f64().is_some_and(f64::is_finite)
         }
@@ -2336,12 +2416,19 @@ fn parse_item_for(kind: ItemKind, data: Option<&str>) -> Result<serde_json::Valu
             )),
         };
     }
+    if kind.is_ashell_module_list() {
+        return parse_module_item(data);
+    }
+    if kind == ItemKind::SystemInfoIndicators {
+        return parse_system_indicator_item(data);
+    }
+    if kind.is_ashell_color_list() {
+        return parse_appearance_color_item(data);
+    }
     if !kind.is_string_list() {
         return parse_item(data);
     }
-    let data = data.ok_or_else(|| failure("this operation needs --data"))?;
-    let value: serde_json::Value = serde_json::from_str(data)
-        .map_err(|error| failure(format!("invalid item JSON: {error}")))?;
+    let value = parse_item_json(data)?;
     match &value {
         serde_json::Value::String(_) => Ok(value),
         serde_json::Value::Object(map) => {
@@ -2354,6 +2441,111 @@ fn parse_item_for(kind: ItemKind, data: Option<&str>) -> Result<serde_json::Valu
         }
         _ => Err(failure("string list item data must be a JSON string")),
     }
+}
+
+fn parse_module_item(data: Option<&str>) -> Result<serde_json::Value, CliError> {
+    let value = parse_item_json(data)?;
+    if let serde_json::Value::Object(map) = &value {
+        if let Some(inner) = map.get("value").or_else(|| map.get("name")) {
+            return Ok(inner.clone());
+        }
+        if let Some(inner) = map.get("group").or_else(|| map.get("modules")) {
+            return Ok(inner.clone());
+        }
+    }
+    Ok(value)
+}
+
+fn parse_system_indicator_item(data: Option<&str>) -> Result<serde_json::Value, CliError> {
+    let value = parse_item_json(data)?;
+    if let serde_json::Value::Object(map) = &value
+        && !map.contains_key("Disk")
+        && let Some(inner) = map.get("value")
+    {
+        return Ok(inner.clone());
+    }
+    Ok(value)
+}
+
+fn parse_appearance_color_item(data: Option<&str>) -> Result<serde_json::Value, CliError> {
+    let value = parse_item_json(data)?;
+    if let serde_json::Value::Object(map) = &value
+        && !map.contains_key("base")
+        && let Some(inner) = map.get("value")
+    {
+        return Ok(inner.clone());
+    }
+    Ok(value)
+}
+
+fn validate_list_item(kind: ItemKind, item: &serde_json::Value) -> Result<(), CliError> {
+    if kind.is_string_list() {
+        let text = item
+            .as_str()
+            .ok_or_else(|| failure(format!("{} needs a string item", kind.label())))?;
+        if text.trim().is_empty() {
+            return Err(failure(format!("{} needs a non-empty value", kind.label())));
+        }
+        return Ok(());
+    }
+    if kind.is_ashell_module_list() {
+        return match item {
+            serde_json::Value::String(text) if !text.trim().is_empty() => Ok(()),
+            serde_json::Value::Array(names)
+                if !names.is_empty()
+                    && names
+                        .iter()
+                        .all(|name| name.as_str().is_some_and(|text| !text.trim().is_empty())) =>
+            {
+                Ok(())
+            }
+            _ => Err(failure("module item needs a non-empty name or group")),
+        };
+    }
+    if kind == ItemKind::SystemInfoIndicators {
+        return match item {
+            serde_json::Value::String(text) if !text.trim().is_empty() => Ok(()),
+            serde_json::Value::Object(map) if map.contains_key("Disk") => {
+                let valid_disk = map
+                    .get("Disk")
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(|disk| !disk.trim().is_empty());
+                let valid_name = map.get("Name").is_none_or(serde_json::Value::is_string);
+                if valid_disk && valid_name {
+                    Ok(())
+                } else {
+                    Err(failure(
+                        "system-info Disk indicator needs a non-empty Disk path and string Name",
+                    ))
+                }
+            }
+            _ => Err(failure(
+                "system-info indicator needs a string or a Disk object",
+            )),
+        };
+    }
+    if kind.is_ashell_color_list() {
+        return match item {
+            serde_json::Value::String(text) if !text.trim().is_empty() => Ok(()),
+            serde_json::Value::Object(map) => {
+                let valid_base = map
+                    .get("base")
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(|base| !base.trim().is_empty());
+                if valid_base {
+                    Ok(())
+                } else {
+                    Err(failure(
+                        "appearance color needs a non-empty base or color string",
+                    ))
+                }
+            }
+            _ => Err(failure(
+                "appearance color needs a color string or an object with base",
+            )),
+        };
+    }
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2472,6 +2664,20 @@ impl ItemKind {
             Self::TouchCalibrationMatrix => "touch calibration matrix",
             Self::CustomModules => "custom modules",
             Self::CustomButtons => "custom buttons",
+            Self::ModulesLeft => "left modules",
+            Self::ModulesCenter => "center modules",
+            Self::ModulesRight => "right modules",
+            Self::NotificationsBlocklist => "notifications blocklist",
+            Self::TrayBlocklist => "tray blocklist",
+            Self::SystemInfoDiskMounts => "disk mounts",
+            Self::SettingsIndicators => "settings indicators",
+            Self::WorkspacesNames => "workspace names",
+            Self::SystemInfoIndicators => "system info indicators",
+            Self::TempoFormats => "tempo formats",
+            Self::TempoTimezones => "tempo timezones",
+            Self::MediaPlayerIndicatorFields => "media player indicator fields",
+            Self::AppearanceWorkspaceColors => "workspace colors",
+            Self::AppearanceSpecialWorkspaceColors => "special workspace colors",
             Self::Env => "environment variables",
             Self::WebSearch => "web searches",
             Self::BackgroundOutputs => "background outputs",
@@ -2517,7 +2723,22 @@ impl ItemKind {
             | Self::TouchCalibrationMatrix => {
                 matches!(component, ComponentArg::Niri)
             }
-            Self::CustomModules | Self::CustomButtons => {
+            Self::CustomModules
+            | Self::CustomButtons
+            | Self::ModulesLeft
+            | Self::ModulesCenter
+            | Self::ModulesRight
+            | Self::NotificationsBlocklist
+            | Self::TrayBlocklist
+            | Self::SystemInfoDiskMounts
+            | Self::SettingsIndicators
+            | Self::WorkspacesNames
+            | Self::SystemInfoIndicators
+            | Self::TempoFormats
+            | Self::TempoTimezones
+            | Self::MediaPlayerIndicatorFields
+            | Self::AppearanceWorkspaceColors
+            | Self::AppearanceSpecialWorkspaceColors => {
                 matches!(component, ComponentArg::Ashell)
             }
             Self::Env => matches!(component, ComponentArg::Regreet),
@@ -2565,6 +2786,20 @@ impl ItemKind {
             Self::TouchCalibrationMatrix => &["input_touch", "calibration_matrix"],
             Self::CustomModules => &["CustomModule"],
             Self::CustomButtons => &["settings", "CustomButton"],
+            Self::ModulesLeft => &["modules", "left"],
+            Self::ModulesCenter => &["modules", "center"],
+            Self::ModulesRight => &["modules", "right"],
+            Self::NotificationsBlocklist => &["notifications", "blocklist"],
+            Self::TrayBlocklist => &["tray", "blocklist"],
+            Self::SystemInfoDiskMounts => &["system_info", "disk", "mounts"],
+            Self::SettingsIndicators => &["settings", "indicators"],
+            Self::WorkspacesNames => &["workspaces", "workspace_names"],
+            Self::SystemInfoIndicators => &["system_info", "indicators"],
+            Self::TempoFormats => &["tempo", "formats"],
+            Self::TempoTimezones => &["tempo", "timezones"],
+            Self::MediaPlayerIndicatorFields => &["media_player", "indicator_fields"],
+            Self::AppearanceWorkspaceColors => &["appearance", "workspace_colors"],
+            Self::AppearanceSpecialWorkspaceColors => &["appearance", "special_workspace_colors"],
             Self::Env => &["env"],
             Self::WebSearch => &["web_searches"],
             Self::BackgroundOutputs => &["background", "outputs"],
@@ -2607,6 +2842,28 @@ impl ItemKind {
                 | Self::InhibitApps
                 | Self::SuspendInhibitApps
                 | Self::SuspendInhibitMedia
+                | Self::NotificationsBlocklist
+                | Self::TrayBlocklist
+                | Self::SystemInfoDiskMounts
+                | Self::SettingsIndicators
+                | Self::WorkspacesNames
+                | Self::TempoFormats
+                | Self::TempoTimezones
+                | Self::MediaPlayerIndicatorFields
+        )
+    }
+
+    fn is_ashell_module_list(self) -> bool {
+        matches!(
+            self,
+            Self::ModulesLeft | Self::ModulesCenter | Self::ModulesRight
+        )
+    }
+
+    fn is_ashell_color_list(self) -> bool {
+        matches!(
+            self,
+            Self::AppearanceWorkspaceColors | Self::AppearanceSpecialWorkspaceColors
         )
     }
 

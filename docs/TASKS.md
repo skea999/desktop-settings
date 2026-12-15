@@ -150,6 +150,10 @@ binaries; child windows open and close; language changes reload strings.
   both GUI and CLI tests.
 - [x] **T4.13** Add per-item `dsctl item` commands for custom modules and
   buttons: add, update, delete, move.
+- [x] **T4.14** Add per-item `dsctl item ashell` commands for every Ashell
+  list/array editor: module lists, notifications/tray blocklists, disk mounts,
+  settings indicators, and the remaining array fields, with add, update,
+  delete, move, identity/duplicate/bounds validation, lossless apply, and tests.
 - [x] **T4.11** Keep `dsctl` aligned with the Ashell editor: `set`, `apply`,
   `reset`, `preferences`, and `about` commands, plus tests. Do not ship GUI-only
   actions.
@@ -282,9 +286,9 @@ remain unmanaged. Move one partial integration to complete per release.
 - Niri deferred items: gradients, spring parameters, per-output/workspace
   layout overrides, recent-windows binds, and touch map/calibration fields
   remain preserved-only (see `docs/coverage/niri.md`).
-- Raffi raw YAML `set` needs full parser validation; ashell list editors and
-  Veila partial groups still lack per-item CLI parity; Stasis profile blocks
-  are CLI-editable but have no GUI profile table yet.
+- Raffi raw YAML `set` needs full parser validation; Veila partial groups
+  still lack per-item CLI parity; Stasis profile blocks are CLI-editable but
+  have no GUI profile table yet.
 - Privilege helper still resolves the pkexec helper from the current executable
   directory; install a fixed root-owned helper path with polkit policy.
 

@@ -627,62 +627,111 @@ fn item_environment_spawn_and_bind_add_delete() {
 
 #[test]
 fn item_custom_module_and_button_crud() {
-    let path = temp_config("item-ashell", b"[settings]\n");
+    let path = temp_config("item-ashell", b"# keep\n[settings]\n");
     for data in [
         "{\"name\":\"alpha\",\"command\":\"a\"}",
         "{\"name\":\"beta\",\"command\":\"b\"}",
     ] {
-        let output = run(&[
-            "item",
-            "ashell",
-            "custom-modules",
-            "add",
-            "--data",
-            data,
-            "--config",
-            path.to_str().unwrap(),
-        ]);
+        let output = run_item("ashell", "custom-modules", "add", &["--data", data], &path);
         assert!(output.status.success(), "{}", stderr(&output));
     }
-    let move_output = run(&[
-        "item",
+    let duplicate = run_item(
+        "ashell",
+        "custom-modules",
+        "add",
+        &["--data", "{\"name\":\"alpha\"}"],
+        &path,
+    );
+    assert_eq!(duplicate.status.code(), Some(2));
+    let update = run_item(
+        "ashell",
+        "custom-modules",
+        "update",
+        &["--key", "alpha", "--data", "{\"command\":\"c\"}"],
+        &path,
+    );
+    assert!(update.status.success(), "{}", stderr(&update));
+    let move_output = run_item(
         "ashell",
         "custom-modules",
         "move",
-        "--key",
-        "alpha",
-        "--to",
-        "1",
-        "--config",
-        path.to_str().unwrap(),
-    ]);
+        &["--key", "alpha", "--to", "1"],
+        &path,
+    );
     assert!(move_output.status.success(), "{}", stderr(&move_output));
-    let delete = run(&[
-        "item",
+    let delete = run_item(
         "ashell",
         "custom-modules",
         "delete",
-        "--key",
-        "beta",
-        "--config",
-        path.to_str().unwrap(),
-    ]);
+        &["--key", "beta"],
+        &path,
+    );
     assert!(delete.status.success(), "{}", stderr(&delete));
-    let add_button = run(&[
-        "item",
+    let missing = run_item(
+        "ashell",
+        "custom-modules",
+        "delete",
+        &["--key", "beta"],
+        &path,
+    );
+    assert_eq!(missing.status.code(), Some(2));
+    for data in [
+        "{\"name\":\"One\",\"command\":\"true\"}",
+        "{\"name\":\"Test\",\"command\":\"true\"}",
+    ] {
+        let added = run_item("ashell", "custom-buttons", "add", &["--data", data], &path);
+        assert!(added.status.success(), "{}", stderr(&added));
+    }
+    let duplicate_button = run_item(
         "ashell",
         "custom-buttons",
         "add",
-        "--data",
-        "{\"name\":\"Test\",\"command\":\"true\"}",
-        "--config",
-        path.to_str().unwrap(),
-    ]);
-    assert!(add_button.status.success(), "{}", stderr(&add_button));
+        &["--data", "{\"name\":\"Test\"}"],
+        &path,
+    );
+    assert_eq!(duplicate_button.status.code(), Some(2));
+    let update_button = run_item(
+        "ashell",
+        "custom-buttons",
+        "update",
+        &["--key", "Test", "--data", "{\"icon\":\"T\"}"],
+        &path,
+    );
+    assert!(update_button.status.success(), "{}", stderr(&update_button));
+    let move_button = run_item(
+        "ashell",
+        "custom-buttons",
+        "move",
+        &["--key", "Test", "--to", "0"],
+        &path,
+    );
+    assert!(move_button.status.success(), "{}", stderr(&move_button));
+    let delete_button = run_item(
+        "ashell",
+        "custom-buttons",
+        "delete",
+        &["--key", "One"],
+        &path,
+    );
+    assert!(delete_button.status.success(), "{}", stderr(&delete_button));
+    let wrong_component = run_item(
+        "niri",
+        "custom-buttons",
+        "add",
+        &["--data", "{\"name\":\"x\"}"],
+        &path,
+    );
+    assert_eq!(wrong_component.status.code(), Some(2));
     let rendered = fs::read_to_string(&path).expect("read ashell items");
     assert!(rendered.contains("alpha"));
+    assert!(rendered.contains("[[CustomModule]]"));
+    assert!(rendered.contains("command = \"c\""));
     assert!(!rendered.contains("beta"));
     assert!(rendered.contains("[[settings.CustomButton]]"));
+    assert!(rendered.contains("name = \"Test\""));
+    assert!(rendered.contains("icon = \"T\""));
+    assert!(!rendered.contains("name = \"One\""));
+    assert!(rendered.contains("# keep"));
 }
 
 #[test]
@@ -722,6 +771,331 @@ fn item_rejects_duplicate_or_wrong_component() {
     ]);
     assert_eq!(wrong.status.code(), Some(2));
 }
+#[test]
+fn item_ashell_string_lists_crud_and_validation() {
+    let kinds = [
+        "notifications-blocklist",
+        "tray-blocklist",
+        "system-info-disk-mounts",
+        "settings-indicators",
+        "workspaces-names",
+        "tempo-formats",
+        "tempo-timezones",
+        "media-player-indicator-fields",
+    ];
+    let niri_path = temp_config("ashell-list-wrong-component", b"layout {\n    gaps 8\n}\n");
+    for kind in kinds {
+        let path = temp_config(
+            &format!("ashell-string-{kind}"),
+            b"# keep comment\nlanguage = \"en-US\"\nunknown_key = 1\n",
+        );
+        for data in ["\"alpha\"", "\"beta\""] {
+            let added = run_item("ashell", kind, "add", &["--data", data], &path);
+            assert!(added.status.success(), "{}: {}", kind, stderr(&added));
+        }
+        let duplicate = run_item("ashell", kind, "add", &["--data", "\"alpha\""], &path);
+        assert_eq!(duplicate.status.code(), Some(2), "{kind}");
+        let missing = run_item("ashell", kind, "delete", &["--data", "\"alpha\""], &path);
+        assert_eq!(missing.status.code(), Some(2), "{kind}");
+        let moved = run_item(
+            "ashell",
+            kind,
+            "move",
+            &["--key", "alpha", "--to", "1"],
+            &path,
+        );
+        assert!(moved.status.success(), "{kind}: {}", stderr(&moved));
+        let updated = run_item(
+            "ashell",
+            kind,
+            "update",
+            &["--key", "alpha", "--data", "\"gamma\""],
+            &path,
+        );
+        assert!(updated.status.success(), "{kind}: {}", stderr(&updated));
+        let bounds = run_item(
+            "ashell",
+            kind,
+            "update",
+            &["--index", "7", "--data", "\"delta\""],
+            &path,
+        );
+        assert_eq!(bounds.status.code(), Some(2), "{kind}");
+        let deleted = run_item("ashell", kind, "delete", &["--key", "beta"], &path);
+        assert!(deleted.status.success(), "{kind}: {}", stderr(&deleted));
+        let missing = run_item("ashell", kind, "delete", &["--key", "beta"], &path);
+        assert_eq!(missing.status.code(), Some(2), "{kind}");
+        let wrong = run_item("niri", kind, "add", &["--data", "\"alpha\""], &niri_path);
+        assert_eq!(wrong.status.code(), Some(2), "{kind}");
+        let rendered = fs::read_to_string(&path).expect("read string list item");
+        assert!(rendered.contains("gamma"), "{kind}: {rendered}");
+        assert!(!rendered.contains("alpha"), "{kind}: {rendered}");
+        assert!(!rendered.contains("beta"), "{kind}: {rendered}");
+        assert!(rendered.contains("# keep comment"), "{kind}: {rendered}");
+        assert!(rendered.contains("unknown_key = 1"), "{kind}: {rendered}");
+    }
+}
+
+#[test]
+fn item_ashell_module_lists_crud_groups_and_validation() {
+    let niri_path = temp_config(
+        "ashell-module-wrong-component",
+        b"layout {\n    gaps 8\n}\n",
+    );
+    for kind in ["modules-left", "modules-center", "modules-right"] {
+        let path = temp_config(
+            &format!("ashell-module-{kind}"),
+            b"# keep comment\nunknown_key = 1\nlanguage = \"en-US\"\n",
+        );
+        let added = run_item("ashell", kind, "add", &["--data", "\"Workspaces\""], &path);
+        assert!(added.status.success(), "{kind}: {}", stderr(&added));
+        let grouped = run_item(
+            "ashell",
+            kind,
+            "add",
+            &["--data", "[\"Tempo\",\"Privacy\"]"],
+            &path,
+        );
+        assert!(grouped.status.success(), "{kind}: {}", stderr(&grouped));
+        let duplicate = run_item("ashell", kind, "add", &["--data", "\"Workspaces\""], &path);
+        assert_eq!(duplicate.status.code(), Some(2), "{kind}");
+        let duplicate_group = run_item(
+            "ashell",
+            kind,
+            "add",
+            &["--data", "[\"Tempo\",\"Privacy\"]"],
+            &path,
+        );
+        assert_eq!(duplicate_group.status.code(), Some(2), "{kind}");
+        let invalid_group = run_item("ashell", kind, "add", &["--data", "[]"], &path);
+        assert_eq!(invalid_group.status.code(), Some(2), "{kind}");
+        let update_group = run_item(
+            "ashell",
+            kind,
+            "update",
+            &["--index", "1", "--data", "[\"Tray\",\"Settings\"]"],
+            &path,
+        );
+        assert!(
+            update_group.status.success(),
+            "{kind}: {}",
+            stderr(&update_group)
+        );
+        let moved = run_item(
+            "ashell",
+            kind,
+            "move",
+            &["--key", "Workspaces", "--to", "1"],
+            &path,
+        );
+        assert!(moved.status.success(), "{kind}: {}", stderr(&moved));
+        let updated = run_item(
+            "ashell",
+            kind,
+            "update",
+            &["--key", "Workspaces", "--data", "\"Tempo\""],
+            &path,
+        );
+        assert!(updated.status.success(), "{kind}: {}", stderr(&updated));
+        let missing = run_item("ashell", kind, "delete", &[], &path);
+        assert_eq!(missing.status.code(), Some(2), "{kind}");
+        let bounds = run_item(
+            "ashell",
+            kind,
+            "move",
+            &["--key", "Tempo", "--to", "5"],
+            &path,
+        );
+        assert_eq!(bounds.status.code(), Some(2), "{kind}");
+        let deleted_group = run_item("ashell", kind, "delete", &["--index", "0"], &path);
+        assert!(
+            deleted_group.status.success(),
+            "{kind}: {}",
+            stderr(&deleted_group)
+        );
+        let wrong = run_item(
+            "niri",
+            kind,
+            "add",
+            &["--data", "\"Workspaces\""],
+            &niri_path,
+        );
+        assert_eq!(wrong.status.code(), Some(2), "{kind}");
+        let rendered = fs::read_to_string(&path).expect("read module list item");
+        assert!(rendered.contains("Tempo"), "{kind}: {rendered}");
+        assert!(!rendered.contains("Workspaces"), "{kind}: {rendered}");
+        assert!(!rendered.contains("Privacy"), "{kind}: {rendered}");
+        assert!(!rendered.contains("Settings"), "{kind}: {rendered}");
+        assert!(rendered.contains("# keep comment"), "{kind}: {rendered}");
+        assert!(rendered.contains("unknown_key = 1"), "{kind}: {rendered}");
+    }
+}
+
+#[test]
+fn item_ashell_system_indicators_and_colors() {
+    let indicators = temp_config(
+        "ashell-system-indicators",
+        b"# keep comment\nunknown_key = 1\nlanguage = \"en-US\"\n",
+    );
+    for data in ["\"Cpu\"", "{\"Disk\":\"/home\",\"Name\":\"Home\"}"] {
+        let added = run_item(
+            "ashell",
+            "system-info-indicators",
+            "add",
+            &["--data", data],
+            &indicators,
+        );
+        assert!(added.status.success(), "{}", stderr(&added));
+    }
+    let duplicate = run_item(
+        "ashell",
+        "system-info-indicators",
+        "add",
+        &["--data", "\"Cpu\""],
+        &indicators,
+    );
+    assert_eq!(duplicate.status.code(), Some(2));
+    let duplicate_disk = run_item(
+        "ashell",
+        "system-info-indicators",
+        "add",
+        &["--data", "{\"Disk\":\"/home\",\"Name\":\"Other\"}"],
+        &indicators,
+    );
+    assert_eq!(duplicate_disk.status.code(), Some(2));
+    let missing_disk = run_item(
+        "ashell",
+        "system-info-indicators",
+        "add",
+        &["--data", "{\"Name\":\"Missing\"}"],
+        &indicators,
+    );
+    assert_eq!(missing_disk.status.code(), Some(2));
+    let updated = run_item(
+        "ashell",
+        "system-info-indicators",
+        "update",
+        &["--key", "/home", "--data", "{\"Name\":\"Mount\"}"],
+        &indicators,
+    );
+    assert!(updated.status.success(), "{}", stderr(&updated));
+    let invalid_update = run_item(
+        "ashell",
+        "system-info-indicators",
+        "update",
+        &["--key", "/home", "--data", "{\"Disk\":\"\"}"],
+        &indicators,
+    );
+    assert_eq!(invalid_update.status.code(), Some(2));
+    let missing = run_item(
+        "ashell",
+        "system-info-indicators",
+        "delete",
+        &[],
+        &indicators,
+    );
+    assert_eq!(missing.status.code(), Some(2));
+    let moved = run_item(
+        "ashell",
+        "system-info-indicators",
+        "move",
+        &["--key", "Cpu", "--to", "1"],
+        &indicators,
+    );
+    assert!(moved.status.success(), "{}", stderr(&moved));
+    let deleted = run_item(
+        "ashell",
+        "system-info-indicators",
+        "delete",
+        &["--key", "/home"],
+        &indicators,
+    );
+    assert!(deleted.status.success(), "{}", stderr(&deleted));
+    let rendered = fs::read_to_string(&indicators).expect("read system indicators");
+    assert!(rendered.contains("Cpu"));
+    assert!(!rendered.contains("/home"));
+    assert!(!rendered.contains("Mount"));
+    assert!(rendered.contains("# keep comment"));
+    assert!(rendered.contains("unknown_key = 1"));
+
+    for kind in [
+        "appearance-workspace-colors",
+        "appearance-special-workspace-colors",
+    ] {
+        let path = temp_config(
+            &format!("ashell-colors-{kind}"),
+            b"# keep comment\nlanguage = \"en-US\"\n",
+        );
+        for data in ["\"#111111\"", "{\"base\":\"#222222\",\"text\":\"#ffffff\"}"] {
+            let added = run_item("ashell", kind, "add", &["--data", data], &path);
+            assert!(added.status.success(), "{kind}: {}", stderr(&added));
+        }
+        let duplicate = run_item("ashell", kind, "add", &["--data", "\"#111111\""], &path);
+        assert_eq!(duplicate.status.code(), Some(2), "{kind}");
+        let duplicate_base = run_item(
+            "ashell",
+            kind,
+            "add",
+            &["--data", "{\"base\":\"#222222\"}"],
+            &path,
+        );
+        assert_eq!(duplicate_base.status.code(), Some(2), "{kind}");
+        let missing_base = run_item(
+            "ashell",
+            kind,
+            "add",
+            &["--data", "{\"text\":\"#ffffff\"}"],
+            &path,
+        );
+        assert_eq!(missing_base.status.code(), Some(2), "{kind}");
+        let updated = run_item(
+            "ashell",
+            kind,
+            "update",
+            &["--key", "#111111", "--data", "\"#333333\""],
+            &path,
+        );
+        assert!(updated.status.success(), "{kind}: {}", stderr(&updated));
+        let moved = run_item(
+            "ashell",
+            kind,
+            "move",
+            &["--key", "#333333", "--to", "1"],
+            &path,
+        );
+        assert!(moved.status.success(), "{kind}: {}", stderr(&moved));
+        let deleted = run_item("ashell", kind, "delete", &["--key", "#222222"], &path);
+        assert!(deleted.status.success(), "{kind}: {}", stderr(&deleted));
+        let missing = run_item("ashell", kind, "delete", &[], &path);
+        assert_eq!(missing.status.code(), Some(2), "{kind}");
+        let rendered = fs::read_to_string(&path).expect("read colors");
+        assert!(rendered.contains("#333333"), "{kind}: {rendered}");
+        assert!(!rendered.contains("#111111"), "{kind}: {rendered}");
+        assert!(!rendered.contains("#222222"), "{kind}: {rendered}");
+        assert!(!rendered.contains("text ="), "{kind}: {rendered}");
+        assert!(rendered.contains("# keep comment"), "{kind}: {rendered}");
+    }
+}
+
+#[test]
+fn item_ashell_list_aliases_work() {
+    let path = temp_config("ashell-list-aliases", b"[settings]\n");
+    for (kind, data) in [
+        ("disk-mounts", "\"/\""),
+        ("workspace-names", "\"one\""),
+        ("system-indicators", "\"Cpu\""),
+        ("workspace-colors", "\"#111111\""),
+    ] {
+        let added = run_item("ashell", kind, "add", &["--data", data], &path);
+        assert!(added.status.success(), "{kind}: {}", stderr(&added));
+    }
+    let rendered = fs::read_to_string(&path).expect("read alias config");
+    assert!(rendered.contains("\"/\""));
+    assert!(rendered.contains("\"one\""));
+    assert!(rendered.contains("\"Cpu\""));
+    assert!(rendered.contains("\"#111111\""));
+}
+
 #[test]
 fn greetd_show_set_validate_and_apply() {
     let path = temp_config(

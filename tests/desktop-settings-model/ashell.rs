@@ -287,3 +287,182 @@ fn custom_module_reorder_updates_array_of_tables_in_place() {
     assert!(rendered.contains("# b comment"));
     assert!(rendered.contains("custom = 1"));
 }
+
+#[test]
+fn list_edits_preserve_comments_and_unknown_keys() {
+    let source = r##"# top comment
+unknown_root = { keep = true }
+
+[modules]
+# left comment
+left = ["Workspaces"] # inline left
+center = []
+right = []
+unknown_modules = "keep"
+
+[workspaces]
+workspace_names = ["one"]
+unknown_workspaces = 1
+
+[system_info]
+indicators = ["Cpu"]
+unknown_system = true
+
+[system_info.disk]
+mounts = ["/"]
+unknown_disk = 2
+
+[notifications]
+blocklist = ["^old$"]
+unknown_notifications = "keep"
+
+[tray]
+blocklist = ["^tray$"]
+unknown_tray = true
+
+[tempo]
+formats = ["%H:%M"]
+timezones = ["UTC"]
+unknown_tempo = "keep"
+
+[media_player]
+indicator_fields = ["Artist"]
+unknown_media = true
+
+[settings]
+indicators = ["Audio"]
+unknown_settings = "keep"
+
+[appearance]
+workspace_colors = ["#111111"]
+special_workspace_colors = []
+unknown_appearance = "keep"
+"##;
+    let config = AshellConfig::parse(source).expect("parse preservation config");
+    let mut values = config.values().clone();
+    let modules = values.modules.as_mut().expect("modules");
+    for side in [&mut modules.left, &mut modules.center, &mut modules.right] {
+        if let Some(toml::Value::Array(items)) = side {
+            items.push(toml::Value::String("Tempo".to_owned()));
+        }
+    }
+    values
+        .workspaces
+        .as_mut()
+        .and_then(|workspaces| workspaces.workspace_names.as_mut())
+        .expect("workspace names")
+        .push("two".to_owned());
+    let system_info = values.system_info.as_mut().expect("system info");
+    if let Some(toml::Value::Array(items)) = &mut system_info.indicators {
+        items.push(toml::Value::String("Memory".to_owned()));
+    }
+    system_info
+        .disk
+        .as_mut()
+        .and_then(|disk| disk.mounts.as_mut())
+        .expect("disk mounts")
+        .push("/home".to_owned());
+    values
+        .notifications
+        .as_mut()
+        .and_then(|notifications| notifications.blocklist.as_mut())
+        .expect("notifications blocklist")
+        .push("^new$".to_owned());
+    values
+        .tray
+        .as_mut()
+        .and_then(|tray| tray.blocklist.as_mut())
+        .expect("tray blocklist")
+        .push("^steam$".to_owned());
+    let tempo = values.tempo.as_mut().expect("tempo");
+    tempo
+        .formats
+        .as_mut()
+        .expect("tempo formats")
+        .push("%Y".to_owned());
+    tempo
+        .timezones
+        .as_mut()
+        .expect("tempo timezones")
+        .push("Europe/Rome".to_owned());
+    values
+        .media_player
+        .as_mut()
+        .and_then(|media| media.indicator_fields.as_mut())
+        .expect("media fields")
+        .push("Title".to_owned());
+    let settings = values.settings.as_mut().expect("settings");
+    if let Some(toml::Value::Array(items)) = &mut settings.indicators {
+        items.push(toml::Value::String("Network".to_owned()));
+    }
+    let appearance = values.appearance.as_mut().expect("appearance");
+    appearance
+        .workspace_colors
+        .as_mut()
+        .expect("workspace colors")
+        .push(toml::Value::String("#222222".to_owned()));
+    appearance
+        .special_workspace_colors
+        .as_mut()
+        .expect("special workspace colors")
+        .push(toml::Value::String("#333333".to_owned()));
+
+    let rendered = apply(&config, &values).expect("apply list edits");
+    for marker in [
+        "# top comment",
+        "# left comment",
+        "inline left",
+        "unknown_root = { keep = true }",
+        "unknown_modules = \"keep\"",
+        "unknown_workspaces = 1",
+        "unknown_system = true",
+        "unknown_disk = 2",
+        "unknown_notifications = \"keep\"",
+        "unknown_tray = true",
+        "unknown_tempo = \"keep\"",
+        "unknown_media = true",
+        "unknown_settings = \"keep\"",
+        "unknown_appearance = \"keep\"",
+    ] {
+        assert!(rendered.contains(marker), "missing {marker}:\n{rendered}");
+    }
+    let reparsed = AshellConfig::parse(&rendered).expect("reparse list config");
+    let values = reparsed.values();
+    assert_eq!(
+        values.settings.as_ref().unwrap().indicators.as_ref(),
+        Some(&toml::Value::Array(vec![
+            toml::Value::String("Audio".to_owned()),
+            toml::Value::String("Network".to_owned()),
+        ]))
+    );
+    assert_eq!(
+        values.notifications.as_ref().unwrap().blocklist.as_deref(),
+        Some(&["^old$".to_owned(), "^new$".to_owned()][..])
+    );
+    assert_eq!(
+        values
+            .system_info
+            .as_ref()
+            .unwrap()
+            .disk
+            .as_ref()
+            .unwrap()
+            .mounts
+            .as_deref(),
+        Some(&["/".to_owned(), "/home".to_owned()][..])
+    );
+    assert_eq!(
+        values
+            .appearance
+            .as_ref()
+            .unwrap()
+            .workspace_colors
+            .as_deref(),
+        Some(
+            &[
+                toml::Value::String("#111111".to_owned()),
+                toml::Value::String("#222222".to_owned())
+            ][..]
+        )
+    );
+}

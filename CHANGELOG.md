@@ -2,6 +2,18 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.45.0] — 2026-12-15
+
+### Added
+
+- Per-item `dsctl item ashell` parity for every Ashell list/array editor:
+  module lists (`modules-left`, `modules-center`, `modules-right`),
+  notifications and tray blocklists, system-info disk mounts and indicators,
+  settings indicators, workspace names, tempo formats/timezones, media-player
+  indicator fields, and workspace/special workspace colors. Commands support
+  add, update, delete, and move with duplicate, missing-identity, and bounds
+  validation, typed `AshellValues` mapping, and lossless TOML apply.
+
 ## [0.44.1] — 2026-12-15
 
 ### Fixed
