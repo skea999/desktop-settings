@@ -24,8 +24,8 @@ use desktop_settings_model::greetd::{self, GreetdConfig, GreetdValues};
 use desktop_settings_model::mimeapps::{self, MimeappsConfig, MimeappsValues, ROLES};
 use desktop_settings_model::niri::{
     self, NiriAnimation, NiriBindAction, NiriBindArg, NiriConfig, NiriEnvVar, NiriHotCorners,
-    NiriKeybind, NiriLayerRule, NiriOutput, NiriPosition, NiriRuleMatch, NiriRuleSize, NiriSpawn,
-    NiriValues, NiriVrr, NiriWindowRule, NiriWorkspace,
+    NiriKeybind, NiriLayerRule, NiriLayoutPart, NiriOutput, NiriPosition, NiriRuleMatch,
+    NiriRuleSize, NiriSpawn, NiriValues, NiriVrr, NiriWindowRule, NiriWorkspace,
 };
 use desktop_settings_model::raffi::{self, RaffiConfig, RaffiValues};
 use desktop_settings_model::regreet::{self, RegreetConfig, RegreetValues};
@@ -1083,6 +1083,339 @@ pub enum NiriWorkspaceField {
 
 #[doc(hidden)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NiriLayoutField {
+    Gaps,
+    BorderOff,
+    BorderOn,
+    BorderWidth,
+    BorderActiveColor,
+    BorderInactiveColor,
+    BorderUrgentColor,
+    BorderActiveGradient,
+    BorderInactiveGradient,
+    BorderUrgentGradient,
+    FocusRingOff,
+    FocusRingOn,
+    FocusRingWidth,
+    FocusRingActiveColor,
+    FocusRingInactiveColor,
+    FocusRingUrgentColor,
+    FocusRingActiveGradient,
+    FocusRingInactiveGradient,
+    FocusRingUrgentGradient,
+    ShadowOff,
+    ShadowOn,
+    ShadowOffsetX,
+    ShadowOffsetY,
+    ShadowSoftness,
+    ShadowSpread,
+    ShadowDrawBehind,
+    ShadowColor,
+    ShadowInactiveColor,
+    TabIndicatorOff,
+    TabIndicatorOn,
+    TabIndicatorHideSingle,
+    TabIndicatorPlaceWithinColumn,
+    TabIndicatorGap,
+    TabIndicatorWidth,
+    TabIndicatorLength,
+    TabIndicatorPosition,
+    TabIndicatorGapsBetween,
+    TabIndicatorCornerRadius,
+    TabIndicatorActiveColor,
+    TabIndicatorInactiveColor,
+    TabIndicatorUrgentColor,
+    TabIndicatorActiveGradient,
+    TabIndicatorInactiveGradient,
+    TabIndicatorUrgentGradient,
+    InsertHintOff,
+    InsertHintOn,
+    InsertHintColor,
+    InsertHintGradient,
+    PresetColumnWidths,
+    DefaultColumnWidth,
+    PresetWindowHeights,
+    CenterFocusedColumn,
+    AlwaysCenterSingleColumn,
+    EmptyWorkspaceAboveFirst,
+    DefaultColumnDisplay,
+    BackgroundColor,
+    StrutLeft,
+    StrutRight,
+    StrutTop,
+    StrutBottom,
+}
+
+impl NiriLayoutField {
+    /// All layout-part fields in display order.
+    #[must_use]
+    pub fn all() -> &'static [Self] {
+        &[
+            Self::Gaps,
+            Self::BorderOff,
+            Self::BorderOn,
+            Self::BorderWidth,
+            Self::BorderActiveColor,
+            Self::BorderInactiveColor,
+            Self::BorderUrgentColor,
+            Self::BorderActiveGradient,
+            Self::BorderInactiveGradient,
+            Self::BorderUrgentGradient,
+            Self::FocusRingOff,
+            Self::FocusRingOn,
+            Self::FocusRingWidth,
+            Self::FocusRingActiveColor,
+            Self::FocusRingInactiveColor,
+            Self::FocusRingUrgentColor,
+            Self::FocusRingActiveGradient,
+            Self::FocusRingInactiveGradient,
+            Self::FocusRingUrgentGradient,
+            Self::ShadowOff,
+            Self::ShadowOn,
+            Self::ShadowOffsetX,
+            Self::ShadowOffsetY,
+            Self::ShadowSoftness,
+            Self::ShadowSpread,
+            Self::ShadowDrawBehind,
+            Self::ShadowColor,
+            Self::ShadowInactiveColor,
+            Self::TabIndicatorOff,
+            Self::TabIndicatorOn,
+            Self::TabIndicatorHideSingle,
+            Self::TabIndicatorPlaceWithinColumn,
+            Self::TabIndicatorGap,
+            Self::TabIndicatorWidth,
+            Self::TabIndicatorLength,
+            Self::TabIndicatorPosition,
+            Self::TabIndicatorGapsBetween,
+            Self::TabIndicatorCornerRadius,
+            Self::TabIndicatorActiveColor,
+            Self::TabIndicatorInactiveColor,
+            Self::TabIndicatorUrgentColor,
+            Self::TabIndicatorActiveGradient,
+            Self::TabIndicatorInactiveGradient,
+            Self::TabIndicatorUrgentGradient,
+            Self::InsertHintOff,
+            Self::InsertHintOn,
+            Self::InsertHintColor,
+            Self::InsertHintGradient,
+            Self::PresetColumnWidths,
+            Self::DefaultColumnWidth,
+            Self::PresetWindowHeights,
+            Self::CenterFocusedColumn,
+            Self::AlwaysCenterSingleColumn,
+            Self::EmptyWorkspaceAboveFirst,
+            Self::DefaultColumnDisplay,
+            Self::BackgroundColor,
+            Self::StrutLeft,
+            Self::StrutRight,
+            Self::StrutTop,
+            Self::StrutBottom,
+        ]
+    }
+
+    #[must_use]
+    pub fn path(self) -> &'static str {
+        match self {
+            Self::Gaps => "gaps",
+            Self::BorderOff => "border.off",
+            Self::BorderOn => "border.on",
+            Self::BorderWidth => "border.width",
+            Self::BorderActiveColor => "border.active-color",
+            Self::BorderInactiveColor => "border.inactive-color",
+            Self::BorderUrgentColor => "border.urgent-color",
+            Self::BorderActiveGradient => "border.active-gradient",
+            Self::BorderInactiveGradient => "border.inactive-gradient",
+            Self::BorderUrgentGradient => "border.urgent-gradient",
+            Self::FocusRingOff => "focus-ring.off",
+            Self::FocusRingOn => "focus-ring.on",
+            Self::FocusRingWidth => "focus-ring.width",
+            Self::FocusRingActiveColor => "focus-ring.active-color",
+            Self::FocusRingInactiveColor => "focus-ring.inactive-color",
+            Self::FocusRingUrgentColor => "focus-ring.urgent-color",
+            Self::FocusRingActiveGradient => "focus-ring.active-gradient",
+            Self::FocusRingInactiveGradient => "focus-ring.inactive-gradient",
+            Self::FocusRingUrgentGradient => "focus-ring.urgent-gradient",
+            Self::ShadowOff => "shadow.off",
+            Self::ShadowOn => "shadow.on",
+            Self::ShadowOffsetX => "shadow.offset.x",
+            Self::ShadowOffsetY => "shadow.offset.y",
+            Self::ShadowSoftness => "shadow.softness",
+            Self::ShadowSpread => "shadow.spread",
+            Self::ShadowDrawBehind => "shadow.draw-behind-window",
+            Self::ShadowColor => "shadow.color",
+            Self::ShadowInactiveColor => "shadow.inactive-color",
+            Self::TabIndicatorOff => "tab-indicator.off",
+            Self::TabIndicatorOn => "tab-indicator.on",
+            Self::TabIndicatorHideSingle => "tab-indicator.hide-when-single-tab",
+            Self::TabIndicatorPlaceWithinColumn => "tab-indicator.place-within-column",
+            Self::TabIndicatorGap => "tab-indicator.gap",
+            Self::TabIndicatorWidth => "tab-indicator.width",
+            Self::TabIndicatorLength => "tab-indicator.length.total-proportion",
+            Self::TabIndicatorPosition => "tab-indicator.position",
+            Self::TabIndicatorGapsBetween => "tab-indicator.gaps-between-tabs",
+            Self::TabIndicatorCornerRadius => "tab-indicator.corner-radius",
+            Self::TabIndicatorActiveColor => "tab-indicator.active-color",
+            Self::TabIndicatorInactiveColor => "tab-indicator.inactive-color",
+            Self::TabIndicatorUrgentColor => "tab-indicator.urgent-color",
+            Self::TabIndicatorActiveGradient => "tab-indicator.active-gradient",
+            Self::TabIndicatorInactiveGradient => "tab-indicator.inactive-gradient",
+            Self::TabIndicatorUrgentGradient => "tab-indicator.urgent-gradient",
+            Self::InsertHintOff => "insert-hint.off",
+            Self::InsertHintOn => "insert-hint.on",
+            Self::InsertHintColor => "insert-hint.color",
+            Self::InsertHintGradient => "insert-hint.gradient",
+            Self::PresetColumnWidths => "preset-column-widths",
+            Self::DefaultColumnWidth => "default-column-width",
+            Self::PresetWindowHeights => "preset-window-heights",
+            Self::CenterFocusedColumn => "center-focused-column",
+            Self::AlwaysCenterSingleColumn => "always-center-single-column",
+            Self::EmptyWorkspaceAboveFirst => "empty-workspace-above-first",
+            Self::DefaultColumnDisplay => "default-column-display",
+            Self::BackgroundColor => "background-color",
+            Self::StrutLeft => "struts.left",
+            Self::StrutRight => "struts.right",
+            Self::StrutTop => "struts.top",
+            Self::StrutBottom => "struts.bottom",
+        }
+    }
+
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Gaps => "niri-gaps",
+            Self::BorderOff => "niri-layout-border-off",
+            Self::BorderOn => "niri-layout-border-on",
+            Self::BorderWidth => "niri-border-width",
+            Self::BorderActiveColor => "niri-layout-border-active-color",
+            Self::BorderInactiveColor => "niri-layout-border-inactive-color",
+            Self::BorderUrgentColor => "niri-layout-border-urgent-color",
+            Self::BorderActiveGradient => "niri-layout-border-active-gradient",
+            Self::BorderInactiveGradient => "niri-layout-border-inactive-gradient",
+            Self::BorderUrgentGradient => "niri-layout-border-urgent-gradient",
+            Self::FocusRingOff => "niri-layout-focus-ring-off",
+            Self::FocusRingOn => "niri-layout-focus-ring-on",
+            Self::FocusRingWidth => "niri-focus-ring-width",
+            Self::FocusRingActiveColor => "niri-layout-focus-ring-active-color",
+            Self::FocusRingInactiveColor => "niri-layout-focus-ring-inactive-color",
+            Self::FocusRingUrgentColor => "niri-layout-focus-ring-urgent-color",
+            Self::FocusRingActiveGradient => "niri-layout-focus-ring-active-gradient",
+            Self::FocusRingInactiveGradient => "niri-layout-focus-ring-inactive-gradient",
+            Self::FocusRingUrgentGradient => "niri-layout-focus-ring-urgent-gradient",
+            Self::ShadowOff => "niri-layout-shadow-off",
+            Self::ShadowOn => "niri-layout-shadow-on",
+            Self::ShadowOffsetX => "niri-layout-shadow-offset-x",
+            Self::ShadowOffsetY => "niri-layout-shadow-offset-y",
+            Self::ShadowSoftness => "niri-layout-shadow-softness",
+            Self::ShadowSpread => "niri-layout-shadow-spread",
+            Self::ShadowDrawBehind => "niri-layout-shadow-draw-behind",
+            Self::ShadowColor => "niri-layout-shadow-color",
+            Self::ShadowInactiveColor => "niri-layout-shadow-inactive-color",
+            Self::TabIndicatorOff => "niri-layout-tab-off",
+            Self::TabIndicatorOn => "niri-layout-tab-on",
+            Self::TabIndicatorHideSingle => "niri-layout-tab-hide-single",
+            Self::TabIndicatorPlaceWithinColumn => "niri-layout-tab-place-within-column",
+            Self::TabIndicatorGap => "niri-layout-tab-gap",
+            Self::TabIndicatorWidth => "niri-layout-tab-width",
+            Self::TabIndicatorLength => "niri-layout-tab-length",
+            Self::TabIndicatorPosition => "niri-layout-tab-position",
+            Self::TabIndicatorGapsBetween => "niri-layout-tab-gaps-between",
+            Self::TabIndicatorCornerRadius => "niri-layout-tab-corner-radius",
+            Self::TabIndicatorActiveColor => "niri-layout-tab-active-color",
+            Self::TabIndicatorInactiveColor => "niri-layout-tab-inactive-color",
+            Self::TabIndicatorUrgentColor => "niri-layout-tab-urgent-color",
+            Self::TabIndicatorActiveGradient => "niri-layout-tab-active-gradient",
+            Self::TabIndicatorInactiveGradient => "niri-layout-tab-inactive-gradient",
+            Self::TabIndicatorUrgentGradient => "niri-layout-tab-urgent-gradient",
+            Self::InsertHintOff => "niri-layout-insert-hint-off",
+            Self::InsertHintOn => "niri-layout-insert-hint-on",
+            Self::InsertHintColor => "niri-layout-insert-hint-color",
+            Self::InsertHintGradient => "niri-layout-insert-hint-gradient",
+            Self::PresetColumnWidths => "niri-layout-preset-column-widths",
+            Self::DefaultColumnWidth => "niri-layout-default-column-width",
+            Self::PresetWindowHeights => "niri-layout-preset-window-heights",
+            Self::CenterFocusedColumn => "niri-layout-center-focused-column",
+            Self::AlwaysCenterSingleColumn => "niri-layout-always-center-single-column",
+            Self::EmptyWorkspaceAboveFirst => "niri-layout-empty-workspace-above-first",
+            Self::DefaultColumnDisplay => "niri-layout-default-column-display",
+            Self::BackgroundColor => "niri-layout-background-color",
+            Self::StrutLeft => "niri-strut-left",
+            Self::StrutRight => "niri-strut-right",
+            Self::StrutTop => "niri-strut-top",
+            Self::StrutBottom => "niri-strut-bottom",
+        }
+    }
+
+    #[must_use]
+    pub fn placeholder(self) -> &'static str {
+        match self {
+            Self::BorderActiveColor
+            | Self::BorderInactiveColor
+            | Self::BorderUrgentColor
+            | Self::FocusRingActiveColor
+            | Self::FocusRingInactiveColor
+            | Self::FocusRingUrgentColor
+            | Self::ShadowColor
+            | Self::ShadowInactiveColor
+            | Self::TabIndicatorActiveColor
+            | Self::TabIndicatorInactiveColor
+            | Self::TabIndicatorUrgentColor
+            | Self::InsertHintColor
+            | Self::BackgroundColor => "#rrggbb",
+            Self::BorderActiveGradient
+            | Self::BorderInactiveGradient
+            | Self::BorderUrgentGradient
+            | Self::FocusRingActiveGradient
+            | Self::FocusRingInactiveGradient
+            | Self::FocusRingUrgentGradient
+            | Self::TabIndicatorActiveGradient
+            | Self::TabIndicatorInactiveGradient
+            | Self::TabIndicatorUrgentGradient
+            | Self::InsertHintGradient => "from=\"#000000\" to=\"#ffffff\" angle=90",
+            Self::PresetColumnWidths | Self::PresetWindowHeights => {
+                "comma separated, e.g. proportion 0.5, fixed 1200"
+            }
+            Self::DefaultColumnWidth => "fixed:1200 or proportion:0.5",
+            Self::CenterFocusedColumn => "never, always or on-overflow",
+            Self::DefaultColumnDisplay => "normal or tabbed",
+            Self::TabIndicatorPosition => "left or right",
+            Self::StrutLeft | Self::StrutRight | Self::StrutTop | Self::StrutBottom => {
+                "logical pixels, e.g. 0"
+            }
+            _ => "number",
+        }
+    }
+
+    #[must_use]
+    pub fn is_bool(self) -> bool {
+        matches!(
+            self,
+            Self::BorderOff
+                | Self::BorderOn
+                | Self::FocusRingOff
+                | Self::FocusRingOn
+                | Self::ShadowOff
+                | Self::ShadowOn
+                | Self::ShadowDrawBehind
+                | Self::TabIndicatorOff
+                | Self::TabIndicatorOn
+                | Self::TabIndicatorHideSingle
+                | Self::TabIndicatorPlaceWithinColumn
+                | Self::InsertHintOff
+                | Self::InsertHintOn
+                | Self::AlwaysCenterSingleColumn
+                | Self::EmptyWorkspaceAboveFirst
+        )
+    }
+
+    #[must_use]
+    pub fn workspace_forbidden(self) -> bool {
+        NiriLayoutPart::is_workspace_forbidden_path(self.path())
+    }
+}
+
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NiriRuleMatchField {
     AppId,
     Title,
@@ -1822,9 +2155,15 @@ pub enum Message {
     NiriOutputDelete(usize),
     NiriOutputText(usize, NiriOutputField, String),
     NiriOutputBool(usize, NiriOutputField, bool),
+    NiriOutputLayoutText(usize, NiriLayoutField, String),
+    NiriOutputLayoutBool(usize, NiriLayoutField, bool),
+    NiriOutputLayoutClear(usize),
     NiriWorkspaceAdd,
     NiriWorkspaceDelete(usize),
     NiriWorkspaceText(usize, NiriWorkspaceField, String),
+    NiriWorkspaceLayoutText(usize, NiriLayoutField, String),
+    NiriWorkspaceLayoutBool(usize, NiriLayoutField, bool),
+    NiriWorkspaceLayoutClear(usize),
     NiriWindowRuleAdd,
     NiriWindowRuleDelete(usize),
     NiriWindowRuleText(usize, NiriWindowRuleField, String),
@@ -2358,6 +2697,18 @@ impl App {
                 self.update_niri_output_bool(index, field, value);
                 Task::none()
             }
+            Message::NiriOutputLayoutText(index, field, value) => {
+                self.update_niri_output_layout_text(index, field, &value);
+                Task::none()
+            }
+            Message::NiriOutputLayoutBool(index, field, value) => {
+                self.update_niri_output_layout_bool(index, field, value);
+                Task::none()
+            }
+            Message::NiriOutputLayoutClear(index) => {
+                self.clear_niri_output_layout(index);
+                Task::none()
+            }
             Message::NiriWorkspaceAdd => {
                 self.add_niri_workspace();
                 Task::none()
@@ -2368,6 +2719,18 @@ impl App {
             }
             Message::NiriWorkspaceText(index, field, value) => {
                 self.update_niri_workspace(index, field, &value);
+                Task::none()
+            }
+            Message::NiriWorkspaceLayoutText(index, field, value) => {
+                self.update_niri_workspace_layout_text(index, field, &value);
+                Task::none()
+            }
+            Message::NiriWorkspaceLayoutBool(index, field, value) => {
+                self.update_niri_workspace_layout_bool(index, field, value);
+                Task::none()
+            }
+            Message::NiriWorkspaceLayoutClear(index) => {
+                self.clear_niri_workspace_layout(index);
                 Task::none()
             }
             Message::NiriWindowRuleAdd => {
@@ -7390,6 +7753,7 @@ impl App {
             form.values.workspaces.push(NiriWorkspace {
                 name: String::new(),
                 open_on_output: None,
+                layout: None,
             });
         }
         self.render_niri_draft();
@@ -7414,6 +7778,53 @@ impl App {
                     workspace.open_on_output = (!value.is_empty()).then(|| value.to_owned());
                 }
             }
+        }
+        self.render_niri_draft();
+    }
+
+    fn update_niri_workspace_layout_text(
+        &mut self,
+        index: usize,
+        field: NiriLayoutField,
+        value: &str,
+    ) {
+        let Some(form) = &mut self.niri_form else {
+            return;
+        };
+        let NiriForm { values, error, .. } = form;
+        let Some(workspace) = values.workspaces.get_mut(index) else {
+            return;
+        };
+        if !update_layout_part_text(&mut workspace.layout, field, value, error, true) {
+            return;
+        }
+        self.render_niri_draft();
+    }
+
+    fn update_niri_workspace_layout_bool(
+        &mut self,
+        index: usize,
+        field: NiriLayoutField,
+        value: bool,
+    ) {
+        let Some(form) = &mut self.niri_form else {
+            return;
+        };
+        let NiriForm { values, error, .. } = form;
+        let Some(workspace) = values.workspaces.get_mut(index) else {
+            return;
+        };
+        if !update_layout_part_bool(&mut workspace.layout, field, value, error, true) {
+            return;
+        }
+        self.render_niri_draft();
+    }
+
+    fn clear_niri_workspace_layout(&mut self, index: usize) {
+        if let Some(form) = &mut self.niri_form
+            && let Some(workspace) = form.values.workspaces.get_mut(index)
+        {
+            workspace.layout = None;
         }
         self.render_niri_draft();
     }
@@ -8070,6 +8481,53 @@ impl App {
         self.render_niri_draft();
     }
 
+    fn update_niri_output_layout_text(
+        &mut self,
+        index: usize,
+        field: NiriLayoutField,
+        value: &str,
+    ) {
+        let Some(form) = &mut self.niri_form else {
+            return;
+        };
+        let NiriForm { values, error, .. } = form;
+        let Some(output) = values.outputs.get_mut(index) else {
+            return;
+        };
+        if !update_layout_part_text(&mut output.layout, field, value, error, false) {
+            return;
+        }
+        self.render_niri_draft();
+    }
+
+    fn update_niri_output_layout_bool(
+        &mut self,
+        index: usize,
+        field: NiriLayoutField,
+        value: bool,
+    ) {
+        let Some(form) = &mut self.niri_form else {
+            return;
+        };
+        let NiriForm { values, error, .. } = form;
+        let Some(output) = values.outputs.get_mut(index) else {
+            return;
+        };
+        if !update_layout_part_bool(&mut output.layout, field, value, error, false) {
+            return;
+        }
+        self.render_niri_draft();
+    }
+
+    fn clear_niri_output_layout(&mut self, index: usize) {
+        if let Some(form) = &mut self.niri_form
+            && let Some(output) = form.values.outputs.get_mut(index)
+        {
+            output.layout = None;
+        }
+        self.render_niri_draft();
+    }
+
     fn niri_output_field(
         &self,
         label: &str,
@@ -8099,6 +8557,45 @@ impl App {
         ]
         .spacing(8)
         .into()
+    }
+
+    fn niri_layout_part_controls<'a>(
+        &'a self,
+        part: Option<&NiriLayoutPart>,
+        workspace: bool,
+        text_message: impl Fn(NiriLayoutField, String) -> Message + Copy + 'a,
+        bool_message: impl Fn(NiriLayoutField, bool) -> Message + Copy + 'a,
+    ) -> Vec<Element<'a, Message>> {
+        let mut items = Vec::new();
+        for &field in NiriLayoutField::all() {
+            if workspace && field.workspace_forbidden() {
+                continue;
+            }
+            if field.is_bool() {
+                let checked = part.is_some_and(|part| part.bool_path(field.path()));
+                items.push(
+                    checkbox(checked)
+                        .label(self.tr(field.label(), &[]))
+                        .on_toggle(move |value| bool_message(field, value))
+                        .into(),
+                );
+            } else {
+                let value = part
+                    .map(|part| part.display_path(field.path()))
+                    .unwrap_or_default();
+                items.push(
+                    row![
+                        text(self.tr(field.label(), &[])),
+                        text_input(field.placeholder(), &value)
+                            .on_input(move |value| text_message(field, value))
+                            .width(Fill),
+                    ]
+                    .spacing(8)
+                    .into(),
+                );
+            }
+        }
+        items
     }
 
     fn add_niri_env(&mut self) {
@@ -8508,6 +9005,19 @@ impl App {
             ] {
                 items = items.push(self.niri_output_field(label, value, index, field));
             }
+            items = items.push(text(self.tr("niri-output-layout", &[])).size(16));
+            for control in self.niri_layout_part_controls(
+                output.layout.as_ref(),
+                false,
+                move |field, value| Message::NiriOutputLayoutText(index, field, value),
+                move |field, value| Message::NiriOutputLayoutBool(index, field, value),
+            ) {
+                items = items.push(control);
+            }
+            items = items.push(
+                button(text(self.tr("niri-layout-override-clear", &[])))
+                    .on_press(Message::NiriOutputLayoutClear(index)),
+            );
             items = items.push(
                 button(text(self.tr("delete", &[])))
                     .style(theme::danger_button)
@@ -13711,6 +14221,20 @@ impl App {
                     .spacing(8),
                 );
             }
+            items = items.push(text(self.tr("niri-workspace-layout", &[])).size(16));
+            items = items.push(text(self.tr("niri-workspace-layout-hint", &[])));
+            for control in self.niri_layout_part_controls(
+                workspace.layout.as_ref(),
+                true,
+                move |field, value| Message::NiriWorkspaceLayoutText(index, field, value),
+                move |field, value| Message::NiriWorkspaceLayoutBool(index, field, value),
+            ) {
+                items = items.push(control);
+            }
+            items = items.push(
+                button(text(self.tr("niri-layout-override-clear", &[])))
+                    .on_press(Message::NiriWorkspaceLayoutClear(index)),
+            );
             items = items.push(
                 button(text(self.tr("delete", &[])))
                     .style(theme::danger_button)
@@ -17237,6 +17761,56 @@ fn toml_value_text(value: &toml::Value) -> String {
         toml::Value::String(value) => value.clone(),
         value => value.to_string(),
     }
+}
+
+fn update_layout_part_text(
+    part: &mut Option<NiriLayoutPart>,
+    field: NiriLayoutField,
+    value: &str,
+    error: &mut Option<String>,
+    workspace: bool,
+) -> bool {
+    if workspace && field.workspace_forbidden() {
+        *error = Some(format!(
+            "layout.{} is not allowed in workspace layouts",
+            field.path()
+        ));
+        return false;
+    }
+    let mut next = part.clone().unwrap_or_default();
+    if let Err(message) = next.set_gui_path(field.path(), value) {
+        *error = Some(format!("layout.{}: {message}", field.path()));
+        return false;
+    }
+    if next == NiriLayoutPart::default() {
+        *part = None;
+    } else {
+        *part = Some(next);
+    }
+    true
+}
+
+fn update_layout_part_bool(
+    part: &mut Option<NiriLayoutPart>,
+    field: NiriLayoutField,
+    value: bool,
+    error: &mut Option<String>,
+    workspace: bool,
+) -> bool {
+    if workspace && field.workspace_forbidden() {
+        *error = Some(format!(
+            "layout.{} is not allowed in workspace layouts",
+            field.path()
+        ));
+        return false;
+    }
+    let mut next = part.clone().unwrap_or_default();
+    if let Err(message) = next.set_path(field.path(), if value { "true" } else { "false" }) {
+        *error = Some(format!("layout.{}: {message}", field.path()));
+        return false;
+    }
+    *part = Some(next);
+    true
 }
 
 fn number_text<T: std::fmt::Display>(value: Option<T>) -> String {

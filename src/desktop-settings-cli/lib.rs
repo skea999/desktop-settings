@@ -122,7 +122,7 @@ pub enum Command {
         #[arg(long, value_name = "PATH")]
         path: String,
         /// TOML value, for example `150`, `"Bottom"`, or `[ "a", "b" ]`.
-        #[arg(long, value_name = "TOML")]
+        #[arg(long, value_name = "TOML", allow_hyphen_values = true)]
         value: String,
         /// Override the config path.
         #[arg(long, value_name = "PATH")]
@@ -1184,21 +1184,46 @@ fn set_niri_value(values: &mut NiriValues, path: &str, value: &str) -> Result<()
         return Ok(());
     }
     if let Some(rest) = path.strip_prefix("layout.") {
-        if let Some((slot, field)) = split_gradient_field(rest)
-            && let Some(target) = layout_gradient_mut(values, slot)
-        {
-            let gradient = target.get_or_insert_with(niri::NiriGradient::template);
-            gradient.set_field(field, value).map_err(failure)?;
-            return Ok(());
+        let mut part = values.layout_part();
+        part.set_path(rest, value)
+            .map_err(|message| failure(format!("layout.{rest}: {message}")))?;
+        values.set_layout_part(part);
+        return Ok(());
+    }
+    if let Some(rest) = path
+        .strip_prefix("outputs.")
+        .or_else(|| path.strip_prefix("output."))
+        && let Some((name, layout_path)) = rest.split_once(".layout.")
+    {
+        let output = values
+            .outputs
+            .iter_mut()
+            .find(|output| output.name == name)
+            .ok_or_else(|| failure(format!("output {name} not found")))?;
+        let part = output.layout.get_or_insert_with(Default::default);
+        part.set_path(layout_path, value)
+            .map_err(|message| failure(format!("{path}: {message}")))?;
+        return Ok(());
+    }
+    if let Some(rest) = path
+        .strip_prefix("workspaces.")
+        .or_else(|| path.strip_prefix("workspace."))
+        && let Some((name, layout_path)) = rest.split_once(".layout.")
+    {
+        if niri::NiriLayoutPart::is_workspace_forbidden_path(layout_path) {
+            return Err(failure(format!(
+                "{path}: workspace layout does not allow {layout_path}"
+            )));
         }
-        if let Some(target) = layout_gradient_mut(values, rest) {
-            if value.trim().is_empty() {
-                *target = None;
-            } else {
-                *target = Some(niri::NiriGradient::parse_spec(value).map_err(failure)?);
-            }
-            return Ok(());
-        }
+        let workspace = values
+            .workspaces
+            .iter_mut()
+            .find(|workspace| workspace.name == name)
+            .ok_or_else(|| failure(format!("workspace {name} not found")))?;
+        let part = workspace.layout.get_or_insert_with(Default::default);
+        part.set_path(layout_path, value)
+            .map_err(|message| failure(format!("{path}: {message}")))?;
+        return Ok(());
     }
     if let Some(rest) = path.strip_prefix("animations.")
         && let Some((group, field)) = rest.split_once('.')
@@ -1335,91 +1360,8 @@ fn set_niri_value(values: &mut NiriValues, path: &str, value: &str) -> Result<()
             }
         }
     }
-    let list = || {
-        value
-            .split(',')
-            .map(str::trim)
-            .filter(|item| !item.is_empty())
-            .map(str::to_owned)
-            .collect::<Vec<_>>()
-    };
+
     match path {
-        "layout.gaps" => values.layout_gaps = Some(number()?),
-        "layout.border.width" => values.layout_border_width = Some(number()?),
-        "layout.border.off" => values.layout_border_off = Some(boolean()?),
-        "layout.border.on" => values.layout_border_on = Some(boolean()?),
-        "layout.border.active-color" => values.layout_border_active_color = Some(string()),
-        "layout.border.inactive-color" => values.layout_border_inactive_color = Some(string()),
-        "layout.border.urgent-color" => values.layout_border_urgent_color = Some(string()),
-        "layout.focus-ring.width" => values.layout_focus_ring_width = Some(number()?),
-        "layout.focus-ring.off" => values.layout_focus_ring_off = Some(boolean()?),
-        "layout.focus-ring.on" => values.layout_focus_ring_on = Some(boolean()?),
-        "layout.focus-ring.active-color" => values.layout_focus_ring_active_color = Some(string()),
-        "layout.focus-ring.inactive-color" => {
-            values.layout_focus_ring_inactive_color = Some(string());
-        }
-        "layout.focus-ring.urgent-color" => values.layout_focus_ring_urgent_color = Some(string()),
-        "layout.shadow.off" => values.layout_shadow_off = Some(boolean()?),
-        "layout.shadow.on" => values.layout_shadow_on = Some(boolean()?),
-        "layout.shadow.offset.x" => values.layout_shadow_offset_x = Some(number()?),
-        "layout.shadow.offset.y" => values.layout_shadow_offset_y = Some(number()?),
-        "layout.shadow.softness" => values.layout_shadow_softness = Some(number()?),
-        "layout.shadow.spread" => values.layout_shadow_spread = Some(number()?),
-        "layout.shadow.draw-behind-window" => {
-            values.layout_shadow_draw_behind_window = Some(boolean()?);
-        }
-        "layout.shadow.color" => values.layout_shadow_color = Some(string()),
-        "layout.shadow.inactive-color" => values.layout_shadow_inactive_color = Some(string()),
-        "layout.tab-indicator.off" => values.layout_tab_indicator_off = Some(boolean()?),
-        "layout.tab-indicator.on" => values.layout_tab_indicator_on = Some(boolean()?),
-        "layout.tab-indicator.hide-when-single-tab" => {
-            values.layout_tab_indicator_hide_when_single_tab = Some(boolean()?);
-        }
-        "layout.tab-indicator.place-within-column" => {
-            values.layout_tab_indicator_place_within_column = Some(boolean()?);
-        }
-        "layout.tab-indicator.gap" => values.layout_tab_indicator_gap = Some(number()?),
-        "layout.tab-indicator.width" => values.layout_tab_indicator_width = Some(number()?),
-        "layout.tab-indicator.length.total-proportion" => {
-            values.layout_tab_indicator_length_total_proportion = Some(number()?);
-        }
-        "layout.tab-indicator.position" => values.layout_tab_indicator_position = Some(string()),
-        "layout.tab-indicator.gaps-between-tabs" => {
-            values.layout_tab_indicator_gaps_between_tabs = Some(number()?);
-        }
-        "layout.tab-indicator.corner-radius" => {
-            values.layout_tab_indicator_corner_radius = Some(number()?);
-        }
-        "layout.tab-indicator.active-color" => {
-            values.layout_tab_indicator_active_color = Some(string());
-        }
-        "layout.tab-indicator.inactive-color" => {
-            values.layout_tab_indicator_inactive_color = Some(string());
-        }
-        "layout.tab-indicator.urgent-color" => {
-            values.layout_tab_indicator_urgent_color = Some(string());
-        }
-        "layout.insert-hint.off" => values.layout_insert_hint_off = Some(boolean()?),
-        "layout.insert-hint.on" => values.layout_insert_hint_on = Some(boolean()?),
-        "layout.insert-hint.color" => values.layout_insert_hint_color = Some(string()),
-        "layout.preset-column-widths" => values.layout_preset_column_widths = Some(list()),
-        "layout.default-column-width" => {
-            values.layout_default_column_width = parse_rule_size_value(value, path)?;
-        }
-        "layout.preset-window-heights" => values.layout_preset_window_heights = Some(list()),
-        "layout.center-focused-column" => values.layout_center_focused_column = Some(string()),
-        "layout.always-center-single-column" => {
-            values.layout_always_center_single_column = Some(boolean()?);
-        }
-        "layout.empty-workspace-above-first" => {
-            values.layout_empty_workspace_above_first = Some(boolean()?);
-        }
-        "layout.default-column-display" => values.layout_default_column_display = Some(string()),
-        "layout.background-color" => values.layout_background_color = Some(string()),
-        "layout.struts.left" => values.layout_struts.left = Some(number()?),
-        "layout.struts.right" => values.layout_struts.right = Some(number()?),
-        "layout.struts.top" => values.layout_struts.top = Some(number()?),
-        "layout.struts.bottom" => values.layout_struts.bottom = Some(number()?),
         "animations.off" => {
             let off = boolean()?;
             values.animations_off = Some(off);
@@ -1673,37 +1615,6 @@ fn set_niri_value(values: &mut NiriValues, path: &str, value: &str) -> Result<()
     Ok(())
 }
 
-fn split_gradient_field(rest: &str) -> Option<(&str, &'static str)> {
-    for field in ["from", "to", "angle", "relative-to", "in"] {
-        let suffix = format!(".{field}");
-        if let Some(slot) = rest.strip_suffix(&suffix) {
-            return Some((slot, field));
-        }
-    }
-    None
-}
-
-fn layout_gradient_mut<'a>(
-    values: &'a mut NiriValues,
-    slot: &str,
-) -> Option<&'a mut Option<niri::NiriGradient>> {
-    match slot {
-        "border.active-gradient" => Some(&mut values.layout_border_active_gradient),
-        "border.inactive-gradient" => Some(&mut values.layout_border_inactive_gradient),
-        "border.urgent-gradient" => Some(&mut values.layout_border_urgent_gradient),
-        "focus-ring.active-gradient" => Some(&mut values.layout_focus_ring_active_gradient),
-        "focus-ring.inactive-gradient" => Some(&mut values.layout_focus_ring_inactive_gradient),
-        "focus-ring.urgent-gradient" => Some(&mut values.layout_focus_ring_urgent_gradient),
-        "tab-indicator.active-gradient" => Some(&mut values.layout_tab_indicator_active_gradient),
-        "tab-indicator.inactive-gradient" => {
-            Some(&mut values.layout_tab_indicator_inactive_gradient)
-        }
-        "tab-indicator.urgent-gradient" => Some(&mut values.layout_tab_indicator_urgent_gradient),
-        "insert-hint.gradient" => Some(&mut values.layout_insert_hint_gradient),
-        _ => None,
-    }
-}
-
 fn niri_animation_mut<'a>(
     values: &'a mut NiriValues,
     group: &str,
@@ -1737,40 +1648,6 @@ fn clear_spring_value(value: &str, path: &str) -> Result<(), CliError> {
         )));
     }
     Ok(())
-}
-
-fn parse_rule_size_value(
-    value: &str,
-    path: &str,
-) -> Result<Option<desktop_settings_model::niri::NiriRuleSize>, CliError> {
-    let value = value.trim_matches('"');
-    if value.is_empty() {
-        return Ok(None);
-    }
-    if let Some(fixed) = value.strip_prefix("fixed:") {
-        return Ok(Some(desktop_settings_model::niri::NiriRuleSize {
-            fixed: Some(
-                fixed
-                    .trim()
-                    .parse()
-                    .map_err(|_| failure(format!("{path} needs a positive integer")))?,
-            ),
-            proportion: None,
-        }));
-    }
-    if let Some(proportion) = value.strip_prefix("proportion:") {
-        let parsed = proportion
-            .trim()
-            .parse::<f64>()
-            .ok()
-            .filter(|number| number.is_finite())
-            .ok_or_else(|| failure(format!("{path} needs a finite number")))?;
-        return Ok(Some(desktop_settings_model::niri::NiriRuleSize {
-            fixed: None,
-            proportion: Some(parsed),
-        }));
-    }
-    Err(failure(format!("{path} needs fixed:N or proportion:N")))
 }
 
 fn set_path(table: &mut Table, parts: &[&str], value: Value) -> Result<(), CliError> {

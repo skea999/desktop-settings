@@ -5246,3 +5246,420 @@ fn niri_edge_gesture_cli_sets_all_four_fields() {
         Some(34.0)
     );
 }
+
+#[test]
+fn niri_output_and_workspace_layout_overrides_scalar_and_item_parity() {
+    use desktop_settings_model::niri::NiriConfig;
+
+    let source = r#"// keep top comment
+output "eDP-1" {
+    // keep output comment
+    layout {
+        // keep layout comment
+        gaps 8
+    }
+}
+output "HDMI-A-1" {
+    layout {
+        // untouched override comment
+        gaps 24
+    }
+}
+workspace "web" {
+    // keep workspace comment
+    layout {
+        gaps 10
+    }
+}
+workspace "code"
+"#;
+    let path = temp_config("niri-layout-overrides", source.as_bytes());
+    let se = |key: &str, value: &str| {
+        let output = run(&[
+            "set",
+            "niri",
+            "--path",
+            key,
+            "--value",
+            value,
+            "--config",
+            path.to_str().unwrap(),
+        ]);
+        assert!(output.status.success(), "path {key}: {}", stderr(&output));
+    };
+    let output_prefix = "outputs.eDP-1.layout.";
+    for (suffix, value) in [
+        ("gaps", "12"),
+        ("border.off", "true"),
+        ("border.on", "false"),
+        ("border.width", "2"),
+        ("border.active-color", "\"#112233\""),
+        ("border.inactive-color", "\"#223344\""),
+        ("border.urgent-color", "\"#334455\""),
+        ("border.active-gradient.from", "\"#000000\""),
+        ("border.active-gradient.to", "\"#ffffff\""),
+        ("border.active-gradient.angle", "90"),
+        ("border.active-gradient.relative-to", "\"window\""),
+        ("border.active-gradient.in", "\"oklab\""),
+        (
+            "border.inactive-gradient",
+            "from=\"#000000\" to=\"#ffffff\" angle=45",
+        ),
+        (
+            "border.urgent-gradient",
+            "from=\"#000000\" to=\"#ffffff\" relative-to=\"workspace-view\"",
+        ),
+        ("focus-ring.off", "true"),
+        ("focus-ring.on", "false"),
+        ("focus-ring.width", "3"),
+        ("focus-ring.active-color", "\"#445566\""),
+        ("focus-ring.inactive-color", "\"#556677\""),
+        ("focus-ring.urgent-color", "\"#667788\""),
+        (
+            "focus-ring.active-gradient",
+            "from=\"#000000\" to=\"#ffffff\"",
+        ),
+        (
+            "focus-ring.inactive-gradient",
+            "from=\"#000000\" to=\"#ffffff\"",
+        ),
+        (
+            "focus-ring.urgent-gradient",
+            "from=\"#000000\" to=\"#ffffff\"",
+        ),
+        ("shadow.off", "false"),
+        ("shadow.on", "true"),
+        ("shadow.offset.x", "4"),
+        ("shadow.offset.y", "-5"),
+        ("shadow.softness", "8"),
+        ("shadow.spread", "2"),
+        ("shadow.draw-behind-window", "true"),
+        ("shadow.color", "\"#00000080\""),
+        ("shadow.inactive-color", "\"#00000040\""),
+        ("tab-indicator.off", "false"),
+        ("tab-indicator.on", "true"),
+        ("tab-indicator.hide-when-single-tab", "true"),
+        ("tab-indicator.place-within-column", "true"),
+        ("tab-indicator.gap", "4"),
+        ("tab-indicator.width", "2"),
+        ("tab-indicator.length.total-proportion", "0.75"),
+        ("tab-indicator.position", "\"right\""),
+        ("tab-indicator.gaps-between-tabs", "3"),
+        ("tab-indicator.corner-radius", "8"),
+        ("tab-indicator.active-color", "\"#aa0000\""),
+        ("tab-indicator.inactive-color", "\"#00aa00\""),
+        ("tab-indicator.urgent-color", "\"#0000aa\""),
+        (
+            "tab-indicator.active-gradient",
+            "from=\"#000000\" to=\"#ffffff\"",
+        ),
+        (
+            "tab-indicator.inactive-gradient",
+            "from=\"#000000\" to=\"#ffffff\"",
+        ),
+        (
+            "tab-indicator.urgent-gradient",
+            "from=\"#000000\" to=\"#ffffff\"",
+        ),
+        ("insert-hint.off", "false"),
+        ("insert-hint.on", "true"),
+        ("insert-hint.color", "\"#ffcc0080\""),
+        ("insert-hint.gradient", "from=\"#000000\" to=\"#ffffff\""),
+        ("preset-column-widths", "proportion 0.5,fixed 1920"),
+        ("default-column-width", "\"fixed:1200\""),
+        ("preset-window-heights", "proportion 0.25"),
+        ("center-focused-column", "\"on-overflow\""),
+        ("always-center-single-column", "true"),
+        ("empty-workspace-above-first", "true"),
+        ("default-column-display", "\"tabbed\""),
+        ("background-color", "\"#003300\""),
+        ("struts.left", "10"),
+        ("struts.right", "12"),
+        ("struts.top", "14"),
+        ("struts.bottom", "16"),
+    ] {
+        se(&format!("{output_prefix}{suffix}"), value);
+    }
+    let workspace_prefix = "workspaces.web.layout.";
+    for (suffix, value) in [
+        ("gaps", "20"),
+        ("border.width", "5"),
+        ("border.active-color", "\"#123456\""),
+        ("focus-ring.width", "6"),
+        ("shadow.softness", "9"),
+        ("tab-indicator.gap", "7"),
+        ("preset-column-widths", "proportion 0.5"),
+        ("default-column-width", "\"proportion:0.5\""),
+        ("center-focused-column", "\"always\""),
+        ("always-center-single-column", "true"),
+        ("default-column-display", "\"normal\""),
+        ("background-color", "\"#010203\""),
+        ("struts.top", "22"),
+    ] {
+        se(&format!("{workspace_prefix}{suffix}"), value);
+    }
+
+    let rendered = fs::read_to_string(&path).expect("read layout overrides");
+    for marker in [
+        "// keep top comment",
+        "// keep output comment",
+        "// keep layout comment",
+        "// untouched override comment",
+        "// keep workspace comment",
+        "gaps 24",
+    ] {
+        assert!(rendered.contains(marker), "missing {marker}: {rendered}");
+    }
+    let config = NiriConfig::parse(&rendered).expect("parse layout overrides");
+    let values = config.values();
+    let output = &values.outputs[0];
+    let layout = output.layout.as_ref().expect("output layout");
+    assert_eq!(layout.gaps, Some(12.0));
+    let border = layout.border.as_ref().expect("output border");
+    assert_eq!(border.off, Some(true));
+    assert_eq!(border.width, Some(2.0));
+    assert_eq!(border.active_color.as_deref(), Some("#112233"));
+    let gradient = border
+        .active_gradient
+        .as_ref()
+        .expect("output active gradient");
+    assert_eq!(gradient.from.as_deref(), Some("#000000"));
+    assert_eq!(gradient.to.as_deref(), Some("#ffffff"));
+    assert_eq!(gradient.angle, Some(90));
+    assert_eq!(gradient.relative_to.as_deref(), Some("window"));
+    assert_eq!(gradient.in_.as_deref(), Some("oklab"));
+    assert!(border.inactive_gradient.is_some());
+    assert!(border.urgent_gradient.is_some());
+    let focus = layout.focus_ring.as_ref().expect("output focus ring");
+    assert_eq!(focus.width, Some(3.0));
+    assert_eq!(focus.active_color.as_deref(), Some("#445566"));
+    let shadow = layout.shadow.as_ref().expect("output shadow");
+    assert_eq!(shadow.on, Some(true));
+    assert_eq!(
+        shadow.offset.as_ref().and_then(|offset| offset.x),
+        Some(4.0)
+    );
+    assert_eq!(
+        shadow.offset.as_ref().and_then(|offset| offset.y),
+        Some(-5.0)
+    );
+    assert_eq!(shadow.draw_behind_window, Some(true));
+    let tab = layout.tab_indicator.as_ref().expect("output tab indicator");
+    assert_eq!(tab.length_total_proportion, Some(0.75));
+    assert_eq!(tab.position.as_deref(), Some("right"));
+    assert!(tab.urgent_gradient.is_some());
+    let insert = layout.insert_hint.as_ref().expect("output insert hint");
+    assert_eq!(insert.on, Some(true));
+    assert_eq!(insert.color.as_deref(), Some("#ffcc0080"));
+    assert!(insert.gradient.is_some());
+    assert_eq!(
+        layout.preset_column_widths.as_deref().expect("presets"),
+        ["proportion 0.5", "fixed 1920"]
+    );
+    assert_eq!(
+        layout
+            .default_column_width
+            .as_ref()
+            .and_then(|size| size.fixed),
+        Some(1200)
+    );
+    assert_eq!(
+        layout.struts.as_ref().and_then(|struts| struts.bottom),
+        Some(16.0)
+    );
+    assert_eq!(layout.background_color.as_deref(), Some("#003300"));
+    assert_eq!(layout.empty_workspace_above_first, Some(true));
+
+    let workspace = &values.workspaces[0];
+    let workspace_layout = workspace.layout.as_ref().expect("workspace layout");
+    assert_eq!(workspace_layout.gaps, Some(20.0));
+    assert_eq!(
+        workspace_layout
+            .border
+            .as_ref()
+            .and_then(|border| border.width),
+        Some(5.0)
+    );
+    assert_eq!(
+        workspace_layout.center_focused_column.as_deref(),
+        Some("always")
+    );
+    assert_eq!(
+        workspace_layout
+            .struts
+            .as_ref()
+            .and_then(|struts| struts.top),
+        Some(22.0)
+    );
+    assert_eq!(values.outputs[1].layout.as_ref().unwrap().gaps, Some(24.0));
+
+    let update = run_item(
+        "niri",
+        "outputs",
+        "update",
+        &[
+            "--key",
+            "eDP-1",
+            "--data",
+            "{\"layout\":{\"gaps\":33,\"border\":{\"width\":7}}}",
+        ],
+        &path,
+    );
+    assert!(update.status.success(), "{}", stderr(&update));
+    let workspace_update = run_item(
+        "niri",
+        "workspaces",
+        "update",
+        &[
+            "--key",
+            "web",
+            "--data",
+            "{\"layout\":{\"gaps\":44,\"shared\":null}}",
+        ],
+        &path,
+    );
+    assert!(
+        !workspace_update.status.success(),
+        "unknown layout field must fail"
+    );
+    let workspace_update = run_item(
+        "niri",
+        "workspaces",
+        "update",
+        &["--key", "web", "--data", "{\"layout\":{\"gaps\":44}}"],
+        &path,
+    );
+    assert!(
+        workspace_update.status.success(),
+        "{}",
+        stderr(&workspace_update)
+    );
+    let after_item = NiriConfig::parse(fs::read_to_string(&path).unwrap()).expect("parse item");
+    assert_eq!(
+        after_item.values().outputs[0].layout.as_ref().unwrap().gaps,
+        Some(33.0)
+    );
+    assert_eq!(
+        after_item.values().outputs[0]
+            .layout
+            .as_ref()
+            .unwrap()
+            .border
+            .as_ref()
+            .unwrap()
+            .width,
+        Some(7.0)
+    );
+    assert_eq!(
+        after_item.values().workspaces[0]
+            .layout
+            .as_ref()
+            .unwrap()
+            .gaps,
+        Some(44.0)
+    );
+
+    for bad_path in [
+        "workspaces.web.layout.insert-hint.off",
+        "workspaces.web.layout.insert-hint.color",
+        "workspaces.web.layout.insert-hint.gradient.from",
+        "workspaces.web.layout.empty-workspace-above-first",
+    ] {
+        let output = run(&[
+            "set",
+            "niri",
+            "--path",
+            bad_path,
+            "--value",
+            "true",
+            "--config",
+            path.to_str().unwrap(),
+        ]);
+        assert!(!output.status.success(), "{bad_path} must be rejected");
+        assert!(stderr(&output).contains("workspace layout does not allow"));
+    }
+    for data in [
+        "{\"layout\":{\"insert_hint\":{\"off\":true}}}",
+        "{\"layout\":{\"empty_workspace_above_first\":true}}",
+    ] {
+        let output = run_item(
+            "niri",
+            "workspaces",
+            "update",
+            &["--key", "web", "--data", data],
+            &path,
+        );
+        assert!(!output.status.success(), "{data} must be rejected");
+    }
+    let output_forbidden = run_item(
+        "niri",
+        "outputs",
+        "update",
+        &[
+            "--key",
+            "eDP-1",
+            "--data",
+            "{\"layout\":{\"insert_hint\":{\"on\":true}}}",
+        ],
+        &path,
+    );
+    assert!(
+        output_forbidden.status.success(),
+        "{}",
+        stderr(&output_forbidden)
+    );
+
+    let moved = run_item(
+        "niri",
+        "outputs",
+        "move",
+        &["--key", "eDP-1", "--to", "1"],
+        &path,
+    );
+    assert!(moved.status.success(), "{}", stderr(&moved));
+    let workspace_moved = run_item(
+        "niri",
+        "workspaces",
+        "move",
+        &["--key", "web", "--to", "1"],
+        &path,
+    );
+    assert!(
+        workspace_moved.status.success(),
+        "{}",
+        stderr(&workspace_moved)
+    );
+    let moved_config = NiriConfig::parse(fs::read_to_string(&path).unwrap()).expect("parse moved");
+    assert_eq!(
+        moved_config
+            .values()
+            .outputs
+            .iter()
+            .map(|output| output.name.as_str())
+            .collect::<Vec<_>>(),
+        ["HDMI-A-1", "eDP-1"]
+    );
+    let moved_output = moved_config
+        .values()
+        .outputs
+        .iter()
+        .find(|output| output.name == "eDP-1")
+        .expect("moved output");
+    assert_eq!(moved_output.layout.as_ref().unwrap().gaps, Some(33.0));
+    assert_eq!(
+        moved_config
+            .values()
+            .workspaces
+            .iter()
+            .map(|workspace| workspace.name.as_str())
+            .collect::<Vec<_>>(),
+        ["code", "web"]
+    );
+    let moved_workspace = moved_config
+        .values()
+        .workspaces
+        .iter()
+        .find(|workspace| workspace.name == "web")
+        .expect("moved workspace");
+    assert_eq!(moved_workspace.layout.as_ref().unwrap().gaps, Some(44.0));
+}

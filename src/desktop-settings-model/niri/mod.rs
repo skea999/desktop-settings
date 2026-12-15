@@ -9,9 +9,11 @@ pub use read::NiriConfig;
 pub use values::{
     NiriAnimation, NiriBindAction, NiriBindArg, NiriDebug, NiriEdgeGesture, NiriEnvVar,
     NiriFloatingPosition, NiriGestures, NiriGradient, NiriHotCorners, NiriKeybind, NiriLayerRule,
-    NiriOutput, NiriPosition, NiriRuleMatch, NiriRuleShadow, NiriRuleShadowOffset, NiriRuleSize,
-    NiriSpawn, NiriSpring, NiriStruts, NiriSwitchEvents, NiriTabIndicatorRule, NiriTablet,
-    NiriTouch, NiriTrackpoint, NiriValues, NiriVrr, NiriWindowRule, NiriWorkspace,
+    NiriLayoutBorder, NiriLayoutInsertHint, NiriLayoutPart, NiriLayoutShadow,
+    NiriLayoutTabIndicator, NiriOutput, NiriPosition, NiriRuleMatch, NiriRuleShadow,
+    NiriRuleShadowOffset, NiriRuleSize, NiriSpawn, NiriSpring, NiriStruts, NiriSwitchEvents,
+    NiriTabIndicatorRule, NiriTablet, NiriTouch, NiriTrackpoint, NiriValues, NiriVrr,
+    NiriWindowRule, NiriWorkspace,
 };
 
 /// Number of entries required in an input calibration matrix.

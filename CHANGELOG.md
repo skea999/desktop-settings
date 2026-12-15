@@ -1,6 +1,23 @@
 # Changelog
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
+## [0.57.0] — 2026-12-15
+### Added
+- Niri 25.11 per-output and per-workspace `layout {}` override blocks with the
+  shared `NiriLayoutPart` model, parser, validation and lossless KDL applier.
+  Workspace overrides reject `insert-hint` and
+  `empty-workspace-above-first`; untouched overrides, unknown nodes and
+  comments stay preserved.
+- CLI parity for layout overrides: per-item JSON through
+  `item niri outputs|workspaces add|update`, nested scalar paths
+  `outputs.<name>.layout.<field>` and `workspaces.<name>.layout.<field>` for
+  every layout-part field including gradient subfields, and negative
+  validation for workspace-forbidden fields. `set` also accepts negative
+  scalar values such as `-5`.
+- GUI controls and English/Italian catalogs for output and workspace layout
+  override fields, with clear-override actions and invalid-input retention.
+- Model, CLI, GUI, i18n and real `niri validate -c` tests for parsed values,
+  preservation and workspace rejection.
 
 ## [0.56.0] — 2026-12-15
 

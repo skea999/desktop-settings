@@ -5,9 +5,11 @@ use kdl::{KdlDocument, KdlEntry, KdlNode, KdlValue};
 use super::values::{
     NiriAnimation, NiriBindAction, NiriBindArg, NiriDebug, NiriEdgeGesture, NiriEnvVar,
     NiriFloatingPosition, NiriGestures, NiriGradient, NiriHotCorners, NiriKeybind, NiriLayerRule,
-    NiriOutput, NiriPosition, NiriRuleMatch, NiriRuleShadow, NiriRuleShadowOffset, NiriRuleSize,
-    NiriSpawn, NiriSpring, NiriStruts, NiriSwitchEvents, NiriTabIndicatorRule, NiriTablet,
-    NiriTouch, NiriTrackpoint, NiriValues, NiriVrr, NiriWindowRule, NiriWorkspace,
+    NiriLayoutBorder, NiriLayoutInsertHint, NiriLayoutPart, NiriLayoutShadow,
+    NiriLayoutTabIndicator, NiriOutput, NiriPosition, NiriRuleMatch, NiriRuleShadow,
+    NiriRuleShadowOffset, NiriRuleSize, NiriSpawn, NiriSpring, NiriStruts, NiriSwitchEvents,
+    NiriTabIndicatorRule, NiriTablet, NiriTouch, NiriTrackpoint, NiriValues, NiriVrr,
+    NiriWindowRule, NiriWorkspace,
 };
 use crate::error::Error;
 
@@ -59,155 +61,81 @@ fn parse_values(doc: &KdlDocument) -> NiriValues {
     let animations_off = flag(child(doc, "animations", "off"));
     let window_open = animation(doc, "window-open");
     let window_close = animation(doc, "window-close");
+    let layout = doc
+        .get("layout")
+        .map(layout_part_from_node)
+        .unwrap_or_default();
+    let border = layout.border.as_ref();
+    let focus_ring = layout.focus_ring.as_ref();
+    let shadow = layout.shadow.as_ref();
+    let tab = layout.tab_indicator.as_ref();
+    let insert_hint = layout.insert_hint.as_ref();
     NiriValues {
-        layout_gaps: number(child(doc, "layout", "gaps")),
-        layout_border_width: number(nested(doc, "layout", "border", "width")),
-        layout_border_off: flag(nested(doc, "layout", "border", "off")),
-        layout_border_on: flag(nested(doc, "layout", "border", "on")),
-        layout_border_active_color: string(nested(doc, "layout", "border", "active-color")),
-        layout_border_inactive_color: string(nested(doc, "layout", "border", "inactive-color")),
-        layout_border_urgent_color: string(nested(doc, "layout", "border", "urgent-color")),
-        layout_border_active_gradient: gradient(nested(doc, "layout", "border", "active-gradient")),
-        layout_border_inactive_gradient: gradient(nested(
-            doc,
-            "layout",
-            "border",
-            "inactive-gradient",
-        )),
-        layout_border_urgent_gradient: gradient(nested(doc, "layout", "border", "urgent-gradient")),
-        layout_focus_ring_width: number(nested(doc, "layout", "focus-ring", "width")),
-        layout_focus_ring_off: flag(nested(doc, "layout", "focus-ring", "off")),
-        layout_focus_ring_on: flag(nested(doc, "layout", "focus-ring", "on")),
-        layout_focus_ring_active_color: string(nested(doc, "layout", "focus-ring", "active-color")),
-        layout_focus_ring_inactive_color: string(nested(
-            doc,
-            "layout",
-            "focus-ring",
-            "inactive-color",
-        )),
-        layout_focus_ring_urgent_color: string(nested(doc, "layout", "focus-ring", "urgent-color")),
-        layout_focus_ring_active_gradient: gradient(nested(
-            doc,
-            "layout",
-            "focus-ring",
-            "active-gradient",
-        )),
-        layout_focus_ring_inactive_gradient: gradient(nested(
-            doc,
-            "layout",
-            "focus-ring",
-            "inactive-gradient",
-        )),
-        layout_focus_ring_urgent_gradient: gradient(nested(
-            doc,
-            "layout",
-            "focus-ring",
-            "urgent-gradient",
-        )),
-        layout_shadow_off: flag(nested(doc, "layout", "shadow", "off")),
-        layout_shadow_on: flag(nested(doc, "layout", "shadow", "on")),
-        layout_shadow_offset_x: property_number(nested(doc, "layout", "shadow", "offset"), "x"),
-        layout_shadow_offset_y: property_number(nested(doc, "layout", "shadow", "offset"), "y"),
-        layout_shadow_softness: number(nested(doc, "layout", "shadow", "softness")),
-        layout_shadow_spread: number(nested(doc, "layout", "shadow", "spread")),
-        layout_shadow_draw_behind_window: flag(nested(
-            doc,
-            "layout",
-            "shadow",
-            "draw-behind-window",
-        )),
-        layout_shadow_color: string(nested(doc, "layout", "shadow", "color")),
-        layout_shadow_inactive_color: string(nested(doc, "layout", "shadow", "inactive-color")),
-        layout_tab_indicator_off: flag(nested(doc, "layout", "tab-indicator", "off")),
-        layout_tab_indicator_on: flag(nested(doc, "layout", "tab-indicator", "on")),
-        layout_tab_indicator_hide_when_single_tab: flag(nested(
-            doc,
-            "layout",
-            "tab-indicator",
-            "hide-when-single-tab",
-        )),
-        layout_tab_indicator_place_within_column: flag(nested(
-            doc,
-            "layout",
-            "tab-indicator",
-            "place-within-column",
-        )),
-        layout_tab_indicator_gap: number(nested(doc, "layout", "tab-indicator", "gap")),
-        layout_tab_indicator_width: number(nested(doc, "layout", "tab-indicator", "width")),
-        layout_tab_indicator_length_total_proportion: property_number(
-            nested(doc, "layout", "tab-indicator", "length"),
-            "total-proportion",
-        ),
-        layout_tab_indicator_position: string(nested(doc, "layout", "tab-indicator", "position")),
-        layout_tab_indicator_gaps_between_tabs: number(nested(
-            doc,
-            "layout",
-            "tab-indicator",
-            "gaps-between-tabs",
-        )),
-        layout_tab_indicator_corner_radius: number(nested(
-            doc,
-            "layout",
-            "tab-indicator",
-            "corner-radius",
-        )),
-        layout_tab_indicator_active_color: string(nested(
-            doc,
-            "layout",
-            "tab-indicator",
-            "active-color",
-        )),
-        layout_tab_indicator_inactive_color: string(nested(
-            doc,
-            "layout",
-            "tab-indicator",
-            "inactive-color",
-        )),
-        layout_tab_indicator_urgent_color: string(nested(
-            doc,
-            "layout",
-            "tab-indicator",
-            "urgent-color",
-        )),
-        layout_tab_indicator_active_gradient: gradient(nested(
-            doc,
-            "layout",
-            "tab-indicator",
-            "active-gradient",
-        )),
-        layout_tab_indicator_inactive_gradient: gradient(nested(
-            doc,
-            "layout",
-            "tab-indicator",
-            "inactive-gradient",
-        )),
-        layout_tab_indicator_urgent_gradient: gradient(nested(
-            doc,
-            "layout",
-            "tab-indicator",
-            "urgent-gradient",
-        )),
-        layout_insert_hint_off: flag(nested(doc, "layout", "insert-hint", "off")),
-        layout_insert_hint_on: flag(nested(doc, "layout", "insert-hint", "on")),
-        layout_insert_hint_color: string(nested(doc, "layout", "insert-hint", "color")),
-        layout_insert_hint_gradient: gradient(nested(doc, "layout", "insert-hint", "gradient")),
-        layout_preset_column_widths: preset_sizes(doc, "preset-column-widths"),
-        layout_default_column_width: child(doc, "layout", "default-column-width")
-            .map(rule_size_node),
-        layout_preset_window_heights: preset_sizes(doc, "preset-window-heights"),
-        layout_center_focused_column: string(child(doc, "layout", "center-focused-column")),
-        layout_always_center_single_column: flag(child(
-            doc,
-            "layout",
-            "always-center-single-column",
-        )),
-        layout_empty_workspace_above_first: flag(child(
-            doc,
-            "layout",
-            "empty-workspace-above-first",
-        )),
-        layout_default_column_display: string(child(doc, "layout", "default-column-display")),
-        layout_background_color: string(child(doc, "layout", "background-color")),
+        layout_gaps: layout.gaps,
+        layout_border_width: border.and_then(|group| group.width),
+        layout_border_off: border.and_then(|group| group.off),
+        layout_border_on: border.and_then(|group| group.on),
+        layout_border_active_color: border.and_then(|group| group.active_color.clone()),
+        layout_border_inactive_color: border.and_then(|group| group.inactive_color.clone()),
+        layout_border_urgent_color: border.and_then(|group| group.urgent_color.clone()),
+        layout_border_active_gradient: border.and_then(|group| group.active_gradient.clone()),
+        layout_border_inactive_gradient: border.and_then(|group| group.inactive_gradient.clone()),
+        layout_border_urgent_gradient: border.and_then(|group| group.urgent_gradient.clone()),
+        layout_focus_ring_width: focus_ring.and_then(|group| group.width),
+        layout_focus_ring_off: focus_ring.and_then(|group| group.off),
+        layout_focus_ring_on: focus_ring.and_then(|group| group.on),
+        layout_focus_ring_active_color: focus_ring.and_then(|group| group.active_color.clone()),
+        layout_focus_ring_inactive_color: focus_ring.and_then(|group| group.inactive_color.clone()),
+        layout_focus_ring_urgent_color: focus_ring.and_then(|group| group.urgent_color.clone()),
+        layout_focus_ring_active_gradient: focus_ring
+            .and_then(|group| group.active_gradient.clone()),
+        layout_focus_ring_inactive_gradient: focus_ring
+            .and_then(|group| group.inactive_gradient.clone()),
+        layout_focus_ring_urgent_gradient: focus_ring
+            .and_then(|group| group.urgent_gradient.clone()),
+        layout_shadow_off: shadow.and_then(|group| group.off),
+        layout_shadow_on: shadow.and_then(|group| group.on),
+        layout_shadow_offset_x: shadow
+            .and_then(|group| group.offset.as_ref())
+            .and_then(|offset| offset.x),
+        layout_shadow_offset_y: shadow
+            .and_then(|group| group.offset.as_ref())
+            .and_then(|offset| offset.y),
+        layout_shadow_softness: shadow.and_then(|group| group.softness),
+        layout_shadow_spread: shadow.and_then(|group| group.spread),
+        layout_shadow_draw_behind_window: shadow.and_then(|group| group.draw_behind_window),
+        layout_shadow_color: shadow.and_then(|group| group.color.clone()),
+        layout_shadow_inactive_color: shadow.and_then(|group| group.inactive_color.clone()),
+        layout_tab_indicator_off: tab.and_then(|group| group.off),
+        layout_tab_indicator_on: tab.and_then(|group| group.on),
+        layout_tab_indicator_hide_when_single_tab: tab.and_then(|group| group.hide_when_single_tab),
+        layout_tab_indicator_place_within_column: tab.and_then(|group| group.place_within_column),
+        layout_tab_indicator_gap: tab.and_then(|group| group.gap),
+        layout_tab_indicator_width: tab.and_then(|group| group.width),
+        layout_tab_indicator_length_total_proportion: tab
+            .and_then(|group| group.length_total_proportion),
+        layout_tab_indicator_position: tab.and_then(|group| group.position.clone()),
+        layout_tab_indicator_gaps_between_tabs: tab.and_then(|group| group.gaps_between_tabs),
+        layout_tab_indicator_corner_radius: tab.and_then(|group| group.corner_radius),
+        layout_tab_indicator_active_color: tab.and_then(|group| group.active_color.clone()),
+        layout_tab_indicator_inactive_color: tab.and_then(|group| group.inactive_color.clone()),
+        layout_tab_indicator_urgent_color: tab.and_then(|group| group.urgent_color.clone()),
+        layout_tab_indicator_active_gradient: tab.and_then(|group| group.active_gradient.clone()),
+        layout_tab_indicator_inactive_gradient: tab
+            .and_then(|group| group.inactive_gradient.clone()),
+        layout_tab_indicator_urgent_gradient: tab.and_then(|group| group.urgent_gradient.clone()),
+        layout_insert_hint_off: insert_hint.and_then(|group| group.off),
+        layout_insert_hint_on: insert_hint.and_then(|group| group.on),
+        layout_insert_hint_color: insert_hint.and_then(|group| group.color.clone()),
+        layout_insert_hint_gradient: insert_hint.and_then(|group| group.gradient.clone()),
+        layout_preset_column_widths: layout.preset_column_widths,
+        layout_default_column_width: layout.default_column_width,
+        layout_preset_window_heights: layout.preset_window_heights,
+        layout_center_focused_column: layout.center_focused_column,
+        layout_always_center_single_column: layout.always_center_single_column,
+        layout_empty_workspace_above_first: layout.empty_workspace_above_first,
+        layout_default_column_display: layout.default_column_display,
+        layout_background_color: layout.background_color,
         animations_off,
         animations_on,
         animations_slowdown: number(child(doc, "animations", "slowdown")),
@@ -290,7 +218,7 @@ fn parse_values(doc: &KdlDocument) -> NiriValues {
         keyboard_repeat_rate: u32_value(nested(doc, "input", "keyboard", "repeat-rate")),
         keyboard_track_layout: string(nested(doc, "input", "keyboard", "track-layout")),
         keyboard_numlock: flag(nested(doc, "input", "keyboard", "numlock")),
-        layout_struts: struts(doc),
+        layout_struts: layout.struts.clone().unwrap_or_default(),
         screenshot_path: string(node(doc, "screenshot-path")),
         hotkey_overlay_skip_at_startup: flag(child(doc, "hotkey-overlay", "skip-at-startup")),
         hotkey_overlay_hide_not_bound: flag(child(doc, "hotkey-overlay", "hide-not-bound")),
@@ -482,8 +410,121 @@ fn gradient(node: Option<&KdlNode>) -> Option<NiriGradient> {
     Some(gradient)
 }
 
-fn preset_sizes(doc: &KdlDocument, name: &str) -> Option<Vec<String>> {
-    let node = child(doc, "layout", name)?;
+fn layout_part_from_node(node: &KdlNode) -> NiriLayoutPart {
+    node.children()
+        .map(layout_part_from_children)
+        .unwrap_or_default()
+}
+
+fn layout_part_from_children(children: &KdlDocument) -> NiriLayoutPart {
+    NiriLayoutPart {
+        gaps: number(children.get("gaps")),
+        border: layout_border(children, "border"),
+        focus_ring: layout_border(children, "focus-ring"),
+        shadow: layout_shadow(children),
+        tab_indicator: layout_tab_indicator(children),
+        insert_hint: layout_insert_hint(children),
+        preset_column_widths: preset_sizes(children, "preset-column-widths"),
+        default_column_width: children.get("default-column-width").map(rule_size_node),
+        preset_window_heights: preset_sizes(children, "preset-window-heights"),
+        center_focused_column: string(children.get("center-focused-column")),
+        always_center_single_column: flag(children.get("always-center-single-column")),
+        empty_workspace_above_first: flag(children.get("empty-workspace-above-first")),
+        default_column_display: string(children.get("default-column-display")),
+        struts: layout_struts(children),
+        background_color: string(children.get("background-color")),
+    }
+}
+
+fn layout_border(children: &KdlDocument, name: &str) -> Option<NiriLayoutBorder> {
+    let group = children.get(name)?.children()?;
+    let group = NiriLayoutBorder {
+        off: flag(group.get("off")),
+        on: flag(group.get("on")),
+        width: number(group.get("width")),
+        active_color: string(group.get("active-color")),
+        inactive_color: string(group.get("inactive-color")),
+        urgent_color: string(group.get("urgent-color")),
+        active_gradient: gradient(group.get("active-gradient")),
+        inactive_gradient: gradient(group.get("inactive-gradient")),
+        urgent_gradient: gradient(group.get("urgent-gradient")),
+    };
+    (group != Default::default()).then_some(group)
+}
+
+fn layout_shadow(children: &KdlDocument) -> Option<NiriLayoutShadow> {
+    let group = children.get("shadow")?.children()?;
+    let shadow = NiriLayoutShadow {
+        off: flag(group.get("off")),
+        on: flag(group.get("on")),
+        offset: {
+            let x = property_number(group.get("offset"), "x");
+            let y = property_number(group.get("offset"), "y");
+            (x.is_some() || y.is_some()).then_some(NiriRuleShadowOffset { x, y })
+        },
+        softness: number(group.get("softness")),
+        spread: number(group.get("spread")),
+        draw_behind_window: flag(group.get("draw-behind-window")),
+        color: string(group.get("color")),
+        inactive_color: string(group.get("inactive-color")),
+    };
+    (shadow != Default::default()).then_some(shadow)
+}
+
+fn layout_tab_indicator(children: &KdlDocument) -> Option<NiriLayoutTabIndicator> {
+    let group = children.get("tab-indicator")?.children()?;
+    let tab = NiriLayoutTabIndicator {
+        off: flag(group.get("off")),
+        on: flag(group.get("on")),
+        hide_when_single_tab: flag(group.get("hide-when-single-tab")),
+        place_within_column: flag(group.get("place-within-column")),
+        gap: number(group.get("gap")),
+        width: number(group.get("width")),
+        length_total_proportion: property_number(group.get("length"), "total-proportion"),
+        position: string(group.get("position")),
+        gaps_between_tabs: number(group.get("gaps-between-tabs")),
+        corner_radius: number(group.get("corner-radius")),
+        active_color: string(group.get("active-color")),
+        inactive_color: string(group.get("inactive-color")),
+        urgent_color: string(group.get("urgent-color")),
+        active_gradient: gradient(group.get("active-gradient")),
+        inactive_gradient: gradient(group.get("inactive-gradient")),
+        urgent_gradient: gradient(group.get("urgent-gradient")),
+    };
+    (tab != Default::default()).then_some(tab)
+}
+
+fn layout_insert_hint(children: &KdlDocument) -> Option<NiriLayoutInsertHint> {
+    let group = children.get("insert-hint")?.children()?;
+    let insert_hint = NiriLayoutInsertHint {
+        off: flag(group.get("off")),
+        on: flag(group.get("on")),
+        color: string(group.get("color")),
+        gradient: gradient(group.get("gradient")),
+    };
+    (insert_hint != Default::default()).then_some(insert_hint)
+}
+
+fn layout_struts(children: &KdlDocument) -> Option<NiriStruts> {
+    let group = children.get("struts")?.children()?;
+    let struts = NiriStruts {
+        left: number(group.get("left")),
+        right: number(group.get("right")),
+        top: number(group.get("top")),
+        bottom: number(group.get("bottom")),
+    };
+    (struts
+        != NiriStruts {
+            left: None,
+            right: None,
+            top: None,
+            bottom: None,
+        })
+    .then_some(struts)
+}
+
+fn preset_sizes(children: &KdlDocument, name: &str) -> Option<Vec<String>> {
+    let node = children.get(name)?;
     let mut sizes = Vec::new();
     if let Some(children) = node.children() {
         for child in children.nodes() {
@@ -852,9 +893,14 @@ fn workspaces(doc: &KdlDocument) -> Vec<NiriWorkspace> {
                 node.children()
                     .and_then(|children| children.get("open-on-output")),
             );
+            let layout = node
+                .children()
+                .and_then(|children| children.get("layout"))
+                .map(layout_part_from_node);
             Some(NiriWorkspace {
                 name,
                 open_on_output: output,
+                layout,
             })
         })
         .collect()
@@ -1013,6 +1059,9 @@ fn outputs(doc: &KdlDocument) -> Vec<NiriOutput> {
             let modeline = children
                 .and_then(|children| children.get("modeline"))
                 .map(modeline_tokens);
+            let layout = children
+                .and_then(|children| children.get("layout"))
+                .map(layout_part_from_node);
             let mode_node = children.and_then(|children| children.get("mode"));
             Some(NiriOutput {
                 name,
@@ -1034,6 +1083,7 @@ fn outputs(doc: &KdlDocument) -> Vec<NiriOutput> {
                 ),
                 hot_corners,
                 modeline,
+                layout,
             })
         })
         .collect()
@@ -1200,17 +1250,5 @@ fn edge_gesture(doc: &KdlDocument, name: &str) -> NiriEdgeGesture {
         trigger_height: number(children.get("trigger-height")),
         delay_ms: u32_value(children.get("delay-ms")),
         max_speed: number(children.get("max-speed")),
-    }
-}
-
-fn struts(doc: &KdlDocument) -> NiriStruts {
-    let Some(children) = child(doc, "layout", "struts").and_then(|node| node.children()) else {
-        return NiriStruts::default();
-    };
-    NiriStruts {
-        left: number(children.get("left")),
-        right: number(children.get("right")),
-        top: number(children.get("top")),
-        bottom: number(children.get("bottom")),
     }
 }

@@ -1,7 +1,7 @@
 # desktop-settings — Product Specification
 
-**Status:** implemented; v0.56.0 released
-**Version:** 0.56.0
+**Status:** implemented; v0.57.0 released
+**Version:** 0.57.0
 **Date:** 2026-12-15
 **Intent:** [`docs/intent/desktop-settings.md`](intent/desktop-settings.md)
 **Plan:** [`docs/TASKS.md`](TASKS.md)

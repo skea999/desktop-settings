@@ -13,6 +13,11 @@ Implemented groups:
   off/on, colour and gradient, preset column widths, default column width,
   preset window heights, center-focused-column, always-center-single-column,
   empty-workspace-above-first, default-column-display and background-color.
+  Global layout and per-output/per-workspace `layout {}` override blocks share
+  the same layout-part fields; single-line flag syntax stays unchanged for the
+  root layout, while nested overrides validate and apply through the shared
+  model. Named workspace overrides reject `insert-hint` and
+  `empty-workspace-above-first`, matching upstream Niri 25.11.
 - **animations:** global off/on/slowdown, window-open/close off/easing/spring
   and custom-shader, and workspace-switch, horizontal-view-movement,
   window-movement, window-resize (with custom-shader),
@@ -36,14 +41,14 @@ Implemented groups:
   mod keys.
 - **outputs:** name, off, mode and custom mode flag, scale, position, transform,
   variable-refresh-rate, focus-at-startup, background-color, backdrop-color,
-  hot-corners and modeline.
+  hot-corners, modeline and per-output `layout {}` overrides.
 - **cursor:** xcursor-size/xcursor-theme, hide-when-typing and
   hide-after-inactive-ms.
 - **misc:** screenshot-path, hotkey-overlay skip-at-startup/hide-not-bound,
   overview zoom/backdrop-colour and workspace-shadow off/on/offset/softness/
   spread/colour, xwayland-satellite off/on/path, clipboard disable-primary,
-  environment, spawn-at-startup, key bindings, gestures, named workspaces,
-  switch-events (lid-open/lid-close/tablet-mode-on/tablet-mode-off spawn
+  environment, spawn-at-startup, key bindings, gestures, named workspaces
+  (including per-workspace `layout {}` overrides), switch-events (lid-open/lid-close/tablet-mode-on/tablet-mode-off spawn
   commands), and recent-windows off/on, debounce-ms, open-delay-ms,
   highlight active/urgent colour, padding, corner-radius, previews max-height
   and max-scale. Gestures expose all four edge trigger fields to GUI and CLI:
@@ -73,11 +78,9 @@ Deferred / preserved untouched explicitly:
 
 | Group | Deferred items |
 |---|---|
-| layout | per-output `layout {}` and per-workspace `layout {}` override blocks |
 | animations | `vertical-view-movement` does not exist in upstream 25.11 |
 | input | scroll-factor split horizontal=/vertical= property forms are preserved untouched (scalar base is editable) |
 | recent-windows | `binds {}` and bind filter/scope properties |
-| output | output `layout {}` override blocks |
 | rules | unknown match predicates keep the rule unmanaged and untouched |
 
 Gradients are inline property nodes (`from`, `to`, `angle`, `relative-to`,
@@ -123,9 +126,15 @@ the baseline first. The model tests cover both contracts.
 All managed groups have CLI parity (`set` scalar paths and per-item `item`
 commands for outputs, environment, spawn, binds, workspaces, window rules, layer
 rules, rule excludes, preset column widths/heights, switch-event commands,
-output hot corners/modeline, and tablet/touch calibration matrices). Gradient
+output hot corners/modeline, and tablet/touch calibration matrices). Output and
+workspace layout overrides are available through per-item JSON on
+`item niri outputs|workspaces add|update` and nested scalar paths
+`outputs.<name>.layout.<field>` / `workspaces.<name>.layout.<field>` for every
+layout-part field; workspace-forbidden fields fail validation and scalar
+commands reject them directly. Item move preserves override blocks. Gradient
 slots use nested scalar paths (`layout.border.active-gradient.from` and
-siblings, or a full inline spec at the slot path); animation springs use
+siblings, or a full inline spec at the slot path), including under output and
+workspace override paths; animation springs use
 `animations.<group>.spring.{damping-ratio,stiffness,epsilon}`, and clearing
 `animations.<group>.spring` switches back to easing; curve paths accept
 cubic-bezier arguments; and output custom mode uses the per-output

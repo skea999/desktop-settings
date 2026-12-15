@@ -177,11 +177,916 @@ pub struct NiriValues {
 }
 
 /// One named workspace declaration.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct NiriWorkspace {
     pub name: String,
     pub open_on_output: Option<String>,
+    pub layout: Option<NiriLayoutPart>,
+}
+
+/// A `layout {}` override block on an output or named workspace.
+///
+/// All fields are optional so an untouched override stays untouched during
+/// lossless edits. Named workspaces reject `insert-hint` and
+/// `empty-workspace-above-first`, matching upstream Niri 25.11.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NiriLayoutPart {
+    pub gaps: Option<f64>,
+    pub border: Option<NiriLayoutBorder>,
+    pub focus_ring: Option<NiriLayoutBorder>,
+    pub shadow: Option<NiriLayoutShadow>,
+    pub tab_indicator: Option<NiriLayoutTabIndicator>,
+    pub insert_hint: Option<NiriLayoutInsertHint>,
+    pub preset_column_widths: Option<Vec<String>>,
+    pub default_column_width: Option<NiriRuleSize>,
+    pub preset_window_heights: Option<Vec<String>>,
+    pub center_focused_column: Option<String>,
+    pub always_center_single_column: Option<bool>,
+    pub empty_workspace_above_first: Option<bool>,
+    pub default_column_display: Option<String>,
+    pub struts: Option<NiriStruts>,
+    pub background_color: Option<String>,
+}
+
+/// Border or focus-ring override fields.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NiriLayoutBorder {
+    pub off: Option<bool>,
+    pub on: Option<bool>,
+    pub width: Option<f64>,
+    pub active_color: Option<String>,
+    pub inactive_color: Option<String>,
+    pub urgent_color: Option<String>,
+    pub active_gradient: Option<NiriGradient>,
+    pub inactive_gradient: Option<NiriGradient>,
+    pub urgent_gradient: Option<NiriGradient>,
+}
+
+/// Shadow override fields.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NiriLayoutShadow {
+    pub off: Option<bool>,
+    pub on: Option<bool>,
+    pub offset: Option<NiriRuleShadowOffset>,
+    pub softness: Option<f64>,
+    pub spread: Option<f64>,
+    pub draw_behind_window: Option<bool>,
+    pub color: Option<String>,
+    pub inactive_color: Option<String>,
+}
+
+/// Tab-indicator override fields.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NiriLayoutTabIndicator {
+    pub off: Option<bool>,
+    pub on: Option<bool>,
+    pub hide_when_single_tab: Option<bool>,
+    pub place_within_column: Option<bool>,
+    pub gap: Option<f64>,
+    pub width: Option<f64>,
+    pub length_total_proportion: Option<f64>,
+    pub position: Option<String>,
+    pub gaps_between_tabs: Option<f64>,
+    pub corner_radius: Option<f64>,
+    pub active_color: Option<String>,
+    pub inactive_color: Option<String>,
+    pub urgent_color: Option<String>,
+    pub active_gradient: Option<NiriGradient>,
+    pub inactive_gradient: Option<NiriGradient>,
+    pub urgent_gradient: Option<NiriGradient>,
+}
+
+/// Insert-hint override fields (rejected inside workspace layouts).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NiriLayoutInsertHint {
+    pub off: Option<bool>,
+    pub on: Option<bool>,
+    pub color: Option<String>,
+    pub gradient: Option<NiriGradient>,
+}
+
+const LAYOUT_GRADIENT_SLOTS: &[&str] = &[
+    "border.active-gradient",
+    "border.inactive-gradient",
+    "border.urgent-gradient",
+    "focus-ring.active-gradient",
+    "focus-ring.inactive-gradient",
+    "focus-ring.urgent-gradient",
+    "tab-indicator.active-gradient",
+    "tab-indicator.inactive-gradient",
+    "tab-indicator.urgent-gradient",
+    "insert-hint.gradient",
+];
+
+impl NiriLayoutPart {
+    /// True when the path targets a field forbidden in workspace overrides.
+    #[must_use]
+    pub fn is_workspace_forbidden_path(path: &str) -> bool {
+        path == "empty-workspace-above-first"
+            || path == "insert-hint"
+            || path.starts_with("insert-hint.")
+    }
+
+    /// Return the forbidden field present on this part, if any.
+    #[must_use]
+    pub fn workspace_forbidden_field(&self) -> Option<&'static str> {
+        if self.empty_workspace_above_first.is_some() {
+            return Some("empty-workspace-above-first");
+        }
+        if self.insert_hint.is_some() {
+            return Some("insert-hint");
+        }
+        None
+    }
+
+    /// Set one layout override field from a CLI-style value.
+    pub fn set_path(&mut self, path: &str, value: &str) -> Result<(), String> {
+        let string = || value.trim_matches('"').to_owned();
+        let number = || {
+            value
+                .trim()
+                .parse::<f64>()
+                .ok()
+                .filter(|number| number.is_finite())
+                .ok_or_else(|| "needs a finite number".to_owned())
+        };
+        let boolean = || {
+            value
+                .trim()
+                .parse::<bool>()
+                .map_err(|_| "needs true or false".to_owned())
+        };
+        let list = || {
+            value
+                .split(',')
+                .map(str::trim)
+                .filter(|item| !item.is_empty())
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        if let Some((slot, field)) = split_layout_gradient_field(path)
+            && let Some(target) = layout_gradient_mut(self, slot)
+        {
+            target
+                .get_or_insert_with(NiriGradient::template)
+                .set_field(field, value)?;
+            return Ok(());
+        }
+        if LAYOUT_GRADIENT_SLOTS.contains(&path)
+            && let Some(target) = layout_gradient_mut(self, path)
+        {
+            if value.trim().is_empty() {
+                *target = None;
+            } else {
+                *target = Some(NiriGradient::parse_spec(value)?);
+            }
+            cleanup_layout_groups(self);
+            return Ok(());
+        }
+        if let Some(rest) = path.strip_prefix("border.") {
+            let group = self.border.get_or_insert_with(Default::default);
+            set_layout_border_field(group, rest, &string, &number, &boolean)?;
+            return Ok(());
+        }
+        if let Some(rest) = path.strip_prefix("focus-ring.") {
+            let group = self.focus_ring.get_or_insert_with(Default::default);
+            set_layout_border_field(group, rest, &string, &number, &boolean)?;
+            return Ok(());
+        }
+        if let Some(rest) = path.strip_prefix("shadow.") {
+            let group = self.shadow.get_or_insert_with(Default::default);
+            set_layout_shadow_field(group, rest, &string, &number, &boolean)?;
+            return Ok(());
+        }
+        if let Some(rest) = path.strip_prefix("tab-indicator.") {
+            let group = self.tab_indicator.get_or_insert_with(Default::default);
+            set_layout_tab_field(group, rest, &string, &number, &boolean)?;
+            return Ok(());
+        }
+        if let Some(rest) = path.strip_prefix("insert-hint.") {
+            let group = self.insert_hint.get_or_insert_with(Default::default);
+            match rest {
+                "off" => group.off = Some(boolean()?),
+                "on" => group.on = Some(boolean()?),
+                "color" => group.color = Some(string()),
+                _ => return Err(format!("unknown niri layout path: {path}")),
+            }
+            return Ok(());
+        }
+        if let Some(rest) = path.strip_prefix("struts.") {
+            let struts = self.struts.get_or_insert_with(Default::default);
+            match rest {
+                "left" => struts.left = Some(number()?),
+                "right" => struts.right = Some(number()?),
+                "top" => struts.top = Some(number()?),
+                "bottom" => struts.bottom = Some(number()?),
+                _ => return Err(format!("unknown niri layout path: {path}")),
+            }
+            return Ok(());
+        }
+        match path {
+            "gaps" => self.gaps = Some(number()?),
+            "preset-column-widths" => self.preset_column_widths = Some(list()),
+            "default-column-width" => {
+                self.default_column_width = parse_layout_rule_size(value)?;
+            }
+            "preset-window-heights" => self.preset_window_heights = Some(list()),
+            "center-focused-column" => self.center_focused_column = Some(string()),
+            "always-center-single-column" => self.always_center_single_column = Some(boolean()?),
+            "empty-workspace-above-first" => {
+                self.empty_workspace_above_first = Some(boolean()?);
+            }
+            "default-column-display" => self.default_column_display = Some(string()),
+            "background-color" => self.background_color = Some(string()),
+            _ => return Err(format!("unknown niri layout path: {path}")),
+        }
+        Ok(())
+    }
+
+    /// Set one GUI text field; an empty value clears the field.
+    pub fn set_gui_path(&mut self, path: &str, value: &str) -> Result<(), String> {
+        if value.trim().is_empty() {
+            self.clear_path(path);
+            Ok(())
+        } else {
+            self.set_path(path, value)
+        }
+    }
+
+    /// Clear one managed field.
+    pub fn clear_path(&mut self, path: &str) {
+        if path == "border.active-gradient"
+            || path == "border.inactive-gradient"
+            || path == "border.urgent-gradient"
+        {
+            if let Some(group) = &mut self.border {
+                match path {
+                    "border.active-gradient" => group.active_gradient = None,
+                    "border.inactive-gradient" => group.inactive_gradient = None,
+                    _ => group.urgent_gradient = None,
+                }
+            }
+        } else if let Some(rest) = path.strip_prefix("focus-ring.") {
+            if let Some(group) = &mut self.focus_ring {
+                clear_layout_border_field(group, rest);
+            }
+        } else if let Some(rest) = path.strip_prefix("border.") {
+            if let Some(group) = &mut self.border {
+                clear_layout_border_field(group, rest);
+            }
+        } else if let Some(rest) = path.strip_prefix("shadow.") {
+            if let Some(group) = &mut self.shadow {
+                clear_layout_shadow_field(group, rest);
+            }
+        } else if let Some(rest) = path.strip_prefix("tab-indicator.") {
+            if let Some(group) = &mut self.tab_indicator {
+                clear_layout_tab_field(group, rest);
+            }
+        } else if let Some(rest) = path.strip_prefix("insert-hint.") {
+            if let Some(group) = &mut self.insert_hint {
+                match rest {
+                    "off" => group.off = None,
+                    "on" => group.on = None,
+                    "color" => group.color = None,
+                    "gradient" => group.gradient = None,
+                    _ => {}
+                }
+            }
+        } else if let Some(rest) = path.strip_prefix("struts.") {
+            if let Some(struts) = &mut self.struts {
+                match rest {
+                    "left" => struts.left = None,
+                    "right" => struts.right = None,
+                    "top" => struts.top = None,
+                    "bottom" => struts.bottom = None,
+                    _ => {}
+                }
+            }
+        } else {
+            match path {
+                "gaps" => self.gaps = None,
+                "preset-column-widths" => self.preset_column_widths = None,
+                "default-column-width" => self.default_column_width = None,
+                "preset-window-heights" => self.preset_window_heights = None,
+                "center-focused-column" => self.center_focused_column = None,
+                "always-center-single-column" => self.always_center_single_column = None,
+                "empty-workspace-above-first" => self.empty_workspace_above_first = None,
+                "default-column-display" => self.default_column_display = None,
+                "background-color" => self.background_color = None,
+                _ => {}
+            }
+        }
+        cleanup_layout_groups(self);
+    }
+
+    /// Render one managed field for GUI text inputs.
+    #[must_use]
+    pub fn display_path(&self, path: &str) -> String {
+        let number = |value: Option<f64>| value.map(|value| value.to_string()).unwrap_or_default();
+        if LAYOUT_GRADIENT_SLOTS.contains(&path) {
+            return layout_gradient(self, path)
+                .map(NiriGradient::spec)
+                .unwrap_or_default();
+        }
+        if let Some(rest) = path.strip_prefix("border.") {
+            return display_layout_border(self.border.as_ref(), rest);
+        }
+        if let Some(rest) = path.strip_prefix("focus-ring.") {
+            return display_layout_border(self.focus_ring.as_ref(), rest);
+        }
+        if let Some(rest) = path.strip_prefix("shadow.") {
+            let group = self.shadow.as_ref();
+            return match rest {
+                "offset.x" => number(group.and_then(|g| g.offset.as_ref()).and_then(|o| o.x)),
+                "offset.y" => number(group.and_then(|g| g.offset.as_ref()).and_then(|o| o.y)),
+                "softness" => number(group.and_then(|g| g.softness)),
+                "spread" => number(group.and_then(|g| g.spread)),
+                "color" => group.and_then(|g| g.color.clone()).unwrap_or_default(),
+                "inactive-color" => group
+                    .and_then(|g| g.inactive_color.clone())
+                    .unwrap_or_default(),
+                _ => String::new(),
+            };
+        }
+        if let Some(rest) = path.strip_prefix("tab-indicator.") {
+            let group = self.tab_indicator.as_ref();
+            return match rest {
+                "gap" => number(group.and_then(|g| g.gap)),
+                "width" => number(group.and_then(|g| g.width)),
+                "length.total-proportion" => number(group.and_then(|g| g.length_total_proportion)),
+                "position" => group.and_then(|g| g.position.clone()).unwrap_or_default(),
+                "gaps-between-tabs" => number(group.and_then(|g| g.gaps_between_tabs)),
+                "corner-radius" => number(group.and_then(|g| g.corner_radius)),
+                "active-color" => group
+                    .and_then(|g| g.active_color.clone())
+                    .unwrap_or_default(),
+                "inactive-color" => group
+                    .and_then(|g| g.inactive_color.clone())
+                    .unwrap_or_default(),
+                "urgent-color" => group
+                    .and_then(|g| g.urgent_color.clone())
+                    .unwrap_or_default(),
+                _ => String::new(),
+            };
+        }
+        if let Some(rest) = path.strip_prefix("insert-hint.") {
+            return match rest {
+                "color" => self
+                    .insert_hint
+                    .as_ref()
+                    .and_then(|g| g.color.clone())
+                    .unwrap_or_default(),
+                _ => String::new(),
+            };
+        }
+        if let Some(rest) = path.strip_prefix("struts.") {
+            let struts = self.struts.as_ref();
+            return match rest {
+                "left" => number(struts.and_then(|s| s.left)),
+                "right" => number(struts.and_then(|s| s.right)),
+                "top" => number(struts.and_then(|s| s.top)),
+                "bottom" => number(struts.and_then(|s| s.bottom)),
+                _ => String::new(),
+            };
+        }
+        match path {
+            "gaps" => number(self.gaps),
+            "preset-column-widths" => self
+                .preset_column_widths
+                .as_ref()
+                .map(|items| items.join(", "))
+                .unwrap_or_default(),
+            "default-column-width" => self
+                .default_column_width
+                .as_ref()
+                .map(rule_size_spec)
+                .unwrap_or_default(),
+            "preset-window-heights" => self
+                .preset_window_heights
+                .as_ref()
+                .map(|items| items.join(", "))
+                .unwrap_or_default(),
+            "center-focused-column" => self.center_focused_column.clone().unwrap_or_default(),
+            "default-column-display" => self.default_column_display.clone().unwrap_or_default(),
+            "background-color" => self.background_color.clone().unwrap_or_default(),
+            _ => String::new(),
+        }
+    }
+
+    /// Read one boolean GUI field.
+    #[must_use]
+    pub fn bool_path(&self, path: &str) -> bool {
+        let border = |group: Option<&NiriLayoutBorder>, field: &str| match field {
+            "off" => group.and_then(|g| g.off).unwrap_or(false),
+            "on" => group.and_then(|g| g.on).unwrap_or(false),
+            _ => false,
+        };
+        if let Some(rest) = path.strip_prefix("border.") {
+            return border(self.border.as_ref(), rest);
+        }
+        if let Some(rest) = path.strip_prefix("focus-ring.") {
+            return border(self.focus_ring.as_ref(), rest);
+        }
+        if let Some(rest) = path.strip_prefix("shadow.") {
+            return match rest {
+                "off" => self.shadow.as_ref().and_then(|g| g.off).unwrap_or(false),
+                "on" => self.shadow.as_ref().and_then(|g| g.on).unwrap_or(false),
+                "draw-behind-window" => self
+                    .shadow
+                    .as_ref()
+                    .and_then(|g| g.draw_behind_window)
+                    .unwrap_or(false),
+                _ => false,
+            };
+        }
+        if let Some(rest) = path.strip_prefix("tab-indicator.") {
+            let group = self.tab_indicator.as_ref();
+            return match rest {
+                "off" => group.and_then(|g| g.off).unwrap_or(false),
+                "on" => group.and_then(|g| g.on).unwrap_or(false),
+                "hide-when-single-tab" => {
+                    group.and_then(|g| g.hide_when_single_tab).unwrap_or(false)
+                }
+                "place-within-column" => group.and_then(|g| g.place_within_column).unwrap_or(false),
+                _ => false,
+            };
+        }
+        if let Some(rest) = path.strip_prefix("insert-hint.") {
+            return match rest {
+                "off" => self
+                    .insert_hint
+                    .as_ref()
+                    .and_then(|g| g.off)
+                    .unwrap_or(false),
+                "on" => self
+                    .insert_hint
+                    .as_ref()
+                    .and_then(|g| g.on)
+                    .unwrap_or(false),
+                _ => false,
+            };
+        }
+        match path {
+            "always-center-single-column" => self.always_center_single_column.unwrap_or(false),
+            "empty-workspace-above-first" => self.empty_workspace_above_first.unwrap_or(false),
+            _ => false,
+        }
+    }
+}
+
+fn split_layout_gradient_field(path: &str) -> Option<(&str, &str)> {
+    let (slot, field) = path.rsplit_once('.')?;
+    if !matches!(field, "from" | "to" | "angle" | "relative-to" | "in") {
+        return None;
+    }
+    LAYOUT_GRADIENT_SLOTS
+        .contains(&slot)
+        .then_some((slot, field))
+}
+
+fn layout_gradient_mut<'a>(
+    part: &'a mut NiriLayoutPart,
+    slot: &str,
+) -> Option<&'a mut Option<NiriGradient>> {
+    match slot {
+        "border.active-gradient" => Some(&mut part.border.get_or_insert_default().active_gradient),
+        "border.inactive-gradient" => {
+            Some(&mut part.border.get_or_insert_default().inactive_gradient)
+        }
+        "border.urgent-gradient" => Some(&mut part.border.get_or_insert_default().urgent_gradient),
+        "focus-ring.active-gradient" => {
+            Some(&mut part.focus_ring.get_or_insert_default().active_gradient)
+        }
+        "focus-ring.inactive-gradient" => {
+            Some(&mut part.focus_ring.get_or_insert_default().inactive_gradient)
+        }
+        "focus-ring.urgent-gradient" => {
+            Some(&mut part.focus_ring.get_or_insert_default().urgent_gradient)
+        }
+        "tab-indicator.active-gradient" => {
+            Some(&mut part.tab_indicator.get_or_insert_default().active_gradient)
+        }
+        "tab-indicator.inactive-gradient" => {
+            Some(&mut part.tab_indicator.get_or_insert_default().inactive_gradient)
+        }
+        "tab-indicator.urgent-gradient" => {
+            Some(&mut part.tab_indicator.get_or_insert_default().urgent_gradient)
+        }
+        "insert-hint.gradient" => Some(&mut part.insert_hint.get_or_insert_default().gradient),
+        _ => None,
+    }
+}
+
+fn layout_gradient<'a>(part: &'a NiriLayoutPart, slot: &str) -> Option<&'a NiriGradient> {
+    match slot {
+        "border.active-gradient" => part.border.as_ref()?.active_gradient.as_ref(),
+        "border.inactive-gradient" => part.border.as_ref()?.inactive_gradient.as_ref(),
+        "border.urgent-gradient" => part.border.as_ref()?.urgent_gradient.as_ref(),
+        "focus-ring.active-gradient" => part.focus_ring.as_ref()?.active_gradient.as_ref(),
+        "focus-ring.inactive-gradient" => part.focus_ring.as_ref()?.inactive_gradient.as_ref(),
+        "focus-ring.urgent-gradient" => part.focus_ring.as_ref()?.urgent_gradient.as_ref(),
+        "tab-indicator.active-gradient" => part.tab_indicator.as_ref()?.active_gradient.as_ref(),
+        "tab-indicator.inactive-gradient" => {
+            part.tab_indicator.as_ref()?.inactive_gradient.as_ref()
+        }
+        "tab-indicator.urgent-gradient" => part.tab_indicator.as_ref()?.urgent_gradient.as_ref(),
+        "insert-hint.gradient" => part.insert_hint.as_ref()?.gradient.as_ref(),
+        _ => None,
+    }
+}
+
+fn set_layout_border_field(
+    group: &mut NiriLayoutBorder,
+    field: &str,
+    string: &impl Fn() -> String,
+    number: &impl Fn() -> Result<f64, String>,
+    boolean: &impl Fn() -> Result<bool, String>,
+) -> Result<(), String> {
+    match field {
+        "off" => group.off = Some(boolean()?),
+        "on" => group.on = Some(boolean()?),
+        "width" => group.width = Some(number()?),
+        "active-color" => group.active_color = Some(string()),
+        "inactive-color" => group.inactive_color = Some(string()),
+        "urgent-color" => group.urgent_color = Some(string()),
+        _ => return Err(format!("unknown niri layout path: border.{field}")),
+    }
+    Ok(())
+}
+
+fn set_layout_shadow_field(
+    group: &mut NiriLayoutShadow,
+    field: &str,
+    string: &impl Fn() -> String,
+    number: &impl Fn() -> Result<f64, String>,
+    boolean: &impl Fn() -> Result<bool, String>,
+) -> Result<(), String> {
+    match field {
+        "off" => group.off = Some(boolean()?),
+        "on" => group.on = Some(boolean()?),
+        "offset.x" => group.offset.get_or_insert_default().x = Some(number()?),
+        "offset.y" => group.offset.get_or_insert_default().y = Some(number()?),
+        "softness" => group.softness = Some(number()?),
+        "spread" => group.spread = Some(number()?),
+        "draw-behind-window" => group.draw_behind_window = Some(boolean()?),
+        "color" => group.color = Some(string()),
+        "inactive-color" => group.inactive_color = Some(string()),
+        _ => return Err(format!("unknown niri layout path: shadow.{field}")),
+    }
+    Ok(())
+}
+
+fn set_layout_tab_field(
+    group: &mut NiriLayoutTabIndicator,
+    field: &str,
+    string: &impl Fn() -> String,
+    number: &impl Fn() -> Result<f64, String>,
+    boolean: &impl Fn() -> Result<bool, String>,
+) -> Result<(), String> {
+    match field {
+        "off" => group.off = Some(boolean()?),
+        "on" => group.on = Some(boolean()?),
+        "hide-when-single-tab" => group.hide_when_single_tab = Some(boolean()?),
+        "place-within-column" => group.place_within_column = Some(boolean()?),
+        "gap" => group.gap = Some(number()?),
+        "width" => group.width = Some(number()?),
+        "length.total-proportion" => group.length_total_proportion = Some(number()?),
+        "position" => group.position = Some(string()),
+        "gaps-between-tabs" => group.gaps_between_tabs = Some(number()?),
+        "corner-radius" => group.corner_radius = Some(number()?),
+        "active-color" => group.active_color = Some(string()),
+        "inactive-color" => group.inactive_color = Some(string()),
+        "urgent-color" => group.urgent_color = Some(string()),
+        _ => return Err(format!("unknown niri layout path: tab-indicator.{field}")),
+    }
+    Ok(())
+}
+
+fn clear_layout_border_field(group: &mut NiriLayoutBorder, field: &str) {
+    match field {
+        "off" => group.off = None,
+        "on" => group.on = None,
+        "width" => group.width = None,
+        "active-color" => group.active_color = None,
+        "inactive-color" => group.inactive_color = None,
+        "urgent-color" => group.urgent_color = None,
+        "active-gradient" => group.active_gradient = None,
+        "inactive-gradient" => group.inactive_gradient = None,
+        "urgent-gradient" => group.urgent_gradient = None,
+        _ => {}
+    }
+}
+
+fn clear_layout_shadow_field(group: &mut NiriLayoutShadow, field: &str) {
+    match field {
+        "off" => group.off = None,
+        "on" => group.on = None,
+        "offset.x" => {
+            if let Some(offset) = &mut group.offset {
+                offset.x = None;
+            }
+        }
+        "offset.y" => {
+            if let Some(offset) = &mut group.offset {
+                offset.y = None;
+            }
+        }
+        "softness" => group.softness = None,
+        "spread" => group.spread = None,
+        "draw-behind-window" => group.draw_behind_window = None,
+        "color" => group.color = None,
+        "inactive-color" => group.inactive_color = None,
+        _ => {}
+    }
+}
+
+fn clear_layout_tab_field(group: &mut NiriLayoutTabIndicator, field: &str) {
+    match field {
+        "off" => group.off = None,
+        "on" => group.on = None,
+        "hide-when-single-tab" => group.hide_when_single_tab = None,
+        "place-within-column" => group.place_within_column = None,
+        "gap" => group.gap = None,
+        "width" => group.width = None,
+        "length.total-proportion" => group.length_total_proportion = None,
+        "position" => group.position = None,
+        "gaps-between-tabs" => group.gaps_between_tabs = None,
+        "corner-radius" => group.corner_radius = None,
+        "active-color" => group.active_color = None,
+        "inactive-color" => group.inactive_color = None,
+        "urgent-color" => group.urgent_color = None,
+        "active-gradient" => group.active_gradient = None,
+        "inactive-gradient" => group.inactive_gradient = None,
+        "urgent-gradient" => group.urgent_gradient = None,
+        _ => {}
+    }
+}
+
+fn cleanup_layout_groups(part: &mut NiriLayoutPart) {
+    if part
+        .border
+        .as_ref()
+        .is_some_and(|group| *group == Default::default())
+    {
+        part.border = None;
+    }
+    if part
+        .focus_ring
+        .as_ref()
+        .is_some_and(|group| *group == Default::default())
+    {
+        part.focus_ring = None;
+    }
+    if part
+        .shadow
+        .as_ref()
+        .is_some_and(|group| *group == Default::default())
+    {
+        part.shadow = None;
+    }
+    if part
+        .tab_indicator
+        .as_ref()
+        .is_some_and(|group| *group == Default::default())
+    {
+        part.tab_indicator = None;
+    }
+    if part
+        .insert_hint
+        .as_ref()
+        .is_some_and(|group| *group == Default::default())
+    {
+        part.insert_hint = None;
+    }
+    if part.struts.as_ref().is_some_and(|struts| {
+        struts.left.is_none()
+            && struts.right.is_none()
+            && struts.top.is_none()
+            && struts.bottom.is_none()
+    }) {
+        part.struts = None;
+    }
+}
+
+fn display_layout_border(group: Option<&NiriLayoutBorder>, field: &str) -> String {
+    let Some(group) = group else {
+        return String::new();
+    };
+    match field {
+        "width" => group
+            .width
+            .map(|value| value.to_string())
+            .unwrap_or_default(),
+        "active-color" => group.active_color.clone().unwrap_or_default(),
+        "inactive-color" => group.inactive_color.clone().unwrap_or_default(),
+        "urgent-color" => group.urgent_color.clone().unwrap_or_default(),
+        _ => String::new(),
+    }
+}
+
+fn parse_layout_rule_size(value: &str) -> Result<Option<NiriRuleSize>, String> {
+    let value = value.trim_matches('"').trim();
+    if value.is_empty() {
+        return Ok(None);
+    }
+    if let Some(fixed) = value.strip_prefix("fixed:") {
+        return Ok(Some(NiriRuleSize {
+            fixed: Some(
+                fixed
+                    .trim()
+                    .parse()
+                    .map_err(|_| "needs a positive integer".to_owned())?,
+            ),
+            proportion: None,
+        }));
+    }
+    if let Some(proportion) = value.strip_prefix("proportion:") {
+        let parsed = proportion
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|number| number.is_finite())
+            .ok_or_else(|| "needs a finite number".to_owned())?;
+        return Ok(Some(NiriRuleSize {
+            fixed: None,
+            proportion: Some(parsed),
+        }));
+    }
+    Err("needs fixed:N or proportion:N".to_owned())
+}
+
+fn rule_size_spec(size: &NiriRuleSize) -> String {
+    if let Some(fixed) = size.fixed {
+        format!("fixed:{fixed}")
+    } else if let Some(proportion) = size.proportion {
+        format!("proportion:{proportion}")
+    } else {
+        String::new()
+    }
+}
+
+impl NiriValues {
+    /// Collect the global layout block into the shared layout-part model.
+    #[must_use]
+    pub fn layout_part(&self) -> NiriLayoutPart {
+        let border = NiriLayoutBorder {
+            off: self.layout_border_off,
+            on: self.layout_border_on,
+            width: self.layout_border_width,
+            active_color: self.layout_border_active_color.clone(),
+            inactive_color: self.layout_border_inactive_color.clone(),
+            urgent_color: self.layout_border_urgent_color.clone(),
+            active_gradient: self.layout_border_active_gradient.clone(),
+            inactive_gradient: self.layout_border_inactive_gradient.clone(),
+            urgent_gradient: self.layout_border_urgent_gradient.clone(),
+        };
+        let focus_ring = NiriLayoutBorder {
+            off: self.layout_focus_ring_off,
+            on: self.layout_focus_ring_on,
+            width: self.layout_focus_ring_width,
+            active_color: self.layout_focus_ring_active_color.clone(),
+            inactive_color: self.layout_focus_ring_inactive_color.clone(),
+            urgent_color: self.layout_focus_ring_urgent_color.clone(),
+            active_gradient: self.layout_focus_ring_active_gradient.clone(),
+            inactive_gradient: self.layout_focus_ring_inactive_gradient.clone(),
+            urgent_gradient: self.layout_focus_ring_urgent_gradient.clone(),
+        };
+        let shadow = NiriLayoutShadow {
+            off: self.layout_shadow_off,
+            on: self.layout_shadow_on,
+            offset: (self.layout_shadow_offset_x.is_some()
+                || self.layout_shadow_offset_y.is_some())
+            .then_some(NiriRuleShadowOffset {
+                x: self.layout_shadow_offset_x,
+                y: self.layout_shadow_offset_y,
+            }),
+            softness: self.layout_shadow_softness,
+            spread: self.layout_shadow_spread,
+            draw_behind_window: self.layout_shadow_draw_behind_window,
+            color: self.layout_shadow_color.clone(),
+            inactive_color: self.layout_shadow_inactive_color.clone(),
+        };
+        let tab_indicator = NiriLayoutTabIndicator {
+            off: self.layout_tab_indicator_off,
+            on: self.layout_tab_indicator_on,
+            hide_when_single_tab: self.layout_tab_indicator_hide_when_single_tab,
+            place_within_column: self.layout_tab_indicator_place_within_column,
+            gap: self.layout_tab_indicator_gap,
+            width: self.layout_tab_indicator_width,
+            length_total_proportion: self.layout_tab_indicator_length_total_proportion,
+            position: self.layout_tab_indicator_position.clone(),
+            gaps_between_tabs: self.layout_tab_indicator_gaps_between_tabs,
+            corner_radius: self.layout_tab_indicator_corner_radius,
+            active_color: self.layout_tab_indicator_active_color.clone(),
+            inactive_color: self.layout_tab_indicator_inactive_color.clone(),
+            urgent_color: self.layout_tab_indicator_urgent_color.clone(),
+            active_gradient: self.layout_tab_indicator_active_gradient.clone(),
+            inactive_gradient: self.layout_tab_indicator_inactive_gradient.clone(),
+            urgent_gradient: self.layout_tab_indicator_urgent_gradient.clone(),
+        };
+        let insert_hint = NiriLayoutInsertHint {
+            off: self.layout_insert_hint_off,
+            on: self.layout_insert_hint_on,
+            color: self.layout_insert_hint_color.clone(),
+            gradient: self.layout_insert_hint_gradient.clone(),
+        };
+        NiriLayoutPart {
+            gaps: self.layout_gaps,
+            border: (border != Default::default()).then_some(border),
+            focus_ring: (focus_ring != Default::default()).then_some(focus_ring),
+            shadow: (shadow != Default::default()).then_some(shadow),
+            tab_indicator: (tab_indicator != Default::default()).then_some(tab_indicator),
+            insert_hint: (insert_hint != Default::default()).then_some(insert_hint),
+            preset_column_widths: self.layout_preset_column_widths.clone(),
+            default_column_width: self.layout_default_column_width.clone(),
+            preset_window_heights: self.layout_preset_window_heights.clone(),
+            center_focused_column: self.layout_center_focused_column.clone(),
+            always_center_single_column: self.layout_always_center_single_column,
+            empty_workspace_above_first: self.layout_empty_workspace_above_first,
+            default_column_display: self.layout_default_column_display.clone(),
+            struts: (self.layout_struts
+                != NiriStruts {
+                    left: None,
+                    right: None,
+                    top: None,
+                    bottom: None,
+                })
+            .then(|| self.layout_struts.clone()),
+            background_color: self.layout_background_color.clone(),
+        }
+    }
+
+    /// Write a shared layout-part model back into the flat global fields.
+    pub fn set_layout_part(&mut self, part: NiriLayoutPart) {
+        let border = part.border.unwrap_or_default();
+        self.layout_border_off = border.off;
+        self.layout_border_on = border.on;
+        self.layout_border_width = border.width;
+        self.layout_border_active_color = border.active_color;
+        self.layout_border_inactive_color = border.inactive_color;
+        self.layout_border_urgent_color = border.urgent_color;
+        self.layout_border_active_gradient = border.active_gradient;
+        self.layout_border_inactive_gradient = border.inactive_gradient;
+        self.layout_border_urgent_gradient = border.urgent_gradient;
+        let focus_ring = part.focus_ring.unwrap_or_default();
+        self.layout_focus_ring_off = focus_ring.off;
+        self.layout_focus_ring_on = focus_ring.on;
+        self.layout_focus_ring_width = focus_ring.width;
+        self.layout_focus_ring_active_color = focus_ring.active_color;
+        self.layout_focus_ring_inactive_color = focus_ring.inactive_color;
+        self.layout_focus_ring_urgent_color = focus_ring.urgent_color;
+        self.layout_focus_ring_active_gradient = focus_ring.active_gradient;
+        self.layout_focus_ring_inactive_gradient = focus_ring.inactive_gradient;
+        self.layout_focus_ring_urgent_gradient = focus_ring.urgent_gradient;
+        let shadow = part.shadow.unwrap_or_default();
+        self.layout_shadow_off = shadow.off;
+        self.layout_shadow_on = shadow.on;
+        self.layout_shadow_offset_x = shadow.offset.as_ref().and_then(|offset| offset.x);
+        self.layout_shadow_offset_y = shadow.offset.and_then(|offset| offset.y);
+        self.layout_shadow_softness = shadow.softness;
+        self.layout_shadow_spread = shadow.spread;
+        self.layout_shadow_draw_behind_window = shadow.draw_behind_window;
+        self.layout_shadow_color = shadow.color;
+        self.layout_shadow_inactive_color = shadow.inactive_color;
+        let tab = part.tab_indicator.unwrap_or_default();
+        self.layout_tab_indicator_off = tab.off;
+        self.layout_tab_indicator_on = tab.on;
+        self.layout_tab_indicator_hide_when_single_tab = tab.hide_when_single_tab;
+        self.layout_tab_indicator_place_within_column = tab.place_within_column;
+        self.layout_tab_indicator_gap = tab.gap;
+        self.layout_tab_indicator_width = tab.width;
+        self.layout_tab_indicator_length_total_proportion = tab.length_total_proportion;
+        self.layout_tab_indicator_position = tab.position;
+        self.layout_tab_indicator_gaps_between_tabs = tab.gaps_between_tabs;
+        self.layout_tab_indicator_corner_radius = tab.corner_radius;
+        self.layout_tab_indicator_active_color = tab.active_color;
+        self.layout_tab_indicator_inactive_color = tab.inactive_color;
+        self.layout_tab_indicator_urgent_color = tab.urgent_color;
+        self.layout_tab_indicator_active_gradient = tab.active_gradient;
+        self.layout_tab_indicator_inactive_gradient = tab.inactive_gradient;
+        self.layout_tab_indicator_urgent_gradient = tab.urgent_gradient;
+        let insert = part.insert_hint.unwrap_or_default();
+        self.layout_insert_hint_off = insert.off;
+        self.layout_insert_hint_on = insert.on;
+        self.layout_insert_hint_color = insert.color;
+        self.layout_insert_hint_gradient = insert.gradient;
+        self.layout_gaps = part.gaps;
+        self.layout_preset_column_widths = part.preset_column_widths;
+        self.layout_default_column_width = part.default_column_width;
+        self.layout_preset_window_heights = part.preset_window_heights;
+        self.layout_center_focused_column = part.center_focused_column;
+        self.layout_always_center_single_column = part.always_center_single_column;
+        self.layout_empty_workspace_above_first = part.empty_workspace_above_first;
+        self.layout_default_column_display = part.default_column_display;
+        self.layout_struts = part.struts.unwrap_or_default();
+        self.layout_background_color = part.background_color;
+    }
 }
 
 /// One match or exclude block on a window or layer rule.
@@ -738,6 +1643,7 @@ pub struct NiriOutput {
     pub backdrop_color: Option<String>,
     pub hot_corners: Option<NiriHotCorners>,
     pub modeline: Option<Vec<String>>,
+    pub layout: Option<NiriLayoutPart>,
 }
 
 impl NiriOutput {

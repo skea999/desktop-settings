@@ -5,10 +5,10 @@ use std::path::PathBuf;
 use desktop_settings_core::detect::{Component, Detection};
 use desktop_settings_gui::app::{
     AshellField, ButtonField, ConfirmKind, CustomModuleField, GreetdField, NiriAnimationField,
-    NiriAnimationKind, NiriEnvField, NiriField, NiriLayerRuleField, NiriOutputField,
-    NiriRuleMatchField, NiriWindowRuleField, NiriWorkspaceField, RaffiField, RegreetField,
-    StasisActionField, StasisActionScope, StasisField, StasisListKind, VeilaField, VeilaListKind,
-    WebSearchField, WindowKind, page_bounds,
+    NiriAnimationKind, NiriEnvField, NiriField, NiriLayerRuleField, NiriLayoutField,
+    NiriOutputField, NiriRuleMatchField, NiriWindowRuleField, NiriWorkspaceField, RaffiField,
+    RegreetField, StasisActionField, StasisActionScope, StasisField, StasisListKind, VeilaField,
+    VeilaListKind, WebSearchField, WindowKind, page_bounds,
 };
 use desktop_settings_gui::{App, Args, Message, Section};
 use desktop_settings_model::ashell::AshellConfig;
@@ -4365,4 +4365,258 @@ fn raffi_addon_validation_failure_keeps_state_consistent() {
     assert_eq!(app.draft(Component::Raffi).unwrap(), before.as_slice());
     let _ = app.update(Message::Apply(Component::Raffi));
     assert_eq!(std::fs::read(&path).unwrap(), source);
+}
+
+#[test]
+fn niri_output_and_workspace_layout_override_gui_reaches_the_file() {
+    let source = r#"layout {
+    gaps 8
+}
+output "eDP-1" {
+    // keep output comment
+    layout {
+        gaps 8
+    }
+}
+workspace "web" {
+    // keep workspace comment
+    layout {
+        gaps 10
+    }
+}
+"#;
+    let invalid_path = temp_niri("niri-layout-override-invalid-gui", source.as_bytes());
+    let mut invalid_app = niri_app(invalid_path.clone());
+    let _ = invalid_app.update(Message::SelectComponent(Component::Niri));
+    let _ = invalid_app.update(Message::NiriOutputLayoutText(
+        0,
+        NiriLayoutField::Gaps,
+        "NaN".to_owned(),
+    ));
+    let _ = invalid_app.update(Message::Apply(Component::Niri));
+    assert_eq!(std::fs::read_to_string(&invalid_path).unwrap(), source);
+
+    let path = temp_niri("niri-layout-override-gui", source.as_bytes());
+    let mut app = niri_app(path.clone());
+    let _ = app.update(Message::SelectComponent(Component::Niri));
+    for (field, value) in [
+        (NiriLayoutField::Gaps, "14"),
+        (NiriLayoutField::BorderWidth, "2"),
+        (NiriLayoutField::BorderActiveColor, "#112233"),
+        (
+            NiriLayoutField::BorderActiveGradient,
+            "from=\"#000000\" to=\"#ffffff\" angle=90 relative-to=\"window\" in=\"oklab\"",
+        ),
+        (NiriLayoutField::FocusRingWidth, "3"),
+        (NiriLayoutField::ShadowOffsetX, "4"),
+        (NiriLayoutField::ShadowOffsetY, "-5"),
+        (NiriLayoutField::ShadowSoftness, "8"),
+        (NiriLayoutField::ShadowSpread, "2"),
+        (NiriLayoutField::ShadowColor, "#00000080"),
+        (NiriLayoutField::TabIndicatorGap, "4"),
+        (NiriLayoutField::TabIndicatorWidth, "2"),
+        (NiriLayoutField::TabIndicatorLength, "0.75"),
+        (NiriLayoutField::TabIndicatorPosition, "right"),
+        (NiriLayoutField::TabIndicatorCornerRadius, "8"),
+        (NiriLayoutField::TabIndicatorActiveColor, "#aa0000"),
+        (
+            NiriLayoutField::TabIndicatorActiveGradient,
+            "from=\"#000000\" to=\"#ffffff\" in=\"oklab\"",
+        ),
+        (NiriLayoutField::InsertHintColor, "#ffcc0080"),
+        (
+            NiriLayoutField::InsertHintGradient,
+            "from=\"#000000\" to=\"#ffffff\"",
+        ),
+        (
+            NiriLayoutField::PresetColumnWidths,
+            "proportion 0.5, fixed 1920",
+        ),
+        (NiriLayoutField::DefaultColumnWidth, "fixed:1200"),
+        (NiriLayoutField::PresetWindowHeights, "proportion 0.25"),
+        (NiriLayoutField::CenterFocusedColumn, "on-overflow"),
+        (NiriLayoutField::DefaultColumnDisplay, "tabbed"),
+        (NiriLayoutField::BackgroundColor, "#003300"),
+        (NiriLayoutField::StrutLeft, "10"),
+        (NiriLayoutField::StrutTop, "20"),
+    ] {
+        let _ = app.update(Message::NiriOutputLayoutText(0, field, value.to_owned()));
+    }
+    for field in [
+        NiriLayoutField::BorderOn,
+        NiriLayoutField::FocusRingOff,
+        NiriLayoutField::ShadowOn,
+        NiriLayoutField::ShadowDrawBehind,
+        NiriLayoutField::TabIndicatorOn,
+        NiriLayoutField::TabIndicatorHideSingle,
+        NiriLayoutField::TabIndicatorPlaceWithinColumn,
+        NiriLayoutField::InsertHintOn,
+        NiriLayoutField::AlwaysCenterSingleColumn,
+        NiriLayoutField::EmptyWorkspaceAboveFirst,
+    ] {
+        let _ = app.update(Message::NiriOutputLayoutBool(0, field, true));
+    }
+    for (field, value) in [
+        (NiriLayoutField::Gaps, "20"),
+        (NiriLayoutField::BorderWidth, "5"),
+        (NiriLayoutField::BorderActiveColor, "#123456"),
+        (NiriLayoutField::FocusRingWidth, "6"),
+        (NiriLayoutField::ShadowSoftness, "9"),
+        (NiriLayoutField::TabIndicatorGap, "7"),
+        (NiriLayoutField::PresetColumnWidths, "proportion 0.5"),
+        (NiriLayoutField::DefaultColumnWidth, "proportion:0.5"),
+        (NiriLayoutField::CenterFocusedColumn, "always"),
+        (NiriLayoutField::BackgroundColor, "#010203"),
+        (NiriLayoutField::StrutTop, "22"),
+    ] {
+        let _ = app.update(Message::NiriWorkspaceLayoutText(0, field, value.to_owned()));
+    }
+    let _ = app.update(Message::NiriWorkspaceLayoutBool(
+        0,
+        NiriLayoutField::AlwaysCenterSingleColumn,
+        true,
+    ));
+    let _ = app.update(Message::NiriWorkspaceLayoutBool(
+        0,
+        NiriLayoutField::TabIndicatorHideSingle,
+        true,
+    ));
+    let _ = app.update(Message::Apply(Component::Niri));
+
+    let rendered = std::fs::read_to_string(&path).unwrap();
+    assert!(rendered.contains("// keep output comment"), "{rendered}");
+    assert!(rendered.contains("// keep workspace comment"), "{rendered}");
+    let parsed = NiriConfig::parse(rendered).expect("parse GUI layout overrides");
+    let values = parsed.values();
+    let layout = values.outputs[0].layout.as_ref().expect("output layout");
+    assert_eq!(layout.gaps, Some(14.0));
+    assert_eq!(
+        layout.border.as_ref().and_then(|border| border.width),
+        Some(2.0)
+    );
+    assert_eq!(
+        layout
+            .border
+            .as_ref()
+            .and_then(|border| border.active_color.as_deref()),
+        Some("#112233")
+    );
+    let gradient = layout
+        .border
+        .as_ref()
+        .and_then(|border| border.active_gradient.as_ref())
+        .expect("output gradient");
+    assert_eq!(gradient.from.as_deref(), Some("#000000"));
+    assert_eq!(gradient.to.as_deref(), Some("#ffffff"));
+    assert_eq!(gradient.angle, Some(90));
+    assert_eq!(gradient.relative_to.as_deref(), Some("window"));
+    assert_eq!(gradient.in_.as_deref(), Some("oklab"));
+    let shadow = layout.shadow.as_ref().expect("output shadow");
+    assert_eq!(
+        shadow.offset.as_ref().and_then(|offset| offset.x),
+        Some(4.0)
+    );
+    assert_eq!(
+        shadow.offset.as_ref().and_then(|offset| offset.y),
+        Some(-5.0)
+    );
+    assert_eq!(shadow.on, Some(true));
+    assert_eq!(shadow.draw_behind_window, Some(true));
+    let tab = layout.tab_indicator.as_ref().expect("output tab");
+    assert_eq!(tab.gap, Some(4.0));
+    assert_eq!(tab.length_total_proportion, Some(0.75));
+    assert_eq!(tab.position.as_deref(), Some("right"));
+    assert_eq!(tab.hide_when_single_tab, Some(true));
+    assert!(tab.active_gradient.is_some());
+    let insert = layout.insert_hint.as_ref().expect("output insert hint");
+    assert_eq!(insert.on, Some(true));
+    assert_eq!(insert.color.as_deref(), Some("#ffcc0080"));
+    assert!(insert.gradient.is_some());
+    assert_eq!(
+        layout.preset_column_widths.as_deref().expect("presets"),
+        ["proportion 0.5", "fixed 1920"]
+    );
+    assert_eq!(
+        layout
+            .default_column_width
+            .as_ref()
+            .and_then(|size| size.fixed),
+        Some(1200)
+    );
+    assert_eq!(
+        layout.struts.as_ref().and_then(|struts| struts.left),
+        Some(10.0)
+    );
+    assert_eq!(layout.empty_workspace_above_first, Some(true));
+    assert_eq!(layout.background_color.as_deref(), Some("#003300"));
+
+    let workspace_layout = values.workspaces[0]
+        .layout
+        .as_ref()
+        .expect("workspace layout");
+    assert_eq!(workspace_layout.gaps, Some(20.0));
+    assert_eq!(
+        workspace_layout
+            .border
+            .as_ref()
+            .and_then(|border| border.width),
+        Some(5.0)
+    );
+    assert_eq!(
+        workspace_layout.center_focused_column.as_deref(),
+        Some("always")
+    );
+    assert_eq!(
+        workspace_layout
+            .struts
+            .as_ref()
+            .and_then(|struts| struts.top),
+        Some(22.0)
+    );
+    assert_eq!(workspace_layout.always_center_single_column, Some(true));
+    assert_eq!(
+        workspace_layout
+            .tab_indicator
+            .as_ref()
+            .and_then(|tab| tab.hide_when_single_tab),
+        Some(true)
+    );
+    assert!(workspace_layout.insert_hint.is_none());
+    assert!(workspace_layout.empty_workspace_above_first.is_none());
+
+    let _ = app.update(Message::NiriWorkspaceLayoutBool(
+        0,
+        NiriLayoutField::InsertHintOn,
+        true,
+    ));
+    let _ = app.update(Message::NiriWorkspaceLayoutBool(
+        0,
+        NiriLayoutField::EmptyWorkspaceAboveFirst,
+        true,
+    ));
+    let _ = app.update(Message::NiriWorkspaceLayoutText(
+        0,
+        NiriLayoutField::Gaps,
+        "21".to_owned(),
+    ));
+    let _ = app.update(Message::Apply(Component::Niri));
+    let parsed = NiriConfig::parse(std::fs::read_to_string(&path).unwrap())
+        .expect("parse after forbidden GUI message");
+    let workspace_layout = parsed.values().workspaces[0]
+        .layout
+        .as_ref()
+        .expect("workspace layout after forbidden message");
+    assert_eq!(workspace_layout.gaps, Some(21.0));
+    assert!(workspace_layout.insert_hint.is_none());
+    assert!(workspace_layout.empty_workspace_above_first.is_none());
+
+    let _ = app.update(Message::NiriOutputLayoutClear(0));
+    let _ = app.update(Message::NiriWorkspaceLayoutClear(0));
+    let _ = app.update(Message::Apply(Component::Niri));
+    let cleared = std::fs::read_to_string(&path).unwrap();
+    let parsed = NiriConfig::parse(&cleared).expect("parse cleared overrides");
+    assert!(parsed.values().outputs[0].layout.is_none());
+    assert!(parsed.values().workspaces[0].layout.is_none());
+    assert!(cleared.contains("// keep output comment"), "{cleared}");
+    assert!(cleared.contains("// keep workspace comment"), "{cleared}");
 }

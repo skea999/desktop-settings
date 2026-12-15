@@ -10,9 +10,11 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use super::values::{
     NiriAnimation, NiriBindAction, NiriBindArg, NiriDebug, NiriEdgeGesture, NiriEnvVar,
     NiriFloatingPosition, NiriGestures, NiriGradient, NiriHotCorners, NiriKeybind, NiriLayerRule,
-    NiriOutput, NiriPosition, NiriRuleMatch, NiriRuleShadow, NiriRuleShadowOffset, NiriRuleSize,
-    NiriSpawn, NiriSpring, NiriStruts, NiriSwitchEvents, NiriTabIndicatorRule, NiriTablet,
-    NiriTouch, NiriTrackpoint, NiriValues, NiriVrr, NiriWindowRule, NiriWorkspace,
+    NiriLayoutBorder, NiriLayoutInsertHint, NiriLayoutPart, NiriLayoutShadow,
+    NiriLayoutTabIndicator, NiriOutput, NiriPosition, NiriRuleMatch, NiriRuleShadow,
+    NiriRuleShadowOffset, NiriRuleSize, NiriSpawn, NiriSpring, NiriSwitchEvents,
+    NiriTabIndicatorRule, NiriTablet, NiriTouch, NiriTrackpoint, NiriValues, NiriVrr,
+    NiriWindowRule, NiriWorkspace,
 };
 use crate::error::Error;
 
@@ -140,13 +142,6 @@ fn apply_scalars(
     desired: &NiriValues,
     full_state: bool,
 ) {
-    apply_number_scalar(
-        document,
-        &["layout", "gaps"],
-        desired.layout_gaps,
-        current.layout_gaps,
-        full_state,
-    );
     let animations_on = desired.animations_on == Some(true);
     if scalar_changed(desired.animations_on, current.animations_on, full_state) {
         match desired.animations_on {
@@ -384,20 +379,6 @@ fn apply_scalars(
         current.keyboard_track_layout.as_deref(),
         full_state,
     );
-    apply_number_scalar(
-        document,
-        &["layout", "border", "width"],
-        desired.layout_border_width,
-        current.layout_border_width,
-        full_state,
-    );
-    apply_number_scalar(
-        document,
-        &["layout", "focus-ring", "width"],
-        desired.layout_focus_ring_width,
-        current.layout_focus_ring_width,
-        full_state,
-    );
     apply_string_scalar(
         document,
         &["screenshot-path"],
@@ -405,339 +386,517 @@ fn apply_scalars(
         current.screenshot_path.as_deref(),
         full_state,
     );
-    apply_struts(
-        document,
-        &current.layout_struts,
-        &desired.layout_struts,
-        full_state,
-    );
-    apply_layout_extras(document, current, desired, full_state);
+    apply_root_layout(document, current, desired, full_state);
     apply_animation_extras(document, current, desired, full_state);
     apply_input_extras(document, current, desired, full_state);
     apply_cursor_keyboard_extras(document, current, desired, full_state);
     apply_recent_extras(document, current, desired, full_state);
 }
 
-fn apply_layout_extras(
+fn apply_root_layout(
     document: &mut KdlDocument,
     current: &NiriValues,
     desired: &NiriValues,
     full_state: bool,
 ) {
+    let current = current.layout_part();
+    let desired = desired.layout_part();
+    if current == desired {
+        return;
+    }
+    let layout = ensure_node(document, "layout");
+    let children = layout.ensure_children();
+    apply_layout_part_children(children, &current, &desired, full_state, false);
+}
+
+fn apply_layout_override_node(
+    parent: &mut KdlNode,
+    current: Option<&NiriLayoutPart>,
+    desired: Option<&NiriLayoutPart>,
+) {
+    if current == desired {
+        return;
+    }
+    match desired {
+        None => {
+            if let Some(children) = parent.children_mut() {
+                remove_child_preserving_comments(children, "layout");
+            }
+        }
+        Some(desired) => {
+            let current = current.cloned().unwrap_or_default();
+            let children = parent.ensure_children();
+            let layout = ensure_child(children, "layout");
+            let inner = layout.ensure_children();
+            apply_layout_part_children(inner, &current, desired, true, true);
+        }
+    }
+}
+
+fn apply_layout_part_children(
+    children: &mut KdlDocument,
+    current: &NiriLayoutPart,
+    desired: &NiriLayoutPart,
+    full_state: bool,
+    explicit_flags: bool,
+) {
+    apply_number_scalar(children, &["gaps"], desired.gaps, current.gaps, full_state);
+    apply_layout_border(
+        children,
+        "border",
+        current.border.as_ref(),
+        desired.border.as_ref(),
+        full_state,
+    );
+    apply_layout_border(
+        children,
+        "focus-ring",
+        current.focus_ring.as_ref(),
+        desired.focus_ring.as_ref(),
+        full_state,
+    );
+    apply_layout_shadow(
+        children,
+        current.shadow.as_ref(),
+        desired.shadow.as_ref(),
+        full_state,
+    );
+    apply_layout_tab_indicator(
+        children,
+        current.tab_indicator.as_ref(),
+        desired.tab_indicator.as_ref(),
+        full_state,
+        explicit_flags,
+    );
+    apply_layout_insert_hint(
+        children,
+        current.insert_hint.as_ref(),
+        desired.insert_hint.as_ref(),
+        full_state,
+    );
+    if desired.preset_column_widths != current.preset_column_widths {
+        apply_preset_sizes(
+            children,
+            "preset-column-widths",
+            desired.preset_column_widths.as_deref(),
+        );
+    }
+    if desired.default_column_width != current.default_column_width {
+        apply_rule_size_child(
+            children,
+            "default-column-width",
+            current.default_column_width.as_ref(),
+            desired.default_column_width.as_ref(),
+        );
+    }
+    if desired.preset_window_heights != current.preset_window_heights {
+        apply_preset_sizes(
+            children,
+            "preset-window-heights",
+            desired.preset_window_heights.as_deref(),
+        );
+    }
+    apply_string_scalar(
+        children,
+        &["center-focused-column"],
+        desired.center_focused_column.as_deref(),
+        current.center_focused_column.as_deref(),
+        full_state,
+    );
+    if explicit_flags {
+        apply_bool_arg_scalar(
+            children,
+            &["always-center-single-column"],
+            desired.always_center_single_column,
+            current.always_center_single_column,
+            full_state,
+        );
+        apply_bool_arg_scalar(
+            children,
+            &["empty-workspace-above-first"],
+            desired.empty_workspace_above_first,
+            current.empty_workspace_above_first,
+            full_state,
+        );
+    } else {
+        apply_flag_scalar(
+            children,
+            &["always-center-single-column"],
+            desired.always_center_single_column,
+            current.always_center_single_column,
+            full_state,
+        );
+        apply_flag_scalar(
+            children,
+            &["empty-workspace-above-first"],
+            desired.empty_workspace_above_first,
+            current.empty_workspace_above_first,
+            full_state,
+        );
+    }
+    apply_string_scalar(
+        children,
+        &["default-column-display"],
+        desired.default_column_display.as_deref(),
+        current.default_column_display.as_deref(),
+        full_state,
+    );
+    apply_string_scalar(
+        children,
+        &["background-color"],
+        desired.background_color.as_deref(),
+        current.background_color.as_deref(),
+        full_state,
+    );
+    let current_struts = current.struts.clone().unwrap_or_default();
+    let desired_struts = desired.struts.clone().unwrap_or_default();
+    for (desired_value, current_value, name) in [
+        (desired_struts.left, current_struts.left, "left"),
+        (desired_struts.right, current_struts.right, "right"),
+        (desired_struts.top, current_struts.top, "top"),
+        (desired_struts.bottom, current_struts.bottom, "bottom"),
+    ] {
+        apply_number_scalar(
+            children,
+            &["struts", name],
+            desired_value,
+            current_value,
+            full_state,
+        );
+    }
+}
+
+fn apply_layout_border(
+    children: &mut KdlDocument,
+    group: &str,
+    current: Option<&NiriLayoutBorder>,
+    desired: Option<&NiriLayoutBorder>,
+    full_state: bool,
+) {
+    let current = current.cloned().unwrap_or_default();
+    let desired = desired.cloned().unwrap_or_default();
+    for (path, desired_value, current_value) in [
+        ("off", desired.off, current.off),
+        ("on", desired.on, current.on),
+    ] {
+        apply_flag_scalar(
+            children,
+            &[group, path],
+            desired_value,
+            current_value,
+            full_state,
+        );
+    }
+    apply_number_scalar(
+        children,
+        &[group, "width"],
+        desired.width,
+        current.width,
+        full_state,
+    );
     for (path, desired_value, current_value) in [
         (
-            &["layout", "border", "off"][..],
-            desired.layout_border_off,
-            current.layout_border_off,
+            "active-color",
+            desired.active_color.as_deref(),
+            current.active_color.as_deref(),
         ),
         (
-            &["layout", "border", "on"][..],
-            desired.layout_border_on,
-            current.layout_border_on,
+            "inactive-color",
+            desired.inactive_color.as_deref(),
+            current.inactive_color.as_deref(),
         ),
         (
-            &["layout", "focus-ring", "off"][..],
-            desired.layout_focus_ring_off,
-            current.layout_focus_ring_off,
-        ),
-        (
-            &["layout", "focus-ring", "on"][..],
-            desired.layout_focus_ring_on,
-            current.layout_focus_ring_on,
-        ),
-        (
-            &["layout", "shadow", "off"][..],
-            desired.layout_shadow_off,
-            current.layout_shadow_off,
-        ),
-        (
-            &["layout", "shadow", "on"][..],
-            desired.layout_shadow_on,
-            current.layout_shadow_on,
-        ),
-        (
-            &["layout", "tab-indicator", "off"][..],
-            desired.layout_tab_indicator_off,
-            current.layout_tab_indicator_off,
-        ),
-        (
-            &["layout", "tab-indicator", "on"][..],
-            desired.layout_tab_indicator_on,
-            current.layout_tab_indicator_on,
-        ),
-        (
-            &["layout", "tab-indicator", "hide-when-single-tab"][..],
-            desired.layout_tab_indicator_hide_when_single_tab,
-            current.layout_tab_indicator_hide_when_single_tab,
-        ),
-        (
-            &["layout", "tab-indicator", "place-within-column"][..],
-            desired.layout_tab_indicator_place_within_column,
-            current.layout_tab_indicator_place_within_column,
-        ),
-        (
-            &["layout", "insert-hint", "off"][..],
-            desired.layout_insert_hint_off,
-            current.layout_insert_hint_off,
-        ),
-        (
-            &["layout", "insert-hint", "on"][..],
-            desired.layout_insert_hint_on,
-            current.layout_insert_hint_on,
-        ),
-        (
-            &["layout", "always-center-single-column"][..],
-            desired.layout_always_center_single_column,
-            current.layout_always_center_single_column,
-        ),
-        (
-            &["layout", "empty-workspace-above-first"][..],
-            desired.layout_empty_workspace_above_first,
-            current.layout_empty_workspace_above_first,
+            "urgent-color",
+            desired.urgent_color.as_deref(),
+            current.urgent_color.as_deref(),
         ),
     ] {
-        apply_flag_scalar(document, path, desired_value, current_value, full_state);
+        apply_string_scalar(
+            children,
+            &[group, path],
+            desired_value,
+            current_value,
+            full_state,
+        );
     }
-    apply_bool_arg_scalar(
-        document,
-        &["layout", "shadow", "draw-behind-window"],
-        desired.layout_shadow_draw_behind_window,
-        current.layout_shadow_draw_behind_window,
-        full_state,
-    );
-    for (path, desired_value, current_value) in [
-        (
-            &["layout", "border", "active-color"][..],
-            desired.layout_border_active_color.as_deref(),
-            current.layout_border_active_color.as_deref(),
-        ),
-        (
-            &["layout", "border", "inactive-color"][..],
-            desired.layout_border_inactive_color.as_deref(),
-            current.layout_border_inactive_color.as_deref(),
-        ),
-        (
-            &["layout", "border", "urgent-color"][..],
-            desired.layout_border_urgent_color.as_deref(),
-            current.layout_border_urgent_color.as_deref(),
-        ),
-        (
-            &["layout", "focus-ring", "active-color"][..],
-            desired.layout_focus_ring_active_color.as_deref(),
-            current.layout_focus_ring_active_color.as_deref(),
-        ),
-        (
-            &["layout", "focus-ring", "inactive-color"][..],
-            desired.layout_focus_ring_inactive_color.as_deref(),
-            current.layout_focus_ring_inactive_color.as_deref(),
-        ),
-        (
-            &["layout", "focus-ring", "urgent-color"][..],
-            desired.layout_focus_ring_urgent_color.as_deref(),
-            current.layout_focus_ring_urgent_color.as_deref(),
-        ),
-        (
-            &["layout", "shadow", "color"][..],
-            desired.layout_shadow_color.as_deref(),
-            current.layout_shadow_color.as_deref(),
-        ),
-        (
-            &["layout", "shadow", "inactive-color"][..],
-            desired.layout_shadow_inactive_color.as_deref(),
-            current.layout_shadow_inactive_color.as_deref(),
-        ),
-        (
-            &["layout", "tab-indicator", "position"][..],
-            desired.layout_tab_indicator_position.as_deref(),
-            current.layout_tab_indicator_position.as_deref(),
-        ),
-        (
-            &["layout", "tab-indicator", "active-color"][..],
-            desired.layout_tab_indicator_active_color.as_deref(),
-            current.layout_tab_indicator_active_color.as_deref(),
-        ),
-        (
-            &["layout", "tab-indicator", "inactive-color"][..],
-            desired.layout_tab_indicator_inactive_color.as_deref(),
-            current.layout_tab_indicator_inactive_color.as_deref(),
-        ),
-        (
-            &["layout", "tab-indicator", "urgent-color"][..],
-            desired.layout_tab_indicator_urgent_color.as_deref(),
-            current.layout_tab_indicator_urgent_color.as_deref(),
-        ),
-        (
-            &["layout", "insert-hint", "color"][..],
-            desired.layout_insert_hint_color.as_deref(),
-            current.layout_insert_hint_color.as_deref(),
-        ),
-        (
-            &["layout", "center-focused-column"][..],
-            desired.layout_center_focused_column.as_deref(),
-            current.layout_center_focused_column.as_deref(),
-        ),
-        (
-            &["layout", "default-column-display"][..],
-            desired.layout_default_column_display.as_deref(),
-            current.layout_default_column_display.as_deref(),
-        ),
-        (
-            &["layout", "background-color"][..],
-            desired.layout_background_color.as_deref(),
-            current.layout_background_color.as_deref(),
-        ),
-    ] {
-        apply_string_scalar(document, path, desired_value, current_value, full_state);
-    }
-    for (path, desired_value, current_value) in [
-        (
-            &["layout", "shadow", "softness"][..],
-            desired.layout_shadow_softness,
-            current.layout_shadow_softness,
-        ),
-        (
-            &["layout", "shadow", "spread"][..],
-            desired.layout_shadow_spread,
-            current.layout_shadow_spread,
-        ),
-        (
-            &["layout", "tab-indicator", "gap"][..],
-            desired.layout_tab_indicator_gap,
-            current.layout_tab_indicator_gap,
-        ),
-        (
-            &["layout", "tab-indicator", "width"][..],
-            desired.layout_tab_indicator_width,
-            current.layout_tab_indicator_width,
-        ),
-        (
-            &["layout", "tab-indicator", "gaps-between-tabs"][..],
-            desired.layout_tab_indicator_gaps_between_tabs,
-            current.layout_tab_indicator_gaps_between_tabs,
-        ),
-        (
-            &["layout", "tab-indicator", "corner-radius"][..],
-            desired.layout_tab_indicator_corner_radius,
-            current.layout_tab_indicator_corner_radius,
-        ),
-    ] {
-        apply_number_scalar(document, path, desired_value, current_value, full_state);
-    }
-    apply_property_number_scalar(
-        document,
-        &["layout", "shadow", "offset"],
-        "x",
-        desired.layout_shadow_offset_x,
-        current.layout_shadow_offset_x,
-        full_state,
-    );
-    apply_property_number_scalar(
-        document,
-        &["layout", "shadow", "offset"],
-        "y",
-        desired.layout_shadow_offset_y,
-        current.layout_shadow_offset_y,
-        full_state,
-    );
-    apply_property_number_scalar(
-        document,
-        &["layout", "tab-indicator", "length"],
-        "total-proportion",
-        desired.layout_tab_indicator_length_total_proportion,
-        current.layout_tab_indicator_length_total_proportion,
-        full_state,
-    );
     for (path, current_gradient, desired_gradient) in [
         (
-            &["layout", "border", "active-gradient"][..],
-            current.layout_border_active_gradient.as_ref(),
-            desired.layout_border_active_gradient.as_ref(),
+            "active-gradient",
+            current.active_gradient.as_ref(),
+            desired.active_gradient.as_ref(),
         ),
         (
-            &["layout", "border", "inactive-gradient"][..],
-            current.layout_border_inactive_gradient.as_ref(),
-            desired.layout_border_inactive_gradient.as_ref(),
+            "inactive-gradient",
+            current.inactive_gradient.as_ref(),
+            desired.inactive_gradient.as_ref(),
         ),
         (
-            &["layout", "border", "urgent-gradient"][..],
-            current.layout_border_urgent_gradient.as_ref(),
-            desired.layout_border_urgent_gradient.as_ref(),
-        ),
-        (
-            &["layout", "focus-ring", "active-gradient"][..],
-            current.layout_focus_ring_active_gradient.as_ref(),
-            desired.layout_focus_ring_active_gradient.as_ref(),
-        ),
-        (
-            &["layout", "focus-ring", "inactive-gradient"][..],
-            current.layout_focus_ring_inactive_gradient.as_ref(),
-            desired.layout_focus_ring_inactive_gradient.as_ref(),
-        ),
-        (
-            &["layout", "focus-ring", "urgent-gradient"][..],
-            current.layout_focus_ring_urgent_gradient.as_ref(),
-            desired.layout_focus_ring_urgent_gradient.as_ref(),
-        ),
-        (
-            &["layout", "tab-indicator", "active-gradient"][..],
-            current.layout_tab_indicator_active_gradient.as_ref(),
-            desired.layout_tab_indicator_active_gradient.as_ref(),
-        ),
-        (
-            &["layout", "tab-indicator", "inactive-gradient"][..],
-            current.layout_tab_indicator_inactive_gradient.as_ref(),
-            desired.layout_tab_indicator_inactive_gradient.as_ref(),
-        ),
-        (
-            &["layout", "tab-indicator", "urgent-gradient"][..],
-            current.layout_tab_indicator_urgent_gradient.as_ref(),
-            desired.layout_tab_indicator_urgent_gradient.as_ref(),
-        ),
-        (
-            &["layout", "insert-hint", "gradient"][..],
-            current.layout_insert_hint_gradient.as_ref(),
-            desired.layout_insert_hint_gradient.as_ref(),
+            "urgent-gradient",
+            current.urgent_gradient.as_ref(),
+            desired.urgent_gradient.as_ref(),
         ),
     ] {
         apply_gradient_at(
-            document,
-            path,
+            children,
+            &[group, path],
             current_gradient,
             desired_gradient,
             full_state,
         );
     }
-    if desired.layout_preset_column_widths != current.layout_preset_column_widths {
-        apply_preset_sizes(
-            document,
-            "preset-column-widths",
-            desired.layout_preset_column_widths.as_deref(),
-        );
-    }
-    if desired.layout_preset_window_heights != current.layout_preset_window_heights {
-        apply_preset_sizes(
-            document,
-            "preset-window-heights",
-            desired.layout_preset_window_heights.as_deref(),
-        );
-    }
-    if desired.layout_default_column_width != current.layout_default_column_width {
-        let layout = ensure_node(document, "layout");
-        let children = layout.ensure_children();
-        apply_rule_size_child(
+}
+
+fn apply_layout_shadow(
+    children: &mut KdlDocument,
+    current: Option<&NiriLayoutShadow>,
+    desired: Option<&NiriLayoutShadow>,
+    full_state: bool,
+) {
+    let current = current.cloned().unwrap_or_default();
+    let desired = desired.cloned().unwrap_or_default();
+    for (path, desired_value, current_value) in [
+        ("off", desired.off, current.off),
+        ("on", desired.on, current.on),
+    ] {
+        apply_flag_scalar(
             children,
-            "default-column-width",
-            current.layout_default_column_width.as_ref(),
-            desired.layout_default_column_width.as_ref(),
+            &["shadow", path],
+            desired_value,
+            current_value,
+            full_state,
+        );
+    }
+    let current_offset = current.offset.clone().unwrap_or_default();
+    let desired_offset = desired.offset.clone().unwrap_or_default();
+    for (property, desired_value, current_value) in [
+        ("x", desired_offset.x, current_offset.x),
+        ("y", desired_offset.y, current_offset.y),
+    ] {
+        apply_property_number_scalar(
+            children,
+            &["shadow", "offset"],
+            property,
+            desired_value,
+            current_value,
+            full_state,
+        );
+    }
+    for (path, desired_value, current_value) in [
+        ("softness", desired.softness, current.softness),
+        ("spread", desired.spread, current.spread),
+    ] {
+        apply_number_scalar(
+            children,
+            &["shadow", path],
+            desired_value,
+            current_value,
+            full_state,
+        );
+    }
+    apply_bool_arg_scalar(
+        children,
+        &["shadow", "draw-behind-window"],
+        desired.draw_behind_window,
+        current.draw_behind_window,
+        full_state,
+    );
+    for (path, desired_value, current_value) in [
+        ("color", desired.color.as_deref(), current.color.as_deref()),
+        (
+            "inactive-color",
+            desired.inactive_color.as_deref(),
+            current.inactive_color.as_deref(),
+        ),
+    ] {
+        apply_string_scalar(
+            children,
+            &["shadow", path],
+            desired_value,
+            current_value,
+            full_state,
         );
     }
 }
 
-fn apply_preset_sizes(document: &mut KdlDocument, name: &str, sizes: Option<&[String]>) {
+fn apply_layout_tab_indicator(
+    children: &mut KdlDocument,
+    current: Option<&NiriLayoutTabIndicator>,
+    desired: Option<&NiriLayoutTabIndicator>,
+    full_state: bool,
+    explicit_flags: bool,
+) {
+    let current = current.cloned().unwrap_or_default();
+    let desired = desired.cloned().unwrap_or_default();
+    for (path, desired_value, current_value) in [
+        ("off", desired.off, current.off),
+        ("on", desired.on, current.on),
+    ] {
+        apply_flag_scalar(
+            children,
+            &["tab-indicator", path],
+            desired_value,
+            current_value,
+            full_state,
+        );
+    }
+    for (path, desired_value, current_value) in [
+        (
+            "hide-when-single-tab",
+            desired.hide_when_single_tab,
+            current.hide_when_single_tab,
+        ),
+        (
+            "place-within-column",
+            desired.place_within_column,
+            current.place_within_column,
+        ),
+    ] {
+        if explicit_flags {
+            apply_bool_arg_scalar(
+                children,
+                &["tab-indicator", path],
+                desired_value,
+                current_value,
+                full_state,
+            );
+        } else {
+            apply_flag_scalar(
+                children,
+                &["tab-indicator", path],
+                desired_value,
+                current_value,
+                full_state,
+            );
+        }
+    }
+    for (path, desired_value, current_value) in [
+        ("gap", desired.gap, current.gap),
+        ("width", desired.width, current.width),
+        (
+            "gaps-between-tabs",
+            desired.gaps_between_tabs,
+            current.gaps_between_tabs,
+        ),
+        (
+            "corner-radius",
+            desired.corner_radius,
+            current.corner_radius,
+        ),
+    ] {
+        apply_number_scalar(
+            children,
+            &["tab-indicator", path],
+            desired_value,
+            current_value,
+            full_state,
+        );
+    }
+    apply_property_number_scalar(
+        children,
+        &["tab-indicator", "length"],
+        "total-proportion",
+        desired.length_total_proportion,
+        current.length_total_proportion,
+        full_state,
+    );
+    apply_string_scalar(
+        children,
+        &["tab-indicator", "position"],
+        desired.position.as_deref(),
+        current.position.as_deref(),
+        full_state,
+    );
+    for (path, desired_value, current_value) in [
+        (
+            "active-color",
+            desired.active_color.as_deref(),
+            current.active_color.as_deref(),
+        ),
+        (
+            "inactive-color",
+            desired.inactive_color.as_deref(),
+            current.inactive_color.as_deref(),
+        ),
+        (
+            "urgent-color",
+            desired.urgent_color.as_deref(),
+            current.urgent_color.as_deref(),
+        ),
+    ] {
+        apply_string_scalar(
+            children,
+            &["tab-indicator", path],
+            desired_value,
+            current_value,
+            full_state,
+        );
+    }
+    for (path, current_gradient, desired_gradient) in [
+        (
+            "active-gradient",
+            current.active_gradient.as_ref(),
+            desired.active_gradient.as_ref(),
+        ),
+        (
+            "inactive-gradient",
+            current.inactive_gradient.as_ref(),
+            desired.inactive_gradient.as_ref(),
+        ),
+        (
+            "urgent-gradient",
+            current.urgent_gradient.as_ref(),
+            desired.urgent_gradient.as_ref(),
+        ),
+    ] {
+        apply_gradient_at(
+            children,
+            &["tab-indicator", path],
+            current_gradient,
+            desired_gradient,
+            full_state,
+        );
+    }
+}
+
+fn apply_layout_insert_hint(
+    children: &mut KdlDocument,
+    current: Option<&NiriLayoutInsertHint>,
+    desired: Option<&NiriLayoutInsertHint>,
+    full_state: bool,
+) {
+    let current = current.cloned().unwrap_or_default();
+    let desired = desired.cloned().unwrap_or_default();
+    for (path, desired_value, current_value) in [
+        ("off", desired.off, current.off),
+        ("on", desired.on, current.on),
+    ] {
+        apply_flag_scalar(
+            children,
+            &["insert-hint", path],
+            desired_value,
+            current_value,
+            full_state,
+        );
+    }
+    apply_string_scalar(
+        children,
+        &["insert-hint", "color"],
+        desired.color.as_deref(),
+        current.color.as_deref(),
+        full_state,
+    );
+    apply_gradient_at(
+        children,
+        &["insert-hint", "gradient"],
+        current.gradient.as_ref(),
+        desired.gradient.as_ref(),
+        full_state,
+    );
+}
+
+fn apply_preset_sizes(children: &mut KdlDocument, name: &str, sizes: Option<&[String]>) {
     match sizes {
         Some(sizes) => {
-            let layout = ensure_node(document, "layout");
-            let children = layout.ensure_children();
             let group = ensure_child(children, name);
             let inner = group.ensure_children();
             let desired = sizes
@@ -755,14 +914,7 @@ fn apply_preset_sizes(document: &mut KdlDocument, name: &str, sizes: Option<&[St
                 },
             );
         }
-        None => {
-            if let Some(layout) = document
-                .get_mut("layout")
-                .and_then(|node| node.children_mut().as_mut())
-            {
-                remove_child_preserving_comments(layout, name);
-            }
-        }
+        None => remove_child_preserving_comments(children, name),
     }
 }
 
@@ -1447,28 +1599,6 @@ fn update_switch_event_node(node: &mut KdlNode, prototype: &KdlNode) {
     }
 }
 
-fn apply_struts(
-    document: &mut KdlDocument,
-    current: &NiriStruts,
-    desired: &NiriStruts,
-    full_state: bool,
-) {
-    for (desired, current, name) in [
-        (desired.left, current.left, "left"),
-        (desired.right, current.right, "right"),
-        (desired.top, current.top, "top"),
-        (desired.bottom, current.bottom, "bottom"),
-    ] {
-        apply_number_scalar(
-            document,
-            &["layout", "struts", name],
-            desired,
-            current,
-            full_state,
-        );
-    }
-}
-
 fn apply_outputs(document: &mut KdlDocument, current: &[NiriOutput], desired: &[NiriOutput]) {
     let names: Vec<&str> = desired.iter().map(|output| output.name.as_str()).collect();
     document.nodes_mut().retain(|node| {
@@ -1580,6 +1710,13 @@ fn apply_outputs(document: &mut KdlDocument, current: &[NiriOutput], desired: &[
                 Some(tokens) => set_output_modeline(node, tokens),
                 None => remove_child(node, "modeline"),
             }
+        }
+        if previous.map_or(output.layout.is_some(), |item| item.layout != output.layout) {
+            apply_layout_override_node(
+                node,
+                previous.and_then(|item| item.layout.as_ref()),
+                output.layout.as_ref(),
+            );
         }
     }
     let desired_names: Vec<String> = desired.iter().map(|output| output.name.clone()).collect();
@@ -2157,16 +2294,6 @@ fn ensure_path<'a>(document: &'a mut KdlDocument, path: &[&str]) -> &'a mut KdlN
     }
 }
 
-fn document_node<'a>(document: &'a KdlDocument, path: &[&str]) -> Option<&'a KdlNode> {
-    let (first, rest) = path.split_first()?;
-    let node = document.get(first)?;
-    if rest.is_empty() {
-        Some(node)
-    } else {
-        document_node(node.children()?, rest)
-    }
-}
-
 fn document_node_mut<'a>(document: &'a mut KdlDocument, path: &[&str]) -> Option<&'a mut KdlNode> {
     let (first, rest) = path.split_first()?;
     let node = document.get_mut(first)?;
@@ -2466,22 +2593,371 @@ fn apply_property_string_scalar(
     }
 }
 
+fn layout_child_exists(layout_node: Option<&KdlNode>, path: &[&str]) -> bool {
+    let mut children = layout_node.and_then(|node| node.children());
+    for (index, segment) in path.iter().enumerate() {
+        let Some(document) = children else {
+            return false;
+        };
+        let Some(node) = document.get(segment) else {
+            return false;
+        };
+        if index + 1 == path.len() {
+            return true;
+        }
+        children = node.children();
+    }
+    false
+}
+
+fn validate_layout_gradient(
+    layout_node: Option<&KdlNode>,
+    name: &str,
+    path: &[&str],
+    current: Option<&NiriGradient>,
+    desired: Option<&NiriGradient>,
+) -> Result<(), Error> {
+    if let Some(gradient) = desired {
+        super::validate_gradient(gradient, name).map_err(Error::Invalid)?;
+        check_unmodeled_gradient(name, current, layout_child_exists(layout_node, path))?;
+    }
+    Ok(())
+}
+
+fn validate_layout_border_group(
+    layout_node: Option<&KdlNode>,
+    prefix: &str,
+    group: &str,
+    desired: Option<&NiriLayoutBorder>,
+    current: Option<&NiriLayoutBorder>,
+) -> Result<(), Error> {
+    let desired = desired.cloned().unwrap_or_default();
+    let current = current.cloned().unwrap_or_default();
+    check_exclusive(desired.off, desired.on, prefix)?;
+    check_number(desired.width, 0.0, 65535.0, &format!("{prefix}.width"))?;
+    for (value, max, name) in [
+        (
+            desired.active_color.as_deref(),
+            128,
+            format!("{prefix}.active-color"),
+        ),
+        (
+            desired.inactive_color.as_deref(),
+            128,
+            format!("{prefix}.inactive-color"),
+        ),
+        (
+            desired.urgent_color.as_deref(),
+            128,
+            format!("{prefix}.urgent-color"),
+        ),
+    ] {
+        check_optional_string(value, max, &name)?;
+    }
+    for (suffix, current_gradient, desired_gradient) in [
+        (
+            "active-gradient",
+            current.active_gradient.as_ref(),
+            desired.active_gradient.as_ref(),
+        ),
+        (
+            "inactive-gradient",
+            current.inactive_gradient.as_ref(),
+            desired.inactive_gradient.as_ref(),
+        ),
+        (
+            "urgent-gradient",
+            current.urgent_gradient.as_ref(),
+            desired.urgent_gradient.as_ref(),
+        ),
+    ] {
+        validate_layout_gradient(
+            layout_node,
+            &format!("{prefix}.{suffix}"),
+            &[group, suffix],
+            current_gradient,
+            desired_gradient,
+        )?;
+    }
+    Ok(())
+}
+
+fn validate_layout_part(
+    layout_node: Option<&KdlNode>,
+    desired: &NiriLayoutPart,
+    current: &NiriLayoutPart,
+    name: &str,
+    workspace: bool,
+) -> Result<(), Error> {
+    if workspace && let Some(field) = desired.workspace_forbidden_field() {
+        return Err(Error::Invalid(format!("{name} does not allow {field}")));
+    }
+    check_number(desired.gaps, 0.0, 65535.0, &format!("{name}.gaps"))?;
+    validate_layout_border_group(
+        layout_node,
+        &format!("{name}.border"),
+        "border",
+        desired.border.as_ref(),
+        current.border.as_ref(),
+    )?;
+    validate_layout_border_group(
+        layout_node,
+        &format!("{name}.focus-ring"),
+        "focus-ring",
+        desired.focus_ring.as_ref(),
+        current.focus_ring.as_ref(),
+    )?;
+    let shadow = desired.shadow.clone().unwrap_or_default();
+    check_exclusive(shadow.off, shadow.on, &format!("{name}.shadow"))?;
+    check_number(
+        shadow.offset.as_ref().and_then(|offset| offset.x),
+        -65535.0,
+        65535.0,
+        &format!("{name}.shadow.offset.x"),
+    )?;
+    check_number(
+        shadow.offset.as_ref().and_then(|offset| offset.y),
+        -65535.0,
+        65535.0,
+        &format!("{name}.shadow.offset.y"),
+    )?;
+    check_number(
+        shadow.softness,
+        0.0,
+        1024.0,
+        &format!("{name}.shadow.softness"),
+    )?;
+    check_number(
+        shadow.spread,
+        -1024.0,
+        1024.0,
+        &format!("{name}.shadow.spread"),
+    )?;
+    check_optional_string(
+        shadow.color.as_deref(),
+        128,
+        &format!("{name}.shadow.color"),
+    )?;
+    check_optional_string(
+        shadow.inactive_color.as_deref(),
+        128,
+        &format!("{name}.shadow.inactive-color"),
+    )?;
+    let tab = desired.tab_indicator.clone().unwrap_or_default();
+    check_exclusive(tab.off, tab.on, &format!("{name}.tab-indicator"))?;
+    check_number(
+        tab.gap,
+        -65535.0,
+        65535.0,
+        &format!("{name}.tab-indicator.gap"),
+    )?;
+    check_number(
+        tab.width,
+        0.0,
+        65535.0,
+        &format!("{name}.tab-indicator.width"),
+    )?;
+    check_number(
+        tab.length_total_proportion,
+        0.0,
+        1.0,
+        &format!("{name}.tab-indicator.length.total-proportion"),
+    )?;
+    check_number(
+        tab.gaps_between_tabs,
+        0.0,
+        65535.0,
+        &format!("{name}.tab-indicator.gaps-between-tabs"),
+    )?;
+    check_number(
+        tab.corner_radius,
+        0.0,
+        65535.0,
+        &format!("{name}.tab-indicator.corner-radius"),
+    )?;
+    check_optional_string(
+        tab.position.as_deref(),
+        32,
+        &format!("{name}.tab-indicator.position"),
+    )?;
+    for (value, name_suffix) in [
+        (&tab.active_color, "active-color"),
+        (&tab.inactive_color, "inactive-color"),
+        (&tab.urgent_color, "urgent-color"),
+    ] {
+        check_optional_string(
+            value.as_deref(),
+            128,
+            &format!("{name}.tab-indicator.{name_suffix}"),
+        )?;
+    }
+    for (suffix, current_gradient, desired_gradient) in [
+        (
+            "active-gradient",
+            current
+                .tab_indicator
+                .as_ref()
+                .and_then(|group| group.active_gradient.as_ref()),
+            tab.active_gradient.as_ref(),
+        ),
+        (
+            "inactive-gradient",
+            current
+                .tab_indicator
+                .as_ref()
+                .and_then(|group| group.inactive_gradient.as_ref()),
+            tab.inactive_gradient.as_ref(),
+        ),
+        (
+            "urgent-gradient",
+            current
+                .tab_indicator
+                .as_ref()
+                .and_then(|group| group.urgent_gradient.as_ref()),
+            tab.urgent_gradient.as_ref(),
+        ),
+    ] {
+        validate_layout_gradient(
+            layout_node,
+            &format!("{name}.tab-indicator.{suffix}"),
+            &["tab-indicator", suffix],
+            current_gradient,
+            desired_gradient,
+        )?;
+    }
+    let insert = desired.insert_hint.clone().unwrap_or_default();
+    check_exclusive(insert.off, insert.on, &format!("{name}.insert-hint"))?;
+    check_optional_string(
+        insert.color.as_deref(),
+        128,
+        &format!("{name}.insert-hint.color"),
+    )?;
+    validate_layout_gradient(
+        layout_node,
+        &format!("{name}.insert-hint.gradient"),
+        &["insert-hint", "gradient"],
+        current
+            .insert_hint
+            .as_ref()
+            .and_then(|group| group.gradient.as_ref()),
+        insert.gradient.as_ref(),
+    )?;
+    validate_preset_sizes(
+        desired.preset_column_widths.as_deref(),
+        &format!("{name}.preset-column-widths"),
+    )?;
+    validate_rule_size(
+        desired.default_column_width.as_ref(),
+        &format!("{name}.default-column-width"),
+    )?;
+    validate_preset_sizes(
+        desired.preset_window_heights.as_deref(),
+        &format!("{name}.preset-window-heights"),
+    )?;
+    check_optional_string(
+        desired.center_focused_column.as_deref(),
+        32,
+        &format!("{name}.center-focused-column"),
+    )?;
+    check_optional_string(
+        desired.default_column_display.as_deref(),
+        32,
+        &format!("{name}.default-column-display"),
+    )?;
+    check_optional_string(
+        desired.background_color.as_deref(),
+        128,
+        &format!("{name}.background-color"),
+    )?;
+    let struts = desired.struts.clone().unwrap_or_default();
+    for (value, suffix) in [
+        (struts.left, "left"),
+        (struts.right, "right"),
+        (struts.top, "top"),
+        (struts.bottom, "bottom"),
+    ] {
+        check_number(value, -65535.0, 65535.0, &format!("{name}.struts.{suffix}"))?;
+    }
+    Ok(())
+}
+
+fn validate_layout_overrides(
+    document: &KdlDocument,
+    values: &NiriValues,
+    current: &NiriValues,
+) -> Result<(), Error> {
+    validate_layout_part(
+        document.get("layout"),
+        &values.layout_part(),
+        &current.layout_part(),
+        "layout",
+        false,
+    )?;
+    for output in &values.outputs {
+        let Some(desired) = output.layout.as_ref() else {
+            continue;
+        };
+        let current_layout = current
+            .outputs
+            .iter()
+            .find(|item| item.name == output.name)
+            .and_then(|item| item.layout.as_ref())
+            .cloned()
+            .unwrap_or_default();
+        let node = document.nodes().iter().find(|node| {
+            node.name().value() == "output"
+                && positional_string(node).as_deref() == Some(output.name.as_str())
+        });
+        let layout_node = node
+            .and_then(|node| node.children())
+            .and_then(|children| children.get("layout"));
+        validate_layout_part(
+            layout_node,
+            desired,
+            &current_layout,
+            &format!("output({}).layout", output.name),
+            false,
+        )?;
+    }
+    for workspace in &values.workspaces {
+        let Some(desired) = workspace.layout.as_ref() else {
+            continue;
+        };
+        let current_layout = current
+            .workspaces
+            .iter()
+            .find(|item| item.name == workspace.name)
+            .and_then(|item| item.layout.as_ref())
+            .cloned()
+            .unwrap_or_default();
+        let node = document.nodes().iter().find(|node| {
+            node.name().value() == "workspace"
+                && positional_string(node).as_deref() == Some(workspace.name.as_str())
+        });
+        let layout_node = node
+            .and_then(|node| node.children())
+            .and_then(|children| children.get("layout"));
+        validate_layout_part(
+            layout_node,
+            desired,
+            &current_layout,
+            &format!("workspace({}).layout", workspace.name),
+            true,
+        )?;
+    }
+    Ok(())
+}
+
 fn validate(
     document: &KdlDocument,
     values: &NiriValues,
     current: &NiriValues,
 ) -> Result<(), Error> {
     validate_rules(values, current)?;
+    validate_layout_overrides(document, values, current)?;
     validate_strings(values)?;
     validate_gradients(document, values, current)?;
     validate_exclusivity(values)?;
-    check_number(values.layout_gaps, 0.0, 65535.0, "layout.gaps")?;
-    check_number(
-        values.layout_tab_indicator_length_total_proportion,
-        0.0,
-        1.0,
-        "layout.tab-indicator.length.total-proportion",
-    )?;
     check_number(
         values.animations_slowdown,
         0.0,
@@ -2501,26 +2977,6 @@ fn validate(
         1.0,
         "input.mouse.accel-speed",
     )?;
-    check_number(
-        values.layout_border_width,
-        0.0,
-        65535.0,
-        "layout.border.width",
-    )?;
-    check_number(
-        values.layout_focus_ring_width,
-        0.0,
-        65535.0,
-        "layout.focus-ring.width",
-    )?;
-    for (value, name) in [
-        (values.layout_struts.left, "layout.struts.left"),
-        (values.layout_struts.right, "layout.struts.right"),
-        (values.layout_struts.top, "layout.struts.top"),
-        (values.layout_struts.bottom, "layout.struts.bottom"),
-    ] {
-        check_number(value, -65535.0, 65535.0, name)?;
-    }
     check_u32(values.cursor_size, u32::from(u8::MAX), "cursor.size")?;
     check_u32(
         values.keyboard_repeat_delay,
@@ -2588,54 +3044,6 @@ fn validate(
         "dnd-edge-workspace-switch",
     )?;
     check_number(
-        values.layout_shadow_offset_x,
-        -65535.0,
-        65535.0,
-        "layout.shadow.offset.x",
-    )?;
-    check_number(
-        values.layout_shadow_offset_y,
-        -65535.0,
-        65535.0,
-        "layout.shadow.offset.y",
-    )?;
-    check_number(
-        values.layout_shadow_softness,
-        0.0,
-        1024.0,
-        "layout.shadow.softness",
-    )?;
-    check_number(
-        values.layout_shadow_spread,
-        -1024.0,
-        1024.0,
-        "layout.shadow.spread",
-    )?;
-    check_number(
-        values.layout_tab_indicator_gap,
-        -65535.0,
-        65535.0,
-        "layout.tab-indicator.gap",
-    )?;
-    check_number(
-        values.layout_tab_indicator_width,
-        0.0,
-        65535.0,
-        "layout.tab-indicator.width",
-    )?;
-    check_number(
-        values.layout_tab_indicator_gaps_between_tabs,
-        0.0,
-        65535.0,
-        "layout.tab-indicator.gaps-between-tabs",
-    )?;
-    check_number(
-        values.layout_tab_indicator_corner_radius,
-        0.0,
-        65535.0,
-        "layout.tab-indicator.corner-radius",
-    )?;
-    check_number(
         values.touchpad_scroll_factor,
         0.0,
         100.0,
@@ -2680,22 +3088,6 @@ fn validate(
         0.0,
         1.0,
         "recent-windows.previews.max-scale",
-    )?;
-    for (sizes, name) in [
-        (
-            &values.layout_preset_column_widths,
-            "layout.preset-column-widths",
-        ),
-        (
-            &values.layout_preset_window_heights,
-            "layout.preset-window-heights",
-        ),
-    ] {
-        validate_preset_sizes(sizes.as_deref(), name)?;
-    }
-    validate_rule_size(
-        values.layout_default_column_width.as_ref(),
-        "layout.default-column-width",
     )?;
     validate_hot_corners(&values.gestures.hot_corners, "gestures.hot-corners")?;
     if values.gestures.hot_corners_off && !values.gestures.hot_corners.is_empty() {
@@ -3101,90 +3493,11 @@ fn rule_gradient_node_exists(node: &KdlNode, group: &str, key: &str) -> bool {
         .is_some_and(|children| children.get(key).is_some())
 }
 
-type LayoutGradientSlot<'a> = (
-    &'a str,
-    &'a [&'a str],
-    Option<&'a NiriGradient>,
-    Option<&'a NiriGradient>,
-);
-
 fn validate_gradients(
     document: &KdlDocument,
     values: &NiriValues,
     current: &NiriValues,
 ) -> Result<(), Error> {
-    let layout_slots: [LayoutGradientSlot<'_>; 10] = [
-        (
-            "layout.border.active-gradient",
-            &["layout", "border", "active-gradient"],
-            current.layout_border_active_gradient.as_ref(),
-            values.layout_border_active_gradient.as_ref(),
-        ),
-        (
-            "layout.border.inactive-gradient",
-            &["layout", "border", "inactive-gradient"],
-            current.layout_border_inactive_gradient.as_ref(),
-            values.layout_border_inactive_gradient.as_ref(),
-        ),
-        (
-            "layout.border.urgent-gradient",
-            &["layout", "border", "urgent-gradient"],
-            current.layout_border_urgent_gradient.as_ref(),
-            values.layout_border_urgent_gradient.as_ref(),
-        ),
-        (
-            "layout.focus-ring.active-gradient",
-            &["layout", "focus-ring", "active-gradient"],
-            current.layout_focus_ring_active_gradient.as_ref(),
-            values.layout_focus_ring_active_gradient.as_ref(),
-        ),
-        (
-            "layout.focus-ring.inactive-gradient",
-            &["layout", "focus-ring", "inactive-gradient"],
-            current.layout_focus_ring_inactive_gradient.as_ref(),
-            values.layout_focus_ring_inactive_gradient.as_ref(),
-        ),
-        (
-            "layout.focus-ring.urgent-gradient",
-            &["layout", "focus-ring", "urgent-gradient"],
-            current.layout_focus_ring_urgent_gradient.as_ref(),
-            values.layout_focus_ring_urgent_gradient.as_ref(),
-        ),
-        (
-            "layout.tab-indicator.active-gradient",
-            &["layout", "tab-indicator", "active-gradient"],
-            current.layout_tab_indicator_active_gradient.as_ref(),
-            values.layout_tab_indicator_active_gradient.as_ref(),
-        ),
-        (
-            "layout.tab-indicator.inactive-gradient",
-            &["layout", "tab-indicator", "inactive-gradient"],
-            current.layout_tab_indicator_inactive_gradient.as_ref(),
-            values.layout_tab_indicator_inactive_gradient.as_ref(),
-        ),
-        (
-            "layout.tab-indicator.urgent-gradient",
-            &["layout", "tab-indicator", "urgent-gradient"],
-            current.layout_tab_indicator_urgent_gradient.as_ref(),
-            values.layout_tab_indicator_urgent_gradient.as_ref(),
-        ),
-        (
-            "layout.insert-hint.gradient",
-            &["layout", "insert-hint", "gradient"],
-            current.layout_insert_hint_gradient.as_ref(),
-            values.layout_insert_hint_gradient.as_ref(),
-        ),
-    ];
-    for (name, path, current_gradient, desired_gradient) in layout_slots {
-        if let Some(gradient) = desired_gradient {
-            super::validate_gradient(gradient, name).map_err(Error::Invalid)?;
-            check_unmodeled_gradient(
-                name,
-                current_gradient,
-                document_node(document, path).is_some(),
-            )?;
-        }
-    }
     let (pairs, _) = pair_window_rule_nodes(document, &current.window_rules, &values.window_rules);
     for (index, rule) in values.window_rules.iter().enumerate() {
         let pair = pairs.get(index).copied().flatten();
@@ -3696,31 +4009,6 @@ fn check_exclusive(off: Option<bool>, on: Option<bool>, name: &str) -> Result<()
 
 fn validate_exclusivity(values: &NiriValues) -> Result<(), Error> {
     check_exclusive(
-        values.layout_border_off,
-        values.layout_border_on,
-        "layout.border",
-    )?;
-    check_exclusive(
-        values.layout_focus_ring_off,
-        values.layout_focus_ring_on,
-        "layout.focus-ring",
-    )?;
-    check_exclusive(
-        values.layout_shadow_off,
-        values.layout_shadow_on,
-        "layout.shadow",
-    )?;
-    check_exclusive(
-        values.layout_tab_indicator_off,
-        values.layout_tab_indicator_on,
-        "layout.tab-indicator",
-    )?;
-    check_exclusive(
-        values.layout_insert_hint_off,
-        values.layout_insert_hint_on,
-        "layout.insert-hint",
-    )?;
-    check_exclusive(
         values.xwayland_satellite_off,
         values.xwayland_satellite_on,
         "xwayland-satellite",
@@ -3738,86 +4026,6 @@ fn validate_exclusivity(values: &NiriValues) -> Result<(), Error> {
 
 fn validate_strings(values: &NiriValues) -> Result<(), Error> {
     for (value, max, name) in [
-        (
-            values.layout_border_active_color.as_deref(),
-            128,
-            "layout.border.active-color",
-        ),
-        (
-            values.layout_border_inactive_color.as_deref(),
-            128,
-            "layout.border.inactive-color",
-        ),
-        (
-            values.layout_border_urgent_color.as_deref(),
-            128,
-            "layout.border.urgent-color",
-        ),
-        (
-            values.layout_focus_ring_active_color.as_deref(),
-            128,
-            "layout.focus-ring.active-color",
-        ),
-        (
-            values.layout_focus_ring_inactive_color.as_deref(),
-            128,
-            "layout.focus-ring.inactive-color",
-        ),
-        (
-            values.layout_focus_ring_urgent_color.as_deref(),
-            128,
-            "layout.focus-ring.urgent-color",
-        ),
-        (
-            values.layout_shadow_color.as_deref(),
-            128,
-            "layout.shadow.color",
-        ),
-        (
-            values.layout_shadow_inactive_color.as_deref(),
-            128,
-            "layout.shadow.inactive-color",
-        ),
-        (
-            values.layout_tab_indicator_position.as_deref(),
-            32,
-            "layout.tab-indicator.position",
-        ),
-        (
-            values.layout_tab_indicator_active_color.as_deref(),
-            128,
-            "layout.tab-indicator.active-color",
-        ),
-        (
-            values.layout_tab_indicator_inactive_color.as_deref(),
-            128,
-            "layout.tab-indicator.inactive-color",
-        ),
-        (
-            values.layout_tab_indicator_urgent_color.as_deref(),
-            128,
-            "layout.tab-indicator.urgent-color",
-        ),
-        (
-            values.layout_insert_hint_color.as_deref(),
-            128,
-            "layout.insert-hint.color",
-        ),
-        (
-            values.layout_center_focused_column.as_deref(),
-            32,
-            "layout.center-focused-column",
-        ),
-        (
-            values.layout_default_column_display.as_deref(),
-            32,
-            "layout.default-column-display",
-        ),
-        (
-            values.layout_background_color.as_deref(),
-            128,
-            "layout.background-color",
-        ),
         (
             values.touchpad_click_method.as_deref(),
             32,
@@ -4113,6 +4321,15 @@ fn apply_workspaces(
                 Some(output) => set_child_string(node, "open-on-output", output),
                 None => remove_child(node, "open-on-output"),
             }
+        }
+        if previous.map_or(workspace.layout.is_some(), |item| {
+            item.layout != workspace.layout
+        }) {
+            apply_layout_override_node(
+                node,
+                previous.and_then(|item| item.layout.as_ref()),
+                workspace.layout.as_ref(),
+            );
         }
     }
     let desired_names: Vec<String> = desired.iter().map(|item| item.name.clone()).collect();

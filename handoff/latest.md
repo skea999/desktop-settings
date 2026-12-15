@@ -1,13 +1,21 @@
 # Handoff
 
 **Active state:** `state/session-state.json`
-**Release:** `v0.56.0`
+**Release:** `v0.57.0`
 **Changelog:** `CHANGELOG.md`
 
 ## Current position
 
-Unreleased compliance/CI/release fixes are staged for review:
+Unreleased Niri layout override and compliance/CI/release changes are staged
+for review:
 
+- Niri 25.11 per-output and per-workspace `layout {}` overrides are modelled by
+  shared `NiriLayoutPart` read/apply/validation, exposed through per-item JSON
+  and nested `outputs.<name>.layout.*` / `workspaces.<name>.layout.*` scalar
+  paths, surfaced in GUI controls with English/Italian catalogs, and covered by
+  model, CLI, GUI, i18n, and real `niri validate -c` tests. Workspace overrides
+  reject `insert-hint` and `empty-workspace-above-first`; untouched overrides,
+  unknown nodes, and comments stay preserved.
 - Release binary tarballs include `NOTICE` and `UPSTREAM.toml`; release
   workflows publish a `git archive` source tarball with sha256 and CycloneDX
   SBOMs, and the release body links the source archive. Nix installs README,
@@ -29,10 +37,10 @@ Unreleased compliance/CI/release fixes are staged for review:
   files; `.info-scan-allow` records benign documentation examples.
 - Derived `ashell-validate` parser and ported upstream tests carry SPDX and
   upstream attribution; NOTICE describes derived parser code and tests.
-- Docs reflect v0.56.0, accurate upstream pin/manual-review checks, Veila
+- Docs reflect v0.57.0, accurate upstream pin/manual-review checks, Veila
   complete declared-group coverage, and the remaining root container user.
 
-Earlier releases up to `v0.53.0` and the v0.56.0 fixes are recorded in
+Earlier releases up to `v0.53.0` and the v0.57.0 fixes are recorded in
 `CHANGELOG.md`; all backlogged integrations are implemented and released.
 
 ## Key decisions
@@ -52,9 +60,9 @@ Earlier releases up to `v0.53.0` and the v0.56.0 fixes are recorded in
 - Non-root user for `ci/Containerfile` (documented open gap; run-time
   hardening is in place).
 - Raffi launchers are explicitly deferred backlog.
-- Complete remaining Niri partial items in `docs/coverage/niri.md` (per-output
-  and per-workspace layout overrides, recent-windows binds/filters, split
-  scroll-factor forms, unknown rule predicates).
+- Complete remaining Niri partial items in `docs/coverage/niri.md`
+  (recent-windows binds/filters, split scroll-factor forms, unknown rule
+  predicates).
 - PII scan covers email and phone only.
 - Duplicate audit: `docs/coverage/dependency-duplicates.md`; version-aware gate
   scoped to the shipped x86_64 musl target.

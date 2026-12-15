@@ -4,9 +4,10 @@ use desktop_settings_model::Error;
 use desktop_settings_model::niri::{
     NiriAnimation, NiriBindAction, NiriBindArg, NiriConfig, NiriEdgeGesture, NiriEnvVar,
     NiriFloatingPosition, NiriGestures, NiriGradient, NiriHotCorners, NiriKeybind, NiriLayerRule,
-    NiriOutput, NiriPosition, NiriRuleMatch, NiriRuleShadow, NiriRuleShadowOffset, NiriRuleSize,
-    NiriSpawn, NiriSpring, NiriTabIndicatorRule, NiriValues, NiriVrr, NiriWindowRule,
-    NiriWorkspace,
+    NiriLayoutBorder, NiriLayoutInsertHint, NiriLayoutPart, NiriLayoutShadow,
+    NiriLayoutTabIndicator, NiriOutput, NiriPosition, NiriRuleMatch, NiriRuleShadow,
+    NiriRuleShadowOffset, NiriRuleSize, NiriSpawn, NiriSpring, NiriStruts, NiriTabIndicatorRule,
+    NiriValues, NiriVrr, NiriWindowRule, NiriWorkspace,
     apply::{apply, apply_full},
 };
 
@@ -454,6 +455,7 @@ fn reads_and_writes_named_workspaces() {
     desired.workspaces.push(NiriWorkspace {
         name: "chat".to_owned(),
         open_on_output: None,
+        layout: None,
     });
     let rendered = apply(&config, &desired).expect("apply niri");
     let reparsed = NiriConfig::parse(rendered).expect("reparse");
@@ -1435,10 +1437,12 @@ fn validation_rejects_control_chars_and_bad_values() {
                 NiriWorkspace {
                     name: "web".to_owned(),
                     open_on_output: None,
+                    layout: None,
                 },
                 NiriWorkspace {
                     name: "web".to_owned(),
                     open_on_output: None,
+                    layout: None,
                 },
             ],
             ..NiriValues::default()
@@ -1739,6 +1743,22 @@ window-rule {
         draw-behind-window false
     }
 }
+output "eDP-1" {
+    layout {
+        gaps 4
+        border {
+            width 1
+        }
+    }
+}
+workspace "web" {
+    layout {
+        gaps 4
+        focus-ring {
+            width 2
+        }
+    }
+}
 "##;
     let config = NiriConfig::parse(source).expect("parse real config");
     let mut desired = config.values().clone();
@@ -1747,6 +1767,32 @@ window-rule {
     desired.window_rules[0].focus_ring_inactive_color = Some("#123456".to_owned());
     desired.window_rules[0].border_urgent_color = Some("#0000ff".to_owned());
     desired.window_rules[0].geometry_corner_radius = Some(12.0);
+    desired.outputs[0]
+        .layout
+        .as_mut()
+        .expect("output layout")
+        .gaps = Some(6.0);
+    desired.outputs[0]
+        .layout
+        .as_mut()
+        .expect("output layout")
+        .border
+        .as_mut()
+        .expect("output border")
+        .width = Some(2.0);
+    desired.workspaces[0]
+        .layout
+        .as_mut()
+        .expect("workspace layout")
+        .gaps = Some(8.0);
+    desired.workspaces[0]
+        .layout
+        .as_mut()
+        .expect("workspace layout")
+        .focus_ring
+        .as_mut()
+        .expect("workspace focus ring")
+        .width = Some(3.0);
     let rendered = apply(&config, &desired).expect("render real config");
     if !available {
         let document = kdl::KdlDocument::parse(&rendered).expect("rendered config is valid KDL");
@@ -3159,4 +3205,249 @@ fn preset_sizes_reconcile_preserves_untouched_entries_comments_and_properties() 
         reparsed.values().layout_preset_column_widths,
         desired.layout_preset_column_widths
     );
+}
+
+fn full_layout_override() -> NiriLayoutPart {
+    let gradient = || NiriGradient {
+        from: Some("#000000".to_owned()),
+        to: Some("#ffffff".to_owned()),
+        angle: Some(90),
+        relative_to: Some("window".to_owned()),
+        in_: Some("oklab".to_owned()),
+    };
+    NiriLayoutPart {
+        gaps: Some(12.0),
+        border: Some(NiriLayoutBorder {
+            off: None,
+            on: Some(true),
+            width: Some(2.0),
+            active_color: Some("#112233".to_owned()),
+            inactive_color: Some("#223344".to_owned()),
+            urgent_color: Some("#334455".to_owned()),
+            active_gradient: Some(gradient()),
+            inactive_gradient: Some(gradient()),
+            urgent_gradient: Some(gradient()),
+        }),
+        focus_ring: Some(NiriLayoutBorder {
+            off: Some(true),
+            on: None,
+            width: Some(3.0),
+            active_color: Some("#445566".to_owned()),
+            inactive_color: Some("#556677".to_owned()),
+            urgent_color: Some("#667788".to_owned()),
+            active_gradient: Some(gradient()),
+            inactive_gradient: Some(gradient()),
+            urgent_gradient: Some(gradient()),
+        }),
+        shadow: Some(NiriLayoutShadow {
+            off: None,
+            on: Some(true),
+            offset: Some(NiriRuleShadowOffset {
+                x: Some(4.0),
+                y: Some(-5.0),
+            }),
+            softness: Some(8.0),
+            spread: Some(2.0),
+            draw_behind_window: Some(true),
+            color: Some("#00000080".to_owned()),
+            inactive_color: Some("#00000040".to_owned()),
+        }),
+        tab_indicator: Some(NiriLayoutTabIndicator {
+            off: None,
+            on: Some(true),
+            hide_when_single_tab: Some(true),
+            place_within_column: Some(true),
+            gap: Some(4.0),
+            width: Some(2.0),
+            length_total_proportion: Some(0.75),
+            position: Some("right".to_owned()),
+            gaps_between_tabs: Some(3.0),
+            corner_radius: Some(8.0),
+            active_color: Some("#aa0000".to_owned()),
+            inactive_color: Some("#00aa00".to_owned()),
+            urgent_color: Some("#0000aa".to_owned()),
+            active_gradient: Some(gradient()),
+            inactive_gradient: Some(gradient()),
+            urgent_gradient: Some(gradient()),
+        }),
+        insert_hint: Some(NiriLayoutInsertHint {
+            off: None,
+            on: Some(true),
+            color: Some("#ffcc0080".to_owned()),
+            gradient: Some(gradient()),
+        }),
+        preset_column_widths: Some(vec!["proportion 0.5".to_owned(), "fixed 1920".to_owned()]),
+        default_column_width: Some(NiriRuleSize {
+            fixed: Some(1200),
+            proportion: None,
+        }),
+        preset_window_heights: Some(vec!["proportion 0.25".to_owned()]),
+        center_focused_column: Some("on-overflow".to_owned()),
+        always_center_single_column: Some(true),
+        empty_workspace_above_first: Some(true),
+        default_column_display: Some("tabbed".to_owned()),
+        struts: Some(NiriStruts {
+            left: Some(10.0),
+            right: Some(12.0),
+            top: Some(14.0),
+            bottom: Some(16.0),
+        }),
+        background_color: Some("#003300".to_owned()),
+    }
+}
+
+fn workspace_layout_override() -> NiriLayoutPart {
+    NiriLayoutPart {
+        insert_hint: None,
+        empty_workspace_above_first: None,
+        ..full_layout_override()
+    }
+}
+
+#[test]
+fn output_and_workspace_layout_overrides_round_trip_all_fields() {
+    let source = r#"layout {
+    gaps 8
+}
+output "eDP-1" {
+    scale 1
+}
+workspace "web" {
+    open-on-output "eDP-1"
+}
+"#;
+    let config = NiriConfig::parse(source).expect("parse base overrides");
+    let mut desired = config.values().clone();
+    desired.outputs[0].layout = Some(full_layout_override());
+    desired.workspaces[0].layout = Some(workspace_layout_override());
+    let rendered = apply(&config, &desired).expect("write layout overrides");
+    let reparsed = NiriConfig::parse(&rendered).expect("reparse layout overrides");
+    assert_eq!(reparsed.values(), &desired);
+    assert!(rendered.contains("output \"eDP-1\""));
+    assert!(rendered.contains("workspace \"web\""));
+    assert!(rendered.contains("preset-column-widths"));
+    assert!(rendered.contains("active-gradient"));
+    assert_eq!(
+        apply(&reparsed, reparsed.values()).expect("unchanged override"),
+        rendered
+    );
+}
+
+#[test]
+fn layout_override_edits_preserve_unknown_nodes_comments_and_untouched_overrides() {
+    let source = r#"output "eDP-1" {
+    // keep output comment
+    layout {
+        // keep layout comment
+        gaps 8
+        border {
+            width 2
+            custom-border-prop "keep"
+        }
+        unknown-layout-node "keep"
+    }
+}
+output "HDMI-A-1" {
+    layout {
+        // untouched override comment
+        gaps 24
+        unknown-only "keep"
+    }
+}
+workspace "web" {
+    // keep workspace comment
+    layout {
+        gaps 10
+        custom-node {
+            keep "yes"
+        }
+    }
+}
+"#;
+    let config = NiriConfig::parse(source).expect("parse override comments");
+    let mut desired = config.values().clone();
+    let output_layout = desired.outputs[0].layout.as_mut().expect("output layout");
+    output_layout.gaps = Some(16.0);
+    output_layout.border.as_mut().expect("output border").width = Some(4.0);
+    desired.workspaces[0]
+        .layout
+        .as_mut()
+        .expect("workspace layout")
+        .gaps = Some(20.0);
+    let rendered = apply(&config, &desired).expect("edit layout overrides");
+    for marker in [
+        "// keep output comment",
+        "// keep layout comment",
+        "// untouched override comment",
+        "// keep workspace comment",
+        "custom-border-prop \"keep\"",
+        "unknown-layout-node \"keep\"",
+        "unknown-only \"keep\"",
+        "custom-node",
+        "keep \"yes\"",
+        "gaps 16",
+        "width 4",
+        "gaps 24",
+        "gaps 20",
+    ] {
+        assert!(rendered.contains(marker), "missing {marker}: {rendered}");
+    }
+    let reparsed = NiriConfig::parse(&rendered).expect("reparse edited overrides");
+    assert_eq!(reparsed.values(), &desired);
+
+    desired.outputs[0].layout = None;
+    let cleared = apply(&reparsed, &desired).expect("clear output layout override");
+    assert!(!cleared.contains("custom-border-prop"), "{cleared}");
+    assert!(cleared.contains("unknown-only \"keep\""), "{cleared}");
+    assert!(cleared.contains("custom-node"), "{cleared}");
+}
+
+#[test]
+fn workspace_layout_rejects_forbidden_fields() {
+    let source = "workspace \"web\"\n";
+    let config = NiriConfig::parse(source).expect("parse workspace");
+    for layout in [
+        NiriLayoutPart {
+            insert_hint: Some(Default::default()),
+            ..Default::default()
+        },
+        NiriLayoutPart {
+            empty_workspace_above_first: Some(true),
+            ..Default::default()
+        },
+    ] {
+        let mut values = config.values().clone();
+        values.workspaces[0].layout = Some(layout);
+        assert!(matches!(apply(&config, &values), Err(Error::Invalid(_))));
+    }
+
+    let output_config = NiriConfig::parse("output \"eDP-1\"\n").expect("parse output");
+    let mut values = output_config.values().clone();
+    values.outputs[0].layout = Some(full_layout_override());
+    apply(&output_config, &values).expect("output allows both fields");
+}
+
+#[test]
+fn unmodeled_nested_layout_gradient_rejects_slot_edits() {
+    let source = r##"output "eDP-1" {
+    layout {
+        border {
+            active-gradient {
+                from "#000000"
+                to "#ffffff"
+            }
+        }
+    }
+}
+"##;
+    let config = NiriConfig::parse(source).expect("parse unmodeled nested gradient");
+    let mut desired = config.values().clone();
+    desired.outputs[0].layout = Some(NiriLayoutPart {
+        border: Some(NiriLayoutBorder {
+            active_gradient: Some(NiriGradient::template()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    assert!(matches!(apply(&config, &desired), Err(Error::Invalid(_))));
 }

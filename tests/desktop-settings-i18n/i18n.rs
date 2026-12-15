@@ -230,3 +230,14 @@ fn niri_gradient_spring_and_output_keys_exist_in_both_locales() {
     ];
     assert_keys_in_both_locales(&keys);
 }
+
+#[test]
+fn niri_layout_override_keys_exist_in_both_locales() {
+    let keys = [
+        "niri-output-layout",
+        "niri-workspace-layout",
+        "niri-workspace-layout-hint",
+        "niri-layout-override-clear",
+    ];
+    assert_keys_in_both_locales(&keys);
+}

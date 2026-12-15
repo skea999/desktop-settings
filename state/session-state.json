@@ -1,10 +1,10 @@
 {
   "goal": "desktop-settings: a daemon-free Rust/iced GUI that edits ashell and Niri configuration with lossless writes, blocking validation, and explicit Apply.",
-  "status": "release-0.56.0",
+  "status": "release-0.57.0",
   "repository": "https://github.com/skea999/desktop-settings",
   "active_goals": [
     "Phases 1-11 complete; Phase 9 upstream follow-up backlogged.",
-    "v0.56.0 released with GUI error retention, awww/addon hardening, and Niri 25.11 coverage; compliance/CI/release fixes staged in Unreleased.",
+    "v0.57.0 released with GUI error retention, awww/addon hardening, and Niri 25.11 coverage; Niri per-output/workspace layout overrides released.",
     "All declared integration groups implemented for ashell, Niri managed subset, greetd, ReGreet, Veila, Stasis, Raffi, awww, and XDG defaults."
   ],
   "decisions": [
@@ -35,7 +35,8 @@
     "PII scanner covers email and phone only in tracked files and staged blobs; temp files live under artifacts/; hook loops are NUL-safe; benign upstream doc examples are exact allowlist entries.",
     "Test layout: crate roots keep compiled code only. All tests and fixtures live in the workspace tests/ tree, wired per crate with explicit [[test]] entries (Ursine pattern). No #[cfg(test)] modules in crate roots.",
     "CLI parity: every GUI capability has a headless dsctl equivalent; add both in the same change (DS-077).",
-    "CLI parity is per item: every GUI list editor exposes dsctl add/update/delete/move commands. Whole-document apply --data is bulk/recovery only, never sufficient for list parity (ADR 0005)."
+    "CLI parity is per item: every GUI list editor exposes dsctl add/update/delete/move commands. Whole-document apply --data is bulk/recovery only, never sufficient for list parity (ADR 0005).",
+    "Niri layout overrides reuse NiriLayoutPart model/validation/applier for outputs and named workspaces; workspace overrides reject insert-hint and empty-workspace-above-first; CLI exposes item JSON and nested outputs.<name>.layout / workspaces.<name>.layout scalar paths; GUI renders all layout-part fields with clear-override actions."
   ],
   "risks": [
     "AshellValues model can drift from the ashell-validate parser; every Apply runs the binary, drift surfaces as visible rejection, and pins are checksum-verified for manual review.",
@@ -50,9 +51,10 @@
     "The upstream ashell validate command does not exist yet."
   ],
   "next_actions": [
-    "Remaining features: Niri per-output/workspace layout overrides + recent-windows binds, Veila RGB color arrays/closed enum validation.",
-    "Performance backlog from review: cache Apps effective defaults/discovery, incremental draft rebuilds, off-UI validation, reduce clones, CI caching.",
-    "Residual infra: Containerfile non-root user image rebuild.",
+    "Remaining feature: Niri recent-windows binds CRUD with CLI/GUI parity.",
+    "Veila RGB color arrays and closed enum validation.",
+    "Performance backlog from review: Apps cache/discovery, incremental draft rebuilds, off-UI validation, clone reduction, CI caching.",
+    "Residual infra: Containerfile non-root image rebuild.",
     "Raffi launchers explicitly deferred; historical PII rewrite requires user confirmation."
   ],
   "upstream": {
