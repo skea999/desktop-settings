@@ -2,6 +2,28 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.44.0] — 2026-12-15
+
+### Added
+
+- Stasis RUNE list knobs (`game_blacklist`, `extra_games`, `media_blacklist`,
+  `inhibit_apps`, `suspend_inhibit_apps`, `suspend_inhibit_media`), action
+  blocks (`startup`, `early_dpms`, `lock_screen`, `dpms`, `suspend`,
+  `brightness`, and custom blocks), `ac`/`battery` chassis plans, and top-level
+  profiles with `mode` in the typed model, GUI rows/editors, and per-item CLI
+  (`dsctl item stasis ...`) plus `set` paths.
+- Stasis local RUNE validation rejects malformed managed types, indentation,
+  arrays, duplicates, and invalid profile modes while preserving unknown blocks,
+  keys, comments, and metadata verbatim.
+- Stasis scalar `prepare_sleep_command` and `notification_icon`; GUI list rows
+  and action-block add/delete/edit; i18n keys in both locales.
+
+### Fixed
+
+- Stasis line-preserving apply updates list arrays and action blocks in place,
+  including chassis and profile blocks, preserving comments and unknown
+  declarations where possible.
+
 ## [0.43.0] — 2026-12-15
 
 ### Added

@@ -7,7 +7,8 @@ use desktop_settings_gui::app::{
     AshellField, ButtonField, ConfirmKind, CustomModuleField, GreetdField, NiriAnimationField,
     NiriAnimationKind, NiriEnvField, NiriField, NiriLayerRuleField, NiriOutputField,
     NiriRuleMatchField, NiriWindowRuleField, NiriWorkspaceField, RaffiField, RegreetField,
-    StasisField, VeilaField, VeilaListKind, WebSearchField, WindowKind, page_bounds,
+    StasisActionField, StasisActionScope, StasisField, StasisListKind, VeilaField, VeilaListKind,
+    WebSearchField, WindowKind, page_bounds,
 };
 use desktop_settings_gui::{App, Args, Message, Section};
 use desktop_settings_model::ashell::AshellConfig;
@@ -1729,6 +1730,173 @@ fn stasis_fields_reach_the_file() {
     let defaults = &config.values().default;
     assert_eq!(defaults.monitor_games, Some(false));
     assert_eq!(defaults.debounce_seconds, Some(15));
+}
+
+#[test]
+fn stasis_lists_actions_and_chassis_reach_the_file() {
+    let path = temp_config(
+        "stasis-lists-actions",
+        b"default:\n  # keep comment\n  monitor_games true\n\n  startup:\n    timeout 0\n    command \"true\"\n  end\n\n  custom-block:\n    value 1\n  end\nend\n",
+    );
+    let mut app = App::for_test(
+        Args {
+            ashell_config: None,
+            niri_config: None,
+            greetd_config: None,
+            regreet_config: None,
+            veila_config: None,
+            stasis_config: Some(path.clone()),
+            raffi_config: None,
+            mimeapps_config: None,
+            lang: None,
+        },
+        Detection {
+            ashell: None,
+            ashell_validate: None,
+            niri: None,
+            greetd: None,
+            regreet: None,
+            veila: None,
+            stasis: Some(PathBuf::from("/bin/stasis")),
+            raffi: None,
+            awww: None,
+        },
+    );
+    let _ = app.update(Message::SelectComponent(Component::Stasis));
+    let _ = app.update(Message::StasisListAdd(StasisListKind::GameBlacklist));
+    let _ = app.update(Message::StasisListText(
+        StasisListKind::GameBlacklist,
+        0,
+        "chess".to_owned(),
+    ));
+    let _ = app.update(Message::StasisListAdd(StasisListKind::GameBlacklist));
+    let _ = app.update(Message::StasisListText(
+        StasisListKind::GameBlacklist,
+        1,
+        "r\"steam.*\"".to_owned(),
+    ));
+    let _ = app.update(Message::StasisListDelete(StasisListKind::GameBlacklist, 1));
+    let _ = app.update(Message::StasisListAdd(StasisListKind::InhibitApps));
+    let _ = app.update(Message::StasisListText(
+        StasisListKind::InhibitApps,
+        0,
+        "mpv".to_owned(),
+    ));
+    let _ = app.update(Message::StasisActionAdd(StasisActionScope::Default));
+    let _ = app.update(Message::StasisActionText(
+        StasisActionScope::Default,
+        1,
+        StasisActionField::Name,
+        "early_dpms".to_owned(),
+    ));
+    let _ = app.update(Message::StasisActionText(
+        StasisActionScope::Default,
+        1,
+        StasisActionField::Timeout,
+        "120".to_owned(),
+    ));
+    let _ = app.update(Message::StasisActionText(
+        StasisActionScope::Default,
+        1,
+        StasisActionField::Command,
+        "hyprctl dispatch dpms off".to_owned(),
+    ));
+    let _ = app.update(Message::StasisActionText(
+        StasisActionScope::Default,
+        1,
+        StasisActionField::ResumeCommand,
+        "hyprctl dispatch dpms on".to_owned(),
+    ));
+    let _ = app.update(Message::StasisActionText(
+        StasisActionScope::Default,
+        0,
+        StasisActionField::Command,
+        "notify-send hi".to_owned(),
+    ));
+    let _ = app.update(Message::StasisActionText(
+        StasisActionScope::Default,
+        0,
+        StasisActionField::NotificationIcon,
+        "dialog-warning".to_owned(),
+    ));
+    let _ = app.update(Message::StasisActionAdd(StasisActionScope::Ac));
+    let _ = app.update(Message::StasisActionText(
+        StasisActionScope::Ac,
+        0,
+        StasisActionField::Name,
+        "suspend".to_owned(),
+    ));
+    let _ = app.update(Message::StasisActionText(
+        StasisActionScope::Ac,
+        0,
+        StasisActionField::Timeout,
+        "300".to_owned(),
+    ));
+    let _ = app.update(Message::StasisActionText(
+        StasisActionScope::Ac,
+        0,
+        StasisActionField::Command,
+        "systemctl suspend".to_owned(),
+    ));
+    let _ = app.update(Message::StasisActionAdd(StasisActionScope::Battery));
+    let _ = app.update(Message::StasisActionText(
+        StasisActionScope::Battery,
+        0,
+        StasisActionField::Name,
+        "dpms".to_owned(),
+    ));
+    let _ = app.update(Message::StasisActionAdd(StasisActionScope::Battery));
+    let _ = app.update(Message::StasisActionDelete(StasisActionScope::Battery, 1));
+    let _ = app.update(Message::StasisText(
+        StasisField::PrepareSleepCommand,
+        "hyprlock".to_owned(),
+    ));
+    let _ = app.update(Message::StasisText(
+        StasisField::NotificationIcon,
+        "dialog-warning".to_owned(),
+    ));
+    let _ = app.update(Message::Apply(Component::Stasis));
+
+    let rendered = std::fs::read_to_string(&path).unwrap();
+    assert!(rendered.contains("# keep comment"));
+    assert!(rendered.contains("custom-block:"));
+    let config = StasisConfig::parse(rendered).unwrap();
+    let defaults = &config.values().default;
+    assert_eq!(
+        defaults.game_blacklist,
+        Some(vec![
+            desktop_settings_model::stasis::StasisPattern::Literal("chess".to_owned())
+        ])
+    );
+    assert_eq!(
+        defaults.inhibit_apps,
+        Some(vec![
+            desktop_settings_model::stasis::StasisPattern::Literal("mpv".to_owned())
+        ])
+    );
+    assert_eq!(defaults.actions.len(), 2);
+    assert_eq!(
+        defaults.actions[0].command.as_deref(),
+        Some("notify-send hi")
+    );
+    assert_eq!(
+        defaults.actions[0].notification_icon.as_deref(),
+        Some("dialog-warning")
+    );
+    assert_eq!(defaults.actions[1].name, "early_dpms");
+    assert_eq!(defaults.actions[1].timeout, Some(120));
+    assert_eq!(
+        defaults.actions[1].resume_command.as_deref(),
+        Some("hyprctl dispatch dpms on")
+    );
+    assert_eq!(defaults.ac.as_ref().unwrap()[0].name, "suspend");
+    assert_eq!(defaults.battery.as_ref().unwrap().len(), 1);
+    assert_eq!(defaults.battery.as_ref().unwrap()[0].name, "dpms");
+    assert_eq!(defaults.prepare_sleep_command.as_deref(), Some("hyprlock"));
+    assert_eq!(
+        defaults.notification_icon.as_deref(),
+        Some("dialog-warning")
+    );
 }
 
 #[test]

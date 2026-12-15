@@ -69,6 +69,33 @@ pub(crate) fn find_block(lines: &[String], header: &str) -> Option<Block> {
     Some(Block { start, end, indent })
 }
 
+/// Split a key/value line into its key and the value start column.
+pub(crate) fn key_and_value_start(line: &str) -> Option<(&str, usize)> {
+    let offset = line.len() - line.trim_start().len();
+    let rest = &line[offset..];
+    let key_len = rest.find(|character: char| character.is_whitespace() || character == ':')?;
+    let key = &rest[..key_len];
+    if key.is_empty()
+        || !key
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || matches!(character, '_' | '-'))
+    {
+        return None;
+    }
+    let mut value_start = offset + key_len;
+    let bytes = line.as_bytes();
+    while value_start < line.len() && matches!(bytes[value_start], b' ' | b'\t') {
+        value_start += 1;
+    }
+    if value_start < line.len() && bytes[value_start] == b':' {
+        value_start += 1;
+        while value_start < line.len() && matches!(bytes[value_start], b' ' | b'\t') {
+            value_start += 1;
+        }
+    }
+    Some((key, value_start))
+}
+
 /// Locate the value start of `key` inside a block body.
 fn key_value_start(lines: &[String], block: &Block, key: &str) -> Option<(usize, usize)> {
     for (index, line) in lines
@@ -80,29 +107,11 @@ fn key_value_start(lines: &[String], block: &Block, key: &str) -> Option<(usize,
         if is_ignorable(line) {
             continue;
         }
-        let trimmed = line.trim_start();
-        let Some(rest) = trimmed.strip_prefix(key) else {
-            continue;
-        };
-        let Some(first) = rest.chars().next() else {
-            continue;
-        };
-        if first != ' ' && first != '\t' && first != ':' {
-            continue;
+        if let Some((found, value_start)) = key_and_value_start(line)
+            && found == key
+        {
+            return Some((index, value_start));
         }
-        let after_key = line.len() - rest.len();
-        let mut value_start = after_key;
-        let bytes = line.as_bytes();
-        while value_start < line.len() && matches!(bytes[value_start], b' ' | b'\t') {
-            value_start += 1;
-        }
-        if value_start < line.len() && bytes[value_start] == b':' {
-            value_start += 1;
-            while value_start < line.len() && matches!(bytes[value_start], b' ' | b'\t') {
-                value_start += 1;
-            }
-        }
-        return Some((index, value_start));
     }
     None
 }
@@ -130,7 +139,7 @@ pub(crate) fn value_text(line: &str, value_start: usize) -> &str {
     rest[..end].trim()
 }
 
-fn with_comment(value: &str, old: &str) -> String {
+pub(crate) fn with_comment(value: &str, old: &str) -> String {
     match comment_start(old) {
         Some(index) => {
             let comment = old[index..].trim_end();

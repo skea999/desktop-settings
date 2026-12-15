@@ -998,6 +998,309 @@ fn stasis_show_set_validate_and_apply() {
 }
 
 #[test]
+fn stasis_list_items_cover_every_knob() {
+    let path = temp_config(
+        "stasis-lists",
+        b"default:\n  # keep comment\n  monitor_games true\n  inhibit_apps [\n    \"seed\"\n  ]\n\n  mystery:\n    alpha 1\n  end\nend\n",
+    );
+
+    for data in ["\"mpv\"", "\"vlc\""] {
+        let add = run_item("stasis", "inhibit-apps", "add", &["--data", data], &path);
+        assert!(add.status.success(), "{}", stderr(&add));
+    }
+    let update = run_item(
+        "stasis",
+        "inhibit-apps",
+        "update",
+        &["--key", "vlc", "--data", "\"spotify\""],
+        &path,
+    );
+    assert!(update.status.success(), "{}", stderr(&update));
+    let moved = run_item(
+        "stasis",
+        "inhibit-apps",
+        "move",
+        &["--key", "spotify", "--to", "0"],
+        &path,
+    );
+    assert!(moved.status.success(), "{}", stderr(&moved));
+    let deleted = run_item("stasis", "inhibit-apps", "delete", &["--key", "mpv"], &path);
+    assert!(deleted.status.success(), "{}", stderr(&deleted));
+    let deleted_seed = run_item(
+        "stasis",
+        "inhibit-apps",
+        "delete",
+        &["--key", "seed"],
+        &path,
+    );
+    assert!(deleted_seed.status.success(), "{}", stderr(&deleted_seed));
+
+    for (kind, item) in [
+        ("game-blacklist", "\"chess\""),
+        ("extra-games", "\"osu\""),
+        ("media-blacklist", "\"vlc\""),
+        ("suspend-inhibit-apps", "\"handbrake\""),
+        ("suspend-inhibit-media", "\"spotify\""),
+    ] {
+        let add = run_item("stasis", kind, "add", &["--data", item], &path);
+        assert!(add.status.success(), "{}: {}", kind, stderr(&add));
+        let delete = run_item(
+            "stasis",
+            kind,
+            "delete",
+            &["--key", item.trim_matches('"')],
+            &path,
+        );
+        assert!(delete.status.success(), "{}: {}", kind, stderr(&delete));
+    }
+    let add_regex = run_item(
+        "stasis",
+        "game-blacklist",
+        "add",
+        &["--data", "\"r\\\"steam.*\\\"\""],
+        &path,
+    );
+    assert!(add_regex.status.success(), "{}", stderr(&add_regex));
+
+    let rendered = fs::read_to_string(&path).expect("read Stasis lists");
+    assert!(rendered.contains("# keep comment"));
+    assert!(rendered.contains("mystery:"));
+    assert!(rendered.contains("inhibit_apps ["));
+    assert!(rendered.contains("\"spotify\""));
+    assert!(!rendered.contains("\"vlc\""));
+    assert!(rendered.contains("r\"steam.*\""));
+    let config = desktop_settings_model::stasis::StasisConfig::parse(&rendered).expect("parse");
+    let defaults = &config.values().default;
+    assert_eq!(
+        defaults.inhibit_apps.as_ref().unwrap(),
+        &[desktop_settings_model::stasis::StasisPattern::Literal(
+            "spotify".to_owned()
+        )]
+    );
+    assert_eq!(
+        defaults.game_blacklist.as_ref().unwrap(),
+        &[desktop_settings_model::stasis::StasisPattern::Regex(
+            "steam.*".to_owned()
+        )]
+    );
+    assert_eq!(defaults.extra_games.as_deref(), Some(&[][..]));
+    assert_eq!(defaults.media_blacklist.as_deref(), Some(&[][..]));
+    assert_eq!(defaults.suspend_inhibit_apps.as_deref(), Some(&[][..]));
+    assert_eq!(defaults.suspend_inhibit_media.as_deref(), Some(&[][..]));
+}
+
+#[test]
+fn stasis_action_blocks_and_chassis_items() {
+    let path = temp_config(
+        "stasis-actions",
+        b"default:\n  # keep comment\n  monitor_games true\n\n  startup:\n    timeout 0\n    command \"notify-send hi\"\n  end\n\n  unknown:\n    x 1\n  end\nend\n",
+    );
+    let add = run_item(
+        "stasis",
+        "action-blocks",
+        "add",
+        &[
+            "--data",
+            "{\"name\":\"early_dpms\",\"timeout\":120,\"command\":\"hyprctl dispatch dpms off\",\"resume_command\":\"hyprctl dispatch dpms on\"}",
+        ],
+        &path,
+    );
+    assert!(add.status.success(), "{}", stderr(&add));
+    let update = run_item(
+        "stasis",
+        "action-blocks",
+        "update",
+        &[
+            "--key",
+            "startup",
+            "--data",
+            "{\"notification\":\"Started\",\"notify_seconds_before\":5}",
+        ],
+        &path,
+    );
+    assert!(update.status.success(), "{}", stderr(&update));
+    let add_ac = run_item(
+        "stasis",
+        "ac-action-blocks",
+        "add",
+        &[
+            "--data",
+            "{\"name\":\"suspend\",\"timeout\":300,\"command\":\"systemctl suspend\"}",
+        ],
+        &path,
+    );
+    assert!(add_ac.status.success(), "{}", stderr(&add_ac));
+    let add_battery = run_item(
+        "stasis",
+        "battery-action-blocks",
+        "add",
+        &[
+            "--data",
+            "{\"name\":\"dpms\",\"timeout\":30,\"command\":\"dpms off\"}",
+        ],
+        &path,
+    );
+    assert!(add_battery.status.success(), "{}", stderr(&add_battery));
+    let update_battery = run_item(
+        "stasis",
+        "battery-action-blocks",
+        "update",
+        &[
+            "--key",
+            "dpms",
+            "--data",
+            "{\"resume_command\":\"dpms on\"}",
+        ],
+        &path,
+    );
+    assert!(
+        update_battery.status.success(),
+        "{}",
+        stderr(&update_battery)
+    );
+    let delete = run_item(
+        "stasis",
+        "action-blocks",
+        "delete",
+        &["--key", "early_dpms"],
+        &path,
+    );
+    assert!(delete.status.success(), "{}", stderr(&delete));
+    let move_error = run_item(
+        "stasis",
+        "action-blocks",
+        "move",
+        &["--key", "startup", "--to", "0"],
+        &path,
+    );
+    assert_eq!(move_error.status.code(), Some(2));
+
+    let rendered = fs::read_to_string(&path).expect("read Stasis actions");
+    assert!(rendered.contains("# keep comment"));
+    assert!(rendered.contains("unknown:"));
+    assert!(!rendered.contains("early_dpms"));
+    assert!(rendered.contains("notification \"Started\""));
+    assert!(rendered.contains("notify_seconds_before 5"));
+    assert!(rendered.contains("ac:"));
+    assert!(rendered.contains("battery:"));
+    assert!(rendered.contains("resume_command \"dpms on\""));
+    let config = desktop_settings_model::stasis::StasisConfig::parse(&rendered).expect("parse");
+    let defaults = &config.values().default;
+    assert_eq!(defaults.actions.len(), 1);
+    assert_eq!(defaults.actions[0].name, "startup");
+    assert_eq!(defaults.ac.as_ref().unwrap()[0].name, "suspend");
+    assert_eq!(defaults.battery.as_ref().unwrap()[0].name, "dpms");
+    assert_eq!(
+        defaults.battery.as_ref().unwrap()[0]
+            .resume_command
+            .as_deref(),
+        Some("dpms on")
+    );
+}
+
+#[test]
+fn stasis_profiles_and_set_paths() {
+    let path = temp_config(
+        "stasis-profiles",
+        b"default:\n  monitor_games true\n\n  startup:\n    timeout 0\n    command \"true\"\n  end\nend\n",
+    );
+    let add = run_item(
+        "stasis",
+        "profiles",
+        "add",
+        &[
+            "--key",
+            "gaming",
+            "--data",
+            "{\"mode\":\"overlay\",\"monitor_games\":true,\"game_blacklist\":[\"steam\"]}",
+        ],
+        &path,
+    );
+    assert!(add.status.success(), "{}", stderr(&add));
+    let update = run_item(
+        "stasis",
+        "profiles",
+        "update",
+        &["--key", "gaming", "--data", "{\"debounce_seconds\":10}"],
+        &path,
+    );
+    assert!(update.status.success(), "{}", stderr(&update));
+    let set_list = run(&[
+        "set",
+        "stasis",
+        "--path",
+        "default.inhibit_apps",
+        "--value",
+        "[\"mpv\",\"r\\\"firefox.*\\\"\"]",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+    assert!(set_list.status.success(), "{}", stderr(&set_list));
+    let set_action = run(&[
+        "set",
+        "stasis",
+        "--path",
+        "default.startup.timeout",
+        "--value",
+        "15",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+    assert!(set_action.status.success(), "{}", stderr(&set_action));
+    let set_profile = run(&[
+        "set",
+        "stasis",
+        "--path",
+        "profiles.gaming.mode",
+        "--value",
+        "\"fresh\"",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+    assert!(set_profile.status.success(), "{}", stderr(&set_profile));
+    let invalid = run(&[
+        "set",
+        "stasis",
+        "--path",
+        "profiles.gaming.mode",
+        "--value",
+        "\"sometimes\"",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+    assert_eq!(invalid.status.code(), Some(2));
+
+    let rendered = fs::read_to_string(&path).expect("read Stasis profiles");
+    assert!(rendered.contains("gaming:"));
+    assert!(rendered.contains("mode \"fresh\""));
+    assert!(rendered.contains("debounce_seconds 10"));
+    assert!(rendered.contains("game_blacklist [ \"steam\" ]"));
+    assert!(rendered.contains("inhibit_apps ["));
+    assert!(rendered.contains("r\"firefox.*\""));
+    assert!(rendered.contains("timeout 15"));
+    let config = desktop_settings_model::stasis::StasisConfig::parse(&rendered).expect("parse");
+    assert_eq!(
+        config
+            .values()
+            .profiles
+            .get("gaming")
+            .unwrap()
+            .mode
+            .as_deref(),
+        Some("fresh")
+    );
+    assert_eq!(
+        config.values().default.inhibit_apps.as_ref().unwrap().len(),
+        2
+    );
+
+    let delete = run_item("stasis", "profiles", "delete", &["--key", "gaming"], &path);
+    assert!(delete.status.success(), "{}", stderr(&delete));
+    let rendered = fs::read_to_string(&path).expect("read after delete");
+    assert!(!rendered.contains("gaming:"));
+}
+
+#[test]
 fn veila_show_set_validate_and_apply() {
     let path = temp_config(
         "veila",

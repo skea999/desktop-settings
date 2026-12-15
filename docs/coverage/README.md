@@ -16,7 +16,7 @@ The goal is to move every `partial` row to `complete`, one release at a time.
 | greetd | current | complete | [greetd.md](greetd.md) |
 | ReGreet | current | complete | [regreet.md](regreet.md) |
 | Veila | current | partial | [veila.md](veila.md) |
-| Stasis | 1.4 | partial | [stasis.md](stasis.md) |
+| Stasis | 1.4 | complete | [stasis.md](stasis.md) |
 | Raffi | current | partial | [raffi.md](raffi.md) |
 | awww | current | action-only | [awww.md](awww.md) |
 | XDG defaults | mimeapps spec | complete | [applications.md](applications.md) |

@@ -1,13 +1,19 @@
-//! Stasis RUNE managed-subset round-trips.
+//! Stasis RUNE managed-subset round-trips and validation.
 
 use desktop_settings_model::Error;
-use desktop_settings_model::stasis::{StasisConfig, apply::apply};
+use desktop_settings_model::stasis::{
+    StasisAction, StasisConfig, StasisPattern, StasisProfile, apply::apply,
+};
 
-const SAMPLE: &str = "@author \"Test\"\n\ndefault:\n  # keep this comment\n  enable_loginctl_integration false\n  enable_dbus_inhibit true\n  monitor_gamepad true\n  debounce_seconds 5\n  lid_close_action \"hyprlock\"\n\n  startup:\n    timeout 0\n    command \"notify-send hi\"\n  end\n\n  dpms:\n    timeout 60\n    command \"hyprctl dispatch dpms off\"\n  end\nend\n";
+const SAMPLE: &str = "@author \"Test\"\n\ndefault:\n  # keep this comment\n  enable_loginctl_integration false\n  enable_dbus_inhibit true\n  monitor_gamepad true\n  debounce_seconds 5\n  lid_close_action \"hyprlock\"\n  inhibit_apps [\n    \"mpv\"\n    \"vlc\"\n    r\"firefox.*\"\n  ]\n\n  unknown_thing \"keep me\"\n\n  mystery:\n    alpha 1\n    beta \"two\"\n  end\n\n  startup:\n    timeout 0\n    command \"notify-send hi\"\n  end\n\n  lock_screen:\n    timeout 300\n    command \"hyprlock\"\n    notification \"Locking\"\n    notify_seconds_before 10\n  end\n\n  ac:\n    suspend:\n      timeout 300\n      command \"systemctl suspend\"\n    end\n  end\nend\n\ngaming:\n  mode \"overlay\"\n  monitor_games true\n  game_blacklist [ r\"steam.*\" ]\n  suspend:\n    timeout 600\n    command \"systemctl suspend\"\n  end\nend\n";
+
+fn sample_config() -> StasisConfig {
+    StasisConfig::parse(SAMPLE).expect("parse Stasis")
+}
 
 #[test]
 fn reads_the_managed_scalars() {
-    let config = StasisConfig::parse(SAMPLE).expect("parse Stasis");
+    let config = sample_config();
     let defaults = &config.values().default;
 
     assert_eq!(defaults.enable_loginctl_integration, Some(false));
@@ -19,8 +25,44 @@ fn reads_the_managed_scalars() {
 }
 
 #[test]
+fn reads_lists_actions_chassis_and_profiles() {
+    let config = sample_config();
+    let defaults = &config.values().default;
+    assert_eq!(
+        defaults.inhibit_apps,
+        Some(vec![
+            StasisPattern::Literal("mpv".to_owned()),
+            StasisPattern::Literal("vlc".to_owned()),
+            StasisPattern::Regex("firefox.*".to_owned()),
+        ])
+    );
+    assert_eq!(defaults.actions.len(), 2);
+    assert_eq!(defaults.actions[0].name, "startup");
+    assert_eq!(defaults.actions[0].timeout, Some(0));
+    assert_eq!(
+        defaults.actions[0].command.as_deref(),
+        Some("notify-send hi")
+    );
+    assert_eq!(defaults.actions[1].name, "lock_screen");
+    assert_eq!(defaults.actions[1].notification.as_deref(), Some("Locking"));
+    assert_eq!(defaults.actions[1].notify_seconds_before, Some(10));
+    let ac = defaults.ac.as_ref().expect("ac container");
+    assert_eq!(ac.len(), 1);
+    assert_eq!(ac[0].name, "suspend");
+    assert_eq!(ac[0].timeout, Some(300));
+    let gaming = config
+        .values()
+        .profiles
+        .get("gaming")
+        .expect("gaming profile");
+    assert_eq!(gaming.mode.as_deref(), Some("overlay"));
+    assert_eq!(gaming.values.monitor_games, Some(true));
+    assert_eq!(gaming.values.actions.len(), 1);
+}
+
+#[test]
 fn apply_changes_only_the_touched_keys() {
-    let config = StasisConfig::parse(SAMPLE).expect("parse Stasis");
+    let config = sample_config();
     let mut values = config.values().clone();
     values.default.enable_dbus_inhibit = Some(false);
     values.default.debounce_seconds = Some(10);
@@ -33,6 +75,8 @@ fn apply_changes_only_the_touched_keys() {
     assert!(rendered.contains("enable_dbus_inhibit false"));
     assert!(rendered.contains("debounce_seconds 10"));
     assert!(rendered.contains("monitor_games true"));
+    assert!(rendered.contains("alpha 1"));
+    assert!(rendered.contains("mystery:"));
     let reparsed = StasisConfig::parse(rendered).expect("reparse Stasis");
     let defaults = &reparsed.values().default;
     assert_eq!(defaults.enable_dbus_inhibit, Some(false));
@@ -41,8 +85,193 @@ fn apply_changes_only_the_touched_keys() {
 }
 
 #[test]
+fn unchanged_apply_is_byte_identical() {
+    let config = sample_config();
+    let values = config.values().clone();
+    assert_eq!(apply(&config, &values).expect("apply Stasis"), SAMPLE);
+}
+
+#[test]
+fn list_items_add_update_delete_and_move_line_preserving() {
+    let config = sample_config();
+    let mut values = config.values().clone();
+    let list = values.default.inhibit_apps.as_mut().expect("list");
+    list.push(StasisPattern::Literal("zoom".to_owned()));
+    list.swap(0, 2);
+    list.remove(1);
+    values.default.game_blacklist = Some(vec![StasisPattern::Literal("chess".to_owned())]);
+
+    let rendered = apply(&config, &values).expect("apply lists");
+
+    assert!(rendered.contains("inhibit_apps ["));
+    assert!(rendered.contains("\"zoom\""));
+    assert!(!rendered.contains("\"vlc\""));
+    assert!(rendered.contains("game_blacklist [ \"chess\" ]"));
+    assert!(rendered.contains("# keep this comment"));
+    assert!(rendered.contains("unknown_thing \"keep me\""));
+    let reparsed = StasisConfig::parse(rendered).expect("reparse");
+    let defaults = &reparsed.values().default;
+    assert_eq!(
+        defaults.inhibit_apps,
+        Some(vec![
+            StasisPattern::Regex("firefox.*".to_owned()),
+            StasisPattern::Literal("mpv".to_owned()),
+            StasisPattern::Literal("zoom".to_owned()),
+        ])
+    );
+    assert_eq!(
+        defaults.game_blacklist,
+        Some(vec![StasisPattern::Literal("chess".to_owned())])
+    );
+    let mut cleared = values.clone();
+    cleared.default.inhibit_apps = None;
+    let rendered = apply(&config, &cleared).expect("remove list");
+    assert!(!rendered.contains("inhibit_apps"));
+}
+
+#[test]
+fn action_block_fields_add_update_delete() {
+    let config = sample_config();
+    let mut values = config.values().clone();
+    let startup = &mut values.default.actions[0];
+    startup.timeout = Some(5);
+    startup.command = Some("notify-send changed".to_owned());
+    startup.notification = Some("Started".to_owned());
+    startup.notify_seconds_before = Some(2);
+    values.default.actions[1].notification = None;
+    values
+        .default
+        .actions
+        .retain(|action| action.name != "lock_screen");
+    values.default.actions.push(StasisAction {
+        name: "early_dpms".to_owned(),
+        timeout: Some(120),
+        command: Some("hyprctl dispatch dpms off".to_owned()),
+        resume_command: Some("hyprctl dispatch dpms on".to_owned()),
+        ..StasisAction::default()
+    });
+
+    let rendered = apply(&config, &values).expect("apply actions");
+
+    assert!(rendered.contains("startup:"));
+    assert!(rendered.contains("timeout 5"));
+    assert!(rendered.contains("command \"notify-send changed\""));
+    assert!(rendered.contains("notification \"Started\""));
+    assert!(rendered.contains("notify_seconds_before 2"));
+    assert!(!rendered.contains("lock_screen:"));
+    assert!(rendered.contains("early_dpms:"));
+    let reparsed = StasisConfig::parse(&rendered).expect("reparse");
+    let actions = &reparsed.values().default.actions;
+    assert_eq!(actions.len(), 2);
+    assert_eq!(actions[0].notification.as_deref(), Some("Started"));
+    assert_eq!(actions[1].name, "early_dpms");
+    assert!(rendered.contains("mystery:"));
+}
+
+#[test]
+fn chassis_and_profiles_round_trip_and_render() {
+    let config = sample_config();
+    let mut values = config.values().clone();
+    let ac = values.default.ac.as_mut().expect("ac");
+    ac[0].timeout = Some(600);
+    values.default.battery = Some(vec![StasisAction {
+        name: "suspend".to_owned(),
+        timeout: Some(120),
+        command: Some("systemctl suspend".to_owned()),
+        ..StasisAction::default()
+    }]);
+    let gaming = values.profiles.get_mut("gaming").expect("profile");
+    gaming.mode = Some("fresh".to_owned());
+    gaming.values.monitor_games = Some(false);
+    values.profiles.insert(
+        "work".to_owned(),
+        StasisProfile {
+            mode: Some("overlay".to_owned()),
+            values: desktop_settings_model::stasis::StasisDefaults {
+                debounce_seconds: Some(30),
+                ..Default::default()
+            },
+        },
+    );
+
+    let rendered = apply(&config, &values).expect("apply chassis/profiles");
+
+    assert!(rendered.contains("timeout 600"));
+    assert!(rendered.contains("battery:"));
+    assert!(rendered.contains("mode \"fresh\""));
+    assert!(rendered.contains("work:"));
+    assert!(rendered.contains("debounce_seconds 30"));
+    let reparsed = StasisConfig::parse(&rendered).expect("reparse");
+    assert_eq!(
+        reparsed.values().default.ac.as_ref().unwrap()[0].timeout,
+        Some(600)
+    );
+    assert_eq!(reparsed.values().default.battery.as_ref().unwrap().len(), 1);
+    assert_eq!(
+        reparsed
+            .values()
+            .profiles
+            .get("work")
+            .unwrap()
+            .values
+            .debounce_seconds,
+        Some(30)
+    );
+    assert_eq!(
+        reparsed
+            .values()
+            .profiles
+            .get("gaming")
+            .unwrap()
+            .mode
+            .as_deref(),
+        Some("fresh")
+    );
+    let mut removed = values.clone();
+    removed.profiles.remove("work");
+    removed.default.battery = None;
+    let rendered = apply(&config, &removed).expect("remove chassis/profile");
+    assert!(!rendered.contains("work:"));
+    assert!(!rendered.contains("battery:"));
+}
+
+#[test]
+fn action_field_removal_and_multiple_chassis_actions_render() {
+    let source = "default:\n  startup:\n    timeout 0 # keep inline comment\n    command \"old\"\n    notification_icon \"icon\"\n  end\nend\n";
+    let config = StasisConfig::parse(source).expect("parse");
+    let mut values = config.values().clone();
+    values.default.actions[0].command = None;
+    values.default.actions[0].timeout = Some(5);
+    values.default.actions[0].notification = Some("ready".to_owned());
+    values.default.battery = Some(vec![
+        StasisAction {
+            name: "dpms".to_owned(),
+            timeout: Some(30),
+            command: Some("dpms off".to_owned()),
+            ..StasisAction::default()
+        },
+        StasisAction {
+            name: "suspend".to_owned(),
+            timeout: Some(120),
+            command: Some("systemctl suspend".to_owned()),
+            ..StasisAction::default()
+        },
+    ]);
+    let rendered = apply(&config, &values).expect("apply");
+    assert!(rendered.contains("timeout 5 # keep inline comment"));
+    assert!(!rendered.contains("command \"old\""));
+    assert!(rendered.contains("notification \"ready\""));
+    assert!(rendered.contains("notification_icon \"icon\""));
+    let reparsed = StasisConfig::parse(&rendered).expect("reparse");
+    let battery = reparsed.values().default.battery.as_ref().expect("battery");
+    assert_eq!(battery.len(), 2);
+    assert_eq!(battery[0].name, "dpms");
+    assert_eq!(battery[1].name, "suspend");
+}
+
+#[test]
 fn clearing_a_command_removes_the_line() {
-    let config = StasisConfig::parse(SAMPLE).expect("parse Stasis");
+    let config = StasisConfig::parse("default:\n  lid_close_action \"hyprlock\"\n").expect("parse");
     let mut values = config.values().clone();
     values.default.lid_close_action = None;
 
@@ -56,4 +285,42 @@ fn a_missing_default_block_is_an_error() {
     let error = StasisConfig::parse("startup:\nend\n").expect_err("missing default");
 
     assert!(matches!(error, Error::Invalid(_)));
+}
+
+#[test]
+fn rejects_malformed_managed_structures() {
+    for source in [
+        "default:\n  monitor_games yes\n",
+        "default:\n  debounce_seconds many\n",
+        "default:\n  inhibit_apps \"mpv\"\n",
+        "default:\n  inhibit_apps [ \"mpv\" 42 ]\n",
+        "default:\n  inhibit_apps [\n    \"mpv\"\n",
+        "default:\n  startup:\n    timeout 0\n   command \"bad\"\n  end\nend\n",
+        "default:\n  startup:\n    timeout 0\n  timeout 5\nend\n",
+        "default:\n  startup:\n    command 123\n  end\nend\n",
+        "default:\n  startup:\n    timeout \"ten\"\n  end\nend\n",
+        "default:\n  mode \"overlay\"\nend\n",
+        "gaming:\n  mode \"sometimes\"\nend\n",
+        "default:\n  monitor_games true\n  monitor_games false\nend\n",
+        "default:\n  timeout 0\nend\n",
+    ] {
+        assert!(
+            StasisConfig::parse(source).is_err(),
+            "expected invalid: {source:?}"
+        );
+    }
+}
+
+#[test]
+fn unknown_blocks_and_top_level_metadata_survive() {
+    let source = "@author \"x\"\n\ndefault:\n  custom_block:\n    whatever [\n      \"a\"\n    ]\n  end\n  monitor_games true\nend\n\nextra_metadata \"value\"\n";
+    let config = StasisConfig::parse(source).expect("parse unknown");
+    let mut values = config.values().clone();
+    values.default.monitor_games = Some(false);
+    let rendered = apply(&config, &values).expect("apply");
+    assert!(rendered.contains("custom_block:"));
+    assert!(rendered.contains("whatever ["));
+    assert!(rendered.contains("extra_metadata \"value\""));
+    assert!(rendered.contains("@author \"x\""));
+    assert!(rendered.contains("monitor_games false"));
 }

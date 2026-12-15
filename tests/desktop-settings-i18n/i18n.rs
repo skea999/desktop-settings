@@ -4,6 +4,19 @@ use std::collections::BTreeSet;
 
 use desktop_settings_i18n::{EN_US, IT_IT, Locale, Translator};
 
+fn assert_keys_in_both_locales(keys: &[&str]) {
+    for locale in [Locale::EnUs, Locale::ItIt] {
+        let translator = Translator::new(locale).expect("load catalog");
+        for key in keys {
+            assert!(
+                translator.try_text(key).is_some(),
+                "missing {key} in {}",
+                locale.tag()
+            );
+        }
+    }
+}
+
 fn message_ids(catalog: &str) -> BTreeSet<&str> {
     catalog
         .lines()
@@ -87,16 +100,36 @@ fn veila_background_and_visuals_keys_exist_in_both_locales() {
         "veila-field-letter-spacing",
         "veila-visuals-weather-temperature",
     ];
-    for locale in [Locale::EnUs, Locale::ItIt] {
-        let translator = Translator::new(locale).expect("load catalog");
-        for key in keys {
-            assert!(
-                translator.try_text(key).is_some(),
-                "missing {key} in {}",
-                locale.tag()
-            );
-        }
-    }
+    assert_keys_in_both_locales(&keys);
+}
+
+#[test]
+fn stasis_list_and_action_keys_exist_in_both_locales() {
+    let keys = [
+        "stasis-prepare-sleep",
+        "stasis-notification-icon",
+        "stasis-lists",
+        "stasis-game-blacklist",
+        "stasis-extra-games",
+        "stasis-media-blacklist",
+        "stasis-inhibit-apps",
+        "stasis-suspend-inhibit-apps",
+        "stasis-suspend-inhibit-media",
+        "stasis-list-add",
+        "stasis-actions",
+        "stasis-actions-default",
+        "stasis-actions-ac",
+        "stasis-actions-battery",
+        "stasis-action-add",
+        "stasis-action-name",
+        "stasis-action-timeout",
+        "stasis-action-command",
+        "stasis-action-resume",
+        "stasis-action-notification",
+        "stasis-action-notification-icon",
+        "stasis-action-notify-before",
+    ];
+    assert_keys_in_both_locales(&keys);
 }
 
 #[test]

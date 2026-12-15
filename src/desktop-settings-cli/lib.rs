@@ -24,7 +24,9 @@ use desktop_settings_model::mimeapps::{self, MimeappsConfig, MimeappsValues, ROL
 use desktop_settings_model::niri::{self, NiriConfig, NiriValues};
 use desktop_settings_model::raffi::{self, RaffiConfig, RaffiValues};
 use desktop_settings_model::regreet::{self, RegreetConfig, RegreetValues};
-use desktop_settings_model::stasis::{self, StasisConfig, StasisValues};
+use desktop_settings_model::stasis::{
+    self, StasisAction, StasisConfig, StasisDefaults, StasisPattern, StasisValues,
+};
 use desktop_settings_model::veila::{self, VeilaConfig, VeilaValues};
 use toml_edit::{DocumentMut, Item, Table, Value};
 
@@ -228,6 +230,16 @@ pub enum ItemKind {
     NowPlayingExclude,
     VisualsBackdrop,
     VisualsLayer,
+    GameBlacklist,
+    ExtraGames,
+    MediaBlacklist,
+    InhibitApps,
+    SuspendInhibitApps,
+    SuspendInhibitMedia,
+    ActionBlocks,
+    AcActionBlocks,
+    BatteryActionBlocks,
+    Profiles,
 }
 
 /// Applications subcommands.
@@ -763,46 +775,156 @@ fn set_raffi_value(values: &mut RaffiValues, path: &str, value: &str) -> Result<
     Ok(())
 }
 
-fn set_stasis_value(values: &mut StasisValues, path: &str, value: &str) -> Result<(), CliError> {
-    let boolean = || {
-        value
-            .parse::<bool>()
-            .map_err(|_| failure(format!("{path} needs true or false")))
+fn stasis_bool(value: &str, path: &str) -> Result<bool, CliError> {
+    value
+        .parse::<bool>()
+        .map_err(|_| failure(format!("{path} needs true or false")))
+}
+
+fn stasis_integer(value: &str, path: &str) -> Result<u64, CliError> {
+    value
+        .parse::<u64>()
+        .map_err(|_| failure(format!("{path} needs a positive integer")))
+}
+
+fn stasis_text(value: &str) -> Option<String> {
+    let text = value.trim().trim_matches('"');
+    (!text.is_empty() && !text.eq_ignore_ascii_case("none")).then(|| text.to_owned())
+}
+
+fn stasis_patterns(value: &str, path: &str) -> Result<Option<Vec<StasisPattern>>, CliError> {
+    if value.trim().eq_ignore_ascii_case("none") {
+        return Ok(None);
+    }
+    serde_json::from_str::<Vec<StasisPattern>>(value.trim())
+        .map(Some)
+        .map_err(|_| failure(format!("{path} needs a JSON array of strings")))
+}
+
+fn valid_stasis_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || matches!(character, '_' | '-'))
+}
+
+fn set_stasis_action(
+    list: &mut Vec<StasisAction>,
+    action_name: &str,
+    field: &str,
+    value: &str,
+    path: &str,
+) -> Result<(), CliError> {
+    if !valid_stasis_name(action_name) {
+        return Err(failure(format!(
+            "invalid Stasis action name: {action_name}"
+        )));
+    }
+    let action = if let Some(index) = list.iter().position(|action| action.name == action_name) {
+        &mut list[index]
+    } else {
+        list.push(StasisAction {
+            name: action_name.to_owned(),
+            ..StasisAction::default()
+        });
+        list.last_mut()
+            .ok_or_else(|| failure("cannot create Stasis action"))?
     };
-    let integer = || {
-        value
-            .parse::<u64>()
-            .map_err(|_| failure(format!("{path} needs a positive integer")))
-    };
-    let text = || {
-        let text = value.trim().trim_matches('"');
-        (!text.is_empty() && !text.eq_ignore_ascii_case("none")).then(|| text.to_owned())
-    };
-    let key = path.strip_prefix("default.").unwrap_or(path);
-    let defaults = &mut values.default;
-    match key {
-        "enable_loginctl_integration" => {
-            defaults.enable_loginctl_integration = Some(boolean()?);
+    match field {
+        "timeout" => action.timeout = Some(stasis_integer(value, path)?),
+        "command" => action.command = stasis_text(value),
+        "resume_command" => action.resume_command = stasis_text(value),
+        "notification" => action.notification = stasis_text(value),
+        "notification_icon" => action.notification_icon = stasis_text(value),
+        "notify_seconds_before" => {
+            action.notify_seconds_before = Some(stasis_integer(value, path)?);
         }
-        "enable_dbus_inhibit" => defaults.enable_dbus_inhibit = Some(boolean()?),
-        "pre_suspend_command" => defaults.pre_suspend_command = text(),
-        "monitor_gamepad" => defaults.monitor_gamepad = Some(boolean()?),
-        "monitor_games" => defaults.monitor_games = Some(boolean()?),
-        "pause_on_lid_close" => defaults.pause_on_lid_close = Some(boolean()?),
-        "monitor_media" => defaults.monitor_media = Some(boolean()?),
-        "ignore_remote_media" => defaults.ignore_remote_media = Some(boolean()?),
-        "debounce_seconds" => defaults.debounce_seconds = Some(integer()?),
-        "lid_close_action" => defaults.lid_close_action = text(),
-        "lid_open_action" => defaults.lid_open_action = text(),
-        "notify_on_unpause" => defaults.notify_on_unpause = Some(boolean()?),
-        "notify_before_action" => defaults.notify_before_action = Some(boolean()?),
-        "low_power_when_idle" => defaults.low_power_when_idle = Some(boolean()?),
+        _ => return Err(failure(format!("unsupported stasis action field: {field}"))),
+    }
+    Ok(())
+}
+
+fn set_stasis_section(
+    section: &mut StasisDefaults,
+    path: &str,
+    value: &str,
+) -> Result<(), CliError> {
+    if path.contains('.') {
+        let parts: Vec<&str> = path.split('.').collect();
+        let (chassis, action_name, field) = match parts.as_slice() {
+            [action, field] => (None, *action, *field),
+            ["ac", action, field] => (Some("ac"), *action, *field),
+            ["battery", action, field] => (Some("battery"), *action, *field),
+            _ => return Err(failure(format!("unsupported stasis path: {path}"))),
+        };
+        let list = match chassis {
+            Some("ac") => section.ac.get_or_insert_with(Vec::new),
+            Some("battery") => section.battery.get_or_insert_with(Vec::new),
+            _ => &mut section.actions,
+        };
+        return set_stasis_action(list, action_name, field, value, path);
+    }
+    let boolean = || stasis_bool(value, path);
+    let integer = || stasis_integer(value, path);
+    let text = || stasis_text(value);
+    match path {
+        "enable_loginctl_integration" => {
+            section.enable_loginctl_integration = Some(boolean()?);
+        }
+        "enable_dbus_inhibit" => section.enable_dbus_inhibit = Some(boolean()?),
+        "pre_suspend_command" => section.pre_suspend_command = text(),
+        "prepare_sleep_command" => section.prepare_sleep_command = text(),
+        "notification_icon" => section.notification_icon = text(),
+        "monitor_gamepad" => section.monitor_gamepad = Some(boolean()?),
+        "monitor_games" => section.monitor_games = Some(boolean()?),
+        "pause_on_lid_close" => section.pause_on_lid_close = Some(boolean()?),
+        "monitor_media" => section.monitor_media = Some(boolean()?),
+        "ignore_remote_media" => section.ignore_remote_media = Some(boolean()?),
+        "debounce_seconds" => section.debounce_seconds = Some(integer()?),
+        "lid_close_action" => section.lid_close_action = text(),
+        "lid_open_action" => section.lid_open_action = text(),
+        "notify_on_unpause" => section.notify_on_unpause = Some(boolean()?),
+        "notify_before_action" => section.notify_before_action = Some(boolean()?),
+        "low_power_when_idle" => section.low_power_when_idle = Some(boolean()?),
         "low_power_when_idle_timeout" => {
-            defaults.low_power_when_idle_timeout = Some(integer()?);
+            section.low_power_when_idle_timeout = Some(integer()?);
+        }
+        "game_blacklist" => section.game_blacklist = stasis_patterns(value, path)?,
+        "extra_games" => section.extra_games = stasis_patterns(value, path)?,
+        "media_blacklist" => section.media_blacklist = stasis_patterns(value, path)?,
+        "inhibit_apps" => section.inhibit_apps = stasis_patterns(value, path)?,
+        "suspend_inhibit_apps" => {
+            section.suspend_inhibit_apps = stasis_patterns(value, path)?;
+        }
+        "suspend_inhibit_media" => {
+            section.suspend_inhibit_media = stasis_patterns(value, path)?;
         }
         _ => return Err(failure(format!("unsupported stasis path: {path}"))),
     }
     Ok(())
+}
+
+fn set_stasis_value(values: &mut StasisValues, path: &str, value: &str) -> Result<(), CliError> {
+    if let Some(rest) = path.strip_prefix("profiles.") {
+        let (name, field) = rest
+            .split_once('.')
+            .ok_or_else(|| failure("profile path needs a field"))?;
+        if !valid_stasis_name(name) || name == "default" {
+            return Err(failure(format!("invalid Stasis profile name: {name}")));
+        }
+        let profile = values.profiles.entry(name.to_owned()).or_default();
+        if field == "mode" {
+            let mode = value.trim().trim_matches('"').to_ascii_lowercase();
+            if mode != "overlay" && mode != "fresh" {
+                return Err(failure("profile mode needs overlay or fresh"));
+            }
+            profile.mode = Some(mode);
+            return Ok(());
+        }
+        return set_stasis_section(&mut profile.values, field, value);
+    }
+    let key = path.strip_prefix("default.").unwrap_or(path);
+    set_stasis_section(&mut values.default, key, value)
 }
 
 fn set_niri_value(values: &mut NiriValues, path: &str, value: &str) -> Result<(), CliError> {
@@ -1558,12 +1680,24 @@ fn mutate_item(
     if kind == ItemKind::Env {
         return mutate_env(root, action, key, data);
     }
+    if kind == ItemKind::Profiles {
+        return mutate_profiles(root, action, key, data);
+    }
     if matches!(kind, ItemKind::OutputHotCorners | ItemKind::OutputModeline) {
         return mutate_output_array(root, kind, action, key, index, data, to);
     }
+    if kind.is_stasis_action_blocks() && action == ItemAction::Move {
+        return Err(failure("move is not available for Stasis action blocks"));
+    }
     match action {
         ItemAction::Add => {
-            let item = parse_item_for(kind, data)?;
+            let mut item = parse_item_for(kind, data)?;
+            if kind.is_stasis_action_blocks()
+                && item.get("name").is_none()
+                && let Some(key) = key
+            {
+                item["name"] = serde_json::Value::String(key.to_owned());
+            }
             let items = item_array(root, kind)?;
             if let Some(identity) = item_identity(kind, &item)
                 && items.iter().any(|existing| {
@@ -1673,6 +1807,63 @@ fn mutate_env(
     Ok(())
 }
 
+fn mutate_profiles(
+    root: &mut serde_json::Value,
+    action: ItemAction,
+    key: Option<&str>,
+    data: Option<&str>,
+) -> Result<(), CliError> {
+    let key = key.ok_or_else(|| failure("this operation needs --key"))?;
+    if key == "default"
+        || key.is_empty()
+        || !key
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || matches!(character, '_' | '-'))
+    {
+        return Err(failure("profile name is invalid"));
+    }
+    let object = root
+        .as_object_mut()
+        .ok_or_else(|| failure("Stasis values are not an object"))?;
+    let entry = object
+        .entry("profiles")
+        .or_insert_with(|| serde_json::json!({}));
+    if entry.is_null() {
+        *entry = serde_json::json!({});
+    }
+    let profiles = entry
+        .as_object_mut()
+        .ok_or_else(|| failure("profiles is not a table"))?;
+    match action {
+        ItemAction::Add => {
+            if profiles.contains_key(key) {
+                return Err(failure(format!("{key} already exists")));
+            }
+            let item = if data.is_some() {
+                parse_item(data)?
+            } else {
+                serde_json::json!({})
+            };
+            profiles.insert(key.to_owned(), item);
+        }
+        ItemAction::Update => {
+            let existing = profiles
+                .get_mut(key)
+                .ok_or_else(|| failure(format!("{key} not found")))?;
+            merge_json(existing, &parse_item(data)?);
+        }
+        ItemAction::Delete => {
+            if profiles.remove(key).is_none() {
+                return Err(failure(format!("{key} not found")));
+            }
+        }
+        ItemAction::Move => {
+            return Err(failure("move is not available for profiles"));
+        }
+    }
+    Ok(())
+}
+
 fn item_array(
     root: &mut serde_json::Value,
     kind: ItemKind,
@@ -1771,7 +1962,13 @@ fn item_key(kind: ItemKind, item: &serde_json::Value) -> Option<String> {
         | ItemKind::SwitchLidOpen
         | ItemKind::SwitchLidClose
         | ItemKind::SwitchTabletModeOn
-        | ItemKind::SwitchTabletModeOff => unreachable!("handled by is_string_list"),
+        | ItemKind::SwitchTabletModeOff
+        | ItemKind::GameBlacklist
+        | ItemKind::ExtraGames
+        | ItemKind::MediaBlacklist
+        | ItemKind::InhibitApps
+        | ItemKind::SuspendInhibitApps
+        | ItemKind::SuspendInhibitMedia => unreachable!("handled by is_string_list"),
         ItemKind::WebSearch
         | ItemKind::Outputs
         | ItemKind::Environment
@@ -1779,7 +1976,11 @@ fn item_key(kind: ItemKind, item: &serde_json::Value) -> Option<String> {
         | ItemKind::CustomButtons
         | ItemKind::BackgroundOutputs
         | ItemKind::VisualsBackdrop
-        | ItemKind::VisualsLayer => "name",
+        | ItemKind::VisualsLayer
+        | ItemKind::ActionBlocks
+        | ItemKind::AcActionBlocks
+        | ItemKind::BatteryActionBlocks => "name",
+        ItemKind::Profiles => return None,
         ItemKind::WindowRules => unreachable!("handled above"),
     };
     item.get(field)?.as_str().map(str::to_owned)
@@ -2085,6 +2286,16 @@ impl ItemKind {
             Self::NowPlayingExclude => "now playing exclude players",
             Self::VisualsBackdrop => "visuals backdrop",
             Self::VisualsLayer => "visuals layer",
+            Self::GameBlacklist => "game blacklist",
+            Self::ExtraGames => "extra games",
+            Self::MediaBlacklist => "media blacklist",
+            Self::InhibitApps => "inhibit applications",
+            Self::SuspendInhibitApps => "suspend inhibit applications",
+            Self::SuspendInhibitMedia => "suspend inhibit media",
+            Self::ActionBlocks => "action blocks",
+            Self::AcActionBlocks => "AC action blocks",
+            Self::BatteryActionBlocks => "battery action blocks",
+            Self::Profiles => "profiles",
         }
     }
 
@@ -2123,6 +2334,16 @@ impl ItemKind {
             | Self::NowPlayingExclude
             | Self::VisualsBackdrop
             | Self::VisualsLayer => matches!(component, ComponentArg::Veila),
+            Self::GameBlacklist
+            | Self::ExtraGames
+            | Self::MediaBlacklist
+            | Self::InhibitApps
+            | Self::SuspendInhibitApps
+            | Self::SuspendInhibitMedia
+            | Self::ActionBlocks
+            | Self::AcActionBlocks
+            | Self::BatteryActionBlocks
+            | Self::Profiles => matches!(component, ComponentArg::Stasis),
         }
     }
 
@@ -2158,6 +2379,16 @@ impl ItemKind {
             Self::NowPlayingExclude => &["now_playing", "exclude_players"],
             Self::VisualsBackdrop => &["visuals", "backdrop"],
             Self::VisualsLayer => &["visuals", "layer"],
+            Self::GameBlacklist => &["default", "game_blacklist"],
+            Self::ExtraGames => &["default", "extra_games"],
+            Self::MediaBlacklist => &["default", "media_blacklist"],
+            Self::InhibitApps => &["default", "inhibit_apps"],
+            Self::SuspendInhibitApps => &["default", "suspend_inhibit_apps"],
+            Self::SuspendInhibitMedia => &["default", "suspend_inhibit_media"],
+            Self::ActionBlocks => &["default", "actions"],
+            Self::AcActionBlocks => &["default", "ac"],
+            Self::BatteryActionBlocks => &["default", "battery"],
+            Self::Profiles => &["profiles"],
         }
     }
 
@@ -2175,6 +2406,12 @@ impl ItemKind {
                 | Self::SwitchTabletModeOff
                 | Self::OutputHotCorners
                 | Self::OutputModeline
+                | Self::GameBlacklist
+                | Self::ExtraGames
+                | Self::MediaBlacklist
+                | Self::InhibitApps
+                | Self::SuspendInhibitApps
+                | Self::SuspendInhibitMedia
         )
     }
 
@@ -2221,6 +2458,13 @@ impl ItemKind {
                 | Self::NowPlayingExclude
                 | Self::VisualsBackdrop
                 | Self::VisualsLayer
+        )
+    }
+
+    fn is_stasis_action_blocks(self) -> bool {
+        matches!(
+            self,
+            Self::ActionBlocks | Self::AcActionBlocks | Self::BatteryActionBlocks
         )
     }
 }

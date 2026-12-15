@@ -29,7 +29,9 @@ use desktop_settings_model::niri::{
 };
 use desktop_settings_model::raffi::{self, RaffiConfig, RaffiValues};
 use desktop_settings_model::regreet::{self, RegreetConfig, RegreetValues};
-use desktop_settings_model::stasis::{self, StasisConfig, StasisValues};
+use desktop_settings_model::stasis::{
+    self, StasisAction, StasisConfig, StasisDefaults, StasisPattern, StasisValues,
+};
 use desktop_settings_model::veila::{self, VeilaConfig, VeilaValues};
 use iced::widget::{
     button, checkbox, column, container, pick_list, row, scrollable, text, text_input,
@@ -213,6 +215,7 @@ pub enum StasisField {
     EnableLoginctlIntegration,
     EnableDbusInhibit,
     PreSuspendCommand,
+    PrepareSleepCommand,
     MonitorGamepad,
     MonitorGames,
     PauseOnLidClose,
@@ -223,6 +226,7 @@ pub enum StasisField {
     LidOpenAction,
     NotifyOnUnpause,
     NotifyBeforeAction,
+    NotificationIcon,
     LowPowerWhenIdle,
     LowPowerTimeout,
 }
@@ -230,12 +234,148 @@ pub enum StasisField {
 impl StasisField {
     fn placeholder(self) -> &'static str {
         match self {
-            Self::PreSuspendCommand => "shell command; empty disables",
+            Self::PreSuspendCommand | Self::PrepareSleepCommand => "shell command; empty disables",
             Self::DebounceSeconds => "e.g. 5 (seconds)",
-            Self::LidCloseAction => "shell command; empty disables",
-            Self::LidOpenAction => "shell command; empty disables",
+            Self::LidCloseAction | Self::LidOpenAction => "shell command; empty disables",
+            Self::NotificationIcon => "e.g. dialog-warning or path",
             Self::LowPowerTimeout => "e.g. 10 (seconds)",
             _ => "",
+        }
+    }
+}
+
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StasisListKind {
+    GameBlacklist,
+    ExtraGames,
+    MediaBlacklist,
+    InhibitApps,
+    SuspendInhibitApps,
+    SuspendInhibitMedia,
+}
+
+impl StasisListKind {
+    fn label_key(self) -> &'static str {
+        match self {
+            Self::GameBlacklist => "stasis-game-blacklist",
+            Self::ExtraGames => "stasis-extra-games",
+            Self::MediaBlacklist => "stasis-media-blacklist",
+            Self::InhibitApps => "stasis-inhibit-apps",
+            Self::SuspendInhibitApps => "stasis-suspend-inhibit-apps",
+            Self::SuspendInhibitMedia => "stasis-suspend-inhibit-media",
+        }
+    }
+
+    fn items(self, defaults: &StasisDefaults) -> Option<&Vec<StasisPattern>> {
+        match self {
+            Self::GameBlacklist => defaults.game_blacklist.as_ref(),
+            Self::ExtraGames => defaults.extra_games.as_ref(),
+            Self::MediaBlacklist => defaults.media_blacklist.as_ref(),
+            Self::InhibitApps => defaults.inhibit_apps.as_ref(),
+            Self::SuspendInhibitApps => defaults.suspend_inhibit_apps.as_ref(),
+            Self::SuspendInhibitMedia => defaults.suspend_inhibit_media.as_ref(),
+        }
+    }
+
+    fn items_mut(self, defaults: &mut StasisDefaults) -> &mut Option<Vec<StasisPattern>> {
+        match self {
+            Self::GameBlacklist => &mut defaults.game_blacklist,
+            Self::ExtraGames => &mut defaults.extra_games,
+            Self::MediaBlacklist => &mut defaults.media_blacklist,
+            Self::InhibitApps => &mut defaults.inhibit_apps,
+            Self::SuspendInhibitApps => &mut defaults.suspend_inhibit_apps,
+            Self::SuspendInhibitMedia => &mut defaults.suspend_inhibit_media,
+        }
+    }
+}
+
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StasisActionScope {
+    Default,
+    Ac,
+    Battery,
+}
+
+impl StasisActionScope {
+    fn heading_key(self) -> &'static str {
+        match self {
+            Self::Default => "stasis-actions-default",
+            Self::Ac => "stasis-actions-ac",
+            Self::Battery => "stasis-actions-battery",
+        }
+    }
+
+    fn actions(self, defaults: &StasisDefaults) -> Option<&[StasisAction]> {
+        match self {
+            Self::Default => Some(&defaults.actions),
+            Self::Ac => defaults.ac.as_deref(),
+            Self::Battery => defaults.battery.as_deref(),
+        }
+    }
+
+    fn actions_mut(self, defaults: &mut StasisDefaults) -> Option<&mut Vec<StasisAction>> {
+        match self {
+            Self::Default => Some(&mut defaults.actions),
+            Self::Ac => defaults.ac.as_mut(),
+            Self::Battery => defaults.battery.as_mut(),
+        }
+    }
+
+    fn actions_mut_or_insert(self, defaults: &mut StasisDefaults) -> &mut Vec<StasisAction> {
+        match self {
+            Self::Default => &mut defaults.actions,
+            Self::Ac => defaults.ac.get_or_insert_with(Vec::new),
+            Self::Battery => defaults.battery.get_or_insert_with(Vec::new),
+        }
+    }
+}
+
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StasisActionField {
+    Name,
+    Timeout,
+    Command,
+    ResumeCommand,
+    Notification,
+    NotificationIcon,
+    NotifySecondsBefore,
+}
+
+impl StasisActionField {
+    fn label_key(self) -> &'static str {
+        match self {
+            Self::Name => "stasis-action-name",
+            Self::Timeout => "stasis-action-timeout",
+            Self::Command => "stasis-action-command",
+            Self::ResumeCommand => "stasis-action-resume",
+            Self::Notification => "stasis-action-notification",
+            Self::NotificationIcon => "stasis-action-notification-icon",
+            Self::NotifySecondsBefore => "stasis-action-notify-before",
+        }
+    }
+
+    fn placeholder(self) -> &'static str {
+        match self {
+            Self::Name => "startup, dpms, custom_name",
+            Self::Timeout | Self::NotifySecondsBefore => "seconds",
+            Self::Command | Self::ResumeCommand => "shell command",
+            Self::Notification => "notification text",
+            Self::NotificationIcon => "icon name or path",
+        }
+    }
+
+    fn value(self, action: &StasisAction) -> String {
+        match self {
+            Self::Name => action.name.clone(),
+            Self::Timeout => number_text(action.timeout),
+            Self::Command => action.command.clone().unwrap_or_default(),
+            Self::ResumeCommand => action.resume_command.clone().unwrap_or_default(),
+            Self::Notification => action.notification.clone().unwrap_or_default(),
+            Self::NotificationIcon => action.notification_icon.clone().unwrap_or_default(),
+            Self::NotifySecondsBefore => number_text(action.notify_seconds_before),
         }
     }
 }
@@ -1439,6 +1579,12 @@ pub enum Message {
     VeilaListDelete(VeilaListKind, usize),
     StasisText(StasisField, String),
     StasisBool(StasisField, bool),
+    StasisListAdd(StasisListKind),
+    StasisListDelete(StasisListKind, usize),
+    StasisListText(StasisListKind, usize, String),
+    StasisActionAdd(StasisActionScope),
+    StasisActionDelete(StasisActionScope, usize),
+    StasisActionText(StasisActionScope, usize, StasisActionField, String),
     RaffiText(RaffiField, String),
     RaffiBool(RaffiField, bool),
     RaffiChoice(RaffiField, String),
@@ -1786,6 +1932,30 @@ impl App {
             }
             Message::StasisBool(field, value) => {
                 self.update_stasis_bool(field, value);
+                Task::none()
+            }
+            Message::StasisListAdd(kind) => {
+                self.stasis_list_add(kind);
+                Task::none()
+            }
+            Message::StasisListDelete(kind, index) => {
+                self.stasis_list_delete(kind, index);
+                Task::none()
+            }
+            Message::StasisListText(kind, index, value) => {
+                self.update_stasis_list_text(kind, index, &value);
+                Task::none()
+            }
+            Message::StasisActionAdd(scope) => {
+                self.stasis_action_add(scope);
+                Task::none()
+            }
+            Message::StasisActionDelete(scope, index) => {
+                self.stasis_action_delete(scope, index);
+                Task::none()
+            }
+            Message::StasisActionText(scope, index, field, value) => {
+                self.update_stasis_action_text(scope, index, field, &value);
                 Task::none()
             }
             Message::RaffiText(field, value) => {
@@ -3812,9 +3982,11 @@ impl App {
         let defaults = &mut form.values.default;
         match field {
             StasisField::PreSuspendCommand => defaults.pre_suspend_command = option,
+            StasisField::PrepareSleepCommand => defaults.prepare_sleep_command = option,
             StasisField::DebounceSeconds => defaults.debounce_seconds = number(value),
             StasisField::LidCloseAction => defaults.lid_close_action = option,
             StasisField::LidOpenAction => defaults.lid_open_action = option,
+            StasisField::NotificationIcon => defaults.notification_icon = option,
             StasisField::LowPowerTimeout => defaults.low_power_when_idle_timeout = number(value),
             _ => {}
         }
@@ -3840,6 +4012,99 @@ impl App {
             StasisField::NotifyBeforeAction => defaults.notify_before_action = Some(value),
             StasisField::LowPowerWhenIdle => defaults.low_power_when_idle = Some(value),
             _ => {}
+        }
+        self.render_stasis_draft();
+    }
+
+    fn stasis_list_add(&mut self, kind: StasisListKind) {
+        if let Some(form) = &mut self.stasis_form {
+            kind.items_mut(&mut form.values.default)
+                .get_or_insert_with(Vec::new)
+                .push(StasisPattern::Literal(String::new()));
+        }
+        self.render_stasis_draft();
+    }
+
+    fn stasis_list_delete(&mut self, kind: StasisListKind, index: usize) {
+        if let Some(form) = &mut self.stasis_form
+            && let Some(items) = kind.items_mut(&mut form.values.default).as_mut()
+            && index < items.len()
+        {
+            items.remove(index);
+        }
+        self.render_stasis_draft();
+    }
+
+    fn update_stasis_list_text(&mut self, kind: StasisListKind, index: usize, value: &str) {
+        if let Some(form) = &mut self.stasis_form
+            && let Some(items) = kind.items_mut(&mut form.values.default).as_mut()
+            && let Some(slot) = items.get_mut(index)
+        {
+            *slot = StasisPattern::parse_text(value);
+        }
+        self.render_stasis_draft();
+    }
+
+    fn stasis_action_add(&mut self, scope: StasisActionScope) {
+        if let Some(form) = &mut self.stasis_form {
+            let actions = scope.actions_mut_or_insert(&mut form.values.default);
+            let mut name = "custom_action".to_owned();
+            let mut suffix = 2u32;
+            while actions.iter().any(|action| action.name == name) {
+                name = format!("custom_action_{suffix}");
+                suffix += 1;
+            }
+            actions.push(StasisAction {
+                name,
+                timeout: Some(0),
+                ..StasisAction::default()
+            });
+        }
+        self.render_stasis_draft();
+    }
+
+    fn stasis_action_delete(&mut self, scope: StasisActionScope, index: usize) {
+        if let Some(form) = &mut self.stasis_form
+            && let Some(actions) = scope.actions_mut(&mut form.values.default)
+            && index < actions.len()
+        {
+            actions.remove(index);
+        }
+        self.render_stasis_draft();
+    }
+
+    fn update_stasis_action_text(
+        &mut self,
+        scope: StasisActionScope,
+        index: usize,
+        field: StasisActionField,
+        value: &str,
+    ) {
+        if let Some(form) = &mut self.stasis_form
+            && let Some(actions) = scope.actions_mut(&mut form.values.default)
+            && let Some(action) = actions.get_mut(index)
+        {
+            let text = || {
+                let trimmed = value.trim();
+                (!trimmed.is_empty()).then(|| trimmed.to_owned())
+            };
+            let number = || value.trim().parse::<u64>().ok();
+            match field {
+                StasisActionField::Name => {
+                    let name = value.trim();
+                    if !name.is_empty() {
+                        action.name = name.to_owned();
+                    }
+                }
+                StasisActionField::Timeout => action.timeout = number(),
+                StasisActionField::Command => action.command = text(),
+                StasisActionField::ResumeCommand => action.resume_command = text(),
+                StasisActionField::Notification => action.notification = text(),
+                StasisActionField::NotificationIcon => action.notification_icon = text(),
+                StasisActionField::NotifySecondsBefore => {
+                    action.notify_seconds_before = number();
+                }
+            }
         }
         self.render_stasis_draft();
     }
@@ -7346,6 +7611,36 @@ impl App {
             defaults.pre_suspend_command.clone().unwrap_or_default(),
             StasisField::PreSuspendCommand,
         ));
+        items = items.push(self.stasis_text_field(
+            "stasis-prepare-sleep",
+            defaults.prepare_sleep_command.clone().unwrap_or_default(),
+            StasisField::PrepareSleepCommand,
+        ));
+        items = items.push(self.stasis_text_field(
+            "stasis-notification-icon",
+            defaults.notification_icon.clone().unwrap_or_default(),
+            StasisField::NotificationIcon,
+        ));
+        items = items.push(text(self.tr("stasis-lists", &[])).size(20));
+        for kind in [
+            StasisListKind::GameBlacklist,
+            StasisListKind::ExtraGames,
+            StasisListKind::MediaBlacklist,
+            StasisListKind::InhibitApps,
+            StasisListKind::SuspendInhibitApps,
+            StasisListKind::SuspendInhibitMedia,
+        ] {
+            items = items.push(self.view_stasis_list(kind, defaults));
+        }
+        items = items.push(text(self.tr("stasis-actions", &[])).size(20));
+        for scope in [
+            StasisActionScope::Default,
+            StasisActionScope::Ac,
+            StasisActionScope::Battery,
+        ] {
+            let actions = scope.actions(defaults).unwrap_or(&[]);
+            items = items.push(self.view_stasis_actions(scope, actions));
+        }
         items = items.push(self.view_editor_actions(Component::Stasis, dirty));
         if let Some(state) = &self.validation
             && state.component == Component::Stasis
@@ -7375,6 +7670,88 @@ impl App {
         ]
         .spacing(8)
         .into()
+    }
+
+    fn view_stasis_list(
+        &self,
+        kind: StasisListKind,
+        defaults: &StasisDefaults,
+    ) -> Element<'_, Message> {
+        let items = kind.items(defaults).cloned().unwrap_or_default();
+        let mut section = column![text(self.tr(kind.label_key(), &[])).size(16)].spacing(6);
+        for (index, pattern) in items.iter().enumerate() {
+            let value = pattern.render_text();
+            section = section.push(
+                row![
+                    text_input("literal or r\"regex\"", &value)
+                        .on_input(move |value| Message::StasisListText(kind, index, value))
+                        .width(Fill),
+                    button(text(self.tr("delete", &[])))
+                        .style(theme::danger_button)
+                        .on_press(Message::StasisListDelete(kind, index)),
+                ]
+                .spacing(8),
+            );
+        }
+        section = section.push(
+            button(text(self.tr("stasis-list-add", &[])))
+                .style(theme::primary_button)
+                .on_press(Message::StasisListAdd(kind)),
+        );
+        section.into()
+    }
+
+    fn view_stasis_actions(
+        &self,
+        scope: StasisActionScope,
+        actions: &[StasisAction],
+    ) -> Element<'_, Message> {
+        let mut section = column![text(self.tr(scope.heading_key(), &[])).size(16)].spacing(6);
+        for (index, action) in actions.iter().enumerate() {
+            let mut card = column![
+                row![
+                    text(self.tr("stasis-action-name", &[])),
+                    text_input("startup, dpms, custom_name", &action.name)
+                        .on_input(move |value| {
+                            Message::StasisActionText(scope, index, StasisActionField::Name, value)
+                        })
+                        .width(Fill),
+                    button(text(self.tr("delete", &[])))
+                        .style(theme::danger_button)
+                        .on_press(Message::StasisActionDelete(scope, index)),
+                ]
+                .spacing(8)
+            ]
+            .spacing(4);
+            for field in [
+                StasisActionField::Timeout,
+                StasisActionField::Command,
+                StasisActionField::ResumeCommand,
+                StasisActionField::Notification,
+                StasisActionField::NotificationIcon,
+                StasisActionField::NotifySecondsBefore,
+            ] {
+                let value = field.value(action);
+                card = card.push(
+                    row![
+                        text(self.tr(field.label_key(), &[])),
+                        text_input(field.placeholder(), &value)
+                            .on_input(move |value| {
+                                Message::StasisActionText(scope, index, field, value)
+                            })
+                            .width(Fill),
+                    ]
+                    .spacing(8),
+                );
+            }
+            section = section.push(container(card).padding(8));
+        }
+        section = section.push(
+            button(text(self.tr("stasis-action-add", &[])))
+                .style(theme::primary_button)
+                .on_press(Message::StasisActionAdd(scope)),
+        );
+        section.into()
     }
 
     fn view_veila(&self) -> Element<'_, Message> {

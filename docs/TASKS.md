@@ -283,7 +283,8 @@ remain unmanaged. Move one partial integration to complete per release.
   layout overrides, recent-windows binds, and touch map/calibration fields
   remain preserved-only (see `docs/coverage/niri.md`).
 - Raffi raw YAML `set` needs full parser validation; ashell list editors and
-  Stasis/Veila partial groups still lack per-item CLI parity.
+  Veila partial groups still lack per-item CLI parity; Stasis profile blocks
+  are CLI-editable but have no GUI profile table yet.
 - Privilege helper still resolves the pkexec helper from the current executable
   directory; install a fixed root-owned helper path with polkit policy.
 

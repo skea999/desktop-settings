@@ -1,6 +1,6 @@
 {
   "goal": "desktop-settings: a daemon-free Rust/iced GUI that edits ashell and Niri configuration with lossless writes, blocking validation, and explicit Apply.",
-  "status": "release-0.43.0",
+  "status": "release-0.44.0",
   "repository": "https://github.com/skea999/desktop-settings",
   "active_goals": [
     "Phases 1-8 complete.",
@@ -48,8 +48,8 @@
     "The upstream ashell validate command does not exist yet."
   ],
   "next_actions": [
-    "Complete remaining project backlog: ashell list CLI, Stasis full blocks/lists, Raffi launchers deferred, Veila theme/include read-only.",
-    "Privilege helper fixed root-owned path + polkit policy; CI container non-root hardening."
+    "Fix v0.43 review blockers (TOML AoT losslessness, GUI error draft, Niri ranges/modeline/calibration/keybind preservation, Veila typed set).",
+    "Remaining: ashell list CLI, Raffi launchers deferred, privilege helper installed path, CI hardening."
   ],
   "upstream": {
     "ashell": {
