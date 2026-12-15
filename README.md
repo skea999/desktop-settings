@@ -5,7 +5,7 @@ A native settings application for **ashell**, **Niri**, **greetd**,
 **awww**, written in Rust with iced. It edits configuration files directly.
 No daemon, no IPC, no background service.
 
-**Status:** alpha; v0.49.0 released. The Ashell, Niri, greetd, ReGreet,
+**Status:** alpha; v0.50.0 released. The Ashell, Niri, greetd, ReGreet,
 Veila, Stasis, and Raffi editors, plus the awww wallpaper picker,, validation/apply pipeline, CLI, i18n, packaging, and release
 automation are implemented.
 
@@ -15,8 +15,10 @@ automation are implemented.
 - Ursine-parity editor for the managed subset of Niri
   `~/.config/niri/config.kdl`.
 - Editor for the greetd greeter `config.toml` and the ReGreet `regreet.toml`.
-  Root-owned greeter configs are written through a `pkexec` helper with a
-  fixed target, validation, backup, and atomic replace.
+  Root-owned greeter configs are written through a fixed root-owned
+  `/usr/libexec/desktop-settings-privileged` helper and a polkit action with a
+  fixed target, validation, backup, and atomic replace. Missing or unsafe
+  helper installations fail closed.
 - Editor for the Veila `~/.config/veila/config.toml` managed subset.
 - Editor for the Stasis `~/.config/stasis/stasis.rune` managed scalar subset.
 - Wallpaper picker for `awww`, shown only when both `awww` and `niri` are
@@ -79,7 +81,19 @@ nix develop
 ```
 
 The release workflow publishes a tarball with `desktop-settings`, `dsctl`,
-`ashell-validate`, the desktop entry, the icon, README, LICENSE, and sha256.
+`ashell-validate`, the privileged helper copy, the polkit policy, the desktop
+entry, the icon, README, LICENSE, and sha256.
+
+## Privileged greeter writes
+
+Writing `/etc/greetd/config.toml` or `/etc/greetd/regreet.toml` needs root.
+The release tarball and Nix package install `dsctl` twice: `bin/dsctl` and
+`libexec/desktop-settings-privileged` (mode 0755), plus
+`share/polkit-1/actions/org.desktop-settings.policy`. A package manager or an
+administrator must install them at `/usr/libexec` and
+`/usr/share/polkit-1/actions`. Keep the helper root-owned and not group- or
+world-writable. Without the installed helper and policy, privileged writes fail
+closed.
 
 ## License
 

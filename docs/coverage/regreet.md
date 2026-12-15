@@ -9,5 +9,8 @@ resolution, timezone, label width, locale, justification, valign, halign.
 
 Missing: none in `regreet.sample.toml`.
 
-Open: no upstream validation command; reset disabled; `/etc/greetd` writes
-use the pkexec helper when the directory is not writable.
+Open: no upstream validation command; reset disabled; `/etc/greetd` writes use
+the fixed root-owned `/usr/libexec/desktop-settings-privileged` helper and the
+`org.desktop-settings.policy` polkit action when the directory is not writable.
+The package manager or an administrator must install both; privileged writes
+fail closed without them.

@@ -2894,20 +2894,8 @@ impl App {
             && let Some(parent) = path.parent()
             && !privilege::directory_writable(parent)
         {
-            let helper = std::env::current_exe()
-                .ok()
-                .and_then(|executable| executable.parent().map(|dir| dir.join("dsctl")));
-            let Some(helper) = helper.filter(|helper| helper.is_file()) else {
-                let error = self.tr("privileged-helper-missing", &[]);
-                self.validation = Some(ValidationState {
-                    component,
-                    result: Err(error.clone()),
-                });
-                self.set_read_error(component, error);
-                return Task::none();
-            };
             return match privilege::apply_with_pkexec(
-                &helper, privileged, &path, &original, &draft, overwrite,
+                privileged, &path, &original, &draft, overwrite,
             ) {
                 Ok(outcome) => self.finish_apply(component, draft, report, outcome),
                 Err(error) => {

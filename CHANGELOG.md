@@ -2,6 +2,18 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.50.0] — 2026-12-15
+
+### Security
+
+- Privileged greeter writes now use the fixed root-owned helper
+  `/usr/libexec/desktop-settings-privileged` with the
+  `org.desktop-settings.privileged-apply` polkit action. The GUI and CLI no
+  longer resolve `dsctl` next to the current executable. The release tarball
+  and Nix package install the helper copy and policy; a missing, symlinked,
+  non-root-owned, non-executable, or group/world-writable helper fails closed
+  with an installation hint.
+
 ## [0.49.0] — 2026-12-15
 
 ### Fixed

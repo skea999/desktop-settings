@@ -429,8 +429,11 @@ Additional application tests:
 - Nix flake exposes `packages.<system>.default` and `checks` for
   `x86_64-linux` and `aarch64-linux`.
 - Tagged releases publish a tarball containing `desktop-settings`, `dsctl`,
-  `ashell-validate`, the desktop entry, the icon, README, LICENSE, and a sha256
-  file.
+  `ashell-validate`, the `libexec/desktop-settings-privileged` helper copy, the
+  polkit action policy, the desktop entry, the icon, README, LICENSE, and a
+  sha256 file. The helper and policy must be installed root-owned by the
+  package manager or an administrator; privileged greeter writes fail closed
+  without them.
 - `ci.yml` runs the blocking gate on pushes to `main` and pull requests.
   `nix.yml` runs only on `v*` tags; `release.yml` publishes on `v*` tags.
 

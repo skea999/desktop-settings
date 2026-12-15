@@ -19,14 +19,18 @@ if [ ! -x "$TARGET/desktop-settings" ]; then
 fi
 
 rm -rf "$STAGE"
-mkdir -p "$STAGE/bin" "$STAGE/share/applications" \
-  "$STAGE/share/icons/hicolor/scalable/apps"
+mkdir -p "$STAGE/bin" "$STAGE/libexec" "$STAGE/share/applications" \
+  "$STAGE/share/icons/hicolor/scalable/apps" \
+  "$STAGE/share/polkit-1/actions"
 install -m755 "$TARGET/desktop-settings" "$STAGE/bin/"
 install -m755 "$TARGET/dsctl" "$STAGE/bin/"
+install -m755 "$TARGET/dsctl" "$STAGE/libexec/desktop-settings-privileged"
 install -m755 "$TARGET/ashell-validate" "$STAGE/bin/"
 install -m644 assets/desktop-settings.desktop "$STAGE/share/applications/"
 install -m644 assets/desktop-settings.svg \
   "$STAGE/share/icons/hicolor/scalable/apps/desktop-settings.svg"
+install -m644 assets/org.desktop-settings.policy \
+  "$STAGE/share/polkit-1/actions/"
 install -m644 README.md LICENSE "$STAGE/"
 
 tar -C "$DIST" -czf "${DIST}/${PACKAGE}.tar.gz" "$PACKAGE"

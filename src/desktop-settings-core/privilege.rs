@@ -1,9 +1,10 @@
 //! Privileged writes for root-owned greeter configs through pkexec.
 //!
 //! The unprivileged process validates the draft, writes it to a private temp
-//! file, and asks pkexec to run the hidden `dsctl privileged-apply` helper.
-//! The helper accepts only the greetd and ReGreet config paths, verifies the
-//! original bytes, validates the draft, backs up, and atomically replaces.
+//! file, and asks pkexec to run the installed helper copy of
+//! `dsctl privileged-apply` at the fixed `/usr/libexec` path. The helper
+//! accepts only the greetd and ReGreet config paths, verifies the original
+//! bytes, validates the draft, backs up, and atomically replaces.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -12,6 +13,65 @@ use crate::fs::apply::ApplyOutcome;
 use crate::fs::{atomic, backup, guard};
 use desktop_settings_model::greetd::GreetdConfig;
 use desktop_settings_model::regreet::RegreetConfig;
+
+/// Fixed installed path of the privileged helper copy of `dsctl`.
+pub const INSTALLED_HELPER_PATH: &str = "/usr/libexec/desktop-settings-privileged";
+
+const INSTALL_HINT: &str = "install desktop-settings from its release package, or ask an administrator to complete the installation of the root-owned helper and polkit policy";
+
+/// Fixed installed path of the privileged helper.
+#[must_use]
+pub fn helper_path() -> &'static Path {
+    Path::new(INSTALLED_HELPER_PATH)
+}
+
+/// Validate the installed privileged helper before pkexec runs it.
+pub fn validate_helper(path: &Path) -> Result<(), String> {
+    let metadata = std::fs::symlink_metadata(path).map_err(|error| {
+        format!(
+            "privileged helper {} is missing or inaccessible: {error}; {INSTALL_HINT}",
+            path.display()
+        )
+    })?;
+    if metadata.file_type().is_symlink() {
+        return Err(format!(
+            "privileged helper {} must not be a symlink; {INSTALL_HINT}",
+            path.display()
+        ));
+    }
+    if !metadata.file_type().is_file() {
+        return Err(format!(
+            "privileged helper {} must be a regular file; {INSTALL_HINT}",
+            path.display()
+        ));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let mode = metadata.mode();
+        if mode & 0o111 == 0 {
+            return Err(format!(
+                "privileged helper {} is not executable; {INSTALL_HINT}",
+                path.display()
+            ));
+        }
+        if mode & 0o022 != 0 {
+            return Err(format!(
+                "privileged helper {} must not be group- or world-writable (mode {:o}); {INSTALL_HINT}",
+                path.display(),
+                mode & 0o777
+            ));
+        }
+        if metadata.uid() != 0 {
+            return Err(format!(
+                "privileged helper {} must be owned by root (uid 0), not uid {}; {INSTALL_HINT}",
+                path.display(),
+                metadata.uid()
+            ));
+        }
+    }
+    Ok(())
+}
 
 /// Component accepted by the privileged helper.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,13 +131,14 @@ pub fn directory_writable(directory: &Path) -> bool {
 
 /// Parent side: apply a validated draft through pkexec.
 pub fn apply_with_pkexec(
-    helper: &Path,
     component: PrivilegedComponent,
     target: &Path,
     original: &[u8],
     proposed: &[u8],
     overwrite: bool,
 ) -> Result<ApplyOutcome, String> {
+    let helper = helper_path();
+    validate_helper(helper)?;
     let dir = std::env::temp_dir();
     let base = format!("desktop-settings-{}-{}", std::process::id(), now_nonce());
     let original_path = dir.join(format!("{base}.original"));

@@ -1142,6 +1142,31 @@ fn greetd_show_set_validate_and_apply() {
 }
 
 #[test]
+fn hidden_privileged_apply_helper_refuses_targets_outside_allowed_root() {
+    let path = temp_config(
+        "privileged-helper",
+        b"[default_session]\ncommand = \"agreety --cmd /bin/sh\"\n",
+    );
+    let output = run(&[
+        "privileged-apply",
+        "--component",
+        "greetd",
+        "--target",
+        path.to_str().unwrap(),
+        "--original",
+        path.to_str().unwrap(),
+        "--proposed",
+        path.to_str().unwrap(),
+    ]);
+    assert!(!output.status.success());
+    assert!(
+        stderr(&output).contains("refusing privileged write outside"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[test]
 fn apps_set_show_and_reset_roles_and_types() {
     let home = prefs_home("apps-home");
     let apps = home.join(".local/share/applications");

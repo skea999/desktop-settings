@@ -9,5 +9,7 @@ command, user, service.
 Missing: none in the upstream `config.toml` sample.
 
 Open: no upstream validation command. Empty config is rejected by greetd, so
-reset-to-defaults is disabled for this component. Writes to `/etc/greetd`
-need pkexec.
+reset-to-defaults is disabled for this component. Writes to `/etc/greetd` use
+the fixed root-owned `/usr/libexec/desktop-settings-privileged` helper and the
+`org.desktop-settings.policy` polkit action. The package manager or an
+administrator must install both; privileged writes fail closed without them.

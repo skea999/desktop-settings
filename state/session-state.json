@@ -1,6 +1,6 @@
 {
   "goal": "desktop-settings: a daemon-free Rust/iced GUI that edits ashell and Niri configuration with lossless writes, blocking validation, and explicit Apply.",
-  "status": "release-0.49.0",
+  "status": "release-0.50.0",
   "repository": "https://github.com/skea999/desktop-settings",
   "active_goals": [
     "Phases 1-8 complete.",
@@ -49,7 +49,7 @@
   ],
   "next_actions": [
     "Remaining features: Niri per-output/workspace layout overrides + recent-windows binds, Veila RGB color arrays/closed enum validation, Raffi raw YAML full validation.",
-    "Security/infra: fixed root-owned pkexec helper path + polkit policy, container/CI hardening, duplicate version gate, remaining workflow permissions.",
+    "Infra: container/CI hardening, duplicate version gate, workflow permissions.",
     "Raffi launchers explicitly deferred; upstream validators for greetd/ReGreet/Veila unavailable."
   ],
   "upstream": {

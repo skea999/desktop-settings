@@ -31,7 +31,7 @@
       };
       desktop-settings = pkgs.rustPlatform.buildRustPackage {
         pname = "desktop-settings";
-        version = "0.49.0";
+        version = "0.50.0";
         inherit src;
 
         cargoLock.lockFile = ./Cargo.lock;
@@ -54,8 +54,9 @@
 
         installPhase = ''
           runHook preInstall
-          mkdir -p $out/bin $out/share/applications \
-            $out/share/icons/hicolor/scalable/apps
+          mkdir -p $out/bin $out/libexec $out/share/applications \
+            $out/share/icons/hicolor/scalable/apps \
+            $out/share/polkit-1/actions
           for bin in desktop-settings dsctl ashell-validate; do
             path=$(find target -type f -path "*/release/$bin" | head -1)
             if [ -z "$path" ]; then
@@ -64,10 +65,14 @@
             fi
             install -m755 "$path" "$out/bin/$bin"
           done
+          install -m755 "$out/bin/dsctl" \
+            "$out/libexec/desktop-settings-privileged"
           install -m644 assets/desktop-settings.desktop \
             $out/share/applications/
           install -m644 assets/desktop-settings.svg \
             $out/share/icons/hicolor/scalable/apps/desktop-settings.svg
+          install -m644 assets/org.desktop-settings.policy \
+            $out/share/polkit-1/actions/
           runHook postInstall
         '';
 

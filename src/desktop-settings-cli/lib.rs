@@ -73,7 +73,8 @@ pub enum Command {
         #[arg(long, value_name = "TEXT", conflicts_with = "config")]
         data: Option<String>,
     },
-    /// Hidden helper used by pkexec to write root-owned greeter configs.
+    /// Hidden helper installed at the fixed path and run by pkexec to write
+    /// root-owned greeter configs.
     #[command(hide = true, name = "privileged-apply")]
     PrivilegedApply {
         #[arg(long, value_name = "NAME")]
@@ -3442,11 +3443,8 @@ fn apply_proposed(
         && let Some(parent) = path.parent()
         && !privilege::directory_writable(parent)
     {
-        let helper = std::env::current_exe()
-            .map_err(|error| failure(format!("cannot locate dsctl: {error}")))?;
-        let outcome =
-            privilege::apply_with_pkexec(&helper, privileged, path, original, proposed, overwrite)
-                .map_err(failure)?;
+        let outcome = privilege::apply_with_pkexec(privileged, path, original, proposed, overwrite)
+            .map_err(failure)?;
         if let Some(backup) = outcome.backup {
             println!("applied {} (backup: {})", path.display(), backup.display());
         } else {

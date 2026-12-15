@@ -270,6 +270,8 @@ cover the same operations; tests pass in the container gate.
 
 - [x] `pkexec` helper for root-owned greetd and ReGreet configs, with fixed
   targets, original-byte check, re-validation, backup, and atomic replace.
+- [x] Fixed root-owned helper path `/usr/libexec/desktop-settings-privileged`
+  with a polkit action policy; unsafe or missing installs fail closed.
 
 ## Raffi decisions
 
@@ -289,9 +291,6 @@ remain unmanaged. Move one partial integration to complete per release.
 - Raffi raw YAML `set` needs full parser validation; Veila partial groups
   still lack per-item CLI parity; Stasis profile blocks are CLI-editable but
   have no GUI profile table yet.
-- Privilege helper still resolves the pkexec helper from the current executable
-  directory; install a fixed root-owned helper path with polkit policy.
-
 - **Runtime validation for greetd, ReGreet, and Veila.** Their formats are
   checked structurally only. Upstream exposes no validation command. Do not
   add a runtime validator until upstream provides one or a safe contract
