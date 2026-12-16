@@ -11,7 +11,7 @@ The goal is to move every `partial` row to `complete`, one release at a time.
 
 | Integration | Upstream | Status | File |
 |---|---|---|---|
-| ashell | 0.12.1 | complete | [ashell.md](ashell.md) |
+| ashell | `0.12.1-171-g650887e` (post-tag `0.12.1` snapshot) | complete | [ashell.md](ashell.md) |
 | niri | 25.11 | partial | [niri.md](niri.md) |
 | greetd | current | complete | [greetd.md](greetd.md) |
 | ReGreet | current | complete | [regreet.md](regreet.md) |
@@ -24,4 +24,6 @@ The goal is to move every `partial` row to `complete`, one release at a time.
 Dependency duplicate audit: [dependency-duplicates.md](dependency-duplicates.md).
 
 Runtime validation for greetd, ReGreet, and Veila remains deferred until
-upstream provides validators.
+upstream provides validators. greetd and ReGreet have local strict semantic
+validation in model parse/apply, CLI, GUI, and helper paths; Veila keeps
+structural and closed-enum validation.

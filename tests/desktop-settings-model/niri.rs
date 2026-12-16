@@ -3793,3 +3793,50 @@ fn unmodeled_nested_layout_gradient_rejects_slot_edits() {
     });
     assert!(matches!(apply(&config, &desired), Err(Error::Invalid(_))));
 }
+
+#[test]
+fn kdl_escapes_line_and_format_separators_and_round_trips() {
+    let config =
+        NiriConfig::parse("spawn-at-startup \"echo\" \"old\"\n").expect("parse spawn source");
+    let tricky = "a\u{2028}b\u{2029}c\u{202e}d\u{2066}e\u{200f}f\u{061c}g";
+    let mut values = config.values().clone();
+    values.spawn_at_startup[0].command[1] = tricky.to_owned();
+
+    let rendered = apply_full(&config, &values).expect("apply tricky separators");
+
+    for needle in [
+        "\\u{2028}",
+        "\\u{2029}",
+        "\\u{202e}",
+        "\\u{2066}",
+        "\\u{200f}",
+        "\\u{61c}",
+    ] {
+        assert!(rendered.contains(needle), "{needle}: {rendered}");
+    }
+    assert!(
+        !rendered.chars().any(|character| {
+            matches!(
+                character,
+                '\u{2028}' | '\u{2029}' | '\u{202E}' | '\u{2066}' | '\u{200F}' | '\u{061C}'
+            )
+        }),
+        "{rendered}"
+    );
+    let reparsed = NiriConfig::parse(&rendered).expect("reparse escaped KDL");
+    assert_eq!(reparsed.values().spawn_at_startup[0].command[1], tricky);
+
+    let raw =
+        NiriConfig::parse("spawn-at-startup \"echo\" \"a\u{2028}b\"\nlayout {\n    gaps 8\n}\n")
+            .expect("parse raw line separator");
+    let mut raw_values = raw.values().clone();
+    raw_values.layout_gaps = Some(10.0);
+    let normalized = apply_full(&raw, &raw_values).expect("apply with raw line separator");
+    assert!(!normalized.contains('\u{2028}'), "{normalized}");
+    assert!(normalized.contains("\\u{2028}"), "{normalized}");
+    let raw_reparsed = NiriConfig::parse(&normalized).expect("reparse normalized raw");
+    assert_eq!(
+        raw_reparsed.values().spawn_at_startup[0].command[1],
+        "a\u{2028}b"
+    );
+}

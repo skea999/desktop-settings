@@ -5,6 +5,71 @@ use toml_edit::{ArrayOfTables, DocumentMut, InlineTable, Item, Table, TableLike,
 
 use crate::error::Error;
 
+/// Adapter between a lossless TOML config struct and the shared helpers.
+pub(crate) trait TomlConfig {
+    type Values: DeserializeOwned;
+    fn from_parts(source: String, document: DocumentMut, values: Self::Values) -> Self;
+    fn parts(&self) -> (&str, &DocumentMut, &Self::Values);
+}
+
+/// Implement [`TomlConfig`] for a config struct with `source`, `document`, and
+/// `values` fields.
+macro_rules! impl_toml_config {
+    ($config:ty, $values:ty) => {
+        impl crate::toml::TomlConfig for $config {
+            type Values = $values;
+
+            fn from_parts(source: String, document: DocumentMut, values: $values) -> Self {
+                Self {
+                    source,
+                    document,
+                    values,
+                }
+            }
+
+            fn parts(&self) -> (&str, &DocumentMut, &$values) {
+                (&self.source, &self.document, &self.values)
+            }
+        }
+    };
+}
+
+pub(crate) use impl_toml_config;
+
+/// Parse a lossless TOML document and its typed values without semantic checks.
+pub(crate) fn parse_lossless<C: TomlConfig>(
+    source: impl Into<String>,
+    label: &str,
+) -> Result<C, Error> {
+    let source = source.into();
+    let document = source
+        .parse::<DocumentMut>()
+        .map_err(|error| Error::Invalid(format!("invalid {label} TOML: {error}")))?;
+    let values = toml_edit::de::from_document::<C::Values>(document.clone())
+        .map_err(|error| Error::Invalid(format!("invalid {label} config: {error}")))?;
+    Ok(C::from_parts(source, document, values))
+}
+
+/// Validate, render, and reparse a changed TOML config.
+pub(crate) fn apply_checked<C>(
+    config: &C,
+    values: &C::Values,
+    validate: impl FnOnce(&C::Values) -> Result<(), Error>,
+    parse: impl FnOnce(String) -> Result<C, Error>,
+) -> Result<String, Error>
+where
+    C: TomlConfig,
+    C::Values: Serialize + PartialEq,
+{
+    validate(values)?;
+    let (source, document, current) = config.parts();
+    let rendered = apply_values(source, document, current, values)?;
+    if rendered != source {
+        parse(rendered.clone()).map(|_| ())?;
+    }
+    Ok(rendered)
+}
+
 /// Return the source unchanged when values match; otherwise merge changed keys.
 pub(crate) fn apply_values<T>(
     source: &str,

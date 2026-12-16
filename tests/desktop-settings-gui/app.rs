@@ -757,7 +757,7 @@ fn niri_boolean_fields_reach_the_file() {
 fn greetd_fields_reach_the_file() {
     let path = temp_config(
         "greetd",
-        b"[default_session]\ncommand = \"agreety --cmd /bin/sh\"\nuser = \"greeter\"\n",
+        b"[terminal]\nvt = 1\n\n[default_session]\ncommand = \"agreety --cmd /bin/sh\"\nuser = \"greeter\"\n",
     );
     let mut app = App::for_test(
         Args {
@@ -3694,6 +3694,66 @@ fn niri_recent_window_binds_gui_crud_preserves_comments_and_values() {
 }
 
 #[test]
+fn niri_recent_window_bind_title_gui_round_trips_three_states() {
+    let source = b"recent-windows {\n    binds {\n        Alt+Tab hotkey-overlay-title=\"Switch\" {\n            next-window\n        }\n        Alt+Shift+Tab {\n            previous-window\n        }\n    }\n}\n";
+    let path = temp_niri("niri-recent-title-gui", source);
+    let mut app = niri_app(path.clone());
+    let _ = app.update(Message::SelectComponent(Component::Niri));
+
+    let _ = app.update(Message::NiriRecentBindText(
+        0,
+        NiriRecentBindField::TitleMode,
+        "null".to_owned(),
+    ));
+    let _ = app.update(Message::Apply(Component::Niri));
+    let rendered = std::fs::read_to_string(&path).unwrap();
+    let config = NiriConfig::parse(&rendered).expect("parse null title");
+    let binds = config
+        .values()
+        .recent_windows_binds
+        .as_ref()
+        .expect("binds");
+    assert_eq!(binds[0].hotkey_overlay_title, Some(None));
+    assert_eq!(binds[1].hotkey_overlay_title, None);
+
+    let _ = app.update(Message::NiriRecentBindText(
+        1,
+        NiriRecentBindField::TitleMode,
+        "custom".to_owned(),
+    ));
+    let _ = app.update(Message::NiriRecentBindText(
+        1,
+        NiriRecentBindField::Title,
+        "Back".to_owned(),
+    ));
+    let _ = app.update(Message::Apply(Component::Niri));
+    let rendered = std::fs::read_to_string(&path).unwrap();
+    let config = NiriConfig::parse(&rendered).expect("parse custom title");
+    let binds = config
+        .values()
+        .recent_windows_binds
+        .as_ref()
+        .expect("binds");
+    assert_eq!(binds[1].hotkey_overlay_title, Some(Some("Back".to_owned())));
+
+    let _ = app.update(Message::NiriRecentBindText(
+        0,
+        NiriRecentBindField::TitleMode,
+        "default".to_owned(),
+    ));
+    let _ = app.update(Message::Apply(Component::Niri));
+    let rendered = std::fs::read_to_string(&path).unwrap();
+    let config = NiriConfig::parse(&rendered).expect("parse absent title");
+    let binds = config
+        .values()
+        .recent_windows_binds
+        .as_ref()
+        .expect("binds");
+    assert_eq!(binds[0].hotkey_overlay_title, None);
+    assert_eq!(binds[1].hotkey_overlay_title, Some(Some("Back".to_owned())));
+}
+
+#[test]
 fn niri_recent_window_binds_gui_rejects_invalid_input() {
     let source = b"recent-windows {\n    binds {\n        Alt+Tab {\n            next-window\n        }\n    }\n}\n";
     let path = temp_niri("niri-recent-binds-invalid", source);
@@ -4674,9 +4734,10 @@ fn awww_external_change_opens_confirmation_before_runtime() {
 }
 
 #[test]
-fn raffi_addon_validation_failure_keeps_state_consistent() {
-    let source = b"version: 1\ngeneral:\n  theme: dark\naddons: {}\n";
-    let path = temp_config("raffi-addon-failed-validation", source);
+fn raffi_section_comments_and_empty_addons_mapping_are_editable() {
+    let source =
+        b"version: 1\ngeneral: # General settings\n  theme: dark\n  unknown_general: 7\naddons: {} # Addons comment\n";
+    let path = temp_config("raffi-addon-empty-map", source);
     let mut app = App::for_test(
         Args {
             raffi_config: Some(path.clone()),
@@ -4689,11 +4750,51 @@ fn raffi_addon_validation_failure_keeps_state_consistent() {
     );
     let _ = app.update(Message::SelectComponent(Component::Raffi));
     assert!(app.form_error(Component::Raffi).is_none());
-    let before = app.draft(Component::Raffi).unwrap().to_vec();
+    let _ = app.update(Message::RaffiText(RaffiField::FontSize, "24".to_owned()));
+    let _ = app.update(Message::Apply(Component::Raffi));
+    assert!(app.form_error(Component::Raffi).is_none());
     let _ = app.update(Message::RaffiAddon("clipboard".to_owned(), true));
-    assert!(app.form_error(Component::Raffi).is_some());
-    assert!(!app.is_dirty(Component::Raffi));
-    assert_eq!(app.draft(Component::Raffi).unwrap(), before.as_slice());
+    assert!(app.form_error(Component::Raffi).is_none());
+
+    let rendered = std::fs::read_to_string(&path).expect("read raffi gui");
+    for marker in [
+        "general: # General settings",
+        "unknown_general: 7",
+        "font_size: 24",
+        "addons: # Addons comment",
+        "enabled: true",
+    ] {
+        assert!(rendered.contains(marker), "missing {marker}: {rendered}");
+    }
+    let config = RaffiConfig::parse(&rendered).expect("parse raffi gui");
+    assert_eq!(config.values().general.font_size, Some(24));
+    assert!(desktop_settings_model::raffi::addons::addon_enabled(
+        &rendered,
+        "clipboard"
+    ));
+}
+
+#[test]
+fn raffi_flow_mapping_is_rejected_in_gui() {
+    let source = b"general: { theme: dark }\n";
+    let path = temp_config("raffi-flow-gui", source);
+    let mut app = App::for_test(
+        Args {
+            raffi_config: Some(path.clone()),
+            ..args()
+        },
+        Detection {
+            raffi: Some(PathBuf::from("/bin/raffi")),
+            ..Detection::default()
+        },
+    );
+    let _ = app.update(Message::SelectComponent(Component::Raffi));
+    let error = app
+        .form_error(Component::Raffi)
+        .expect("flow mapping error");
+    assert!(error.contains("flow mapping"), "{error}");
+    assert_eq!(app.draft(Component::Raffi).unwrap(), source.as_slice());
+    let _ = app.update(Message::RaffiAddon("clipboard".to_owned(), true));
     let _ = app.update(Message::Apply(Component::Raffi));
     assert_eq!(std::fs::read(&path).unwrap(), source);
 }
@@ -4950,4 +5051,106 @@ workspace "web" {
     assert!(parsed.values().workspaces[0].layout.is_none());
     assert!(cleared.contains("// keep output comment"), "{cleared}");
     assert!(cleared.contains("// keep workspace comment"), "{cleared}");
+}
+
+#[test]
+fn greetd_invalid_semantics_block_apply() {
+    for (name, source, needle) in [
+        ("empty", b"".as_slice(), "terminal"),
+        (
+            "vt-bogus",
+            b"[terminal]\nvt = \"bogus\"\n[default_session]\ncommand = \"true\"\n".as_slice(),
+            "terminal.vt",
+        ),
+        (
+            "missing-session",
+            b"[terminal]\nvt = 1\n".as_slice(),
+            "default_session",
+        ),
+    ] {
+        let path = temp_config(&format!("greetd-gui-invalid-{name}"), source);
+        let mut app = App::for_test(
+            Args {
+                greetd_config: Some(path.clone()),
+                ..args()
+            },
+            Detection {
+                greetd: Some(PathBuf::from("/bin/greetd")),
+                ..Detection::default()
+            },
+        );
+        let _ = app.update(Message::SelectComponent(Component::Greetd));
+        assert!(
+            app.form_error(Component::Greetd)
+                .is_some_and(|error| error.contains(needle)),
+            "{name}: {:?}",
+            app.form_error(Component::Greetd)
+        );
+        let _ = app.update(Message::Apply(Component::Greetd));
+        assert_eq!(std::fs::read(&path).expect("read unchanged"), source);
+    }
+}
+
+#[test]
+fn stasis_reserved_and_unsafe_action_names_block_apply() {
+    let source = b"default:\n  monitor_games true\n\n  startup:\n    timeout 0\n    command \"true\"\n  end\nend\n";
+    let (mut app, path) = stasis_app("stasis-reserved-actions", source);
+    for bad in ["ac", "battery", "end", "bad:name", "bad\nname"] {
+        let _ = app.update(Message::StasisActionText(
+            StasisActionScope::Default,
+            0,
+            StasisActionField::Name,
+            bad.to_owned(),
+        ));
+        assert!(
+            app.form_error(Component::Stasis)
+                .is_some_and(|error| error.contains("invalid action name")),
+            "{bad:?}: {:?}",
+            app.form_error(Component::Stasis)
+        );
+        let _ = app.update(Message::Apply(Component::Stasis));
+        assert_eq!(std::fs::read(&path).expect("read unchanged"), source);
+    }
+    let _ = app.update(Message::StasisActionText(
+        StasisActionScope::Default,
+        0,
+        StasisActionField::Name,
+        "startup".to_owned(),
+    ));
+    assert!(app.form_error(Component::Stasis).is_none());
+
+    let _ = app.update(Message::StasisActionAdd(StasisActionScope::Default));
+    let _ = app.update(Message::StasisActionText(
+        StasisActionScope::Default,
+        1,
+        StasisActionField::Timeout,
+        String::new(),
+    ));
+    assert!(
+        app.form_error(Component::Stasis)
+            .is_some_and(|error| error.contains("needs at least one field")),
+        "{:?}",
+        app.form_error(Component::Stasis)
+    );
+    let _ = app.update(Message::Apply(Component::Stasis));
+    assert_eq!(std::fs::read(&path).expect("read unchanged"), source);
+}
+
+#[test]
+fn stasis_profile_rename_rejects_reserved_and_injected_names() {
+    let source = b"default:\n  monitor_games true\nend\n\ngaming:\n  mode \"overlay\"\nend\n";
+    let (mut app, path) = stasis_app("stasis-reserved-profiles", source);
+    let _ = app.update(Message::StasisProfileSelect("gaming".to_owned()));
+    for bad in ["ac", "battery", "end", "bad:name", "bad\nname"] {
+        let _ = app.update(Message::StasisProfileName(bad.to_owned()));
+        let _ = app.update(Message::StasisProfileRename);
+        assert!(
+            app.form_error(Component::Stasis)
+                .is_some_and(|error| error.contains("invalid profile name")),
+            "{bad:?}: {:?}",
+            app.form_error(Component::Stasis)
+        );
+        let _ = app.update(Message::Apply(Component::Stasis));
+        assert_eq!(std::fs::read(&path).expect("read unchanged"), source);
+    }
 }

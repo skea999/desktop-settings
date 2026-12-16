@@ -27,15 +27,25 @@ fn is_daemon(command: &[String]) -> bool {
 fn image_position(command: &[String]) -> Option<usize> {
     command
         .iter()
-        .rposition(|token| {
+        .enumerate()
+        .skip(2)
+        .rev()
+        .find_map(|(index, token)| {
             Path::new(token)
                 .extension()
                 .and_then(|extension| extension.to_str())
                 .is_some_and(|extension| {
                     IMAGE_EXTENSIONS.contains(&extension.to_ascii_lowercase().as_str())
                 })
+                .then_some(index)
         })
-        .or_else(|| (command.len() > 2).then(|| command.len() - 1))
+        .or_else(|| {
+            let last = command.last()?;
+            let previous = command.get(command.len().checked_sub(2)?)?;
+            let option_takes_value = previous.starts_with('-') && previous.as_str() != "--";
+            (command.len() > 2 && !last.starts_with('-') && !option_takes_value)
+                .then(|| command.len() - 1)
+        })
 }
 
 /// Current wallpaper path from the last matching startup entry.
@@ -84,10 +94,17 @@ pub fn set_image(values: &mut NiriValues, image: &str) -> bool {
         .filter(|spawn| is_wallpaper(&spawn.command))
     {
         found = true;
-        let position = image_position(&spawn.command).unwrap_or(spawn.command.len() - 1);
-        if spawn.command[position] != image {
-            spawn.command[position] = image.to_owned();
-            changed = true;
+        match image_position(&spawn.command) {
+            Some(position) => {
+                if spawn.command[position] != image {
+                    spawn.command[position] = image.to_owned();
+                    changed = true;
+                }
+            }
+            None => {
+                spawn.command.push(image.to_owned());
+                changed = true;
+            }
         }
     }
     if found {

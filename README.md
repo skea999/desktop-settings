@@ -5,14 +5,15 @@ A native settings application for **ashell**, **Niri**, **greetd**,
 **awww**, written in Rust with iced. It edits configuration files directly.
 No daemon, no IPC, no background service.
 
-**Status:** alpha; v0.60.0 released. The Ashell, Niri, greetd, ReGreet,
+**Status:** alpha; v0.61.0 released. The Ashell, Niri, greetd, ReGreet,
 Veila, Stasis, and Raffi editors, plus the awww wallpaper picker,
 validation/apply pipeline, CLI, i18n, packaging, and release automation are
 implemented.
 
 ## Features
 
-- Full editor for ashell `0.12.1` `~/.config/ashell/config.toml`.
+- Full editor for ashell `config.toml` pinned to post-tag snapshot
+  `0.12.1-171-g650887e` (base tag `0.12.1`; upstream manifest version `0.12.1`).
 - Ursine-parity editor for the managed subset of Niri
   `~/.config/niri/config.kdl`.
 - Editor for the greetd greeter `config.toml` and the ReGreet `regreet.toml`.
@@ -43,14 +44,14 @@ implemented.
 
 - Rust 2024, MSRV 1.89
 - iced 0.14 with wgpu and a tiny-skia fallback
-- Alpine 3.24 build container
+- Alpine 3.24 build container (musl 1.2.6-r7 from edge/main)
 - Nix flake and GitHub release tarball
 - GPL-3.0-or-later
 
 ## Target environment
 
 - Niri `25.11-r2` from Alpine 3.24
-- ashell `0.12.1`
+- ashell post-tag snapshot `0.12.1-171-g650887e` (base tag `0.12.1`)
 - Wayland
 
 ## Documents
@@ -84,10 +85,17 @@ nix develop
 The release workflow publishes a binary tarball with `desktop-settings`,
 `dsctl`, `ashell-validate`, the privileged helper copy, the polkit policy, the
 desktop entry, the icon, README, LICENSE, NOTICE, and UPSTREAM.toml, plus its
-sha256 file. It also publishes a source tarball
+sha256 file. Tarball members use numeric root ownership (UID/GID 0) and fixed
+modes: binaries and helper `0755`; policy, desktop entry, icon, and docs `0644`.
+It also publishes a source tarball
 `desktop-settings-<version>-source.tar.gz` with sha256 and the generated
-CycloneDX SBOM files. Tags must match the `Cargo.toml` version and have a
-`CHANGELOG.md` entry before release.
+CycloneDX SBOM files. The source archive uses fixed `0644`/`0755` modes and
+excludes local agent/skill tooling (`.agents/`, `.agent-memory/`, `.opencode/`,
+`.opencode-agents-version`, `skills-lock.json`) and local `references/`
+checkouts; see NOTICE. Tags must match the `Cargo.toml` version and have a
+`CHANGELOG.md` entry before release. `scripts/release-package-smoke.sh` runs in
+the gate to verify archive ownership/modes, checksums, extracted binaries, and
+the exclusions.
 
 ## Privileged greeter writes
 
@@ -99,6 +107,24 @@ administrator must install them at `/usr/libexec` and
 `/usr/share/polkit-1/actions`. Keep the helper root-owned and not group- or
 world-writable. Without the installed helper and policy, privileged writes fail
 closed.
+
+Install the extracted binary tarball with root ownership and fixed modes, then
+verify the helper and policy:
+
+```bash
+sudo install -o root -g root -m 0755 bin/desktop-settings /usr/bin/desktop-settings
+sudo install -o root -g root -m 0755 bin/dsctl /usr/bin/dsctl
+sudo install -o root -g root -m 0755 bin/ashell-validate /usr/bin/ashell-validate
+sudo install -o root -g root -m 0755 libexec/desktop-settings-privileged /usr/libexec/desktop-settings-privileged
+sudo install -o root -g root -m 0644 share/polkit-1/actions/org.desktop-settings.policy /usr/share/polkit-1/actions/
+sudo install -o root -g root -m 0644 share/applications/desktop-settings.desktop /usr/share/applications/
+sudo install -o root -g root -m 0644 share/icons/hicolor/scalable/apps/desktop-settings.svg /usr/share/icons/hicolor/scalable/apps/
+sudo stat -c '%U:%G %a %n' /usr/libexec/desktop-settings-privileged /usr/share/polkit-1/actions/org.desktop-settings.policy
+```
+
+The final command must report `root:root 755` for
+`/usr/libexec/desktop-settings-privileged` and `root:root 644` for
+`/usr/share/polkit-1/actions/org.desktop-settings.policy`.
 
 ## License
 

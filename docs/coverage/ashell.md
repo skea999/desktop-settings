@@ -1,6 +1,7 @@
 # ashell coverage
 
-Upstream: `0.12.1`. Status: **complete**.
+Upstream: post-tag snapshot `0.12.1-171-g650887e` (base tag `0.12.1`;
+upstream manifest version `0.12.1`). Status: **complete**.
 
 Implemented groups: position, layer, region/language, logging, modules,
 custom modules, settings, media player, workspace, window title, system info,
@@ -25,7 +26,12 @@ then use the typed model, lossless TOML apply, validation, and backup/atomic
 write. `dsctl apply --data` remains bulk/recovery only.
 
 Write behavior: editing a managed key inside a TOML inline table merges the
-key and preserves unknown entries, comments, and decorations.
+key and preserves unknown entries, comments, and decorations. Raw CLI
+`dsctl set ashell` preserves item decorations and trailing comments, traverses
+nested inline tables through `ashell-validate`, and validates the result.
+`dsctl apply ashell --data` deep-merges partial objects; explicit empty
+objects clear maps and `appearance.icons` / `workspace.labels` replace
+wholesale.
 
 Open: upstream `ashell config validate` proposal; until then the standalone
 validator is used.

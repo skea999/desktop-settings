@@ -8,3 +8,8 @@ pub enum Error {
     #[error("invalid KDL: {0}")]
     Kdl(String),
 }
+
+/// Construct a semantic validation error.
+pub(crate) fn invalid(message: impl Into<String>) -> Error {
+    Error::Invalid(message.into())
+}

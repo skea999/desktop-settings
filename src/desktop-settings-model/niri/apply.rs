@@ -4,6 +4,7 @@ use kdl::{
     KdlDocument, KdlDocumentFormat, KdlEntry, KdlEntryFormat, KdlNode, KdlNodeFormat, KdlValue,
 };
 
+use super::escape_kdl;
 use super::read::{NiriConfig, recent_window_bind_from_node};
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -119,13 +120,55 @@ fn apply_inner(
         );
     }
 
-    Ok(render_document(&document))
+    let rendered = render_document(&document);
+    if rendered != config.source {
+        NiriConfig::parse(&rendered).map_err(|error| {
+            Error::Invalid(format!("rendered Niri configuration is invalid: {error}"))
+        })?;
+    }
+    Ok(rendered)
 }
 
 fn render_document(document: &KdlDocument) -> String {
     let mut document = document.clone();
     normalize_node_formats(&mut document);
+    escape_unsafe_string_entries(&mut document);
     document.to_string()
+}
+
+fn unsafe_line_or_format(character: char) -> bool {
+    matches!(character, '\u{2028}' | '\u{2029}') || crate::lines::is_format_control(character)
+}
+
+fn escape_unsafe_string_entries(document: &mut KdlDocument) {
+    for node in document.nodes_mut() {
+        for entry in node.entries_mut() {
+            let replacement = match entry.value() {
+                KdlValue::String(value) => {
+                    let raw_unsafe = entry.format().map_or_else(
+                        || value.chars().any(unsafe_line_or_format),
+                        |format| format.value_repr.chars().any(unsafe_line_or_format),
+                    );
+                    raw_unsafe.then(|| format!("\"{}\"", escape_kdl(value)))
+                }
+                _ => None,
+            };
+            if let Some(repr) = replacement {
+                if let Some(format) = entry.format_mut() {
+                    format.value_repr = repr;
+                } else {
+                    entry.set_format(KdlEntryFormat {
+                        value_repr: repr,
+                        leading: " ".to_owned(),
+                        ..KdlEntryFormat::default()
+                    });
+                }
+            }
+        }
+        if let Some(children) = node.children_mut() {
+            escape_unsafe_string_entries(children);
+        }
+    }
 }
 
 fn normalize_node_formats(document: &mut KdlDocument) {
@@ -5942,22 +5985,6 @@ fn apply_window_rules(
     }
     let desired_keys: Vec<String> = desired.iter().map(window_rule_key).collect();
     reorder_managed_nodes(document, "window-rule", false, &desired_keys);
-}
-
-fn escape_kdl(value: &str) -> String {
-    let mut escaped = String::new();
-    for character in value.chars() {
-        match character {
-            '\\' => escaped.push_str("\\\\"),
-            '"' => escaped.push_str("\\\""),
-            '\n' => escaped.push_str("\\n"),
-            '\r' => escaped.push_str("\\r"),
-            '\t' => escaped.push_str("\\t"),
-            c if c.is_control() => escaped.push_str(&format!("\\u{{{:x}}}", c as u32)),
-            c => escaped.push(c),
-        }
-    }
-    escaped
 }
 
 fn quoted_prop(name: &str, value: &str) -> KdlEntry {

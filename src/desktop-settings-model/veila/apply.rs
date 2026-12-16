@@ -7,7 +7,12 @@ use crate::error::Error;
 /// Render values into the Veila document, changing only differing keys.
 pub fn apply(config: &VeilaConfig, values: &VeilaValues) -> Result<String, Error> {
     validate(values)?;
-    crate::toml::apply_values(&config.source, &config.document, &config.values, values)
+    let rendered =
+        crate::toml::apply_values(&config.source, &config.document, &config.values, values)?;
+    if rendered != config.source {
+        VeilaConfig::parse(rendered.clone())?;
+    }
+    Ok(rendered)
 }
 
 fn validate(values: &VeilaValues) -> Result<(), Error> {

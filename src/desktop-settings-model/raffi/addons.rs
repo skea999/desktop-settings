@@ -77,15 +77,10 @@ pub fn set_addon_enabled(source: &str, name: &str, enabled: bool) -> Result<Stri
         lines_list.push(format!("{}enabled: {value}", " ".repeat(step + step)));
         return yaml::finish_edit(&lines_list, trailing, newline);
     };
-    let addons_indent = lines::indent_of(&lines_list[addons]);
-    let addons_end = lines::block_end(&lines_list, addons);
-    let addon_indent = yaml::child_indent(&lines_list, addons + 1, addons_end, addons_indent, step);
+    let (_, addons_end, addon_indent) = yaml::block_layout(&mut lines_list, addons, step)?;
     if let Some(addon) = yaml::find_key_at(&lines_list, addons + 1, addons_end, addon_indent, name)
     {
-        let addon_header_indent = lines::indent_of(&lines_list[addon]);
-        let addon_end = lines::block_end(&lines_list, addon);
-        let enabled_indent =
-            yaml::child_indent(&lines_list, addon + 1, addon_end, addon_header_indent, step);
+        let (_, addon_end, enabled_indent) = yaml::block_layout(&mut lines_list, addon, step)?;
         if let Some(index) =
             yaml::find_key_at(&lines_list, addon + 1, addon_end, enabled_indent, "enabled")
         {

@@ -1,6 +1,9 @@
 [ashell]
 repository = "https://github.com/MalpenZibo/ashell"
+# Pinned commit is a post-tag snapshot: 171 commits after tag 0.12.1. The
+# upstream manifest at this commit still reports version 0.12.1.
 tag = "0.12.1"
+snapshot = "0.12.1-171-g650887e"
 version = "0.12.1"
 commit = "650887e71225320d6602e089dc1d228602e1aee9"
 source = "src/config.rs"

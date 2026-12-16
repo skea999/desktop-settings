@@ -1,8 +1,10 @@
 #![forbid(unsafe_code)]
 //! Standalone ashell configuration validator.
 //!
-//! The schema is derived from ashell `0.12.1` `src/config.rs`. This crate has
-//! no GUI dependency and performs no file I/O; the CLI reads the file.
+//! The schema is derived from ashell `src/config.rs` at pinned post-tag
+//! snapshot `0.12.1-171-g650887e` (base tag `0.12.1`; upstream manifest
+//! version `0.12.1`). This crate has no GUI dependency and performs no file
+//! I/O; the CLI reads the file.
 
 pub mod config;
 pub mod report;
@@ -10,8 +12,8 @@ pub mod shim;
 
 pub use report::{ValidationIssue, ValidationReport};
 
-/// Ashell schema version this validator implements.
-pub const SCHEMA_VERSION: &str = "0.12.1";
+/// Pinned ashell snapshot version this validator implements.
+pub const SCHEMA_VERSION: &str = "0.12.1-171-g650887e";
 
 /// Parse and validate one ashell TOML document.
 ///

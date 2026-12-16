@@ -6,7 +6,8 @@ This repository is in pre-alpha. The application is not implemented yet.
 
 - Docker or Podman
 - Git
-- Niri `25.11-r2` and ashell `0.12.1` for a manual smoke test
+- Niri `25.11-r2` and ashell `0.12.1-171-g650887e` (base tag `0.12.1`) for a
+  manual smoke test
 
 The host is not used for builds, tests, lint, or scans. All of those run in the
 Alpine container defined in `ci/Containerfile`.

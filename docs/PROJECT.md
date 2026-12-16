@@ -1,8 +1,8 @@
 # desktop-settings — Product Specification
 
-**Status:** implemented; v0.60.0 released
-**Version:** 0.60.0
-**Date:** 2026-12-15
+**Status:** implemented; v0.61.0 released
+**Version:** 0.61.0
+**Date:** 2026-12-16
 **Intent:** [`docs/intent/desktop-settings.md`](intent/desktop-settings.md)
 **Plan:** [`docs/TASKS.md`](TASKS.md)
 
@@ -23,7 +23,9 @@ TOML and KDL.
 
 ## 3. Goals
 
-1. Full ashell 0.12.1 configuration coverage.
+1. Full configuration coverage for the pinned ashell snapshot
+   `0.12.1-171-g650887e` (base tag `0.12.1`; upstream manifest version
+   `0.12.1`).
 2. Ursine-parity Niri coverage for the managed subset.
 3. Hide a component section when its binary is absent from `PATH`.
 4. Lossless edits: comments, ordering, includes, and unknown keys survive.
@@ -66,11 +68,13 @@ TOML and KDL.
 
 ### 5.2 Ashell editor
 
-- **DS-010** Cover every field in ashell 0.12.1 `config.toml` through the
-  hand-written typed model `AshellValues`: general options, logging, module
-  layout, custom modules, updates, workspaces, window title, keyboard layout
-  and locks, system info, notifications, tray, tempo, settings, appearance,
-  media player, animations, OSD, and `enable_esc_key`.
+- **DS-010** Cover every field in the pinned ashell snapshot
+  `0.12.1-171-g650887e` (base tag `0.12.1`; upstream manifest version
+  `0.12.1`) `config.toml` through the hand-written typed model
+  `AshellValues`: general options, logging, module layout, custom modules,
+  updates, workspaces, window title, keyboard layout and locks, system info,
+  notifications, tray, tempo, settings, appearance, media player, animations,
+  OSD, and `enable_esc_key`.
 - **DS-011** Load `~/.config/ashell/config.toml` by default. A missing file
   loads defaults. The path can be overridden with `--ashell-config` for tests.
 - **DS-012** Parse the file into `AshellValues` with the model crate's own
@@ -171,8 +175,10 @@ TOML and KDL.
 
 ### 5.7 Upstream maintenance
 
-- **DS-060** Pin ashell `0.12.1` and Niri `25.11`. Record repository, tag,
-  commit, source path, and sha256 in `UPSTREAM.toml`.
+- **DS-060** Pin ashell post-tag snapshot `0.12.1-171-g650887e` (171 commits
+  after base tag `0.12.1`; upstream manifest version `0.12.1`) and Niri
+  `25.11`. Record repository, tag, snapshot, commit, source path, and sha256
+  in `UPSTREAM.toml`.
 - **DS-061** Ashell-derived code lives only in the `ashell-validate` crate. Its
   parser module stays close to upstream `config.rs`, so the future upstream PR
   is a minimal diff. The GUI and the model crate never contain ashell-derived
@@ -230,6 +236,18 @@ TOML and KDL.
 - **DS-078** Every feature, option, and bugfix has at least one automated test.
   A change is not complete until its behavior is covered; tests are never
   skipped.
+- **DS-083** `dsctl apply --data` deep-merges submitted JSON objects over the
+  current values; an explicitly supplied empty object `{}` clears that
+  map/object, and map-valued fields (Stasis `profiles`, ReGreet `env`, Ashell
+  icon/label maps) are replaced wholesale so entries can be deleted.
+  `dsctl item … update --data` keeps partial per-item merging; repeatable
+  `--clear <KEY>` removes top-level item keys (used for Niri recent-window
+  `hotkey_overlay_title` absent/null/string parity).
+- **DS-084** `dsctl awww --image` validates and persists the Niri startup entry
+  before running `awww img`. Validation or external-change failures abort
+  before the runtime update; runtime updates still run when the config already
+  records the image, and runtime failures after persistence report the partial
+  state clearly.
 - **DS-079** Privileged helper uploads use a private `0700` directory with
   `0600` files, opened with `O_NOFOLLOW` and checked by `fstat` for regular
   file, owner, and 1 MiB cap. The helper requires a valid `PKEXEC_UID` and
@@ -309,7 +327,7 @@ src/
     ├── Cargo.toml
     ├── lib.rs                   # exposes parse_and_validate + report types
     ├── main.rs                  # thin CLI: <path> [--json], exit codes
-    ├── config.rs                # ashell 0.12.1 schema + validation, no GUI deps
+    ├── config.rs                # pinned ashell snapshot schema + validation, no GUI deps
     └── report.rs                # ValidationReport, JSON types
 ```
 
@@ -363,7 +381,8 @@ Each crate declares its tests with `[[test]] name = "..." path =
 ### 7.3 Ashell integration
 
 - `src/ashell-validate` owns the ashell schema and validation derived from
-  ashell `0.12.1` `config.rs`.
+  the pinned ashell post-tag snapshot `0.12.1-171-g650887e` (base tag
+  `0.12.1`; upstream manifest version `0.12.1`) `config.rs`.
 - The validator runs as a subprocess on any proposed file; exit `1` blocks
   Apply.
 - `desktop-settings-model` holds hand-written `AshellValues` and a lossless
@@ -443,21 +462,26 @@ Additional application tests:
 
 ## 9. Build and Release
 
-- Alpine 3.24 container, pinned Rust 1.89, `@edge` repository pinned to a tag
-  only for tools missing from the base release.
+- Alpine 3.24 container, pinned Rust 1.89. The `@edge` repositories are used
+  only for tools absent from the base release and for the musl/musl-dev/
+  musl-utils `1.2.6-r7` overlay fixing CVE-2026-107891; edge packages are not
+  version-pinned.
 - `ci/Containerfile` is the single build, test, static-analysis, and packaging
   image. It installs the Rust toolchain under `/opt/rustup` and `/opt/cargo`
-  and runs as non-root `builder` (UID/GID 1000); Makefile and GitHub workflows
-  also pass the host non-root UID/GID so mounted `artifacts/` files stay
-  host-owned.
+  and runs as non-root `builder` (UID/GID 1000); Makefile and GitHub CI,
+  release, and upstream workflows also pass the host non-root UID/GID so
+  mounted `artifacts/` files stay host-owned.
 - Nix flake exposes `packages.<system>.default` and `checks` for
   `x86_64-linux` and `aarch64-linux`.
 - Tagged releases publish a binary tarball containing `desktop-settings`,
   `dsctl`, `ashell-validate`, the `libexec/desktop-settings-privileged` helper
   copy, the polkit action policy, the desktop entry, the icon, README, LICENSE,
-  NOTICE, UPSTREAM.toml, and a sha256 file. They also publish a source tarball
-  `desktop-settings-<version>-source.tar.gz` with sha256 and the generated
-  CycloneDX SBOM files. The helper and policy must be installed root-owned by
+  NOTICE, UPSTREAM.toml, and a sha256 file. Tarball members use numeric root
+  ownership (UID/GID 0) and fixed `0755`/`0644` modes. They also publish a
+  source tarball `desktop-settings-<version>-source.tar.gz` with sha256 and
+  the generated CycloneDX SBOM files; the source archive uses fixed modes and
+  excludes agent/skill tooling and local reference checkouts via
+  `.gitattributes`. The helper and policy must be installed root-owned by
   the package manager or an administrator; privileged greeter writes fail
   closed without them.
 - `ci.yml` runs the blocking gate on pushes to `main` and pull requests.
@@ -467,20 +491,20 @@ Additional application tests:
 
 ## 10. Acceptance Criteria
 
-- [ ] App starts on Niri 25.11-r2 and shows both sections.
-- [ ] Ashell section is absent when `ashell` or `ashell-validate` is not on
+- [x] App starts on Niri 25.11-r2 and shows both sections.
+- [x] Ashell section is absent when `ashell` or `ashell-validate` is not on
       `PATH`; Niri section is absent when `niri` is not on `PATH`.
-- [ ] Every ashell 0.12.1 field is reachable in the UI and round-trips.
-- [ ] Every Ursine Niri managed field is reachable and round-trips.
-- [ ] Comments, includes, ordering, and unknown nodes survive both editors.
-- [ ] Invalid TOML, invalid enum values, and invalid KDL never reach disk.
-- [ ] `niri validate` failure blocks Niri Apply.
-- [ ] Apply writes a backup and atomically replaces the target.
-- [ ] Child windows open for confirmations and long lists.
-- [ ] English and Italian catalogs are complete.
-- [ ] Full blocking gate and Nix package pass.
-- [ ] Tagged release contains the musl binary tarball and checksum.
-- [ ] Repository is public at `skea999/desktop-settings`.
+- [x] Every pinned ashell snapshot field is reachable in the UI and round-trips.
+- [x] Every Ursine Niri managed field is reachable and round-trips.
+- [x] Comments, includes, ordering, and unknown nodes survive both editors.
+- [x] Invalid TOML, invalid enum values, and invalid KDL never reach disk.
+- [x] `niri validate` failure blocks Niri Apply.
+- [x] Apply writes a backup and atomically replaces the target.
+- [x] Child windows open for confirmations and long lists.
+- [x] English and Italian catalogs are complete.
+- [x] Full blocking gate and Nix package pass.
+- [x] Tagged release contains the musl binary tarball and checksum.
+- [x] Repository is public at `skea999/desktop-settings`.
 
 ## 11. Risks
 

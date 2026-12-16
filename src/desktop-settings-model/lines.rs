@@ -112,11 +112,33 @@ pub(crate) fn block_end(lines: &[String], index: usize) -> usize {
     lines.len()
 }
 
+/// Key and colon column of a simple mapping line.
+pub(crate) fn line_key_colon(line: &str) -> Option<(&str, usize)> {
+    let offset = line.len() - line.trim_start().len();
+    let rest = &line[offset..];
+    if rest.starts_with("- ") || rest == "-" {
+        return None;
+    }
+    let colon = rest.find(':')?;
+    let key = rest[..colon].trim();
+    if key.is_empty()
+        || !key
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || matches!(character, '_' | '-'))
+    {
+        return None;
+    }
+    Some((key, offset + colon))
+}
+
 /// Find `<header>` at top level and the body that follows it.
+///
+/// The header may carry a trailing comment, for example `general: # settings`.
 pub(crate) fn find_block(lines: &[String], header: &str) -> Option<Block> {
-    let start = lines
-        .iter()
-        .position(|line| line.trim() == header && indent_of(line) == 0)?;
+    let wanted = header.trim_end_matches(':');
+    let start = lines.iter().position(|line| {
+        indent_of(line) == 0 && line_key_colon(line).is_some_and(|(key, _)| key == wanted)
+    })?;
     let indent = indent_of(&lines[start]);
     let mut end = lines.len();
     for (offset, line) in lines.iter().enumerate().skip(start + 1) {
@@ -318,8 +340,23 @@ pub(crate) fn unquote(value: &str) -> String {
     trimmed.to_owned()
 }
 
+/// Unicode format controls (bidirectional overrides and BOM) that must not be
+/// emitted raw into configuration text.
+pub(crate) fn is_format_control(character: char) -> bool {
+    matches!(
+        character,
+        '\u{061C}'
+            | '\u{200E}'
+            | '\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{FEFF}'
+    )
+}
+
 fn forbidden_control(character: char) -> bool {
     matches!(character, '\u{2028}' | '\u{2029}')
+        || is_format_control(character)
         || (character.is_control() && !matches!(character, '\n' | '\r' | '\t'))
 }
 
@@ -335,13 +372,40 @@ pub(crate) fn validate_quoted_text(value: &str, context: &str) -> Result<(), Err
 
 /// Reject any control character or line separator for raw tokens.
 pub(crate) fn validate_raw_text(value: &str, context: &str) -> Result<(), Error> {
-    if value
-        .chars()
-        .any(|character| character.is_control() || matches!(character, '\u{2028}' | '\u{2029}'))
-    {
+    if value.chars().any(|character| {
+        character.is_control()
+            || matches!(character, '\u{2028}' | '\u{2029}')
+            || is_format_control(character)
+    }) {
         return Err(Error::Invalid(format!(
             "{context} contains control or line-separator characters"
         )));
+    }
+    Ok(())
+}
+
+/// Validate a managed scalar string for empty required values and unsafe
+/// control or line/format separator characters.
+pub(crate) fn validate_text(value: &str, context: &str, required: bool) -> Result<(), Error> {
+    if required && value.trim().is_empty() {
+        return Err(Error::Invalid(format!("{context} cannot be empty")));
+    }
+    if value.chars().any(|character| {
+        character.is_control()
+            || matches!(character, '\u{2028}' | '\u{2029}')
+            || is_format_control(character)
+    }) {
+        return Err(Error::Invalid(format!(
+            "{context} contains unsupported control or line-separator characters"
+        )));
+    }
+    Ok(())
+}
+
+/// Validate an optional managed string when present.
+pub(crate) fn validate_optional_text(value: Option<&String>, context: &str) -> Result<(), Error> {
+    if let Some(value) = value {
+        validate_text(value, context, true)?;
     }
     Ok(())
 }

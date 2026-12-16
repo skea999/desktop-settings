@@ -1,8 +1,11 @@
 //! Stasis RUNE managed-subset round-trips and validation.
 
+use std::collections::BTreeMap;
+
 use desktop_settings_model::Error;
 use desktop_settings_model::stasis::{
-    StasisAction, StasisConfig, StasisDefaults, StasisPattern, StasisProfile, apply::apply,
+    StasisAction, StasisConfig, StasisDefaults, StasisPattern, StasisProfile, StasisValues,
+    apply::apply,
 };
 
 #[path = "../support/controls.rs"]
@@ -625,6 +628,16 @@ fn profile_names_use_the_shared_validator() {
     assert!(!desktop_settings_model::stasis::valid_profile_name(
         "bad name"
     ));
+    for reserved in ["ac", "battery", "end", "bad:name", "bad\nname"] {
+        assert!(
+            !desktop_settings_model::stasis::valid_profile_name(reserved),
+            "{reserved:?} must be reserved"
+        );
+        assert!(
+            !desktop_settings_model::stasis::valid_action_name(reserved),
+            "{reserved:?} must be reserved"
+        );
+    }
 
     let config = StasisConfig::parse("default:\nend\n").expect("parse");
     let mut values = config.values().clone();
@@ -636,4 +649,102 @@ fn profile_names_use_the_shared_validator() {
         },
     );
     assert!(apply(&config, &values).is_err());
+}
+
+#[test]
+fn apply_rejects_reserved_duplicate_and_fieldless_actions_and_empty_profiles() {
+    let source = "default:\n  monitor_games true\nend\n";
+    let config = StasisConfig::parse(source).expect("parse base");
+    for bad_name in ["ac", "battery", "end", "bad:name", "bad\nname"] {
+        let mut values = config.values().clone();
+        values.default.actions.push(StasisAction {
+            name: bad_name.to_owned(),
+            timeout: Some(1),
+            ..StasisAction::default()
+        });
+        let error = apply(&config, &values).expect_err("reserved or unsafe action name");
+        assert!(matches!(error, Error::Invalid(_)), "{bad_name:?}: {error}");
+    }
+
+    let mut duplicate = config.values().clone();
+    duplicate.default.actions = vec![
+        StasisAction {
+            name: "startup".to_owned(),
+            timeout: Some(1),
+            ..StasisAction::default()
+        },
+        StasisAction {
+            name: "startup".to_owned(),
+            timeout: Some(2),
+            ..StasisAction::default()
+        },
+    ];
+    assert!(apply(&config, &duplicate).is_err());
+
+    let mut fieldless = config.values().clone();
+    fieldless.default.actions.push(StasisAction {
+        name: "custom".to_owned(),
+        ..StasisAction::default()
+    });
+    let error = apply(&config, &fieldless).expect_err("fieldless custom action must fail");
+    assert!(
+        error.to_string().contains("needs at least one field"),
+        "{error}"
+    );
+
+    for (name, values) in [
+        (
+            "empty profile",
+            StasisValues {
+                default: config.values().default.clone(),
+                profiles: BTreeMap::from([(
+                    "ghost".to_owned(),
+                    StasisProfile {
+                        mode: None,
+                        values: StasisDefaults::default(),
+                    },
+                )]),
+            },
+        ),
+        (
+            "reserved profile",
+            StasisValues {
+                default: config.values().default.clone(),
+                profiles: BTreeMap::from([(
+                    "ac".to_owned(),
+                    StasisProfile {
+                        mode: Some("overlay".to_owned()),
+                        values: StasisDefaults::default(),
+                    },
+                )]),
+            },
+        ),
+    ] {
+        let error = apply(&config, &values).expect_err(name);
+        assert!(matches!(error, Error::Invalid(_)), "{name}: {error}");
+    }
+}
+
+#[test]
+fn regex_trailing_backslash_is_rejected_and_render_round_trips() {
+    let source = "default:\n  game_blacklist [ r\"steam.*\" ]\nend\n";
+    let config = StasisConfig::parse(source).expect("parse regex base");
+    for bad in [r"abc\", r"a\b\\"] {
+        let mut values = config.values().clone();
+        values.default.game_blacklist = Some(vec![StasisPattern::Regex(bad.to_owned())]);
+        let error = apply(&config, &values).expect_err("trailing backslash regex must fail");
+        assert!(error.to_string().contains("backslash"), "{bad:?}: {error}");
+    }
+    let error = StasisConfig::parse("default:\n  game_blacklist [ r\"abc\\\" ]\nend\n")
+        .expect_err("parsing a trailing-backslash regex must fail");
+    assert!(matches!(error, Error::Invalid(_)));
+
+    let mut valid = config.values().clone();
+    valid.default.game_blacklist = Some(vec![StasisPattern::Regex(r"a\b\\c".to_owned())]);
+    let rendered = apply(&config, &valid).expect("render regex");
+    let reparsed = StasisConfig::parse(&rendered).expect("reparse regex");
+    assert_eq!(
+        reparsed.values().default.game_blacklist,
+        valid.default.game_blacklist
+    );
 }

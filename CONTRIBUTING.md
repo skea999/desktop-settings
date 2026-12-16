@@ -32,5 +32,7 @@ Allowed types: `feat`, `fix`, `docs`, `chore`, `style`, `refactor`, `perf`,
 ## Architecture changes
 
 Record significant architectural decisions in `docs/adr/` before implementing
-them. Do not rewrite the upstream parser directly; update the patch series and
-the upstream pin.
+them. Do not vendor or patch upstream ashell source; keep the derived parser
+in `src/ashell-validate/config.rs` close to the pinned upstream
+`src/config.rs`, update the pin fields in `UPSTREAM.toml`, and use
+`scripts/upstream-update.sh` for manual pin changes.

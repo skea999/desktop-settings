@@ -16,6 +16,7 @@ impl RaffiConfig {
     /// Parse the managed values from `raffi.yaml` using a real YAML parser.
     pub fn parse(source: impl Into<String>) -> Result<Self, Error> {
         let source = source.into();
+        yaml::reject_flow_mappings(&source)?;
         let document = yaml::parse_document(&source)?;
         let root = document
             .as_hash()

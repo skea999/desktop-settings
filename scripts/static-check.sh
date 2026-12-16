@@ -49,6 +49,8 @@ repo_group() {
   need typos && run typos
   run bash scripts/pii-scan.sh --self-test
   run bash scripts/pii-scan.sh
+  step "upstream-check self-test"
+  if ! sh scripts/upstream-check.sh --self-test; then STATUS=1; fi
   if have editorconfig-checker; then
     run editorconfig-checker -exclude '(^|/)(\.agents|\.opencode|references|artifacts|target|vendor)/|^Cargo\.lock$'
   elif have ec; then

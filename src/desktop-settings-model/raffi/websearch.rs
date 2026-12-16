@@ -92,9 +92,7 @@ pub fn replace(source: &str, items: &[WebSearch]) -> Result<String, Error> {
         lines_list.extend(render_block(items, step, step + step)?);
         return yaml::finish_edit(&lines_list, trailing, newline);
     };
-    let addons_indent = lines::indent_of(&lines_list[addons]);
-    let addons_end = lines::block_end(&lines_list, addons);
-    let child_indent = yaml::child_indent(&lines_list, addons + 1, addons_end, addons_indent, step);
+    let (_, addons_end, child_indent) = yaml::block_layout(&mut lines_list, addons, step)?;
     if let Some(header) = yaml::find_key_at(
         &lines_list,
         addons + 1,

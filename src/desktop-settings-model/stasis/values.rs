@@ -23,13 +23,13 @@ fn valid_block_name(name: &str) -> bool {
 /// Whether an action block name is valid.
 #[must_use]
 pub fn valid_action_name(name: &str) -> bool {
-    valid_block_name(name)
+    valid_block_name(name) && !matches!(name, "ac" | "battery" | "end")
 }
 
 /// Whether a top-level profile name is valid.
 #[must_use]
 pub fn valid_profile_name(name: &str) -> bool {
-    name != "default" && valid_block_name(name)
+    name != "default" && valid_action_name(name)
 }
 
 /// Typed `stasis.rune` view.
@@ -145,6 +145,11 @@ pub(crate) fn validate_regex(value: &str) -> Result<(), Error> {
     if value.contains('"') {
         return Err(Error::Invalid(
             "Stasis regex cannot contain a double quote".to_owned(),
+        ));
+    }
+    if value.ends_with('\\') {
+        return Err(Error::Invalid(
+            "Stasis regex cannot end with a backslash".to_owned(),
         ));
     }
     Ok(())

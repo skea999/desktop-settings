@@ -124,3 +124,39 @@ fn inline_table_edit_merges_managed_key_and_keeps_unknowns_and_comment() {
         Some("Hello there")
     );
 }
+
+#[test]
+fn strict_validation_rejects_empty_default_only_and_invalid_values() {
+    for source in [
+        "",
+        "# comment only\n",
+        "[future]\nflag = true\n",
+        "[background]\n",
+        "[background]\nfit = \"Stretch\"\n",
+        "[background]\npath = \"\"\n",
+        "[appearance]\ngreeting_msg = \"line\\u{2029}break\"\n",
+        "[env]\n\"BAD=KEY\" = \"value\"\n",
+        "[commands]\nreboot = []\n",
+        "[widget.clock]\nresolution = \"soon\"\n",
+        "[widget.clock]\nresolution = \"0ms\"\n",
+        "[widget.clock]\nlabel_width = -1\n",
+        "[widget.clock]\ntimezone = \"America/../Nowhere\"\n",
+        "[widget.clock]\nlocale = \"en US\"\n",
+        "[widget.clock]\njustification = \"sideways\"\n",
+        "[widget.clock]\nvalign = \"middle\"\n",
+        "[widget.clock]\nhalign = \"middle\"\n",
+    ] {
+        assert!(
+            RegreetConfig::parse(source).is_err(),
+            "expected invalid ReGreet: {source:?}"
+        );
+    }
+    assert!(RegreetConfig::parse_unvalidated("").is_ok());
+    assert!(RegreetConfig::parse("[widget.clock]\nlabel_width = 150\n").is_ok());
+    assert!(RegreetConfig::parse("[background]\nfit = \"Cover\"\n").is_ok());
+
+    let config = RegreetConfig::parse(SAMPLE).expect("parse valid ReGreet");
+    let mut values = config.values().clone();
+    values.background.as_mut().unwrap().fit = Some("Stretch".to_owned());
+    assert!(apply(&config, &values).is_err());
+}

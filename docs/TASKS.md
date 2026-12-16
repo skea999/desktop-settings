@@ -1,7 +1,7 @@
 # desktop-settings — Implementation Plan
 
 **Status:** Phases 0–8 and 10–11 complete; Phase 9 backlogged
-**Updated:** 2026-12-15
+**Updated:** 2026-12-16
 **Spec:** [`docs/PROJECT.md`](PROJECT.md)
 
 ## How to use this plan
@@ -38,8 +38,8 @@ no secrets.
 - [x] **T1.4** Create the `Makefile` targets: `check`, `build`, `run`, `fmt`,
   `upstream-check`.
 - [x] **T1.5** Create `ci/Containerfile` on Alpine 3.24 with the pinned Rust
-  toolchain, build dependencies, and pinned `@edge` tools. Include `niri` for
-  `niri validate` tests.
+  toolchain, build dependencies, and `@edge` tools (edge repositories are not
+  version-pinned). Include `niri` for `niri validate` tests.
 - [x] **T1.6** Create the gate scripts:
   `scripts/run-dir.sh`, `scripts/test-gate.sh`, `scripts/static-check.sh`,
   `scripts/upstream-check.sh`, `scripts/upstream-update.sh`,
@@ -64,9 +64,10 @@ crates, three binaries. Ashell-derived code lives only in `ashell-validate`.
   out of crate roots into the workspace `tests/` tree with explicit `[[test]]`
   entries; crate roots keep compiled code only. Keep every gate green
   after the move; no behavior change.
-- [x] **T2.1** Create `ashell-validate`: derive the parser from ashell
-  `0.12.1` `config.rs`, strip iced/watcher/UI coupling, keep the layout close to
-  upstream for the future PR.
+- [x] **T2.1** Create `ashell-validate`: derive the parser from the pinned
+  ashell post-tag snapshot `0.12.1-171-g650887e` (base tag `0.12.1`;
+  upstream manifest version `0.12.1`) `src/config.rs`, strip iced/watcher/UI
+  coupling, keep the layout close to upstream for the future PR.
 - [x] **T2.2** Add the `ashell-validate` CLI: `<path> [--json]`, exit
   `0/1/2`, error and warning report, `--version`.
 - [x] **T2.3** Add validator fixtures and tests under
@@ -83,7 +84,8 @@ crates, three binaries. Ashell-derived code lives only in `ashell-validate`.
   `tests/desktop-settings-model/`: managed sections, comments, includes,
   invalid KDL, round-trip cases.
 - [x] **T2.7** Add the Ashell typed model (`AshellValues`) covering every field
-  in ashell 0.12.1, with the TOML lossless reader and applier.
+  in the pinned snapshot `0.12.1-171-g650887e`, with the TOML lossless reader
+  and applier.
 - [x] **T2.8** Add core subprocess validation orchestration: private temp
   files, 10s timeout, 64 KiB output cap, exit mapping, fake-binary tests.
 - [x] **T2.9** Add core apply pipeline: timestamped backup rotation, atomic
@@ -158,8 +160,8 @@ binaries; child windows open and close; language changes reload strings.
   `reset`, `preferences`, and `about` commands, plus tests. Do not ship GUI-only
   actions.
 
-**Verification:** every field in the ashell 0.12.1 schema has a UI mapping or an
-explicit reason to be read-only; full config round-trips.
+**Verification:** every field in the pinned ashell snapshot schema has a UI
+mapping or an explicit reason to be read-only; full config round-trips.
 
 ## Phase 5 — Niri editor
 
@@ -270,6 +272,9 @@ cover the same operations; tests pass in the container gate.
 
 - [x] `pkexec` helper for root-owned greetd and ReGreet configs, with fixed
   targets, original-byte check, re-validation, backup, and atomic replace.
+  Helper mode allows only the exact `privileged-apply` command shape, rejects
+  setuid/setgid bits and file capabilities, and requires real and effective
+  uid 0 before trusting `PKEXEC_UID`.
 - [x] Fixed root-owned helper path `/usr/libexec/desktop-settings-privileged`
   with a polkit action policy; unsafe or missing installs fail closed.
 
@@ -302,6 +307,22 @@ Unreleased review blockers addressed:
 - [x] GUI negative tests and recovery tests cover Ashell TOML/labels, Raffi
   numbers/addons, Stasis numbers, ReGreet label width, and awww invalid-draft
   and external-change confirmation paths.
+- [x] Review 2.0 security/validation blockers: installed helper command
+  allowlist before clap dispatch, setuid/setgid and file-capability rejection,
+  real/effective root check before `PKEXEC_UID`, descriptor-based atomic temp
+  modes with random names and pre-rename content recheck, bounded no-follow
+  backup reads, strict greetd/ReGreet semantic validation, Stasis reserved
+  action/profile names and render round-trip checks, Niri KDL separator
+  escaping, and Stasis regex trailing-backslash rejection, with model, CLI,
+  GUI, and helper tests plus coverage docs updated.
+- [x] Review 2.0 compliance/packaging/CI hardening: root-owned release
+  archives with member ownership/mode assertions and package smoke test,
+  source archive tooling exclusions via `.gitattributes` and NOTICE/README,
+  newline-preserving upstream checksum verification with self-test, post-tag
+  ashell snapshot metadata, hardened non-root upstream workflow, owner-only
+  artifact directories, musl 1.2.6-r7 and `owned_ttf_parser` 0.25.3 with
+  `ab_glyph` 0.2.33 updates, and docs/state/CHANGELOG consistency with
+  expanded `docs-check`.
 
 Deferred: no new review deferrals; existing open gaps remain listed below.
 
@@ -314,10 +335,13 @@ Deferred: no new review deferrals; existing open gaps remain listed below.
   theme/include files remain read-only and runtime/sentinel validation remains
   deferred until upstream provides a validator. Stasis profile blocks have GUI
   and CLI parity. Raffi launchers remain explicitly deferred.
-- **Runtime validation for greetd, ReGreet, and Veila.** Their formats are
-  checked structurally only. Upstream exposes no validation command. Do not
-  add a runtime validator until upstream provides one or a safe contract
-  exists. Reset to defaults stays disabled for every component except Ashell.
+- **Runtime validation for greetd, ReGreet, and Veila.** Upstream exposes no
+  validation commands. greetd and ReGreet enforce strict local semantic
+  validation (required greetd sections/fields, terminal vt, commands/strings,
+  ReGreet enums/durations/ranges) while preserving unknown keys; Veila keeps
+  structural and closed-enum validation. Do not add a runtime validator until
+  upstream provides one or a safe contract exists. Reset to defaults stays
+  disabled for every component except Ashell.
 - **Performance review backlog.** Cache Apps effective defaults, discovered
   entries, and search indexes instead of rereading files per render; make draft
   rendering incremental/debounced to avoid full TOML/KDL/YAML/RUNE reparse and

@@ -1,7 +1,7 @@
 # Roadmap
 
-**Status:** alpha — v0.60.0 released
-**Updated:** 2026-12-15
+**Status:** alpha — v0.61.0 released
+**Updated:** 2026-12-16
 
 ## Milestones
 
@@ -9,7 +9,7 @@
 |-------|--------|--------|------|
 | v0.1 | Scaffold | Done | Cargo package, Alpine CI image, gate scripts, minimal window |
 | v0.2 | Config core | Done | `ashell-validate` binary, typed models, lossless edits |
-| v0.3 | Ashell editor | Done | Full ashell 0.12.1 configuration UI |
+| v0.3 | Ashell editor | Done | Full pinned ashell snapshot configuration UI |
 | v0.4 | Niri editor | Done | Ursine-parity Niri UI |
 | v0.5 | Safety | Done | Apply, backups, atomic writes, conflict detection, child windows |
 | v0.6 | Hardening | Done | Full test gate, SBOM, packaging, upstream automation |

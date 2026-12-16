@@ -288,7 +288,7 @@ fn about_reports_schema_and_target() {
 
     assert!(output.status.success());
     let text = stdout(&output);
-    assert!(text.contains("ashell schema: 0.12.1"));
+    assert!(text.contains("ashell schema: 0.12.1-171-g650887e"));
     assert!(text.contains("niri target: 25.11-r2"));
 }
 #[test]
@@ -321,7 +321,7 @@ fn reset_is_rejected_for_non_ashell_configs() {
 
     let greetd = temp_config(
         "reset-greetd",
-        b"[default_session]\ncommand = \"agreety --cmd /bin/sh\"\nuser = \"greeter\"\n",
+        b"[terminal]\nvt = 1\n\n[default_session]\ncommand = \"agreety --cmd /bin/sh\"\nuser = \"greeter\"\n",
     );
     let output = run(&["reset", "greetd", "--config", greetd.to_str().unwrap()]);
     assert!(!output.status.success());
@@ -791,6 +791,130 @@ fn item_update_rejects_unknown_data_keys() {
 }
 
 #[test]
+fn apply_data_clears_and_replaces_maps_and_round_trips() {
+    let stasis = temp_config(
+        "apply-map-stasis",
+        b"default:\n  monitor_games true\nend\n\ngaming:\n  mode \"overlay\"\nend\n\nwork:\n  mode \"fresh\"\nend\n",
+    );
+    let cleared = run(&[
+        "apply",
+        "stasis",
+        "--data",
+        "{\"profiles\":{}}",
+        "--config",
+        stasis.to_str().unwrap(),
+    ]);
+    assert!(cleared.status.success(), "{}", stderr(&cleared));
+    let rendered = fs::read_to_string(&stasis).expect("read cleared stasis");
+    assert!(!rendered.contains("gaming:"), "{rendered}");
+    assert!(!rendered.contains("work:"), "{rendered}");
+    assert!(rendered.contains("monitor_games true"), "{rendered}");
+    let config = desktop_settings_model::stasis::StasisConfig::parse(&rendered)
+        .expect("parse cleared stasis");
+    assert!(config.values().profiles.is_empty());
+
+    let replaced = run(&[
+        "apply",
+        "stasis",
+        "--data",
+        "{\"profiles\":{\"solo\":{\"mode\":\"fresh\"}}}",
+        "--config",
+        stasis.to_str().unwrap(),
+    ]);
+    assert!(replaced.status.success(), "{}", stderr(&replaced));
+    let rendered = fs::read_to_string(&stasis).expect("read replaced stasis");
+    let config = desktop_settings_model::stasis::StasisConfig::parse(&rendered)
+        .expect("parse replaced stasis");
+    assert_eq!(
+        config
+            .values()
+            .profiles
+            .keys()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        vec!["solo"]
+    );
+    let shown = run(&[
+        "show",
+        "stasis",
+        "--json",
+        "--config",
+        stasis.to_str().unwrap(),
+    ]);
+    assert!(shown.status.success(), "{}", stderr(&shown));
+    let roundtrip = run(&[
+        "apply",
+        "stasis",
+        "--data",
+        std::str::from_utf8(&shown.stdout).unwrap(),
+        "--config",
+        stasis.to_str().unwrap(),
+    ]);
+    assert!(roundtrip.status.success(), "{}", stderr(&roundtrip));
+
+    let regreet = temp_config(
+        "apply-map-regreet",
+        b"[background]\npath = \"/old.jpg\"\n\n[env]\nFOO = \"bar\"\nBAZ = \"qux\"\n",
+    );
+    let cleared = run(&[
+        "apply",
+        "regreet",
+        "--data",
+        "{\"env\":{}}",
+        "--config",
+        regreet.to_str().unwrap(),
+    ]);
+    assert!(cleared.status.success(), "{}", stderr(&cleared));
+    let rendered = fs::read_to_string(&regreet).expect("read cleared regreet");
+    assert!(!rendered.contains("FOO"), "{rendered}");
+    assert!(!rendered.contains("BAZ"), "{rendered}");
+    assert!(rendered.contains("path = \"/old.jpg\""), "{rendered}");
+
+    let replaced = run(&[
+        "apply",
+        "regreet",
+        "--data",
+        "{\"env\":{\"ONLY\":\"1\"}}",
+        "--config",
+        regreet.to_str().unwrap(),
+    ]);
+    assert!(replaced.status.success(), "{}", stderr(&replaced));
+    let rendered = fs::read_to_string(&regreet).expect("read replaced regreet");
+    assert!(rendered.contains("ONLY = \"1\""), "{rendered}");
+    assert!(!rendered.contains("FOO"), "{rendered}");
+    assert!(!rendered.contains("BAZ"), "{rendered}");
+    let config =
+        desktop_settings_model::regreet::RegreetConfig::parse(&rendered).expect("parse regreet");
+    assert_eq!(
+        config
+            .values()
+            .env
+            .as_ref()
+            .and_then(|env| env.get("ONLY"))
+            .map(String::as_str),
+        Some("1")
+    );
+
+    let shown = run(&[
+        "show",
+        "regreet",
+        "--json",
+        "--config",
+        regreet.to_str().unwrap(),
+    ]);
+    assert!(shown.status.success(), "{}", stderr(&shown));
+    let roundtrip = run(&[
+        "apply",
+        "regreet",
+        "--data",
+        std::str::from_utf8(&shown.stdout).unwrap(),
+        "--config",
+        regreet.to_str().unwrap(),
+    ]);
+    assert!(roundtrip.status.success(), "{}", stderr(&roundtrip));
+}
+
+#[test]
 fn show_ashell_json_can_be_applied_back() {
     let source =
         fs::read(fixture("ashell-validate/fixtures/ashell-full.toml")).expect("read fixture");
@@ -839,6 +963,128 @@ fn set_creates_a_missing_nested_config() {
     let rendered = fs::read_to_string(&path).expect("read new config");
     assert!(rendered.contains("max_volume = 150"));
 }
+#[test]
+fn set_preserves_comments_and_edits_nested_inline_tables() {
+    let ashell = temp_config(
+        "set-inline-ashell",
+        b"# keep header\nlanguage = \"en-US\" # language note\nappearance = { font_name = \"Inter\", custom = 1 } # inline note\n",
+    );
+    let output = run(&[
+        "set",
+        "ashell",
+        "--path",
+        "appearance.font_name",
+        "--value",
+        "\"JetBrains Mono\"",
+        "--config",
+        ashell.to_str().unwrap(),
+    ]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let output = run(&[
+        "set",
+        "ashell",
+        "--path",
+        "language",
+        "--value",
+        "\"it-IT\"",
+        "--config",
+        ashell.to_str().unwrap(),
+    ]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let rendered = fs::read_to_string(&ashell).expect("read ashell inline set");
+    for marker in [
+        "# keep header",
+        "language = \"it-IT\" # language note",
+        "# inline note",
+        "font_name = \"JetBrains Mono\"",
+        "custom = 1",
+    ] {
+        assert!(rendered.contains(marker), "missing {marker}: {rendered}");
+    }
+    let config = desktop_settings_model::ashell::AshellConfig::parse(rendered)
+        .expect("parse ashell inline set");
+    assert_eq!(
+        config
+            .values()
+            .appearance
+            .as_ref()
+            .and_then(|appearance| appearance.font_name.as_deref()),
+        Some("JetBrains Mono")
+    );
+
+    let regreet = temp_config(
+        "set-inline-regreet",
+        b"# keep greet\nappearance = { greeting_msg = \"Welcome\", custom = 1 } # inline note\n",
+    );
+    let output = run(&[
+        "set",
+        "regreet",
+        "--path",
+        "appearance.greeting_msg",
+        "--value",
+        "\"Hello\"",
+        "--config",
+        regreet.to_str().unwrap(),
+    ]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let rendered = fs::read_to_string(&regreet).expect("read regreet inline set");
+    for marker in [
+        "# keep greet",
+        "# inline note",
+        "greeting_msg = \"Hello\"",
+        "custom = 1",
+    ] {
+        assert!(rendered.contains(marker), "missing {marker}: {rendered}");
+    }
+    let config = desktop_settings_model::regreet::RegreetConfig::parse(rendered)
+        .expect("parse regreet inline set");
+    assert_eq!(
+        config
+            .values()
+            .appearance
+            .as_ref()
+            .and_then(|appearance| appearance.greeting_msg.as_deref()),
+        Some("Hello")
+    );
+
+    let greetd = temp_config(
+        "set-inline-greetd",
+        b"terminal = { vt = 1, switch = true, custom = 1 } # terminal note\ndefault_session = { command = \"agreety --cmd /bin/sh\", user = \"greeter\" }\n",
+    );
+    let output = run(&[
+        "set",
+        "greetd",
+        "--path",
+        "terminal.vt",
+        "--value",
+        "2",
+        "--config",
+        greetd.to_str().unwrap(),
+    ]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let rendered = fs::read_to_string(&greetd).expect("read greetd inline set");
+    for marker in [
+        "# terminal note",
+        "vt = 2",
+        "switch = true",
+        "custom = 1",
+        "default_session = { command = \"agreety --cmd /bin/sh\", user = \"greeter\" }",
+    ] {
+        assert!(rendered.contains(marker), "missing {marker}: {rendered}");
+    }
+    let config = desktop_settings_model::greetd::GreetdConfig::parse(rendered)
+        .expect("parse greetd inline set");
+    assert_eq!(
+        config
+            .values()
+            .terminal
+            .as_ref()
+            .and_then(|terminal| terminal.vt.as_ref())
+            .and_then(|vt| vt.as_integer()),
+        Some(2)
+    );
+}
+
 #[test]
 fn item_output_add_update_delete() {
     let path = temp_config("item-output", b"layout {\n    gaps 8\n}\n");
@@ -1410,7 +1656,7 @@ fn item_ashell_list_aliases_work() {
 fn greetd_show_set_validate_and_apply() {
     let path = temp_config(
         "greetd",
-        b"[default_session]\ncommand = \"agreety --cmd /bin/sh\"\nuser = \"greeter\"\n",
+        b"[terminal]\nvt = 1\n\n[default_session]\ncommand = \"agreety --cmd /bin/sh\"\nuser = \"greeter\"\n",
     );
     let show = run(&[
         "show",
@@ -1455,7 +1701,7 @@ fn greetd_show_set_validate_and_apply() {
 fn hidden_privileged_apply_helper_requires_a_valid_caller_uid() {
     let path = temp_config(
         "privileged-helper",
-        b"[default_session]\ncommand = \"agreety --cmd /bin/sh\"\n",
+        b"[terminal]\nvt = 1\n\n[default_session]\ncommand = \"agreety --cmd /bin/sh\"\n",
     );
     let args = [
         "privileged-apply",
@@ -1473,25 +1719,11 @@ fn hidden_privileged_apply_helper_requires_a_valid_caller_uid() {
         .env_remove("PKEXEC_UID")
         .output()
         .expect("run dsctl");
-    assert!(!missing.status.success());
-    assert!(
-        stderr(&missing).contains("PKEXEC_UID is missing"),
-        "{}",
-        stderr(&missing)
-    );
-
     let invalid = Command::new(env!("CARGO_BIN_EXE_dsctl"))
         .args(args)
         .env("PKEXEC_UID", "not-a-uid")
         .output()
         .expect("run dsctl");
-    assert!(!invalid.status.success());
-    assert!(
-        stderr(&invalid).contains("PKEXEC_UID is invalid"),
-        "{}",
-        stderr(&invalid)
-    );
-
     #[cfg(unix)]
     let uid = {
         use std::os::unix::fs::MetadataExt;
@@ -1504,12 +1736,45 @@ fn hidden_privileged_apply_helper_requires_a_valid_caller_uid() {
         .env("PKEXEC_UID", uid)
         .output()
         .expect("run dsctl");
-    assert!(!outside.status.success());
-    assert!(
-        stderr(&outside).contains("refusing privileged write outside"),
-        "{}",
-        stderr(&outside)
-    );
+
+    if desktop_settings_core::privilege::is_privileged_root() {
+        assert!(!missing.status.success());
+        assert!(
+            stderr(&missing).contains("PKEXEC_UID is missing"),
+            "{}",
+            stderr(&missing)
+        );
+        assert!(!invalid.status.success());
+        assert!(
+            stderr(&invalid).contains("PKEXEC_UID is invalid"),
+            "{}",
+            stderr(&invalid)
+        );
+        assert!(!outside.status.success());
+        assert!(
+            stderr(&outside).contains("refusing privileged write outside"),
+            "{}",
+            stderr(&outside)
+        );
+    } else {
+        for (label, output) in [
+            ("missing", &missing),
+            ("invalid", &invalid),
+            ("outside", &outside),
+        ] {
+            assert!(!output.status.success(), "{label}: {}", stderr(output));
+            assert!(
+                stderr(output).contains("real and effective uid 0"),
+                "{label}: {}",
+                stderr(output)
+            );
+            assert!(
+                !stderr(output).contains("unrecognized subcommand"),
+                "{label}: {}",
+                stderr(output)
+            );
+        }
+    }
 }
 
 #[test]
@@ -1720,6 +1985,200 @@ fn awww_rejects_a_non_regular_image() {
         stderr(&output).contains("not a regular file"),
         "{}",
         stderr(&output)
+    );
+}
+
+fn awww_image(name: &str) -> (PathBuf, PathBuf) {
+    let directory = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("awww-images")
+        .join(format!("{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&directory);
+    fs::create_dir_all(&directory).expect("create awww image dir");
+    let image = directory.join("wall.png");
+    fs::write(&image, b"png").expect("write awww image");
+    let log = directory.join("awww.log");
+    (image, log)
+}
+
+#[test]
+fn awww_updates_runtime_when_image_is_already_in_niri_config() {
+    let (image, log) = awww_image("recorded");
+    let canonical = fs::canonicalize(&image).expect("canonical image");
+    let source = format!(
+        "spawn-at-startup \"awww\" \"img\" \"{}\"\n",
+        canonical.display()
+    );
+    let niri = temp_config("awww-recorded", source.as_bytes());
+    let home = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-home");
+    fs::create_dir_all(&home).expect("create home");
+    let output = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+        .args([
+            "awww",
+            "--image",
+            image.to_str().unwrap(),
+            "--config",
+            niri.to_str().unwrap(),
+        ])
+        .env("PATH", fake_bin())
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", &home)
+        .env("AWWW_LOG", &log)
+        .env("LC_MESSAGES", "en-US")
+        .env("LANG", "en-US")
+        .output()
+        .expect("run dsctl");
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(
+        fs::read_to_string(&niri).unwrap(),
+        source,
+        "unchanged config must not be rewritten"
+    );
+    let logged = fs::read_to_string(&log).expect("runtime awww invocation");
+    let lines: Vec<&str> = logged.lines().collect();
+    assert_eq!(lines, vec!["img", "--", canonical.to_str().unwrap()]);
+}
+
+#[test]
+fn awww_runtime_failure_reports_saved_configuration() {
+    let (image, log) = awww_image("runtime-fail");
+    let niri = temp_config("awww-runtime-fail", b"layout {\n}\n");
+    let home = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-home");
+    fs::create_dir_all(&home).expect("create home");
+    let output = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+        .args([
+            "awww",
+            "--image",
+            image.to_str().unwrap(),
+            "--config",
+            niri.to_str().unwrap(),
+        ])
+        .env("PATH", fake_bin())
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", &home)
+        .env("AWWW_LOG", &log)
+        .env("AWWW_FAIL", "1")
+        .env("LC_MESSAGES", "en-US")
+        .env("LANG", "en-US")
+        .output()
+        .expect("run dsctl");
+    assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+    let message = stderr(&output);
+    assert!(message.contains("config saved"), "{message}");
+    assert!(message.contains("could not be updated"), "{message}");
+    let canonical = fs::canonicalize(&image).expect("canonical image");
+    let rendered = fs::read_to_string(&niri).expect("read persisted niri config");
+    assert!(rendered.contains(canonical.to_str().unwrap()), "{rendered}");
+    assert!(log.exists(), "runtime update was attempted");
+}
+
+#[test]
+fn awww_validation_failure_aborts_before_runtime() {
+    let (image, log) = awww_image("validation-fail");
+    let source = b"draw-behind-window\nspawn-at-startup \"awww\" \"img\" \"/old.jpg\"\n";
+    let niri = temp_config("awww-validation-fail", source);
+    let home = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-home");
+    fs::create_dir_all(&home).expect("create home");
+    let output = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+        .args([
+            "awww",
+            "--image",
+            image.to_str().unwrap(),
+            "--config",
+            niri.to_str().unwrap(),
+        ])
+        .env("PATH", fake_bin())
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", &home)
+        .env("AWWW_LOG", &log)
+        .env("LC_MESSAGES", "en-US")
+        .env("LANG", "en-US")
+        .output()
+        .expect("run dsctl");
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert_eq!(fs::read(&niri).unwrap(), source);
+    assert!(
+        !log.exists(),
+        "runtime must not run after validation failure"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn awww_external_change_aborts_before_runtime() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (image, log) = awww_image("external-change");
+    let niri = temp_config(
+        "awww-external-change",
+        b"spawn-at-startup \"awww\" \"img\" \"/old.jpg\"\n",
+    );
+    let bin = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("awww-external-bin")
+        .join(std::process::id().to_string());
+    let _ = fs::remove_dir_all(&bin);
+    fs::create_dir_all(&bin).expect("create custom bin");
+    let script = bin.join("niri");
+    fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nif [ \"${{1:-}}\" = \"--version\" ]; then echo 'niri 25.11.0'; exit 0; fi\n[ \"$1\" = \"validate\" ] || exit 2\n[ \"$2\" = \"-c\" ] || exit 2\nprintf 'layout {{\\n    gaps 9\\n}}\\n' > '{}'\nexit 0\n",
+            niri.display()
+        ),
+    )
+    .expect("write fake niri");
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).expect("chmod fake niri");
+    let home = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-home");
+    fs::create_dir_all(&home).expect("create home");
+    let path = format!("{}:{}", bin.display(), fake_bin().display());
+    let output = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+        .args([
+            "awww",
+            "--image",
+            image.to_str().unwrap(),
+            "--config",
+            niri.to_str().unwrap(),
+        ])
+        .env("PATH", path)
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", &home)
+        .env("AWWW_LOG", &log)
+        .env("LC_MESSAGES", "en-US")
+        .env("LANG", "en-US")
+        .output()
+        .expect("run dsctl");
+    assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("changed on disk"),
+        "{}",
+        stderr(&output)
+    );
+    let rendered = fs::read_to_string(&niri).expect("read externally changed config");
+    assert_eq!(rendered, "layout {\n    gaps 9\n}\n");
+    assert!(!log.exists(), "runtime must not run after external change");
+}
+
+#[test]
+fn awww_malformed_startup_entry_keeps_img_and_appends_path() {
+    let (image, _log) = awww_image("malformed-entry");
+    let niri = temp_config("awww-malformed", b"spawn-at-startup \"awww\" \"img\"\n");
+    let output = run(&[
+        "awww",
+        "--image",
+        image.to_str().unwrap(),
+        "--config",
+        niri.to_str().unwrap(),
+    ]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let canonical = fs::canonicalize(&image).expect("canonical image");
+    let rendered = fs::read_to_string(&niri).expect("read repaired niri config");
+    let config = desktop_settings_model::niri::NiriConfig::parse(rendered).expect("parse niri");
+    assert_eq!(
+        config.values().spawn_at_startup[0].command,
+        vec![
+            "awww".to_owned(),
+            "img".to_owned(),
+            canonical.to_string_lossy().into_owned()
+        ]
     );
 }
 
@@ -2582,6 +3041,87 @@ fn raffi_addon_toggle_via_set() {
     let rendered = fs::read_to_string(&path).unwrap();
     assert!(rendered.contains("enabled: false"));
     assert!(rendered.contains("max_items: 20"));
+}
+
+#[test]
+fn raffi_section_comments_empty_mappings_and_flow_rejection() {
+    let path = temp_config(
+        "raffi-comments",
+        b"version: 1\ngeneral: # General settings\n  theme: dark\n  unknown_general: 7\naddons: {} # Addons comment\nwidgets:\n  keep: 1\n",
+    );
+    let set_general = run(&[
+        "set",
+        "raffi",
+        "--path",
+        "general.font_size",
+        "--value",
+        "24",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+    assert!(set_general.status.success(), "{}", stderr(&set_general));
+    let rendered = fs::read_to_string(&path).expect("read raffi comments");
+    for marker in [
+        "general: # General settings",
+        "unknown_general: 7",
+        "font_size: 24",
+        "addons: {} # Addons comment",
+        "widgets:",
+        "keep: 1",
+    ] {
+        assert!(rendered.contains(marker), "missing {marker}: {rendered}");
+    }
+
+    let set_addon = run(&[
+        "set",
+        "raffi",
+        "--path",
+        "addons.clipboard.enabled",
+        "--value",
+        "true",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+    assert!(set_addon.status.success(), "{}", stderr(&set_addon));
+    let rendered = fs::read_to_string(&path).expect("read raffi addon");
+    assert!(rendered.contains("addons: # Addons comment"), "{rendered}");
+    assert!(rendered.contains("clipboard:"), "{rendered}");
+    assert!(rendered.contains("enabled: true"), "{rendered}");
+    assert!(rendered.contains("unknown_general: 7"), "{rendered}");
+    let config =
+        desktop_settings_model::raffi::RaffiConfig::parse(&rendered).expect("parse raffi comments");
+    assert_eq!(config.values().general.font_size, Some(24));
+    assert!(desktop_settings_model::raffi::addons::addon_enabled(
+        &rendered,
+        "clipboard"
+    ));
+
+    let flow = temp_config("raffi-flow", b"general: { theme: dark }\n");
+    let original = fs::read_to_string(&flow).unwrap();
+    let show = run(&[
+        "show",
+        "raffi",
+        "--json",
+        "--config",
+        flow.to_str().unwrap(),
+    ]);
+    assert!(!show.status.success());
+    assert!(stderr(&show).contains("flow mapping"), "{}", stderr(&show));
+    let validate = run(&["validate", "raffi", "--config", flow.to_str().unwrap()]);
+    assert_eq!(validate.status.code(), Some(1), "{}", stderr(&validate));
+    let set = run(&[
+        "set",
+        "raffi",
+        "--path",
+        "general.theme",
+        "--value",
+        "light",
+        "--config",
+        flow.to_str().unwrap(),
+    ]);
+    assert!(!set.status.success());
+    assert!(stderr(&set).contains("flow mapping"), "{}", stderr(&set));
+    assert_eq!(fs::read_to_string(&flow).unwrap(), original);
 }
 
 #[test]
@@ -6166,4 +6706,409 @@ recent-windows {
     assert!(rendered.contains("binds"), "{rendered}");
     let config = NiriConfig::parse(&rendered).expect("parse empty binds");
     assert_eq!(config.values().recent_windows_binds, Some(Vec::new()));
+}
+
+#[test]
+fn niri_recent_window_bind_title_three_states() {
+    let source = r#"recent-windows {
+    binds {
+        Alt+Tab hotkey-overlay-title="Switch" {
+            next-window
+        }
+    }
+}
+"#;
+    let path = temp_config("niri-title-states", source.as_bytes());
+
+    let cleared = run_item(
+        "niri",
+        "recent-windows-binds",
+        "update",
+        &["--key", "Alt+Tab", "--clear", "hotkey_overlay_title"],
+        &path,
+    );
+    assert!(cleared.status.success(), "{}", stderr(&cleared));
+    let rendered = fs::read_to_string(&path).unwrap();
+    assert!(!rendered.contains("hotkey-overlay-title"), "{rendered}");
+    let config = desktop_settings_model::niri::NiriConfig::parse(&rendered).unwrap();
+    let bind = &config.values().recent_windows_binds.as_ref().unwrap()[0];
+    assert_eq!(bind.hotkey_overlay_title, None);
+
+    let explicit_null = run_item(
+        "niri",
+        "recent-windows-binds",
+        "update",
+        &[
+            "--key",
+            "Alt+Tab",
+            "--data",
+            "{\"hotkey_overlay_title\":null}",
+        ],
+        &path,
+    );
+    assert!(explicit_null.status.success(), "{}", stderr(&explicit_null));
+    let rendered = fs::read_to_string(&path).unwrap();
+    assert!(rendered.contains("hotkey-overlay-title=null"), "{rendered}");
+    let config = desktop_settings_model::niri::NiriConfig::parse(&rendered).unwrap();
+    let bind = &config.values().recent_windows_binds.as_ref().unwrap()[0];
+    assert_eq!(bind.hotkey_overlay_title, Some(None));
+
+    let titled = run_item(
+        "niri",
+        "recent-windows-binds",
+        "update",
+        &[
+            "--key",
+            "Alt+Tab",
+            "--data",
+            "{\"hotkey_overlay_title\":\"Cycle\"}",
+        ],
+        &path,
+    );
+    assert!(titled.status.success(), "{}", stderr(&titled));
+    let rendered = fs::read_to_string(&path).unwrap();
+    assert!(
+        rendered.contains("hotkey-overlay-title=\"Cycle\""),
+        "{rendered}"
+    );
+    let config = desktop_settings_model::niri::NiriConfig::parse(&rendered).unwrap();
+    let bind = &config.values().recent_windows_binds.as_ref().unwrap()[0];
+    assert_eq!(bind.hotkey_overlay_title, Some(Some("Cycle".to_owned())));
+
+    let before = fs::read(&path).unwrap();
+    let missing = run_item(
+        "niri",
+        "recent-windows-binds",
+        "update",
+        &["--key", "Alt+Tab", "--clear", "missing_key"],
+        &path,
+    );
+    assert!(!missing.status.success());
+    assert_eq!(fs::read(&path).unwrap(), before);
+
+    let add_clear = run_item(
+        "niri",
+        "recent-windows-binds",
+        "add",
+        &[
+            "--data",
+            "{\"key\":\"Alt+Q\",\"action\":\"next-window\"}",
+            "--clear",
+            "hotkey_overlay_title",
+        ],
+        &path,
+    );
+    assert!(!add_clear.status.success());
+}
+
+#[cfg(unix)]
+#[test]
+fn installed_helper_name_rejects_every_non_privileged_command() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("cli-helper-gate")
+        .join(std::process::id().to_string());
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).expect("create helper dir");
+    let helper = root.join("desktop-settings-privileged");
+    fs::copy(env!("CARGO_BIN_EXE_dsctl"), &helper).expect("copy helper binary");
+    fs::set_permissions(&helper, fs::Permissions::from_mode(0o755)).expect("chmod helper");
+
+    let target = root.join("config.toml");
+    let original = b"position = \"Top\"\n";
+    fs::write(&target, original).expect("write target");
+    let missing = root.join("missing.toml");
+    let image = root.join("wallpaper.png");
+    fs::write(&image, b"png").expect("write image");
+    let original_path = root.join("original.tmp");
+    fs::write(&original_path, original).expect("write original");
+    let proposed = root.join("proposed.tmp");
+    fs::write(&proposed, b"position = \"Bottom\"\n").expect("write proposed");
+
+    let target_text = target.to_str().unwrap().to_owned();
+    let missing_text = missing.to_str().unwrap().to_owned();
+    let image_text = image.to_str().unwrap().to_owned();
+    let cases = vec![
+        vec![
+            "set".to_owned(),
+            "ashell".to_owned(),
+            "--path".to_owned(),
+            "position".to_owned(),
+            "--value".to_owned(),
+            "\"Bottom\"".to_owned(),
+            "--config".to_owned(),
+            target_text.clone(),
+        ],
+        vec![
+            "apply".to_owned(),
+            "stasis".to_owned(),
+            "--data".to_owned(),
+            "{}".to_owned(),
+            "--config".to_owned(),
+            target_text.clone(),
+        ],
+        vec![
+            "reset".to_owned(),
+            "ashell".to_owned(),
+            "--config".to_owned(),
+            target_text.clone(),
+        ],
+        vec![
+            "awww".to_owned(),
+            "--image".to_owned(),
+            image_text,
+            "--config".to_owned(),
+            target_text.clone(),
+        ],
+        vec![
+            "validate".to_owned(),
+            "greetd".to_owned(),
+            "--config".to_owned(),
+            target_text.clone(),
+        ],
+        vec![
+            "set".to_owned(),
+            "ashell".to_owned(),
+            "--path".to_owned(),
+            "position".to_owned(),
+            "--value".to_owned(),
+            "\"Bottom\"".to_owned(),
+            "--config".to_owned(),
+            missing_text,
+        ],
+        vec!["--help".to_owned()],
+        vec!["--version".to_owned()],
+    ];
+    for args in cases {
+        let output = Command::new(&helper)
+            .args(&args)
+            .output()
+            .expect("run helper binary");
+        assert!(!output.status.success(), "{args:?}");
+        assert!(
+            stderr(&output).contains("only accepts the exact privileged-apply command"),
+            "{args:?}: {}",
+            stderr(&output)
+        );
+    }
+    assert_eq!(fs::read(&target).expect("read target"), original.as_slice());
+    assert!(!missing.exists(), "rejected helper must not create target");
+
+    let valid = Command::new(&helper)
+        .args([
+            "privileged-apply",
+            "--component",
+            "greetd",
+            "--target",
+            target_text.as_str(),
+            "--original",
+            original_path.to_str().unwrap(),
+            "--proposed",
+            proposed.to_str().unwrap(),
+        ])
+        .env_remove("PKEXEC_UID")
+        .output()
+        .expect("run helper privileged-apply");
+    assert!(!valid.status.success());
+    let error = stderr(&valid);
+    assert!(
+        error.contains("real and effective uid 0") || error.contains("PKEXEC_UID"),
+        "{error}"
+    );
+    assert!(!error.contains("only accepts the exact privileged-apply command"));
+}
+
+#[test]
+fn greetd_and_regreet_strict_validation_rejects_invalid_configs() {
+    for (name, content, needle) in [
+        ("empty", b"".as_slice(), "terminal"),
+        (
+            "vt-bogus",
+            b"[terminal]\nvt = \"bogus\"\n[default_session]\ncommand = \"true\"\n".as_slice(),
+            "terminal.vt",
+        ),
+        (
+            "missing-session",
+            b"[terminal]\nvt = 1\n".as_slice(),
+            "default_session",
+        ),
+    ] {
+        let path = temp_config(&format!("greetd-strict-{name}"), content);
+        let validate = run(&["validate", "greetd", "--config", path.to_str().unwrap()]);
+        assert_eq!(
+            validate.status.code(),
+            Some(1),
+            "{name}: {}",
+            stderr(&validate)
+        );
+        assert!(
+            stderr(&validate).contains(needle),
+            "{name}: {}",
+            stderr(&validate)
+        );
+        let before = fs::read(&path).expect("read before");
+        let apply = run(&[
+            "apply",
+            "greetd",
+            "--data",
+            "{\"default_session\":{\"command\":\"other\"}}",
+            "--config",
+            path.to_str().unwrap(),
+        ]);
+        assert!(!apply.status.success(), "{name}: {}", stderr(&apply));
+        assert_eq!(fs::read(&path).expect("read after"), before);
+    }
+
+    let valid = temp_config(
+        "greetd-strict-valid",
+        b"[terminal]\nvt = \"next\"\n[default_session]\ncommand = \"agreety\"\n",
+    );
+    let validate = run(&["validate", "greetd", "--config", valid.to_str().unwrap()]);
+    assert!(validate.status.success(), "{}", stderr(&validate));
+    let before = fs::read(&valid).expect("read valid");
+    let set = run(&[
+        "set",
+        "greetd",
+        "--path",
+        "terminal.vt",
+        "--value",
+        "\"bogus\"",
+        "--config",
+        valid.to_str().unwrap(),
+    ]);
+    assert_eq!(set.status.code(), Some(1), "{}", stderr(&set));
+    assert_eq!(fs::read(&valid).expect("read unchanged"), before);
+
+    let regreet = temp_config("regreet-strict-empty", b"");
+    let validate = run(&["validate", "regreet", "--config", regreet.to_str().unwrap()]);
+    assert_eq!(validate.status.code(), Some(1));
+    assert!(
+        stderr(&validate).contains("managed settings"),
+        "{}",
+        stderr(&validate)
+    );
+    let invalid_fit = temp_config("regreet-strict-fit", b"[background]\nfit = \"Stretch\"\n");
+    let validate = run(&[
+        "validate",
+        "regreet",
+        "--config",
+        invalid_fit.to_str().unwrap(),
+    ]);
+    assert_eq!(validate.status.code(), Some(1));
+    assert!(
+        stderr(&validate).contains("background.fit"),
+        "{}",
+        stderr(&validate)
+    );
+}
+
+#[test]
+fn stasis_rejects_injected_reserved_duplicate_and_empty_actions_and_profiles() {
+    let path = temp_config(
+        "stasis-injection",
+        b"default:\n  monitor_games true\n\n  startup:\n    timeout 0\n    command \"true\"\n  end\nend\n",
+    );
+    let before = fs::read(&path).expect("read before");
+    for data in [
+        "{\"name\":\"ac\",\"timeout\":1}",
+        "{\"name\":\"battery\",\"timeout\":1}",
+        "{\"name\":\"end\",\"timeout\":1}",
+        "{\"name\":\"bad:name\",\"timeout\":1}",
+        "{\"name\":\"bad\\nname\",\"timeout\":1}",
+        "{\"name\":\"custom\"}",
+    ] {
+        let output = run_item("stasis", "action-blocks", "add", &["--data", data], &path);
+        assert_eq!(output.status.code(), Some(2), "{data}: {}", stderr(&output));
+        assert_eq!(fs::read(&path).expect("read after"), before, "{data}");
+    }
+    for kind in ["ac-action-blocks", "battery-action-blocks"] {
+        let output = run_item(
+            "stasis",
+            kind,
+            "add",
+            &["--data", "{\"name\":\"end\",\"timeout\":1}"],
+            &path,
+        );
+        assert_eq!(output.status.code(), Some(2), "{kind}: {}", stderr(&output));
+        assert_eq!(fs::read(&path).expect("read after"), before, "{kind}");
+    }
+    let regex_data = serde_json::json!({
+        "default": { "game_blacklist": [format!("r\"abc\\\"")] }
+    })
+    .to_string();
+    for data in [
+        "{\"default\":{\"actions\":[{\"name\":\"one\",\"timeout\":1},{\"name\":\"one\",\"timeout\":2}]}}".to_owned(),
+        "{\"default\":{\"actions\":[{\"name\":\"custom\"}]}}".to_owned(),
+        "{\"profiles\":{\"ghost\":{}}}".to_owned(),
+        "{\"profiles\":{\"ac\":{\"mode\":\"overlay\"}}}".to_owned(),
+        regex_data,
+    ] {
+        let output = run(&[
+            "apply",
+            "stasis",
+            "--data",
+            &data,
+            "--config",
+            path.to_str().unwrap(),
+        ]);
+        assert!(!output.status.success(), "{data}: {}", stderr(&output));
+        assert_eq!(fs::read(&path).expect("read after"), before, "{data}");
+    }
+    let reserved_set = run(&[
+        "set",
+        "stasis",
+        "--path",
+        "default.ac.ac.timeout",
+        "--value",
+        "1",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+    assert_eq!(reserved_set.status.code(), Some(2));
+    assert_eq!(fs::read(&path).expect("read after"), before);
+
+    let add_empty = run_item(
+        "stasis",
+        "profiles",
+        "add",
+        &["--key", "quick", "--data", "{}"],
+        &path,
+    );
+    assert!(add_empty.status.success(), "{}", stderr(&add_empty));
+    let rendered = fs::read_to_string(&path).expect("read added profile");
+    let config = desktop_settings_model::stasis::StasisConfig::parse(&rendered)
+        .expect("parse added profile");
+    assert_eq!(
+        config
+            .values()
+            .profiles
+            .get("quick")
+            .expect("quick profile")
+            .mode
+            .as_deref(),
+        Some("overlay")
+    );
+    let before_rename = fs::read(&path).expect("read before rename");
+    for data in [
+        "\"ac\"",
+        "\"battery\"",
+        "\"end\"",
+        "\"bad:name\"",
+        "\"bad\\nname\"",
+    ] {
+        let output = run_item(
+            "stasis",
+            "profiles",
+            "rename",
+            &["--key", "quick", "--data", data],
+            &path,
+        );
+        assert!(!output.status.success(), "{data}: {}", stderr(&output));
+        assert_eq!(
+            fs::read(&path).expect("read after rename"),
+            before_rename,
+            "{data}"
+        );
+    }
 }

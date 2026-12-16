@@ -10,4 +10,8 @@ esac
 if [ -n "${AWWW_LOG:-}" ]; then
   printf '%s\n' "$1" "$2" "$3" >> "$AWWW_LOG"
 fi
+if [ "${AWWW_FAIL:-0}" = "1" ]; then
+  echo "fake awww runtime failure" >&2
+  exit 1
+fi
 exit 0

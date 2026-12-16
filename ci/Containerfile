@@ -26,12 +26,16 @@ RUN apk add --no-cache \
     typos taplo zizmor actionlint shellcheck shfmt editorconfig-checker \
     && rm -rf /var/cache/apk/*
 
-# Edge is pinned explicitly. It is used only for tools absent from 3.24.
+# Edge is used only for tools absent from 3.24 and for the musl 1.2.6-r7
+# CVE-2026-107891 fix while Alpine 3.24 base still ships musl 1.2.6-r3.
+# Edge repositories are not version-pinned.
 RUN printf '%s\n' \
+      '@edge-main https://dl-cdn.alpinelinux.org/alpine/edge/main' \
       '@edge https://dl-cdn.alpinelinux.org/alpine/edge/testing' \
       >> /etc/apk/repositories
 
 RUN apk add --no-cache \
+    musl@edge-main musl-dev@edge-main musl-utils@edge-main \
     gitleaks@edge cargo-geiger@edge cargo-machete@edge \
     && rm -rf /var/cache/apk/*
 

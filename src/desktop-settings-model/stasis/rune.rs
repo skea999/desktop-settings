@@ -264,7 +264,10 @@ fn parse_quoted(text: &str, context: &str) -> Result<String, Error> {
         return Err(invalid(format!("{context}: expected a quoted string")));
     }
     let inner = &text[1..text.len() - 1];
-    lines::decode_escapes(inner).map_err(|error| invalid(format!("{context}: {error}")))
+    let decoded =
+        lines::decode_escapes(inner).map_err(|error| invalid(format!("{context}: {error}")))?;
+    lines::validate_quoted_text(&decoded, context)?;
+    Ok(decoded)
 }
 
 fn parse_optional_string(raw: &str, context: &str) -> Result<Option<String>, Error> {
@@ -1571,15 +1574,125 @@ fn insert_top_block(lines: &mut Vec<String>, block: Vec<String>) {
     lines.splice(position..position, block);
 }
 
-pub(crate) fn apply_values(
-    source: &str,
-    old: &StasisValues,
-    new: &StasisValues,
-) -> Result<String, Error> {
-    if old == new {
-        return Ok(source.to_owned());
+fn action_has_fields(action: &StasisAction) -> bool {
+    action.timeout.is_some()
+        || action.command.is_some()
+        || action.resume_command.is_some()
+        || action.notification.is_some()
+        || action.notification_icon.is_some()
+        || action.notify_seconds_before.is_some()
+}
+
+fn validate_action_list(actions: &[StasisAction], container: &str) -> Result<(), Error> {
+    let mut seen = BTreeSet::new();
+    for action in actions {
+        if !valid_action_name(&action.name) {
+            return Err(invalid(format!(
+                "{container}: invalid action block name {}",
+                action.name
+            )));
+        }
+        if !seen.insert(action.name.as_str()) {
+            return Err(invalid(format!(
+                "{container}: duplicate action block name {}",
+                action.name
+            )));
+        }
+        if !ACTION_NAMES.contains(&action.name.as_str()) && !action_has_fields(action) {
+            return Err(invalid(format!(
+                "{container}: custom action block {} needs at least one field",
+                action.name
+            )));
+        }
+        for (field, value) in [
+            ("command", action.command.as_deref()),
+            ("resume_command", action.resume_command.as_deref()),
+            ("notification", action.notification.as_deref()),
+            ("notification_icon", action.notification_icon.as_deref()),
+        ] {
+            if let Some(value) = value {
+                lines::render_quoted(value).map_err(|error| {
+                    invalid(format!("{container}.{}.{field}: {error}", action.name))
+                })?;
+            }
+        }
     }
-    for (name, profile) in &new.profiles {
+    Ok(())
+}
+
+fn defaults_have_managed_values(values: &StasisDefaults) -> bool {
+    values.enable_loginctl_integration.is_some()
+        || values.enable_dbus_inhibit.is_some()
+        || values.pre_suspend_command.is_some()
+        || values.prepare_sleep_command.is_some()
+        || values.monitor_gamepad.is_some()
+        || values.monitor_games.is_some()
+        || values.pause_on_lid_close.is_some()
+        || values.monitor_media.is_some()
+        || values.ignore_remote_media.is_some()
+        || values.debounce_seconds.is_some()
+        || values.lid_close_action.is_some()
+        || values.lid_open_action.is_some()
+        || values.notify_on_unpause.is_some()
+        || values.notify_before_action.is_some()
+        || values.notification_icon.is_some()
+        || values.low_power_when_idle.is_some()
+        || values.low_power_when_idle_timeout.is_some()
+        || values.game_blacklist.is_some()
+        || values.extra_games.is_some()
+        || values.media_blacklist.is_some()
+        || values.inhibit_apps.is_some()
+        || values.suspend_inhibit_apps.is_some()
+        || values.suspend_inhibit_media.is_some()
+        || !values.actions.is_empty()
+        || values.ac.is_some()
+        || values.battery.is_some()
+}
+
+fn validate_defaults_values(values: &StasisDefaults, container: &str) -> Result<(), Error> {
+    for (field, value) in [
+        ("pre_suspend_command", values.pre_suspend_command.as_deref()),
+        (
+            "prepare_sleep_command",
+            values.prepare_sleep_command.as_deref(),
+        ),
+        ("lid_close_action", values.lid_close_action.as_deref()),
+        ("lid_open_action", values.lid_open_action.as_deref()),
+        ("notification_icon", values.notification_icon.as_deref()),
+    ] {
+        if let Some(value) = value {
+            lines::render_quoted(value)
+                .map_err(|error| invalid(format!("{container}.{field}: {error}")))?;
+        }
+    }
+    for (field, list) in [
+        ("game_blacklist", &values.game_blacklist),
+        ("extra_games", &values.extra_games),
+        ("media_blacklist", &values.media_blacklist),
+        ("inhibit_apps", &values.inhibit_apps),
+        ("suspend_inhibit_apps", &values.suspend_inhibit_apps),
+        ("suspend_inhibit_media", &values.suspend_inhibit_media),
+    ] {
+        if let Some(list) = list {
+            for pattern in list {
+                pattern
+                    .render_rune()
+                    .map_err(|error| invalid(format!("{container}.{field}: {error}")))?;
+            }
+        }
+    }
+    validate_action_list(&values.actions, &format!("{container}.actions"))?;
+    for (name, list) in [("ac", &values.ac), ("battery", &values.battery)] {
+        if let Some(actions) = list {
+            validate_action_list(actions, &format!("{container}.{name}"))?;
+        }
+    }
+    Ok(())
+}
+
+fn validate_values(values: &StasisValues) -> Result<(), Error> {
+    validate_defaults_values(&values.default, "default")?;
+    for (name, profile) in &values.profiles {
         if !valid_profile_name(name) {
             return Err(invalid(format!("invalid profile name {name}")));
         }
@@ -1588,6 +1701,22 @@ pub(crate) fn apply_values(
         {
             return Err(invalid(format!("invalid profile mode {mode}")));
         }
+        if profile.mode.is_none() && !defaults_have_managed_values(&profile.values) {
+            return Err(invalid(format!("profile {name} has no managed settings")));
+        }
+        validate_defaults_values(&profile.values, name)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn apply_values(
+    source: &str,
+    old: &StasisValues,
+    new: &StasisValues,
+) -> Result<String, Error> {
+    validate_values(new)?;
+    if old == new {
+        return Ok(source.to_owned());
     }
     let (mut lines, trailing, newline) = lines::split_for_edit(source)?;
     let step = detect_indent_step(&lines).unwrap_or(2);
@@ -1684,7 +1813,14 @@ pub(crate) fn apply_values(
             insert_top_block(&mut lines, block);
         }
     }
-    Ok(lines::join(&lines, trailing, newline))
+    let rendered = lines::join(&lines, trailing, newline);
+    let reparsed = parse(&rendered)?;
+    if &reparsed != new {
+        return Err(invalid(
+            "rendered Stasis configuration did not round-trip managed values",
+        ));
+    }
+    Ok(rendered)
 }
 
 fn detect_indent_step(lines: &[String]) -> Option<usize> {

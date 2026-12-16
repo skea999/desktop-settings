@@ -1,10 +1,11 @@
 //! Lossless greetd TOML applier.
 
-use super::read::GreetdConfig;
+use super::read::{GreetdConfig, validate_values};
 use super::values::GreetdValues;
 use crate::error::Error;
+use crate::toml::apply_checked;
 
 /// Render values into the greetd document, changing only differing keys.
 pub fn apply(config: &GreetdConfig, values: &GreetdValues) -> Result<String, Error> {
-    crate::toml::apply_values(&config.source, &config.document, &config.values, values)
+    apply_checked(config, values, validate_values, GreetdConfig::parse)
 }

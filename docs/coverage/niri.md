@@ -66,7 +66,11 @@ Implemented groups:
   commands use `recent-windows-binds` (aliases `recent-windows-bind`,
   `recent-binds`, `mru-binds`) with keyed add/update/delete/move, and the GUI
   list editor exposes key/action/scope/filter/allow-inhibiting/title with
-  move/delete/add controls. Gestures expose all four edge trigger fields to GUI and CLI:
+  move/delete/add controls. The three `hotkey-overlay-title` states
+  (absent/null/string) round-trip across model, CLI, and GUI: CLI item update
+  supports repeatable `--clear <KEY>` to remove a top-level key back to absent,
+  `null` selects explicit null, and GUI uses a `default`/`null`/`custom` title
+  mode control plus the title text input. Gestures expose all four edge trigger fields to GUI and CLI:
   view-scroll and workspace-switch `trigger-width`/`trigger-height` (model
   parsed tests cover all four; Niri 25.11's own validator only accepts
   `trigger-width` on `dnd-edge-view-scroll` and `trigger-height` on
@@ -106,6 +110,10 @@ checked by the external `niri validate -c` validator (Apply always runs it),
 not by the lightweight model parser. Layer rules have no gradient slots.
 Window-rule gradient overrides are editable through typed JSON and GUI fields;
 typed JSON uses canonical `in` and `mode_custom` keys only.
+
+KDL rendering escapes U+2028/U+2029 and Unicode bidi/format controls
+(`\u{...}`) and applies reparse rendered output; raw unsafe separators in
+untouched string entries are normalized to escapes before writing.
 
 Modelines keep their fixed 11-argument shape: per-item `output-modeline add`
 accepts a full 11-token JSON array (or 11-token string parsed with shell-style

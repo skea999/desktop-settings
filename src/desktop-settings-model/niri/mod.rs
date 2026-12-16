@@ -301,19 +301,30 @@ impl NiriGradient {
 }
 
 fn quote_spec(value: &str) -> String {
-    let mut quoted = String::from("\"");
+    format!("\"{}\"", escape_kdl(value))
+}
+
+/// Escape a KDL string value, including line and format separators that the
+/// KDL grammar forbids raw or treats as line breaks.
+pub(crate) fn escape_kdl(value: &str) -> String {
+    let mut escaped = String::new();
     for character in value.chars() {
         match character {
-            '\\' => quoted.push_str("\\\\"),
-            '"' => quoted.push_str("\\\""),
-            '\n' => quoted.push_str("\\n"),
-            '\r' => quoted.push_str("\\r"),
-            '\t' => quoted.push_str("\\t"),
-            other => quoted.push(other),
+            '\\' => escaped.push_str("\\\\"),
+            '"' => escaped.push_str("\\\""),
+            '\n' => escaped.push_str("\\n"),
+            '\r' => escaped.push_str("\\r"),
+            '\t' => escaped.push_str("\\t"),
+            c if c.is_control()
+                || matches!(c, '\u{2028}' | '\u{2029}')
+                || crate::lines::is_format_control(c) =>
+            {
+                escaped.push_str(&format!("\\u{{{:x}}}", c as u32));
+            }
+            c => escaped.push(c),
         }
     }
-    quoted.push('"');
-    quoted
+    escaped
 }
 
 impl NiriSpring {

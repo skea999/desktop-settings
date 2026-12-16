@@ -4,12 +4,14 @@ use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, chown, symlink};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::{Arc, Mutex};
 
 use desktop_settings_core::fs::guard::MAX_CONFIG_BYTES;
 use desktop_settings_core::privilege::{
     INSTALLED_HELPER_PATH, PrivilegedComponent, apply_with_pkexec, create_private_upload,
-    helper_path, privileged_apply_in, validate_helper, validate_helper_owner,
+    helper_args_allowed, helper_path, is_helper_invocation, is_privileged_root, privileged_apply,
+    privileged_apply_in, validate_helper, validate_helper_owner, validate_privileged_uids,
 };
 
 fn root(name: &str) -> PathBuf {
@@ -44,7 +46,9 @@ fn mode(path: &Path) -> u32 {
 }
 
 fn greetd_document(command: &str) -> String {
-    format!("[default_session]\ncommand = \"{command}\"\nuser = \"greeter\"\n")
+    format!(
+        "[terminal]\nvt = 1\n\n[default_session]\ncommand = \"{command}\"\nuser = \"greeter\"\n"
+    )
 }
 
 struct ApplyFixture {
@@ -340,8 +344,8 @@ fn helper_path_is_fixed_install_location() {
 fn valid_root_owned_helper_passes() {
     let path = helper_fixture("valid", 0o755);
     if !is_root_owned(&path) {
-        // The container gate runs as root; unprivileged sandboxes cannot
-        // create a root-owned fixture.
+        // Root-owned fixtures require root; the gate's container runs as
+        // non-root builder, so skip when root ownership cannot be set.
         return;
     }
     validate_helper(&path).expect("valid root-owned executable helper");
@@ -424,8 +428,8 @@ fn parent_refuses_missing_installed_helper_without_pkexec() {
     let error = apply_with_pkexec(
         PrivilegedComponent::Greetd,
         Path::new("/etc/greetd/config.toml"),
-        b"[default_session]\ncommand = \"agreety\"\n",
-        b"[default_session]\ncommand = \"agreety\"\n",
+        b"[terminal]\nvt = 1\n\n[default_session]\ncommand = \"agreety\"\n",
+        b"[terminal]\nvt = 1\n\n[default_session]\ncommand = \"agreety\"\n",
         false,
     )
     .expect_err("missing installed helper must fail");
@@ -452,5 +456,203 @@ fn polkit_policy_targets_installed_helper() {
             policy.contains(&format!("<{decision}>auth_admin</{decision}>")),
             "{decision} must default to auth_admin"
         );
+    }
+}
+
+#[test]
+fn helper_invocation_detection_uses_path_and_filename() {
+    assert!(is_helper_invocation(Path::new(INSTALLED_HELPER_PATH)));
+    assert!(is_helper_invocation(Path::new(
+        "/tmp/somewhere/desktop-settings-privileged"
+    )));
+    assert!(!is_helper_invocation(Path::new("/usr/bin/dsctl")));
+    assert!(!is_helper_invocation(Path::new(
+        "/usr/bin/desktop-settings"
+    )));
+}
+
+#[test]
+fn helper_argument_allowlist_accepts_only_exact_privileged_apply() {
+    let valid = [
+        "privileged-apply",
+        "--component",
+        "greetd",
+        "--target",
+        "/etc/greetd/config.toml",
+        "--original",
+        "/tmp/original",
+        "--proposed",
+        "/tmp/proposed",
+    ];
+    helper_args_allowed(valid).expect("valid helper args");
+    let mut overwrite = valid.to_vec();
+    overwrite.push("--overwrite");
+    helper_args_allowed(&overwrite).expect("valid overwrite helper args");
+
+    for bad in [
+        vec!["set", "greetd"],
+        vec!["apply", "stasis"],
+        vec!["reset", "ashell"],
+        vec!["validate", "greetd"],
+        vec!["awww", "--image", "/tmp/image"],
+        vec!["--help"],
+        vec!["--version"],
+        vec![
+            "privileged-apply",
+            "--component",
+            "greetd",
+            "--target",
+            "/etc/greetd/config.toml",
+            "--original",
+            "/tmp/original",
+            "--proposed",
+            "/tmp/proposed",
+            "--help",
+        ],
+        vec![
+            "privileged-apply",
+            "--component",
+            "other",
+            "--target",
+            "/etc/greetd/config.toml",
+            "--original",
+            "/tmp/original",
+            "--proposed",
+            "/tmp/proposed",
+        ],
+        vec!["privileged-apply", "--component", "greetd"],
+        vec![
+            "privileged-apply",
+            "--component",
+            "greetd",
+            "--target",
+            "--help",
+            "--original",
+            "/tmp/original",
+            "--proposed",
+            "/tmp/proposed",
+        ],
+        vec![
+            "privileged-apply",
+            "--component",
+            "greetd",
+            "--target",
+            "/etc/greetd/config.toml",
+            "--original",
+            "/tmp/original",
+            "--proposed",
+            "--overwrite",
+        ],
+    ] {
+        let error = helper_args_allowed(&bad).expect_err("bad helper args must fail");
+        assert!(
+            error.contains("only accepts the exact privileged-apply command"),
+            "{bad:?}: {error}"
+        );
+    }
+}
+
+#[test]
+fn setuid_helper_is_rejected() {
+    let path = helper_fixture("setuid", 0o4755);
+    if fs::metadata(&path).unwrap().permissions().mode() & 0o4000 == 0 {
+        return;
+    }
+    let error = validate_helper(&path).expect_err("setuid helper must fail");
+    assert!(error.contains("setuid or setgid"), "{error}");
+}
+
+#[test]
+fn setgid_helper_is_rejected() {
+    let path = helper_fixture("setgid", 0o2755);
+    if fs::metadata(&path).unwrap().permissions().mode() & 0o2000 == 0 {
+        return;
+    }
+    let error = validate_helper(&path).expect_err("setgid helper must fail");
+    assert!(error.contains("setuid or setgid"), "{error}");
+}
+
+#[test]
+fn helper_with_file_capabilities_is_rejected() {
+    let path = helper_fixture("capabilities", 0o755);
+    let Ok(status) = Command::new("setcap")
+        .arg("cap_net_bind_service=+ep")
+        .arg(&path)
+        .status()
+    else {
+        return;
+    };
+    if !status.success() {
+        return;
+    }
+    let error = validate_helper(&path).expect_err("capability helper must fail");
+    assert!(error.contains("file capabilities"), "{error}");
+}
+
+#[test]
+fn privileged_uid_validation_requires_both_real_and_effective_root() {
+    validate_privileged_uids(0, 0).expect("root ids accepted");
+    for (real, effective) in [(1, 0), (0, 1), (1000, 1000)] {
+        let error = validate_privileged_uids(real, effective).expect_err("non-root ids must fail");
+        assert!(error.contains("real and effective uid 0"), "{error}");
+    }
+    let _ = is_privileged_root();
+}
+
+#[test]
+fn production_helper_checks_root_before_pkexec_uid() {
+    if is_privileged_root() {
+        return;
+    }
+    let directory = root("production-root");
+    let error = privileged_apply(
+        PrivilegedComponent::Greetd,
+        &directory.join("config.toml"),
+        &directory.join("original"),
+        &directory.join("proposed"),
+        false,
+    )
+    .expect_err("non-root helper invocation must fail");
+    assert!(error.contains("real and effective uid 0"), "{error}");
+    assert!(!error.contains("PKEXEC_UID"), "{error}");
+}
+
+#[test]
+fn helper_rejects_semantically_invalid_greetd_and_regreet_drafts() {
+    for (name, component, text) in [
+        ("empty-greetd", PrivilegedComponent::Greetd, ""),
+        (
+            "vt-bogus",
+            PrivilegedComponent::Greetd,
+            "[terminal]\nvt = \"bogus\"\n[default_session]\ncommand = \"true\"\n",
+        ),
+        (
+            "missing-session",
+            PrivilegedComponent::Greetd,
+            "[terminal]\nvt = 1\n",
+        ),
+        ("empty-regreet", PrivilegedComponent::Regreet, ""),
+    ] {
+        let directory = root(name);
+        let target = directory.join(match component {
+            PrivilegedComponent::Greetd => "config.toml",
+            PrivilegedComponent::Regreet => "regreet.toml",
+        });
+        let original = directory.join("original.tmp");
+        let proposed = directory.join("proposed.tmp");
+        fs::write(&target, text).expect("write target");
+        fs::write(&original, text).expect("write original");
+        fs::write(&proposed, text).expect("write proposed");
+        let error = privileged_apply_in(
+            &directory,
+            component,
+            &target,
+            &original,
+            &proposed,
+            false,
+            owner(&original),
+        )
+        .expect_err("invalid semantic draft must fail");
+        assert_eq!(error, "invalid configuration: parse error", "{name}");
     }
 }

@@ -939,4 +939,5 @@ niri-recent-bind-scope = Scope
 niri-recent-bind-filter = Filter
 niri-recent-bind-allow-inhibiting = Allow inhibiting
 niri-recent-bind-title = Overlay title
+niri-recent-bind-title-mode = Title mode
 niri-recent-bind-add = Add recent windows binding

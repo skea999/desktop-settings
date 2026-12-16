@@ -3,6 +3,7 @@
 #
 # Usage: scripts/release-package.sh <version> [target-dir]
 set -eu
+umask 022
 
 ROOT=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
 cd "$ROOT" || exit 2
@@ -13,6 +14,8 @@ DIST=${DIST_DIR:-dist}
 PACKAGE="desktop-settings-${VERSION}-x86_64-linux"
 SOURCE_PACKAGE="desktop-settings-${VERSION}-source"
 STAGE="${DIST}/${PACKAGE}"
+LIST="${DIST}/.release-package-list.$$"
+trap 'rm -f "$LIST"' EXIT HUP INT TERM
 
 fail() {
   echo "release-package: $*" >&2
@@ -27,6 +30,11 @@ done
 rm -rf "$STAGE"
 mkdir -p "$STAGE/bin" "$STAGE/libexec" "$STAGE/share/applications" \
   "$STAGE/share/icons/hicolor/scalable/apps" \
+  "$STAGE/share/polkit-1/actions"
+chmod 755 "$STAGE" "$STAGE/bin" "$STAGE/libexec" "$STAGE/share" \
+  "$STAGE/share/applications" "$STAGE/share/icons" \
+  "$STAGE/share/icons/hicolor" "$STAGE/share/icons/hicolor/scalable" \
+  "$STAGE/share/icons/hicolor/scalable/apps" "$STAGE/share/polkit-1" \
   "$STAGE/share/polkit-1/actions"
 install -m755 "$TARGET/desktop-settings" "$STAGE/bin/"
 install -m755 "$TARGET/dsctl" "$STAGE/bin/"
@@ -60,7 +68,7 @@ if [ "$(uname -m)" = "x86_64" ]; then
 fi
 
 TARBALL="${DIST}/${PACKAGE}.tar.gz"
-tar -C "$DIST" -czf "$TARBALL" "$PACKAGE"
+tar --owner=0 --group=0 --numeric-owner -C "$DIST" -czf "$TARBALL" "$PACKAGE"
 (cd "$DIST" && sha256sum "${PACKAGE}.tar.gz" >"${PACKAGE}.tar.gz.sha256")
 for entry in \
   "$PACKAGE/NOTICE" "$PACKAGE/UPSTREAM.toml" \
@@ -70,8 +78,71 @@ for entry in \
     fail "tarball missing $entry"
 done
 
+# Verify every member is root-owned and has the intended fixed mode.
+tar --numeric-owner -tvzf "$TARBALL" >"$LIST" ||
+  fail "cannot list binary tarball"
+awk -v pkg="$PACKAGE" '
+  function bad(message) {
+    print "release-package: " message > "/dev/stderr"
+    failed = 1
+  }
+  function expected_mode(path) {
+    if (path == pkg "/bin/desktop-settings" ||
+        path == pkg "/bin/dsctl" ||
+        path == pkg "/bin/ashell-validate" ||
+        path == pkg "/libexec/desktop-settings-privileged")
+      return "-rwxr-xr-x"
+    if (path == pkg "/share/polkit-1/actions/org.desktop-settings.policy" ||
+        path == pkg "/share/applications/desktop-settings.desktop" ||
+        path == pkg "/share/icons/hicolor/scalable/apps/desktop-settings.svg" ||
+        path == pkg "/README.md" ||
+        path == pkg "/LICENSE" ||
+        path == pkg "/NOTICE" ||
+        path == pkg "/UPSTREAM.toml")
+      return "-rw-r--r--"
+    return ""
+  }
+  BEGIN {
+    required[1] = pkg "/bin/desktop-settings"
+    required[2] = pkg "/bin/dsctl"
+    required[3] = pkg "/bin/ashell-validate"
+    required[4] = pkg "/libexec/desktop-settings-privileged"
+    required[5] = pkg "/share/polkit-1/actions/org.desktop-settings.policy"
+    required[6] = pkg "/README.md"
+    required[7] = pkg "/LICENSE"
+    required[8] = pkg "/NOTICE"
+    required[9] = pkg "/UPSTREAM.toml"
+    required_count = 9
+  }
+  {
+    mode = $1
+    owner = $2
+    path = $6
+    if (owner != "0/0")
+      bad("binary tarball member is not UID/GID 0: " owner " " path)
+    if (mode == "drwxr-xr-x")
+      next
+    if (mode != "-rw-r--r--" && mode != "-rwxr-xr-x") {
+      bad("unexpected binary tarball mode " mode " " path)
+      next
+    }
+    want = expected_mode(path)
+    if (want == "")
+      bad("unexpected binary tarball member: " path)
+    else if (mode != want)
+      bad("wrong mode for " path ": " mode " (expected " want ")")
+    seen[path] = 1
+  }
+  END {
+    for (i = 1; i <= required_count; i++)
+      if (!(required[i] in seen))
+        bad("missing binary tarball member: " required[i])
+    exit failed ? 1 : 0
+  }
+' "$LIST" || fail "binary tarball ownership/mode assertions failed"
+
 SOURCE_TARBALL="${DIST}/${SOURCE_PACKAGE}.tar.gz"
-git archive --format=tar.gz \
+git -c tar.umask=0022 archive --worktree-attributes --format=tar.gz \
   --prefix="desktop-settings-${VERSION}/" \
   -o "$SOURCE_TARBALL" HEAD
 (cd "$DIST" && sha256sum "${SOURCE_PACKAGE}.tar.gz" \
@@ -84,6 +155,38 @@ for entry in \
   tar -tzf "$SOURCE_TARBALL" | grep -qx "$entry" ||
     fail "source tarball missing $entry"
 done
+
+tar --numeric-owner -tvzf "$SOURCE_TARBALL" >"$LIST" ||
+  fail "cannot list source tarball"
+awk -v prefix="$source_prefix" '
+  function bad(message) {
+    print "release-package: " message > "/dev/stderr"
+    failed = 1
+  }
+  {
+    mode = $1
+    owner = $2
+    path = $6
+    if (owner != "0/0")
+      bad("source tarball member is not UID/GID 0: " owner " " path)
+    if (mode != "drwxr-xr-x" && mode != "-rw-r--r--" &&
+        mode != "-rwxr-xr-x")
+      bad("unexpected source tarball mode " mode " " path)
+    if (path == prefix "/skills-lock.json" ||
+        path == prefix "/.opencode-agents-version" ||
+        path == prefix "/.agents" || index(path, prefix "/.agents/") == 1 ||
+        path == prefix "/.agent-memory" ||
+        index(path, prefix "/.agent-memory/") == 1 ||
+        path == prefix "/.opencode" ||
+        index(path, prefix "/.opencode/") == 1 ||
+        path == prefix "/references" ||
+        index(path, prefix "/references/") == 1)
+      bad("source tarball contains excluded tooling/reference path: " path)
+  }
+  END {
+    exit failed ? 1 : 0
+  }
+' "$LIST" || fail "source tarball ownership/mode/export-ignore assertions failed"
 
 rm -rf "$STAGE"
 printf '%s\n' "$PACKAGE"

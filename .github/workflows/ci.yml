@@ -42,7 +42,7 @@ jobs:
       - name: Create writable artifact directories
         run: |
           mkdir -p artifacts/home artifacts/cargo-home
-          chmod a+rwx artifacts artifacts/home artifacts/cargo-home
+          chmod 700 artifacts artifacts/home artifacts/cargo-home
 
       - name: Verify in the container
         run: |

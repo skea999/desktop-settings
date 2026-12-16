@@ -2,6 +2,7 @@
 //! Headless `dsctl` command implementation.
 
 use std::env;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -36,7 +37,7 @@ use desktop_settings_model::veila::{
     VeilaConfig, VeilaValues, Visuals, WeatherIconVisual, WeatherLocationVisual,
     WeatherTemperatureVisual, WeatherVisual,
 };
-use toml_edit::{DocumentMut, Item, Table, Value};
+use toml_edit::{DocumentMut, InlineTable, Item, Table, TableLike, Value};
 
 /// Headless operations for desktop-settings.
 #[derive(Debug, Parser)]
@@ -151,6 +152,9 @@ pub enum Command {
         /// JSON object for add/update.
         #[arg(long, value_name = "JSON")]
         data: Option<String>,
+        /// Remove this top-level JSON key from an updated item (repeatable).
+        #[arg(long = "clear", value_name = "KEY")]
+        clear: Vec<String>,
         /// Destination index for move.
         #[arg(long, value_name = "INDEX")]
         to: Option<usize>,
@@ -396,7 +400,37 @@ impl From<ComponentArg> for Component {
 
 /// Run the CLI with the process arguments.
 pub fn run() -> ExitCode {
+    if running_as_helper() {
+        let args: Vec<OsString> = env::args_os().skip(1).collect();
+        if let Err(message) = privilege::helper_args_allowed(&args) {
+            eprintln!("dsctl: {message}");
+            return ExitCode::from(2);
+        }
+        let cli = match Cli::try_parse_from(std::iter::once(OsString::from("dsctl")).chain(args)) {
+            Ok(cli) => cli,
+            Err(error) => {
+                eprintln!("dsctl: {error}");
+                return ExitCode::from(2);
+            }
+        };
+        return execute_cli(cli);
+    }
     let cli = Cli::parse();
+    execute_cli(cli)
+}
+
+fn running_as_helper() -> bool {
+    let Ok(current) = env::current_exe() else {
+        return false;
+    };
+    if privilege::is_helper_invocation(&current) {
+        return true;
+    }
+    std::fs::canonicalize(&current)
+        .is_ok_and(|canonical| privilege::is_helper_invocation(&canonical))
+}
+
+fn execute_cli(cli: Cli) -> ExitCode {
     match execute(cli) {
         Ok(code) => code,
         Err(error) => {
@@ -456,6 +490,7 @@ fn execute(cli: Cli) -> Result<ExitCode, CliError> {
             rule,
             rule_index,
             data,
+            clear,
             to,
             profile,
             config,
@@ -469,6 +504,7 @@ fn execute(cli: Cli) -> Result<ExitCode, CliError> {
             rule.as_deref(),
             rule_index,
             data.as_deref(),
+            &clear,
             to,
             profile.as_deref(),
             config.as_deref(),
@@ -684,7 +720,7 @@ fn set_component(
             if parts.is_empty() {
                 return Err(failure("empty TOML path"));
             }
-            set_path(document.as_table_mut(), &parts, value)?;
+            set_path(document.as_table_mut(), false, &parts, value)?;
             document.to_string().into_bytes()
         }
         ComponentArg::Veila => {
@@ -1668,25 +1704,40 @@ fn clear_spring_value(value: &str, path: &str) -> Result<(), CliError> {
     Ok(())
 }
 
-fn set_path(table: &mut Table, parts: &[&str], value: Value) -> Result<(), CliError> {
+fn set_path(
+    table: &mut dyn TableLike,
+    inline: bool,
+    parts: &[&str],
+    value: Value,
+) -> Result<(), CliError> {
     if parts.len() == 1 {
         if let Some(item) = table.get_mut(parts[0]) {
-            *item = Item::Value(value);
+            let mut new_value = value;
+            if let Some(old_value) = item.as_value() {
+                *new_value.decor_mut() = old_value.decor().clone();
+            }
+            *item = Item::Value(new_value);
         } else {
             table.insert(parts[0], Item::Value(value));
         }
         return Ok(());
     }
     if table.get(parts[0]).is_none() {
-        table.insert(parts[0], Item::Table(Table::new()));
+        let child = if inline {
+            Item::Value(Value::InlineTable(InlineTable::new()))
+        } else {
+            Item::Table(Table::new())
+        };
+        table.insert(parts[0], child);
     }
     let item = table
         .get_mut(parts[0])
         .ok_or_else(|| failure("cannot create TOML path"))?;
+    let child_inline = item.is_inline_table();
     let child = item
-        .as_table_mut()
+        .as_table_like_mut()
         .ok_or_else(|| failure(format!("{} is not a table", parts[0])))?;
-    set_path(child, &parts[1..], value)
+    set_path(child, child_inline, &parts[1..], value)
 }
 
 fn merge_values<T>(
@@ -1705,10 +1756,54 @@ where
     }
     let mut merged = serde_json::to_value(current)
         .map_err(|error| failure(format!("cannot serialize current {label} values: {error}")))?;
-    merge_json(&mut merged, &patch);
+    merge_apply_json(component, &mut merged, &patch, &[]);
     let schema_label = format!("{label} values");
     validate_merged_keys(component, &merged, &schema_label)?;
     deserialize_strict(merged, &schema_label)
+}
+
+/// Merge `apply --data` JSON onto current values.
+///
+/// Objects merge recursively so partial documents keep untouched fields, but
+/// an explicitly supplied empty object clears that map/object. Map-valued
+/// component fields (`stasis` profiles, ReGreet env, Ashell icon/label maps)
+/// are replaced wholesale so entries can also be deleted.
+fn merge_apply_json(
+    component: ComponentArg,
+    base: &mut serde_json::Value,
+    patch: &serde_json::Value,
+    path: &[&str],
+) {
+    if let (serde_json::Value::Object(base), serde_json::Value::Object(patch)) = (&mut *base, patch)
+    {
+        for (key, value) in patch {
+            let mut child_path = path.to_vec();
+            child_path.push(key);
+            let replace = is_map_field(component, &child_path)
+                || value.as_object().is_some_and(serde_json::Map::is_empty);
+            if let Some(existing) = base.get_mut(key) {
+                if replace {
+                    *existing = value.clone();
+                } else {
+                    merge_apply_json(component, existing, value, &child_path);
+                }
+            } else {
+                base.insert(key.clone(), value.clone());
+            }
+        }
+        return;
+    }
+    *base = patch.clone();
+}
+
+fn is_map_field(component: ComponentArg, path: &[&str]) -> bool {
+    matches!(
+        (component, path),
+        (ComponentArg::Stasis, ["profiles"])
+            | (ComponentArg::Regreet, ["env"])
+            | (ComponentArg::Ashell, ["appearance", "icons"])
+            | (ComponentArg::Ashell, ["workspace", "labels"])
+    )
 }
 
 fn deserialize_strict<T>(value: serde_json::Value, label: &str) -> Result<T, CliError>
@@ -1902,11 +1997,15 @@ fn item_command(
     rule: Option<&str>,
     rule_index: Option<usize>,
     data: Option<&str>,
+    clear: &[String],
     to: Option<usize>,
     profile: Option<&str>,
     config: Option<&Path>,
     overwrite: bool,
 ) -> Result<ExitCode, CliError> {
+    if !clear.is_empty() && action != ItemAction::Update {
+        return Err(failure("--clear is only available for item update"));
+    }
     if profile.is_some()
         && !(component == ComponentArg::Stasis
             && (kind.is_stasis_action_blocks() || kind.is_stasis_list()))
@@ -1958,7 +2057,7 @@ fn item_command(
     };
     if matches!(kind, ItemKind::WindowExcludes | ItemKind::LayerExcludes) {
         mutate_rule_excludes(
-            &mut root, component, kind, rule, rule_index, action, index, data, to,
+            &mut root, component, kind, rule, rule_index, action, index, data, clear, to,
         )?;
     } else {
         if rule_index.is_some() {
@@ -1967,7 +2066,7 @@ fn item_command(
             ));
         }
         mutate_item(
-            &mut root, component, kind, action, key, index, data, to, profile,
+            &mut root, component, kind, action, key, index, data, clear, to, profile,
         )?;
     }
     validate_merged_keys(component, &root, &format!("{} item", component.label()))?;
@@ -2035,6 +2134,7 @@ fn mutate_rule_excludes(
     action: ItemAction,
     index: Option<usize>,
     data: Option<&str>,
+    clear: &[String],
     to: Option<usize>,
 ) -> Result<(), CliError> {
     if component != ComponentArg::Niri {
@@ -2107,7 +2207,12 @@ fn mutate_rule_excludes(
             let slot = excludes
                 .get_mut(position)
                 .ok_or_else(|| failure(format!("index {position} is out of range")))?;
-            merge_json(slot, &parse_item(data)?);
+            if data.is_some() {
+                merge_json(slot, &parse_item(data)?);
+            } else if clear.is_empty() {
+                return Err(failure("this operation needs --data"));
+            }
+            clear_json_keys(slot, clear)?;
         }
         ItemAction::Delete => {
             let position = index.ok_or_else(|| failure("this item needs --index"))?;
@@ -2146,6 +2251,7 @@ fn mutate_item(
     key: Option<&str>,
     index: Option<usize>,
     data: Option<&str>,
+    clear: &[String],
     to: Option<usize>,
     profile: Option<&str>,
 ) -> Result<(), CliError> {
@@ -2157,16 +2263,22 @@ fn mutate_item(
         )));
     }
     if kind == ItemKind::Env {
+        if !clear.is_empty() {
+            return Err(failure("--clear is not available for environment items"));
+        }
         return mutate_env(root, action, key, data);
     }
     if kind == ItemKind::Profiles {
+        if !clear.is_empty() {
+            return Err(failure("--clear is not available for profile items"));
+        }
         return mutate_profiles(root, action, key, data);
     }
     if action == ItemAction::Rename {
         return Err(failure("rename is only available for Stasis profiles"));
     }
     if matches!(kind, ItemKind::OutputHotCorners | ItemKind::OutputModeline) {
-        return mutate_output_array(root, kind, action, key, index, data, to);
+        return mutate_output_array(root, kind, action, key, index, data, clear, to);
     }
     if kind.is_stasis_action_blocks() && action == ItemAction::Move {
         return Err(failure("move is not available for Stasis action blocks"));
@@ -2181,10 +2293,11 @@ fn mutate_item(
             key,
             index,
             data,
+            clear,
             to,
         );
     }
-    mutate_item_array(root, kind, kind.path(), action, key, index, data, to)?;
+    mutate_item_array(root, kind, kind.path(), action, key, index, data, clear, to)?;
     if kind.is_number_list() {
         let items = lookup_json_path(root, kind.path())
             .and_then(serde_json::Value::as_array)
@@ -2224,6 +2337,7 @@ fn mutate_item_array(
     key: Option<&str>,
     index: Option<usize>,
     data: Option<&str>,
+    clear: &[String],
     to: Option<usize>,
 ) -> Result<(), CliError> {
     match action {
@@ -2263,13 +2377,30 @@ fn mutate_item_array(
             }
         }
         ItemAction::Update => {
-            let patch = parse_item_for(kind, data)?;
+            let patch = if data.is_none() && !clear.is_empty() {
+                serde_json::Value::Object(serde_json::Map::new())
+            } else {
+                parse_item_for(kind, data)?
+            };
             let items = item_array_at(root, path, kind)?;
             let position = item_position(kind, items, key, index)?;
-            if kind.is_string_list() {
-                items[position] = patch;
+            if kind.is_string_list()
+                || kind.is_number_list()
+                || kind.is_ashell_module_list()
+                || kind.is_ashell_color_list()
+                || kind == ItemKind::SystemInfoIndicators
+            {
+                if !clear.is_empty() {
+                    return Err(failure("--clear requires an object item"));
+                }
+                if kind.is_string_list() {
+                    items[position] = patch;
+                } else {
+                    merge_json(&mut items[position], &patch);
+                }
             } else {
                 merge_json(&mut items[position], &patch);
+                clear_json_keys(&mut items[position], clear)?;
             }
             validate_list_item(kind, &items[position])?;
             if kind.requires_name()
@@ -2429,6 +2560,11 @@ fn mutate_profiles(
                 parse_item(data)?
             } else {
                 serde_json::json!({"mode": "overlay"})
+            };
+            let item = if item.as_object().is_some_and(serde_json::Map::is_empty) {
+                serde_json::json!({"mode": "overlay"})
+            } else {
+                item
             };
             profiles.insert(key.to_owned(), item);
         }
@@ -2742,6 +2878,21 @@ fn item_identity(kind: ItemKind, item: &serde_json::Value) -> Option<String> {
     item_key(kind, item)
 }
 
+fn clear_json_keys(value: &mut serde_json::Value, keys: &[String]) -> Result<(), CliError> {
+    if keys.is_empty() {
+        return Ok(());
+    }
+    let object = value
+        .as_object_mut()
+        .ok_or_else(|| failure("--clear requires an object item"))?;
+    for key in keys {
+        if object.remove(key).is_none() {
+            return Err(failure(format!("--clear key {key} not found")));
+        }
+    }
+    Ok(())
+}
+
 fn set_json_path_null(root: &mut serde_json::Value, path: &[&str]) -> bool {
     let Some((last, parents)) = path.split_last() else {
         return false;
@@ -2950,6 +3101,7 @@ fn mutate_output_array(
     key: Option<&str>,
     index: Option<usize>,
     data: Option<&str>,
+    clear: &[String],
     to: Option<usize>,
 ) -> Result<(), CliError> {
     let output_name = key.ok_or_else(|| failure("this operation needs --key OUTPUT"))?;
@@ -3027,7 +3179,19 @@ fn mutate_output_array(
             let slot = items
                 .get_mut(position)
                 .ok_or_else(|| failure(format!("index {position} is out of range")))?;
-            *slot = parse_item_for(kind, data)?;
+            if kind == ItemKind::OutputHotCorners {
+                if data.is_some() {
+                    merge_json(slot, &parse_item_for(kind, data)?);
+                } else if clear.is_empty() {
+                    return Err(failure("this operation needs --data"));
+                }
+                clear_json_keys(slot, clear)?;
+            } else {
+                if !clear.is_empty() {
+                    return Err(failure("--clear is not available for modeline tokens"));
+                }
+                *slot = parse_item_for(kind, data)?;
+            }
         }
         ItemAction::Delete => {
             let position = index.ok_or_else(|| failure("this item needs --index"))?;
@@ -3391,25 +3555,30 @@ fn awww_set(image: &Path, config: Option<&Path>, overwrite: bool) -> Result<Exit
     let baseline = NiriConfig::parse(source).map_err(failure)?;
     let mut values = baseline.values().clone();
     let image_text = image.to_string_lossy().into_owned();
-    if !niri::wallpaper::set_image(&mut values, &image_text) {
-        return Ok(ExitCode::SUCCESS);
-    }
-    let proposed = niri::apply::apply_full(&baseline, &values)
-        .map_err(failure)?
-        .into_bytes();
-    let report = validate_bytes(ComponentArg::Niri, &proposed).map_err(failure)?;
-    if !report.is_valid() {
-        print_report(&report);
-        return Ok(ExitCode::from(1));
-    }
-    wallpaper::set(&awww, &image).map_err(failure)?;
-    apply_proposed(
+    let changed = niri::wallpaper::set_image(&mut values, &image_text);
+    let proposed = if changed {
+        niri::apply::apply_full(&baseline, &values)
+            .map_err(failure)?
+            .into_bytes()
+    } else {
+        original.clone()
+    };
+    match apply_proposed_checked(
         ComponentArg::Niri,
         &config_path,
         &original,
         &proposed,
         overwrite,
-    )
+    )? {
+        ApplyProposed::ValidationRejected => return Ok(ExitCode::from(1)),
+        ApplyProposed::Applied => {}
+    }
+    wallpaper::set(&awww, &image).map_err(|error| {
+        failure(format!(
+            "wallpaper config saved, but the running wallpaper could not be updated: {error}"
+        ))
+    })?;
+    Ok(ExitCode::SUCCESS)
 }
 
 fn require_awww_with_niri() -> Result<Detection, CliError> {
@@ -3538,6 +3707,12 @@ fn load_current(
     Ok((path, original))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ApplyProposed {
+    Applied,
+    ValidationRejected,
+}
+
 fn apply_proposed(
     component: ComponentArg,
     path: &Path,
@@ -3545,10 +3720,25 @@ fn apply_proposed(
     proposed: &[u8],
     overwrite: bool,
 ) -> Result<ExitCode, CliError> {
+    Ok(
+        match apply_proposed_checked(component, path, original, proposed, overwrite)? {
+            ApplyProposed::Applied => ExitCode::SUCCESS,
+            ApplyProposed::ValidationRejected => ExitCode::from(1),
+        },
+    )
+}
+
+fn apply_proposed_checked(
+    component: ComponentArg,
+    path: &Path,
+    original: &[u8],
+    proposed: &[u8],
+    overwrite: bool,
+) -> Result<ApplyProposed, CliError> {
     let report = validate_bytes(component, proposed).map_err(failure)?;
     if !report.is_valid() {
         print_report(&report);
-        return Ok(ExitCode::from(1));
+        return Ok(ApplyProposed::ValidationRejected);
     }
     if let Some(privileged) = privileged_component(component)
         && let Some(parent) = path.parent()
@@ -3561,7 +3751,7 @@ fn apply_proposed(
         } else {
             println!("applied {}", path.display());
         }
-        return Ok(ExitCode::SUCCESS);
+        return Ok(ApplyProposed::Applied);
     }
     let report_for_apply = report.clone();
     match apply::apply(path, original, proposed, overwrite, move |_| {
@@ -3573,11 +3763,11 @@ fn apply_proposed(
             } else {
                 println!("applied {}", path.display());
             }
-            Ok(ExitCode::SUCCESS)
+            Ok(ApplyProposed::Applied)
         }
         Err(ApplyError::ValidationRejected(report)) => {
             print_report(&report);
-            Ok(ExitCode::from(1))
+            Ok(ApplyProposed::ValidationRejected)
         }
         Err(ApplyError::ExternalChange) => Err(failure(
             "configuration changed on disk; rerun with --overwrite to replace it",

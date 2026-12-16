@@ -98,3 +98,50 @@ fn removes_wallpaper_and_daemon_entries_only() {
     assert!(!has_entries(&values));
     assert!(!remove_entries(&mut values));
 }
+
+#[test]
+fn malformed_awww_entries_keep_img_and_append_the_missing_path() {
+    let mut bare = NiriValues {
+        spawn_at_startup: vec![spawn(&["awww", "img"])],
+        ..NiriValues::default()
+    };
+    assert_eq!(image(&bare), None);
+    assert!(set_image(&mut bare, "/new/wall.png"));
+    assert_eq!(
+        bare.spawn_at_startup[0].command,
+        vec!["awww", "img", "/new/wall.png"]
+    );
+    assert_eq!(image(&bare).as_deref(), Some("/new/wall.png"));
+    assert!(!set_image(&mut bare, "/new/wall.png"));
+
+    let mut separator = NiriValues {
+        spawn_at_startup: vec![spawn(&["awww", "img", "--"])],
+        ..NiriValues::default()
+    };
+    assert!(set_image(&mut separator, "/new/wall.png"));
+    assert_eq!(
+        separator.spawn_at_startup[0].command,
+        vec!["awww", "img", "--", "/new/wall.png"]
+    );
+
+    let mut flags = NiriValues {
+        spawn_at_startup: vec![spawn(&["awww", "img", "--transition-type", "wipe"])],
+        ..NiriValues::default()
+    };
+    assert_eq!(image(&flags), None);
+    assert!(set_image(&mut flags, "/new/wall.png"));
+    assert_eq!(
+        flags.spawn_at_startup[0].command,
+        vec!["awww", "img", "--transition-type", "wipe", "/new/wall.png"]
+    );
+
+    let mut path_without_extension = NiriValues {
+        spawn_at_startup: vec![spawn(&["awww", "img", "/old/wall"])],
+        ..NiriValues::default()
+    };
+    assert!(set_image(&mut path_without_extension, "/new/wall"));
+    assert_eq!(
+        path_without_extension.spawn_at_startup[0].command,
+        vec!["awww", "img", "/new/wall"]
+    );
+}

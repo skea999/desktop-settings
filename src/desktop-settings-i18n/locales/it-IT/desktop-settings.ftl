@@ -939,4 +939,5 @@ niri-recent-bind-scope = Ambito
 niri-recent-bind-filter = Filtro
 niri-recent-bind-allow-inhibiting = Consenti inibizione
 niri-recent-bind-title = Titolo overlay
+niri-recent-bind-title-mode = Modalità titolo
 niri-recent-bind-add = Aggiungi scorciatoia finestre recenti

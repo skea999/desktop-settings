@@ -39,4 +39,8 @@ if ldd "$BIN" 2>&1 | grep -q 'not found'; then
   exit 1
 fi
 
+printf '\n==> package smoke\n'
+VERSION=$(sed -n 's/^version = "\([^"]*\)"$/\1/p' Cargo.toml | head -1)
+sh scripts/release-package-smoke.sh "$VERSION"
+
 printf '\n==> verify: PASS\n'

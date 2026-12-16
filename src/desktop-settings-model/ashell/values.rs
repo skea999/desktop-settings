@@ -1,4 +1,5 @@
-//! Typed Ashell values covering the 0.12.1 `config.toml` surface.
+//! Typed Ashell values covering the pinned `0.12.1-171-g650887e`
+//! `config.toml` surface.
 
 use std::collections::BTreeMap;
 

@@ -2,12 +2,15 @@
 // Copyright (C) Simone Camito (Zibo) and contributors
 // Copyright (C) 2026 skea999
 //
-// Derived from ashell `src/config.rs` at tag 0.12.1, commit
+// Derived from ashell `src/config.rs` at pinned post-tag snapshot
+// `0.12.1-171-g650887e` (171 commits after base tag `0.12.1`; upstream
+// manifest version `0.12.1`), commit
 // 650887e71225320d6602e089dc1d228602e1aee9.
 // Modifications: removed iced, watcher, theme, and font coupling; added
 // standalone validation shims and warning collection.
 //
-//! Ashell 0.12.1 configuration schema and validation.
+//! Pinned Ashell configuration schema and validation
+//! (`0.12.1-171-g650887e`).
 //!
 //! Derived from ashell `src/config.rs` at the pinned commit. Iced, watcher,
 //! theme, and font coupling are removed; the type layout stays close to

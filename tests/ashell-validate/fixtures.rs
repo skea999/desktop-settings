@@ -1,4 +1,4 @@
-//! Golden fixtures for the ashell 0.12.1 schema.
+//! Golden fixtures for the pinned ashell `0.12.1-171-g650887e` schema.
 
 use ashell_validate::parse_and_validate;
 

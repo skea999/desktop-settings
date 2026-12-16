@@ -666,6 +666,7 @@ pub enum NiriRecentBindField {
     Action,
     Scope,
     Filter,
+    TitleMode,
     Title,
 }
 
@@ -675,6 +676,7 @@ impl NiriRecentBindField {
             Self::Action => Some(&["next-window", "previous-window"]),
             Self::Scope => Some(&["default", "all", "output", "workspace"]),
             Self::Filter => Some(&["all", "app-id"]),
+            Self::TitleMode => Some(&["default", "null", "custom"]),
             _ => None,
         }
     }
@@ -4466,13 +4468,15 @@ impl App {
                     error: None,
                 },
                 Err(error) => GreetdForm {
-                    baseline: GreetdConfig::parse("").expect("empty greetd config parses"),
+                    baseline: GreetdConfig::parse_unvalidated("")
+                        .expect("empty greetd baseline parses"),
                     values: GreetdValues::default(),
                     error: Some(error.to_string()),
                 },
             },
             Err(error) => GreetdForm {
-                baseline: GreetdConfig::parse("").expect("empty greetd config parses"),
+                baseline: GreetdConfig::parse_unvalidated("")
+                    .expect("empty greetd baseline parses"),
                 values: GreetdValues::default(),
                 error: Some(error.to_string()),
             },
@@ -4604,12 +4608,12 @@ impl App {
             Ok(source) => match RegreetConfig::parse(source) {
                 Ok(baseline) => (baseline, None),
                 Err(error) => (
-                    RegreetConfig::parse("").expect("empty ReGreet config parses"),
+                    RegreetConfig::parse_unvalidated("").expect("empty ReGreet baseline parses"),
                     Some(error.to_string()),
                 ),
             },
             Err(_) => (
-                RegreetConfig::parse("").expect("empty ReGreet config parses"),
+                RegreetConfig::parse_unvalidated("").expect("empty ReGreet baseline parses"),
                 Some("ReGreet config is not UTF-8".to_owned()),
             ),
         };
@@ -5508,7 +5512,11 @@ impl App {
         };
         if field == StasisActionField::Name {
             let name = value.trim();
-            if !valid_action_name(name) {
+            if value
+                .chars()
+                .any(|character| character.is_control() || character == ':')
+                || !valid_action_name(name)
+            {
                 return Err(format!("invalid action name: {name}"));
             }
             if actions
@@ -5600,7 +5608,12 @@ impl App {
             return;
         };
         let name = form.profile_name.trim().to_owned();
-        if !valid_profile_name(&name) {
+        if form
+            .profile_name
+            .chars()
+            .any(|character| character.is_control() || character == ':')
+            || !valid_profile_name(&name)
+        {
             form.error = Some(format!("invalid profile name: {name}"));
             return;
         }
@@ -8896,6 +8909,21 @@ impl App {
                     return;
                 }
             },
+            NiriRecentBindField::TitleMode => match value {
+                "default" => bind.hotkey_overlay_title = None,
+                "null" => bind.hotkey_overlay_title = Some(None),
+                "custom" => {
+                    if !matches!(bind.hotkey_overlay_title, Some(Some(_))) {
+                        bind.hotkey_overlay_title = Some(Some(String::new()));
+                    }
+                }
+                _ => {
+                    *error = Some(
+                        "recent-windows title mode must be default, null, or custom".to_owned(),
+                    );
+                    return;
+                }
+            },
             NiriRecentBindField::Title => {
                 bind.hotkey_overlay_title = (!value.is_empty()).then(|| Some(value.to_owned()));
             }
@@ -9111,6 +9139,16 @@ impl App {
                     match bind.filter {
                         NiriRecentWindowFilter::All => "all",
                         NiriRecentWindowFilter::AppId => "app-id",
+                    }
+                    .to_owned(),
+                ),
+                (
+                    "niri-recent-bind-title-mode",
+                    NiriRecentBindField::TitleMode,
+                    match &bind.hotkey_overlay_title {
+                        None => "default",
+                        Some(None) => "null",
+                        Some(Some(_)) => "custom",
                     }
                     .to_owned(),
                 ),

@@ -12,8 +12,9 @@ without a daemon, without IPC, and without wrapping either project in a service.
 The app is written in Rust with iced and follows the Elm architecture used by
 ashell.
 
-- Ashell: every field of ashell 0.12.1 `config.toml` is editable through a
-  hand-written typed model.
+- Ashell: every field of the pinned ashell post-tag snapshot
+  `0.12.1-171-g650887e` (base tag `0.12.1`; upstream manifest version
+  `0.12.1`) `config.toml` is editable through a hand-written typed model.
 - Niri: the managed subset already exposed by Ursine is editable through a
   hand-written typed model.
 - Each component section is hidden unless that component's binary exists on
@@ -58,8 +59,8 @@ daemon-free GUI that edits both configurations while preserving the files.
 - Cargo workspace: `desktop-settings` (GUI), `desktop-settings-model`
   (hand-written typed models), `ashell-validate` (standalone validator). All
   application code lives under `src/<crate>/`.
-- Alpine 3.24 container build with pinned `@edge` packages where Alpine lacks a
-  tool.
+- Alpine 3.24 container build with `@edge` packages where Alpine lacks a
+  tool (not version-pinned) and the musl 1.2.6-r7 CVE-2026-107891 overlay.
 - English and Italian Fluent catalogs, ready for more translations.
 - GPL-3.0-or-later. Ashell-derived code inside `ashell-validate` keeps upstream
   attribution.

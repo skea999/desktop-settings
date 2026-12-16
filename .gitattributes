@@ -1,0 +1,8 @@
+# Exclude local agent tooling and upstream reference checkouts from source
+# release archives. These paths are not part of the desktop-settings release.
+.agents/ export-ignore
+.agent-memory/ export-ignore
+.opencode/ export-ignore
+.opencode-agents-version export-ignore
+skills-lock.json export-ignore
+references/ export-ignore

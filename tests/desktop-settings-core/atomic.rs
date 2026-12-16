@@ -68,3 +68,20 @@ fn failed_rename_leaves_the_target_and_cleans_the_temp() {
     assert!(fs::metadata(&target).expect("target metadata").is_dir());
     assert!(temp_entries(&directory).is_empty());
 }
+
+#[test]
+fn write_if_unchanged_checks_bytes_before_rename() {
+    let directory = workdir("checked");
+    let path = directory.join("config.toml");
+    fs::write(&path, b"old\n").expect("write old");
+
+    let error = atomic::write_if_unchanged(&path, b"new\n", 0o600, b"other\n")
+        .expect_err("external change must fail");
+    assert!(matches!(error, atomic::AtomicError::ExternalChange { .. }));
+    assert_eq!(fs::read(&path).expect("read old"), b"old\n");
+    assert!(temp_entries(&directory).is_empty());
+
+    atomic::write_if_unchanged(&path, b"new\n", 0o600, b"old\n").expect("write checked");
+    assert_eq!(fs::read(&path).expect("read new"), b"new\n");
+    assert!(temp_entries(&directory).is_empty());
+}

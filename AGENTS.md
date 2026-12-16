@@ -21,9 +21,9 @@ configuration of ashell and Niri. No daemon, no IPC, no background service.
 - Elm architecture in the GUI: `App`, `Message`, `update`, `view`,
   `subscription`.
 - Main window plus child windows for confirmations and long lists.
-- Ashell: full `0.12.1` config UI driven by the hand-written `AshellValues`
-  model. Validation runs the standalone `ashell-validate` binary as a
-  subprocess.
+- Ashell: full pinned snapshot `0.12.1-171-g650887e` (base tag `0.12.1`)
+  config UI driven by the hand-written `AshellValues` model. Validation runs
+  the standalone `ashell-validate` binary as a subprocess.
 - Niri: Ursine-parity managed subset driven by the hand-written `NiriValues`
   model. Validation runs the installed `niri validate -c`.
 - Lossless writes, explicit Apply per component, timestamped backup, atomic

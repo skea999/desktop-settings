@@ -52,7 +52,17 @@ pub fn apply(
     }
 
     let backup = backup::create(&target)?;
-    atomic::write(&target, proposed, 0o600)?;
+    if overwrite {
+        atomic::write(&target, proposed, 0o600)?;
+    } else {
+        atomic::write_if_unchanged(&target, proposed, 0o600, original).map_err(|error| {
+            if matches!(error, AtomicError::ExternalChange { .. }) {
+                ApplyError::ExternalChange
+            } else {
+                ApplyError::Atomic(error)
+            }
+        })?;
+    }
     Ok(ApplyOutcome {
         target,
         backup,

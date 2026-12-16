@@ -55,6 +55,17 @@ pub fn read_optional(path: &Path) -> Result<Option<Vec<u8>>, GuardError> {
     read_capped_file(path, file).map(Some)
 }
 
+/// Bounded read that refuses a symlink in the final path component.
+///
+/// Backup creation uses this so a swapped-in symlink or FIFO cannot bypass
+/// the regular-file, size, and no-blocking guarantees.
+pub(crate) fn read_optional_nofollow(path: &Path) -> Result<Option<Vec<u8>>, GuardError> {
+    let Some(file) = open_read_nofollow(path)? else {
+        return Ok(None);
+    };
+    read_capped_file(path, file).map(Some)
+}
+
 /// Check and read an already opened file without reopening the path.
 pub(crate) fn read_capped_file(path: &Path, mut file: File) -> Result<Vec<u8>, GuardError> {
     let metadata = file.metadata().map_err(|source| GuardError::Io {
@@ -90,19 +101,44 @@ pub(crate) fn read_capped_file(path: &Path, mut file: File) -> Result<Vec<u8>, G
 }
 
 fn open_read(path: &Path) -> Result<Option<File>, GuardError> {
+    open_read_with(path, false)
+}
+
+#[cfg(unix)]
+pub(crate) fn open_read_nofollow(path: &Path) -> Result<Option<File>, GuardError> {
+    open_read_with(path, true)
+}
+
+#[cfg(not(unix))]
+pub(crate) fn open_read_nofollow(path: &Path) -> Result<Option<File>, GuardError> {
+    open_read_with(path, false)
+}
+
+fn open_read_with(path: &Path, nofollow: bool) -> Result<Option<File>, GuardError> {
     let mut options = OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NONBLOCK);
+        let mut flags = libc::O_NONBLOCK;
+        if nofollow {
+            flags |= libc::O_NOFOLLOW | libc::O_CLOEXEC;
+        }
+        options.custom_flags(flags);
     }
+    #[cfg(not(unix))]
+    let _ = nofollow;
     match options.open(path) {
         Ok(file) => Ok(Some(file)),
         Err(source) if source.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(source) if source.raw_os_error() == Some(libc::ENXIO) => Err(GuardError::NotRegular {
-            path: path.to_path_buf(),
-        }),
+        Err(source)
+            if source.raw_os_error() == Some(libc::ENXIO)
+                || (nofollow && source.raw_os_error() == Some(libc::ELOOP)) =>
+        {
+            Err(GuardError::NotRegular {
+                path: path.to_path_buf(),
+            })
+        }
         Err(source) => Err(GuardError::Io {
             path: path.to_path_buf(),
             source,

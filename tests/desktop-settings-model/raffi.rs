@@ -1,7 +1,9 @@
 //! Raffi YAML managed-subset round-trips.
 
 use desktop_settings_model::Error;
-use desktop_settings_model::raffi::{RaffiConfig, apply::apply};
+use desktop_settings_model::raffi::{
+    Preview, RaffiConfig, ThemeColors, addons::set_addon_enabled, apply::apply,
+};
 
 #[path = "../support/controls.rs"]
 mod controls;
@@ -275,6 +277,92 @@ fn accepts_upstream_top_level_mapping_and_preserves_unknown_keys() {
     assert_eq!(documents.len(), 1);
     let reparsed = RaffiConfig::parse(rendered).expect("reparse full Raffi config");
     assert_eq!(reparsed.values().general.font_size, Some(22));
+}
+
+#[test]
+fn section_header_comments_and_empty_flow_mappings_preserve_document_state() {
+    let source = "version: 1\ngeneral: # General settings\n  theme: dark\n  unknown_general: 7\n  theme_colors: {} # palette\n  preview: {} # preview\naddons: {} # Addons\nwidgets:\n  keep: 1\n";
+    let config = RaffiConfig::parse(source).expect("parse commented headers");
+    assert_eq!(config.values().general.theme.as_deref(), Some("dark"));
+
+    let mut values = config.values().clone();
+    values.general.font_size = Some(24);
+    values.general.theme_colors = Some(ThemeColors {
+        accent: Some("#ff0000".to_owned()),
+        ..ThemeColors::default()
+    });
+    values.general.preview = Some(Preview {
+        font_size: Some(16),
+        ..Preview::default()
+    });
+    let rendered = apply(&config, &values).expect("apply commented headers");
+
+    for marker in [
+        "version: 1",
+        "general: # General settings",
+        "unknown_general: 7",
+        "font_size: 24",
+        "theme_colors: # palette",
+        "accent: \"#ff0000\"",
+        "preview: # preview",
+        "addons: {} # Addons",
+        "widgets:",
+        "keep: 1",
+    ] {
+        assert!(rendered.contains(marker), "missing {marker:?}: {rendered}");
+    }
+    let reparsed = RaffiConfig::parse(rendered).expect("reparse commented headers");
+    assert_eq!(
+        reparsed
+            .values()
+            .general
+            .theme_colors
+            .as_ref()
+            .and_then(|colors| colors.accent.as_deref()),
+        Some("#ff0000")
+    );
+    assert_eq!(
+        reparsed
+            .values()
+            .general
+            .preview
+            .as_ref()
+            .and_then(|preview| preview.font_size),
+        Some(16)
+    );
+
+    let toggled = set_addon_enabled(reparsed.source(), "clipboard", true)
+        .expect("toggle addon over empty inline mapping");
+    assert!(toggled.contains("addons: # Addons"), "{toggled}");
+    assert!(toggled.contains("clipboard:"), "{toggled}");
+    assert!(toggled.contains("enabled: true"), "{toggled}");
+    assert!(toggled.contains("unknown_general: 7"), "{toggled}");
+    let reparsed = RaffiConfig::parse(toggled).expect("reparse toggled addon");
+    assert_eq!(reparsed.values().general.font_size, Some(24));
+}
+
+#[test]
+fn non_empty_flow_mappings_are_rejected_clearly() {
+    for source in [
+        "general: { theme: dark }\n",
+        "general:\n  theme: dark\n  theme_colors: { accent: \"#fff\" }\n",
+        "general:\n  theme: dark\naddons: { clipboard: { enabled: true } }\n",
+    ] {
+        let error = RaffiConfig::parse(source).expect_err("flow mapping must fail");
+        assert!(matches!(error, Error::Invalid(_)), "{source:?}: {error}");
+        assert!(
+            error.to_string().contains("flow mapping"),
+            "{source:?}: {error}"
+        );
+    }
+    let error = set_addon_enabled(
+        "version: 1\naddons: { clipboard: { enabled: true } }\n",
+        "pass",
+        true,
+    )
+    .expect_err("addon edit over flow mapping must fail");
+    assert!(matches!(error, Error::Invalid(_)));
+    assert!(error.to_string().contains("flow mapping"), "{error}");
 }
 
 #[test]

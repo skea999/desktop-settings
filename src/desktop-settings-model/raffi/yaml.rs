@@ -1,7 +1,9 @@
 //! YAML validation plus indentation-aware lossless scalar path editing.
 //!
-//! Only simple `key: scalar` entries are managed. Lists and flow mappings are
-//! parsed by a real YAML parser on read and rewritten in place on edit.
+//! Only simple `key: scalar` entries are managed. Lists are parsed by a real
+//! YAML parser on read and rewritten in place on edit. Empty flow mappings are
+//! normalized to block mappings when edited; non-empty flow mappings are
+//! rejected clearly instead of being rewritten incorrectly.
 
 use crate::error::Error;
 use crate::lines;
@@ -34,6 +36,155 @@ pub(crate) fn finish_edit(
     let rendered = lines::join(lines_list, trailing, newline);
     parse_document(&rendered)?;
     Ok(rendered)
+}
+
+/// Reject non-empty YAML flow mappings, which the line editor cannot update
+/// without dropping comments or unknown keys.
+pub(crate) fn reject_flow_mappings(source: &str) -> Result<(), Error> {
+    let chars: Vec<char> = source.chars().collect();
+    let mut index = 0;
+    let mut quote = None;
+    let mut escaped = false;
+    let mut in_comment = false;
+    let mut line_start = true;
+    while index < chars.len() {
+        let character = chars[index];
+        if character == '\n' || character == '\r' {
+            quote = None;
+            escaped = false;
+            in_comment = false;
+            line_start = true;
+            index += 1;
+            continue;
+        }
+        if in_comment {
+            index += 1;
+            continue;
+        }
+        if let Some(active) = quote {
+            if active == '"' {
+                if escaped {
+                    escaped = false;
+                } else if character == '\\' {
+                    escaped = true;
+                } else if character == '"' {
+                    quote = None;
+                }
+            } else if character == '\'' {
+                if chars.get(index + 1) == Some(&'\'') {
+                    index += 2;
+                    line_start = false;
+                    continue;
+                }
+                quote = None;
+            }
+            line_start = false;
+            index += 1;
+            continue;
+        }
+        match character {
+            '"' | '\'' => quote = Some(character),
+            '#' if line_start
+                || chars
+                    .get(index.wrapping_sub(1))
+                    .is_some_and(|previous| previous.is_whitespace()) =>
+            {
+                in_comment = true;
+            }
+            '{' if line_start
+                || chars.get(index.wrapping_sub(1)).is_some_and(|previous| {
+                    previous.is_whitespace() || matches!(previous, ':' | '[' | ',')
+                }) =>
+            {
+                let mut next = index + 1;
+                while next < chars.len() && chars[next].is_whitespace() {
+                    next += 1;
+                }
+                if chars.get(next) != Some(&'}') {
+                    return Err(Error::Invalid(
+                        "YAML flow mappings are not supported; use block mappings".to_owned(),
+                    ));
+                }
+                line_start = false;
+                index = next + 1;
+                continue;
+            }
+            _ => {}
+        }
+        line_start = false;
+        index += 1;
+    }
+    Ok(())
+}
+
+fn is_empty_flow_mapping(value: &str) -> bool {
+    let trimmed = value.trim();
+    trimmed
+        .strip_prefix('{')
+        .and_then(|inner| inner.strip_suffix('}'))
+        .is_some_and(|inner| inner.trim().is_empty())
+}
+
+/// Normalize a header line with an empty inline mapping or null value to a
+/// block mapping, preserving its indentation, key, and trailing comment.
+pub(crate) fn ensure_block_mapping_line(
+    lines_list: &mut [String],
+    index: usize,
+) -> Result<(), Error> {
+    let line = lines_list
+        .get(index)
+        .ok_or_else(|| Error::Invalid("missing YAML mapping header".to_owned()))?;
+    let Some((_, colon)) = lines::line_key_colon(line) else {
+        return Err(Error::Invalid(
+            "expected a YAML mapping header with a colon".to_owned(),
+        ));
+    };
+    let old = &line[colon + 1..];
+    let end = lines::comment_start(old).unwrap_or(old.len());
+    let value = old[..end].trim();
+    if value.is_empty() {
+        return Ok(());
+    }
+    if matches!(value, "null" | "Null" | "NULL" | "~") || is_empty_flow_mapping(value) {
+        let head = line[..=colon].trim_end();
+        let comment = lines::comment_start(old).map(|start| old[start..].trim_end());
+        lines_list[index] = match comment {
+            Some(comment) => format!("{head} {comment}"),
+            None => head.to_owned(),
+        };
+        return Ok(());
+    }
+    if value.starts_with('{') {
+        return Err(Error::Invalid(
+            "YAML flow mappings are not supported; use block mappings".to_owned(),
+        ));
+    }
+    Err(Error::Invalid(
+        "expected a YAML block mapping after ':'".to_owned(),
+    ))
+}
+
+/// Normalize a top-level mapping header before editing its children.
+pub(crate) fn prepare_top_block(source: &str, key: &str) -> Result<String, Error> {
+    let (mut lines_list, trailing, newline) = lines::split_for_edit(source)?;
+    if let Some(index) = find_top_key(&lines_list, key) {
+        ensure_block_mapping_line(&mut lines_list, index)?;
+    }
+    Ok(lines::join(&lines_list, trailing, newline))
+}
+
+/// Normalize an existing block mapping header and return `(indent, end,
+/// child_indent)` for inserting or locating its children.
+pub(crate) fn block_layout(
+    lines_list: &mut [String],
+    index: usize,
+    step: usize,
+) -> Result<(usize, usize, usize), Error> {
+    ensure_block_mapping_line(lines_list, index)?;
+    let indent = lines::indent_of(&lines_list[index]);
+    let end = lines::block_end(lines_list, index);
+    let child = child_indent(lines_list, index + 1, end, indent, step);
+    Ok((indent, end, child))
 }
 
 pub(crate) fn type_name(value: &Yaml) -> &'static str {
@@ -328,12 +479,20 @@ fn set_in_block(
     step: usize,
     path: &[&str],
     value: Option<&str>,
-) {
+) -> Result<(), Error> {
     if path.is_empty() {
-        return;
+        return Ok(());
     }
     if let Some(index) = find_key_at(lines_list, start, end, wanted, path[0]) {
         if path.len() == 1 {
+            if value.is_some() {
+                let inline = value_text(&lines_list[index]);
+                if inline.starts_with('{') && !is_empty_flow_mapping(&inline) {
+                    return Err(Error::Invalid(
+                        "YAML flow mappings are not supported; use block mappings".to_owned(),
+                    ));
+                }
+            }
             match value {
                 Some(value) => lines_list[index] = replace_value(&lines_list[index], value),
                 None => {
@@ -347,6 +506,7 @@ fn set_in_block(
                 }
             }
         } else {
+            ensure_block_mapping_line(lines_list, index)?;
             let child_end = lines::block_end(lines_list, index);
             let parent = lines::indent_of(&lines_list[index]);
             let child_wanted = child_indent(lines_list, index + 1, child_end, parent, step);
@@ -358,13 +518,14 @@ fn set_in_block(
                 step,
                 &path[1..],
                 value,
-            );
+            )?;
         }
-        return;
+        return Ok(());
     }
     if let Some(value) = value {
         insert_chain(lines_list, start, end, wanted, step, path, value);
     }
+    Ok(())
 }
 
 fn find_path(lines_list: &[String], path: &[&str], step: usize) -> Option<usize> {
@@ -496,6 +657,6 @@ pub fn set(source: &str, path: &[&str], value: Option<&str>) -> Result<String, E
     let (mut lines_list, trailing, newline) = lines::split_for_edit(source)?;
     let step = indent_step(&lines_list);
     let end = lines_list.len();
-    set_in_block(&mut lines_list, 0, end, 0, step, path, value);
+    set_in_block(&mut lines_list, 0, end, 0, step, path, value)?;
     Ok(lines::join(&lines_list, trailing, newline))
 }

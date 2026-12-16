@@ -2,8 +2,10 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
-use desktop_settings_core::fs::backup::{self, KEEP};
+use desktop_settings_core::fs::backup::{self, BackupError, KEEP};
+use desktop_settings_core::fs::guard::{GuardError, MAX_CONFIG_BYTES};
 
 #[path = "../support/temp.rs"]
 mod temp;
@@ -169,4 +171,69 @@ fn prune_orders_same_second_counters_numerically() {
             .join(backup_name(&path, "20260101T000000-2"))
             .exists()
     );
+}
+
+fn no_backups(directory: &Path) -> bool {
+    fs::read_dir(directory)
+        .expect("read directory")
+        .filter_map(Result::ok)
+        .all(|entry| !entry.file_name().to_string_lossy().contains("backup"))
+}
+
+#[cfg(unix)]
+#[test]
+fn backup_rejects_fifo_input_without_blocking() {
+    let directory = temp::case_dir("backup", "fifo");
+    let fifo = directory.join("config.toml");
+    let status = Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .expect("run mkfifo");
+    assert!(status.success(), "mkfifo must succeed");
+
+    let error = backup::create(&fifo).expect_err("FIFO backup input must fail");
+
+    assert!(
+        matches!(error, BackupError::Guard(GuardError::NotRegular { .. })),
+        "{error}"
+    );
+    assert!(no_backups(&directory));
+}
+
+#[cfg(unix)]
+#[test]
+fn backup_rejects_symlink_input() {
+    use std::os::unix::fs::symlink;
+
+    let directory = temp::case_dir("backup", "symlink-input");
+    let real = directory.join("real.toml");
+    fs::write(&real, "real\n").expect("write real");
+    let link = directory.join("config.toml");
+    symlink(&real, &link).expect("create symlink");
+
+    let error = backup::create(&link).expect_err("symlink backup input must fail");
+
+    assert!(
+        matches!(error, BackupError::Guard(GuardError::NotRegular { .. })),
+        "{error}"
+    );
+    assert!(no_backups(&directory));
+}
+
+#[test]
+fn backup_rejects_oversized_input() {
+    let directory = temp::case_dir("backup", "oversized-input");
+    let path = directory.join("config.toml");
+    fs::File::create(&path)
+        .expect("create oversized")
+        .set_len(MAX_CONFIG_BYTES + 1)
+        .expect("extend oversized");
+
+    let error = backup::create(&path).expect_err("oversized backup input must fail");
+
+    assert!(
+        matches!(error, BackupError::Guard(GuardError::TooLarge { .. })),
+        "{error}"
+    );
+    assert!(no_backups(&directory));
 }

@@ -2,6 +2,111 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.61.0] — 2026-12-16
+
+### Added
+
+- `dsctl item … update` accepts repeatable `--clear <KEY>` to remove top-level
+  item keys; Niri recent-windows binds now round-trip all three
+  `hotkey-overlay-title` states (`absent`, explicit `null`, and string) across
+  model, CLI, and GUI. The GUI exposes a `default`/`null`/`custom` title mode
+  control alongside the title input.
+
+### Changed
+
+- Release binary tarballs now use numeric root ownership (UID/GID 0) and fixed
+  `0755`/`0644` modes, with per-member ownership/mode assertions; source
+  tarballs use fixed modes and exclude `.agents/`, `.agent-memory/`,
+  `.opencode/`, `.opencode-agents-version`, `skills-lock.json`, and
+  `references/` via `.gitattributes`; README installs root:root files and
+  verifies helper/policy ownership; a package smoke test runs in the gate.
+- Upstream metadata now records the post-tag ashell snapshot
+  `0.12.1-171-g650887e` (base tag `0.12.1`; upstream manifest version
+  `0.12.1`) across `UPSTREAM.toml`, schema constants, README, NOTICE, docs,
+  coverage, and state. The upstream drift workflow builds and runs the
+  hardened non-root CI image; artifact directories use owner-only `0700`
+  modes; `nix.yml` no longer accepts flake config; `docs-check.sh` validates
+  state status, handoff/MILESTONES release versions, and CHANGELOG headings.
+- CI image overlays musl, musl-dev, and musl-utils `1.2.6-r7` from
+  edge/main for CVE-2026-107891 (Alpine 3.24 base still shipped `1.2.6-r3`);
+  `Cargo.lock` updates `owned_ttf_parser` `0.25.1` to `0.25.3` and
+  `ab_glyph` `0.2.32` to `0.2.33` (the compatible release requiring 0.25.3).
+- `dsctl apply --data` keeps object deep-merge for partial documents, but an
+  explicit empty object `{}` clears that map/object and map-valued fields
+  (Stasis `profiles`, ReGreet `env`, Ashell icon/label maps) replace wholesale;
+  per-item `update --data` keeps partial merging.
+- Documentation covers the new CLI/apply semantics, Raffi YAML flow-map
+  handling, TOML inline-table set behavior, awww persistence order, and Niri
+  title states.
+
+### Fixed
+
+- `scripts/upstream-check.sh` downloads pinned files to files under
+  `artifacts/` and hashes the preserved bytes instead of stripping trailing
+  newlines with command substitution; `--self-test` proves the
+  newline-preserving file hash differs from the stripped hash.
+- State/handoff/MILESTONES/CHANGELOG cleanup: removed the duplicate `0.53.0`
+  changelog date, updated stale Unreleased milestones with `v0.60.0`, fixed
+  PROJECT acceptance checkboxes/status, replaced stale CONTRIBUTING patch-series
+  text and pinned-edge claims, and refreshed docs/state after the non-root
+  builder change.
+- Raffi YAML section headers with trailing comments (`general: # General
+  settings`) are located by key and colon, preserving comments. Empty inline
+  mappings (`addons: {}`, `theme_colors: {}`, `preview: {}`) and null headers
+  normalize to block mappings with comments intact when children are inserted;
+  non-empty flow mappings are rejected clearly at parse and edit instead of
+  writing invalid YAML.
+- Raw CLI `set` for Ashell, greetd, and ReGreet preserves item decorations and
+  trailing comments and edits nested TOML inline tables keywise through
+  `as_table_like_mut`, keeping unknown keys intact.
+- `dsctl awww --image` validates and persists the Niri startup entry first,
+  aborts before `awww img` on validation or external-change failures, always
+  runs the runtime update when the config already records the image, and
+  reports runtime failures after persistence as partial state.
+- Niri wallpaper startup repair appends the image path to malformed entries
+  such as `awww img` (and option-only commands) instead of replacing `img`
+  and corrupting the command.
+
+### Security
+
+- Container artifact precreation uses owner-only `0700` modes instead of
+  world-writable permissions; the upstream drift workflow runs the built CI
+  image as the host UID/GID with a read-only rootfs, dropped capabilities,
+  no-new-privileges, and tmpfs `/tmp` instead of root plus runtime `apk add`.
+  Source release archives omit undeclared third-party agent/skill tooling and
+  local reference checkouts.
+- Privileged helper copies (`desktop-settings-privileged` or the fixed
+  `/usr/libexec/desktop-settings-privileged` path) now detect helper mode
+  from the running executable path before normal clap dispatch and allow only
+  the exact hidden `privileged-apply` command shape. Every other subcommand
+  and flag (`set`, `apply`, `reset`, `validate`, `awww`, `--help`, `--version`)
+  is rejected before any file operation.
+- Privileged helper validation now rejects setuid/setgid mode bits and file
+  capabilities (`security.capability`), and the production helper requires
+  both real and effective uid 0 before trusting `PKEXEC_UID`.
+- Atomic writes set the temporary file mode through the open descriptor
+  (`fchmod`) before writing and use unpredictable temp names from
+  `rustix::rand`; non-overwrite applies recheck the target content immediately
+  before rename.
+- Backup creation now uses a bounded, no-follow regular-file read, rejecting
+  FIFO, symlink, socket, and oversized backup inputs without blocking.
+- greetd and ReGreet parsing now enforces strict semantic validation in CLI,
+  GUI, apply, and privileged helper paths: empty/default-only files,
+  missing required greetd `terminal`/`default_session` sections or fields,
+  invalid `terminal.vt` types/ranges/keywords, invalid ReGreet enums,
+  durations, alignments, ranges, command arrays, and unsafe control or
+  line/format separator strings are rejected. Unknown keys remain preserved
+  for lossless edits.
+- Stasis validation rejects reserved `ac`/`battery`/`end` action and profile
+  names, newlines/colons, duplicates, fieldless custom action blocks, and
+  profiles that would disappear on parse; every action name is checked before
+  rendering default, profile, `ac`, and `battery` containers. Empty CLI
+  profile adds default to `mode "overlay"`, and apply reparses and verifies
+  managed value round-trips.
+- Niri KDL rendering escapes U+2028/U+2029 and Unicode bidi/format controls,
+  reparses rendered output, and normalizes raw unsafe separators in untouched
+  strings. Stasis regexes reject trailing backslashes before rendering.
+
 ## [0.60.0] — 2026-12-16
 
 ### Changed
@@ -59,6 +164,7 @@ All notable changes to this project are documented in this file (Keep a Changelo
   labels, and invalid-input retention tests.
 
 ## [0.57.0] — 2026-12-15
+
 ### Added
 - Niri 25.11 per-output and per-workspace `layout {}` override blocks with the
   shared `NiriLayoutPart` model, parser, validation and lossless KDL applier.
@@ -157,7 +263,7 @@ All notable changes to this project are documented in this file (Keep a Changelo
   `theme_colors`/`preview` tables, `fallbacks`, `main_view`, web searches, and
   addon toggles without duplicate keys.
 
-## [0.53.0] — 2026-12-15 — 2026-12-15
+## [0.53.0] — 2026-12-15
 
 ### Security
 

@@ -10,5 +10,10 @@ use crate::error::Error;
 
 /// Render `values` into the document, changing only keys that differ.
 pub fn apply(config: &AshellConfig, values: &AshellValues) -> Result<String, Error> {
-    crate::toml::apply_values(&config.source, &config.document, &config.values, values)
+    let rendered =
+        crate::toml::apply_values(&config.source, &config.document, &config.values, values)?;
+    if rendered != config.source {
+        AshellConfig::parse(rendered.clone())?;
+    }
+    Ok(rendered)
 }

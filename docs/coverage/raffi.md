@@ -39,6 +39,11 @@ Write behavior: YAML scalars that could be read as another type or syntax
 (`true`, `null`, numbers, leading indicators, `#`, whitespace, `foo: bar`) are
 quoted, including flow-list items; quotes, backslashes, newline, tab, and CR
 round-trip through escapes, while other controls and U+2028/U+2029 are
-rejected. Comments and unknown keys outside rewritten blocks are preserved.
-CRLF files keep CRLF and mixed/bare-CR files are rejected on edit. Launchers
-remain deferred.
+rejected. Section headers are matched by parsed key and colon, preserving
+trailing comments such as `general: # General settings`. Empty inline
+mappings (`addons: {}`, `theme_colors: {}`) and null headers are normalized
+to block mappings with comments intact when children are inserted; non-empty
+flow mappings are rejected clearly at parse and edit instead of producing
+invalid YAML. Comments and unknown keys outside rewritten blocks are
+preserved. CRLF files keep CRLF and mixed/bare-CR files are rejected on edit.
+Launchers remain deferred.

@@ -56,7 +56,9 @@ Three binaries ship: `desktop-settings` (GUI), `dsctl` (headless), and
 
 - Standalone CLI: `ashell-validate <path> [--json]`.
 - Exit codes: `0` valid, `1` invalid, `2` usage or I/O error.
-- Contains the ashell schema and validation derived from ashell `0.12.1`
+- Contains the ashell schema and validation derived from the pinned post-tag
+  snapshot `0.12.1-171-g650887e` (base tag `0.12.1`; upstream manifest version
+  `0.12.1`)
   `src/config.rs`, stripped of iced, watcher, fonts, and UI coupling.
 - No GUI dependency. Minimal dependencies: `serde`, `toml`, `serde_ignored`,
   `regex`, `hex_color`, and small local shim types.

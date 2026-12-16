@@ -6,6 +6,7 @@
 //! accepts only the greetd and ReGreet config paths, verifies the original
 //! bytes, validates the draft, backs up, and atomically replaces.
 
+use std::ffi::{OsStr, OsString};
 use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -21,6 +22,9 @@ use desktop_settings_model::regreet::RegreetConfig;
 /// Fixed installed path of the privileged helper copy of `dsctl`.
 pub const INSTALLED_HELPER_PATH: &str = "/usr/libexec/desktop-settings-privileged";
 
+/// File name of the installed privileged helper binary.
+pub const HELPER_FILE_NAME: &str = "desktop-settings-privileged";
+
 const INSTALL_HINT: &str = "install desktop-settings from its release package, or ask an administrator to complete the installation of the root-owned helper and polkit policy";
 
 static UPLOAD_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -29,6 +33,59 @@ static UPLOAD_COUNTER: AtomicU64 = AtomicU64::new(0);
 #[must_use]
 pub fn helper_path() -> &'static Path {
     Path::new(INSTALLED_HELPER_PATH)
+}
+
+/// Whether `current_exe` identifies the installed privileged helper copy.
+///
+/// Detection uses the running executable path and its canonical path, never
+/// only `argv[0]`, so renaming commands cannot bypass the helper argument
+/// allowlist.
+#[must_use]
+pub fn is_helper_invocation(current_exe: &Path) -> bool {
+    current_exe == helper_path() || current_exe.file_name() == Some(OsStr::new(HELPER_FILE_NAME))
+}
+
+/// Allow only the exact `privileged-apply` command shape from the installed
+/// helper copy. Every other subcommand, flag, or extra argument is rejected.
+pub fn helper_args_allowed<I, S>(args: I) -> Result<(), String>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
+    let args: Vec<OsString> = args
+        .into_iter()
+        .map(|arg| arg.as_ref().to_os_string())
+        .collect();
+    let fail = || "privileged helper only accepts the exact privileged-apply command".to_owned();
+    let expected_len = if args.len() == 10 && args[9] == "--overwrite" {
+        10
+    } else {
+        9
+    };
+    if args.len() != expected_len {
+        return Err(fail());
+    }
+    if args[0] != "privileged-apply"
+        || args[1] != "--component"
+        || args[3] != "--target"
+        || args[5] != "--original"
+        || args[7] != "--proposed"
+    {
+        return Err(fail());
+    }
+    if args[2] != "greetd" && args[2] != "regreet" {
+        return Err(fail());
+    }
+    for index in [4, 6, 8] {
+        if args[index].is_empty()
+            || args[index]
+                .to_str()
+                .is_some_and(|value| value.starts_with('-'))
+        {
+            return Err(fail());
+        }
+    }
+    Ok(())
 }
 
 /// Validate the installed privileged helper before pkexec runs it.
@@ -54,23 +111,80 @@ pub fn validate_helper(path: &Path) -> Result<(), String> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        let mode = metadata.mode();
-        if mode & 0o111 == 0 {
-            return Err(format!(
-                "privileged helper {} is not executable; {INSTALL_HINT}",
-                path.display()
-            ));
-        }
-        if mode & 0o022 != 0 {
-            return Err(format!(
-                "privileged helper {} must not be group- or world-writable (mode {:o}); {INSTALL_HINT}",
-                path.display(),
-                mode & 0o777
-            ));
-        }
+        validate_helper_file_mode(path, &metadata)?;
+        let metadata = validate_helper_capabilities(path)?;
         validate_helper_owner(path, metadata.uid())?;
     }
     Ok(())
+}
+
+#[cfg(unix)]
+fn validate_helper_file_mode(path: &Path, metadata: &std::fs::Metadata) -> Result<(), String> {
+    use std::os::unix::fs::MetadataExt;
+    if !metadata.file_type().is_file() {
+        return Err(format!(
+            "privileged helper {} must be a regular file; {INSTALL_HINT}",
+            path.display()
+        ));
+    }
+    let mode = metadata.mode();
+    if mode & 0o111 == 0 {
+        return Err(format!(
+            "privileged helper {} is not executable; {INSTALL_HINT}",
+            path.display()
+        ));
+    }
+    if mode & 0o022 != 0 {
+        return Err(format!(
+            "privileged helper {} must not be group- or world-writable (mode {:o}); {INSTALL_HINT}",
+            path.display(),
+            mode & 0o777
+        ));
+    }
+    if mode & 0o6000 != 0 {
+        return Err(format!(
+            "privileged helper {} must not be setuid or setgid (mode {:o}); {INSTALL_HINT}",
+            path.display(),
+            mode & 0o7777
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn validate_helper_capabilities(path: &Path) -> Result<std::fs::Metadata, String> {
+    use rustix::io::Errno;
+    let Some(file) = crate::fs::guard::open_read_nofollow(path).map_err(|error| {
+        format!(
+            "cannot inspect privileged helper {}: {error}; {INSTALL_HINT}",
+            path.display()
+        )
+    })?
+    else {
+        return Err(format!(
+            "privileged helper {} is missing or inaccessible; {INSTALL_HINT}",
+            path.display()
+        ));
+    };
+    let metadata = file.metadata().map_err(|error| {
+        format!(
+            "cannot inspect privileged helper {}: {error}; {INSTALL_HINT}",
+            path.display()
+        )
+    })?;
+    validate_helper_file_mode(path, &metadata)?;
+    match rustix::fs::fgetxattr_query(&file, "security.capability") {
+        Ok(size) if size > 0 => Err(format!(
+            "privileged helper {} must not carry file capabilities; {INSTALL_HINT}",
+            path.display()
+        )),
+        Ok(_) => Ok(metadata),
+        Err(Errno::NODATA | Errno::NOTSUP) => Ok(metadata),
+        Err(error) => Err(format!(
+            "cannot inspect privileged helper {} capabilities: {error}; {INSTALL_HINT}",
+            path.display()
+        )),
+    }
 }
 
 /// Enforce the root-ownership rule for the privileged helper.
@@ -256,6 +370,24 @@ fn pkexec_caller_uid() -> Result<u32, String> {
         .map_err(|_| "PKEXEC_UID is invalid; refusing privileged write".to_owned())
 }
 
+/// Whether this process runs with both real and effective uid 0.
+#[doc(hidden)]
+#[must_use]
+pub fn is_privileged_root() -> bool {
+    rustix::process::getuid().is_root() && rustix::process::geteuid().is_root()
+}
+
+/// Validate real and effective ids before trusting `PKEXEC_UID`.
+pub fn validate_privileged_uids(real: u32, effective: u32) -> Result<(), String> {
+    if real == 0 && effective == 0 {
+        Ok(())
+    } else {
+        Err(format!(
+            "privileged helper must run with real and effective uid 0 (got {real}/{effective}); refusing privileged write"
+        ))
+    }
+}
+
 /// Helper side: verify, validate, back up, and atomically write.
 pub fn privileged_apply(
     component: PrivilegedComponent,
@@ -264,6 +396,10 @@ pub fn privileged_apply(
     proposed: &Path,
     overwrite: bool,
 ) -> Result<(), String> {
+    validate_privileged_uids(
+        rustix::process::getuid().as_raw(),
+        rustix::process::geteuid().as_raw(),
+    )?;
     let caller_uid = pkexec_caller_uid()?;
     privileged_apply_in(
         &allowed_root(),

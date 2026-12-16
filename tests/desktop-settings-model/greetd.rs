@@ -53,3 +53,38 @@ fn invalid_toml_is_an_error() {
 
     assert!(matches!(error, Error::Invalid(_)));
 }
+
+#[test]
+fn strict_validation_rejects_empty_bogus_vt_and_missing_sections() {
+    for source in [
+        "",
+        "# comment only\n",
+        "[terminal]\nvt = \"bogus\"\n[default_session]\ncommand = \"true\"\n",
+        "[terminal]\nvt = 0\n[default_session]\ncommand = \"true\"\n",
+        "[terminal]\nvt = 64\n[default_session]\ncommand = \"true\"\n",
+        "[terminal]\nvt = true\n[default_session]\ncommand = \"true\"\n",
+        "[terminal]\nvt = 1\n",
+        "[terminal]\nvt = 1\n[default_session]\n",
+        "[terminal]\nvt = 1\n[default_session]\ncommand = \"\"\n",
+        "[terminal]\nvt = 1\n[default_session]\ncommand = \"true\"\nuser = \"\"\n",
+        "[terminal]\nvt = 1\n[default_session]\ncommand = \"true\"\n[initial_session]\ncommand = \"sway\"\n",
+        "[terminal]\nvt = 1\n[default_session]\ncommand = \"true\\u{2028}next\"\n",
+    ] {
+        assert!(
+            GreetdConfig::parse(source).is_err(),
+            "expected invalid greetd: {source:?}"
+        );
+    }
+    assert!(GreetdConfig::parse_unvalidated("").is_ok());
+    assert!(
+        GreetdConfig::parse(
+            "[terminal]\nvt = \"next\"\n[default_session]\ncommand = \"agreety\"\n"
+        )
+        .is_ok()
+    );
+
+    let config = GreetdConfig::parse(SAMPLE).expect("parse valid greetd");
+    let mut values = config.values().clone();
+    values.terminal.as_mut().unwrap().vt = Some(toml::Value::String("bogus".to_owned()));
+    assert!(apply(&config, &values).is_err());
+}

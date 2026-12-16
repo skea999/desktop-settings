@@ -120,7 +120,8 @@ pub fn apply(config: &RaffiConfig, values: &RaffiValues) -> Result<String, Error
     let mut source = if changes.is_empty() {
         config.source.clone()
     } else {
-        lines::set_keys(&config.source, "general:", ": ", &changes)?
+        let prepared = yaml::prepare_top_block(&config.source, "general")?;
+        lines::set_keys(&prepared, "general:", ": ", &changes)?
     };
     source = apply_theme_colors(&source, old, new)?;
     source = apply_preview(&source, old, new)?;

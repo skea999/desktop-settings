@@ -8,10 +8,13 @@ on:
 permissions:
   contents: read
 
+env:
+  CI_IMAGE: desktop-settings-ci:upstream
+
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     permissions:
       contents: read
       issues: write
@@ -20,21 +23,29 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Build the CI image
+        run: docker build --file ci/Containerfile --tag "$CI_IMAGE" .
+
       - name: Check pinned parser sources
         shell: bash
         run: |
           set -o pipefail
           mkdir -p artifacts/home artifacts/cargo-home
-          chmod a+rwx artifacts artifacts/home artifacts/cargo-home
+          chmod 700 artifacts artifacts/home artifacts/cargo-home
           docker run --rm --network=host \
+            --user "$(id -u):$(id -g)" \
             --cap-drop=ALL \
             --security-opt=no-new-privileges \
+            --read-only \
             --tmpfs /tmp:rw,nosuid,nodev,mode=1777 \
             -v "$PWD:/work:ro" \
             -v "$PWD/artifacts:/work/artifacts:rw" \
             -w /work \
-            alpine:3.24 \
-            sh -c 'apk add --no-cache curl >/dev/null && sh scripts/upstream-check.sh' \
+            -e HOME=/work/artifacts/home \
+            -e RUSTUP_HOME=/opt/rustup \
+            -e CARGO_HOME=/work/artifacts/cargo-home \
+            "$CI_IMAGE" \
+            sh -c 'mkdir -p "$HOME" && git config --global --add safe.directory /work && sh scripts/upstream-check.sh' \
             | tee artifacts/upstream-report.txt
 
       - name: Publish the report

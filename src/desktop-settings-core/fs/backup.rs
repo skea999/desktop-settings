@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::atomic::{self, AtomicError};
+use super::guard::{self, GuardError};
 
 /// Number of backups kept per config file.
 pub const KEEP: usize = 5;
@@ -13,16 +14,14 @@ pub const KEEP: usize = 5;
 const SUFFIX: &str = ".desktop-settings-backup-";
 
 /// Copy the current file to a timestamped sibling and prune old backups.
+///
+/// The source is opened without following symlinks and read through the
+/// bounded regular-file reader so FIFOs, devices, and oversized files fail
+/// before any backup is written.
 pub fn create(path: &Path) -> Result<Option<PathBuf>, BackupError> {
-    let contents = match fs::read(path) {
-        Ok(contents) => contents,
-        Err(source) if source.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(source) => {
-            return Err(BackupError::Read {
-                path: path.to_path_buf(),
-                source,
-            });
-        }
+    let contents = match guard::read_optional_nofollow(path)? {
+        Some(contents) => contents,
+        None => return Ok(None),
     };
     let stamp = timestamp();
     let mut backup = backup_path(path, &stamp);
@@ -133,6 +132,8 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
 pub enum BackupError {
     #[error("cannot read {path} for backup: {source}")]
     Read { path: PathBuf, source: io::Error },
+    #[error(transparent)]
+    Guard(#[from] GuardError),
     #[error("cannot list backups in {path}: {source}")]
     ReadDir { path: PathBuf, source: io::Error },
     #[error("cannot remove old backup {path}: {source}")]

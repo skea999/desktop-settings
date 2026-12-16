@@ -1,6 +1,56 @@
 # Milestones
 
-## 2026-12-15 — Niri recent-windows binds (Unreleased)
+## 2026-12-16 — v0.61.0 — review-2 security, correctness, and compliance fixes
+
+- Privileged helper copy restricts execution to exact `privileged-apply`
+  arguments, rejects other `dsctl` subcommands/flags before parsing, rejects
+  setuid/setgid/file capabilities, and requires real/effective root in
+  production; atomic temp writes use descriptor chmod, bounded no-follow
+  backup reads, and pre-rename content checks; Greetd/ReGreet enforce strict
+  semantic validation in CLI/GUI/helper/Apply.
+- Stasis validates action names across all containers, rejects fieldless
+  profiles/actions and reserved names, and reparses/verifies managed
+  round-trips; Niri/Stasis/RUNE/TOML escapes and reparse checks cover unicode
+  separators and trailing regex backslashes.
+- Raffi handles commented/inline section headers and empty/flow maps; CLI
+  TOML set preserves decor/inline tables; CLI awww persists before runtime
+  and always updates runtime; `apply --data` clears/replaces maps; recent-bind
+  titles support absent/null/string; malformed Niri wallpaper entries append
+  paths safely.
+
+- Release binary tarballs use numeric root ownership (UID/GID 0) and fixed
+  modes with per-member assertions and a package smoke test; source archives
+  use fixed modes and exclude `.agents/`, `.agent-memory/`, `.opencode/`,
+  `.opencode-agents-version`, `skills-lock.json`, and `references/` via
+  `.gitattributes`. README documents root:root install and verification.
+- `scripts/upstream-check.sh` hashes downloaded files without stripping
+  trailing newlines and includes a self-test; `UPSTREAM.toml`, schema
+  constants, NOTICE, README, docs, coverage, and state record the post-tag
+  ashell snapshot `0.12.1-171-g650887e` (base tag `0.12.1`).
+- Upstream drift workflow builds and runs the hardened non-root CI image;
+  artifact directories use owner-only `0700` modes; `nix.yml` no longer
+  accepts flake config; CI image overlays musl 1.2.6-r7 for CVE-2026-107891;
+  `Cargo.lock` updates `owned_ttf_parser` to 0.25.3 and `ab_glyph` to 0.2.33.
+- Docs/state/CHANGELOG cleanup and expanded `scripts/docs-check.sh`.
+
+## 2026-12-16 — v0.60.0
+
+- CI/dev image runs as non-root `builder` (UID/GID 1000); Makefile and GitHub
+  CI/release containers pass the host non-root UID/GID with toolchain under
+  `/opt/rustup` and `/opt/cargo`, preserving read-only rootfs/mounts,
+  capability drop, and no-new-privileges.
+
+## 2026-12-16 — v0.59.1
+
+- CI, release, and upstream workflows pre-create writable artifact
+  directories for capability-dropped containers on GitHub-hosted runners.
+
+## 2026-12-16 — v0.59.0
+
+- Veila color fields support lossless string and RGB array representations
+  with validation and closed-enum checks across model, CLI, and GUI.
+
+## 2026-12-15 — v0.58.0 — Niri recent-windows binds
 
 - Added Niri 25.11 `recent-windows { binds { ... } }` support across the typed
   model, lossless KDL reader/applier, validation, CLI per-item CRUD, GUI list
@@ -9,15 +59,11 @@
 - Duplicate/malformed keys, mouse/wheel/touchpad triggers, unsupported standard
   bind properties, and unknown forms are rejected or preserved untouched as
   documented.
-- Hardened gate passed: fmt, check, workspace tests, clippy, typos, PII scan,
-  duplicates gate, docs check, editorconfig, shellcheck, and shfmt.
 
-## 2026-12-15 — Niri layout overrides (Unreleased)
+## 2026-12-15 — v0.57.0 — Niri layout overrides
 
 - Added per-output and per-workspace `layout {}` overrides across model,
   lossless KDL apply, validation, CLI item JSON and nested scalar paths, GUI
   controls, both locales, coverage docs, changelog, and tests.
 - Workspace overrides reject `insert-hint` and `empty-workspace-above-first`;
   unknown nodes, untouched overrides, and comments remain preserved.
-- Hardened gate passed: fmt, check, workspace tests, clippy, typos, PII scan,
-  duplicates gate, docs check, editorconfig, shellcheck, and shfmt.

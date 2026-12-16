@@ -25,6 +25,25 @@ for doc in README.md ROADMAP.md docs/PROJECT.md; do
     fail "$doc does not mention the current version v$VERSION"
 done
 
+grep -qE '"status"[[:space:]]*:[[:space:]]*"release-'"$VERSION"'"' \
+  state/session-state.json ||
+  fail "state/session-state.json status does not match release-$VERSION"
+grep -qF "**Release:** \`v$VERSION\`" handoff/latest.md ||
+  fail "handoff/latest.md does not name release v$VERSION"
+grep -qF "v$VERSION" MILESTONES.md ||
+  fail "MILESTONES.md does not mention release v$VERSION"
+
+awk '
+  /^## \[/ {
+    if ($0 ~ /^## \[Unreleased\]( — [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9])?$/) next
+    if ($0 !~ /^## \[[0-9]+\.[0-9]+\.[0-9]+\] — [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/) {
+      printf "docs-check: malformed CHANGELOG heading: %s\n", $0 > "/dev/stderr"
+      bad = 1
+    }
+  }
+  END { exit bad ? 1 : 0 }
+' CHANGELOG.md || fail "CHANGELOG.md has malformed release headings or dates"
+
 if ! command -v markdownlint-cli2 >/dev/null 2>&1; then
   echo "docs-check: markdownlint-cli2 missing (run in the CI image)" >&2
   exit 1
