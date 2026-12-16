@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.64.1] — 2026-12-17
+
+### Fixed
+
+- Bounded subprocess execution retries `ETXTBSY` briefly after just-written
+  helper scripts, fixing Nix-sandbox wallpaper test flakiness while keeping
+  timeouts/process-group cleanup unchanged.
+
 ## [0.64.0] — 2026-12-16
 
 ### Added

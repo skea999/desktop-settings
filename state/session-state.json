@@ -1,10 +1,10 @@
 {
   "goal": "desktop-settings: a daemon-free Rust/iced GUI that edits ashell and Niri configuration with lossless writes, blocking validation, and explicit Apply.",
-  "status": "release-0.64.0",
+  "status": "release-0.64.1",
   "repository": "https://github.com/skea999/desktop-settings",
   "active_goals": [
     "Phases 1-11 complete; Phase 9 upstream follow-up backlogged.",
-    "v0.64.0 released: round-3 security/correctness/compliance/performance fixes and complete performance backlog implementation.",
+    "v0.64.1 released: round-3 security/correctness/compliance/performance fixes and complete performance backlog implementation.",
     "All declared integration groups implemented for ashell, Niri managed subset, greetd, ReGreet, Veila, Stasis, Raffi, awww, and XDG defaults."
   ],
   "decisions": [

@@ -135,9 +135,19 @@ pub fn run(command: &mut Command, limits: Limits) -> Result<Captured, Subprocess
         use std::os::unix::process::CommandExt;
         command.process_group(0);
     }
-    let mut child = command
-        .spawn()
-        .map_err(|source| SubprocessError::Spawn { program, source })?;
+    let mut child = {
+        let mut attempts = 0;
+        loop {
+            match command.spawn() {
+                Ok(child) => break child,
+                Err(source) if source.raw_os_error() == Some(libc::ETXTBSY) && attempts < 20 => {
+                    attempts += 1;
+                    thread::sleep(Duration::from_millis(5));
+                }
+                Err(source) => return Err(SubprocessError::Spawn { program, source }),
+            }
+        }
+    };
     let pid = child.id();
     let stdout = child.stdout.take().expect("stdout was piped by run");
     let stderr = child.stderr.take().expect("stderr was piped by run");

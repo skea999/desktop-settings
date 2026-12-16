@@ -1,12 +1,12 @@
 # Handoff
 
 **Active state:** `state/session-state.json`
-**Release:** `v0.64.0`
+**Release:** `v0.64.1`
 **Changelog:** `CHANGELOG.md`
 
 ## Current position
 
-Current tagged release is `v0.64.0`. It includes round-3 performance/helper
+Current tagged release is `v0.64.1`. It includes round-3 performance/helper
 fixes plus compliance/CI/security fixes.
 
 Declared integration coverage: Ashell, greetd, ReGreet, Veila (RGB arrays,
@@ -16,7 +16,7 @@ split scroll-factor forms, unknown rule predicates). Raffi is partial: YAML
 config parsing, indentation, addons, and web searches are implemented, while
 launchers are deferred backlog. awww is action-only.
 
-- Review-2 and round-3 fixes were released across `v0.61.0`–`v0.64.0`: helper
+- Review-2 and round-3 fixes were released across `v0.61.0`–`v0.64.1`: helper
   subcommand restriction, strict Greetd/ReGreet validation, atomic/backup
   hardening, Stasis action-name/roundtrip validation, Raffi/TOML/CLI awww
   correctness, and compliance/packaging/CI hardening (root-owned release
@@ -32,7 +32,7 @@ launchers are deferred backlog. awww is action-only.
   edge/main and copies system musl libc/crt into rustup's self-contained
   sysroot; `scripts/verify.sh` guards the release binary against old bundled
   musl strings.
-- `v0.64.0` publishes binary/source tarballs, sha256, CycloneDX SBOMs,
+- `v0.64.1` publishes binary/source tarballs, sha256, CycloneDX SBOMs,
   root-owned archive metadata, and updated docs/state. Round-3
   adds deterministic sorted/mtime-fixed binary tarballs, normalized
   deterministic SBOM refs/timestamps/serials, compact generated

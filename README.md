@@ -5,7 +5,7 @@ A native settings application for **ashell**, **Niri**, **greetd**,
 **awww**, written in Rust with iced. It edits configuration files directly.
 No daemon, no IPC, no background service.
 
-**Status:** alpha; v0.64.0 released. The Ashell editor, Niri managed subset,
+**Status:** alpha; v0.64.1 released. The Ashell editor, Niri managed subset,
 greetd, ReGreet, Veila, Stasis, and Raffi config-subset editors, plus the awww
 wallpaper picker, validation/apply pipeline, CLI, i18n, packaging, and release
 automation are implemented. Niri and Raffi still have explicitly deferred

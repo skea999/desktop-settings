@@ -1,3 +1,9 @@
+## 2026-12-17 — v0.64.1
+
+- Subprocess helper retries transient ETXTBSY after just-written executable
+  scripts, fixing Nix-sandbox wallpaper test failure without weakening
+  bounded timeout/process-group behavior.
+
 ## 2026-12-16 — v0.64.0 — round-3 review fixes
 
 - Fixed async Awww form synchronization/pending state across edit-during-
