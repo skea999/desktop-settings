@@ -6,6 +6,11 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::color::Color;
+use super::validation::{
+    deserialize_background_mode, deserialize_background_scaling, deserialize_layered_base_mode,
+    deserialize_slideshow_mode, deserialize_slideshow_order, deserialize_weather_unit,
+};
 use super::visuals::Visuals;
 
 /// Typed `veila/config.toml` view.
@@ -28,21 +33,23 @@ pub struct VeilaValues {
 #[serde(default)]
 pub struct Background {
     /// `bundled`, `file`, `gradient`, `layered`, `radial`, or `solid`.
+    #[serde(default, deserialize_with = "deserialize_background_mode")]
     pub mode: Option<String>,
     pub path: Option<String>,
     pub video_path: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub outputs: Vec<BackgroundOutput>,
     pub slideshow: Option<Slideshow>,
-    pub color: Option<String>,
+    pub color: Option<Color>,
     /// `fill`, `fit`, `center`, `tile`, or `stretch`.
+    #[serde(default, deserialize_with = "deserialize_background_scaling")]
     pub scaling: Option<String>,
     pub gradient: Option<Gradient>,
     pub layered: Option<Layered>,
     pub radial: Option<Radial>,
     pub blur_strength: Option<u64>,
     pub dim_strength: Option<u64>,
-    pub tint: Option<String>,
+    pub tint: Option<Color>,
 }
 
 /// Per-output background override.
@@ -61,7 +68,9 @@ pub struct Slideshow {
     pub directory: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<String>,
+    #[serde(default, deserialize_with = "deserialize_slideshow_order")]
     pub order: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_slideshow_mode")]
     pub mode: Option<String>,
     pub change_every_seconds: Option<u64>,
 }
@@ -70,18 +79,18 @@ pub struct Slideshow {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Gradient {
-    pub top_left: Option<String>,
-    pub top_right: Option<String>,
-    pub bottom_left: Option<String>,
-    pub bottom_right: Option<String>,
+    pub top_left: Option<Color>,
+    pub top_right: Option<Color>,
+    pub bottom_left: Option<Color>,
+    pub bottom_right: Option<Color>,
 }
 
 /// Radial background.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Radial {
-    pub center: Option<String>,
-    pub edge: Option<String>,
+    pub center: Option<Color>,
+    pub edge: Option<Color>,
     pub center_x: Option<u64>,
     pub center_y: Option<u64>,
     pub radius: Option<u64>,
@@ -101,8 +110,9 @@ pub struct Layered {
 #[serde(default)]
 pub struct LayeredBase {
     /// `gradient`, `radial`, or `solid`.
+    #[serde(default, deserialize_with = "deserialize_layered_base_mode")]
     pub mode: Option<String>,
-    pub color: Option<String>,
+    pub color: Option<Color>,
     pub gradient: Option<Gradient>,
     pub radial: Option<Radial>,
 }
@@ -111,7 +121,7 @@ pub struct LayeredBase {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LayeredBlob {
-    pub color: Option<String>,
+    pub color: Option<Color>,
     pub opacity: Option<u8>,
     pub x: Option<u8>,
     pub y: Option<u8>,
@@ -184,5 +194,6 @@ pub struct Weather {
     pub longitude: Option<i32>,
     pub refresh_minutes: Option<u64>,
     /// `celsius` or `fahrenheit`.
+    #[serde(default, deserialize_with = "deserialize_weather_unit")]
     pub unit: Option<String>,
 }

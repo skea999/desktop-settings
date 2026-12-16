@@ -4279,6 +4279,322 @@ fn veila_set_validates_typed_paths_ranges_and_control_chars() {
 }
 
 #[test]
+fn veila_colors_and_closed_enums_validate_in_cli() {
+    use desktop_settings_model::veila::{Color, VeilaConfig};
+
+    let path = temp_config(
+        "veila-colors-enums",
+        b"# keep\n[background]\nmode = \"solid\"\n\n[[visuals.backdrop]]\nname = \"card\"\n\n[[visuals.layer]]\nname = \"header\"\n",
+    );
+    for (key, value) in [
+        ("background.color", "[24, 30, 42]"),
+        ("background.tint", "[10, 20, 30, 180]"),
+        ("background.gradient.top_left", "[1, 2, 3]"),
+        ("background.radial.edge", "\"rgba(1, 2, 3, 0.5)\""),
+        ("background.layered.base.color", "[ 200, 100, 50 ]"),
+        ("visuals.input.background_color", "[1, 2, 3]"),
+        ("visuals.input.border_color", "\"rgb(1, 2, 3)\""),
+        ("visuals.palette.foreground", "\"#01020304\""),
+        ("visuals.palette.muted", "[4, 5, 6]"),
+    ] {
+        let output = run(&[
+            "set",
+            "veila",
+            "--path",
+            key,
+            "--value",
+            value,
+            "--config",
+            path.to_str().unwrap(),
+        ]);
+        assert!(output.status.success(), "{key}: {}", stderr(&output));
+    }
+    let rendered = fs::read_to_string(&path).expect("read Veila colors");
+    for marker in [
+        "color = [24, 30, 42]",
+        "tint = [10, 20, 30, 180]",
+        "top_left = [1, 2, 3]",
+        "edge = \"rgba(1, 2, 3, 0.5)\"",
+        "color = [200, 100, 50]",
+        "foreground = \"#01020304\"",
+        "muted = [4, 5, 6]",
+        "# keep",
+    ] {
+        assert!(rendered.contains(marker), "{marker}: {rendered}");
+    }
+    let values = VeilaConfig::parse(&rendered)
+        .expect("parse Veila colors")
+        .into_values();
+    let background = values.background.as_ref().expect("background");
+    assert_eq!(background.color, Some(Color::Array(vec![24, 30, 42])));
+    assert_eq!(background.tint, Some(Color::Array(vec![10, 20, 30, 180])));
+    assert_eq!(
+        background.gradient.as_ref().unwrap().top_left,
+        Some(Color::Array(vec![1, 2, 3]))
+    );
+    assert_eq!(
+        background.radial.as_ref().unwrap().edge,
+        Some(Color::String("rgba(1, 2, 3, 0.5)".to_owned()))
+    );
+    assert_eq!(
+        background
+            .layered
+            .as_ref()
+            .unwrap()
+            .base
+            .as_ref()
+            .unwrap()
+            .color,
+        Some(Color::Array(vec![200, 100, 50]))
+    );
+    let visuals = values.visuals.as_ref().expect("visuals");
+    assert_eq!(
+        visuals.input.as_ref().unwrap().background_color,
+        Some(Color::Array(vec![1, 2, 3]))
+    );
+    assert_eq!(
+        visuals.input.as_ref().unwrap().border_color,
+        Some(Color::String("rgb(1, 2, 3)".to_owned()))
+    );
+    assert_eq!(
+        visuals.palette.as_ref().unwrap().foreground,
+        Some(Color::String("#01020304".to_owned()))
+    );
+    assert_eq!(
+        visuals.palette.as_ref().unwrap().muted,
+        Some(Color::Array(vec![4, 5, 6]))
+    );
+
+    let enum_sets: &[(&str, &[&str])] = &[
+        (
+            "background.mode",
+            &["bundled", "file", "gradient", "layered", "radial", "solid"],
+        ),
+        (
+            "background.scaling",
+            &["fill", "fit", "center", "tile", "stretch"],
+        ),
+        ("background.slideshow.order", &["sequence", "random"]),
+        ("background.slideshow.mode", &["timed", "lock_only"]),
+        (
+            "background.layered.base.mode",
+            &["gradient", "radial", "solid"],
+        ),
+        ("weather.unit", &["celsius", "fahrenheit"]),
+        ("visuals.input.reveal_mode", &["input", "full"]),
+        ("visuals.input.font_style", &["normal", "italic"]),
+        ("visuals.input.halign", &["center", "left", "right"]),
+        ("visuals.input.valign", &["top", "center", "bottom"]),
+        ("visuals.username.font_style", &["normal", "italic"]),
+        ("visuals.clock.font_style", &["normal", "italic"]),
+        ("visuals.clock.style", &["standard", "stacked"]),
+        ("visuals.clock.format", &["24h", "12h"]),
+        (
+            "visuals.date.format",
+            &[
+                "long",
+                "iso",
+                "dmy-dots",
+                "ymd-dots",
+                "mdy-slash",
+                "dmy-slash",
+                "short",
+            ],
+        ),
+        ("visuals.date.font_style", &["normal", "italic"]),
+        ("visuals.reveal.mode", &["shown", "hidden"]),
+        ("visuals.reveal.font_style", &["normal", "italic"]),
+        ("visuals.status.mode", &["inline", "external", "hidden"]),
+        (
+            "visuals.weather.temperature.font_style",
+            &["normal", "italic"],
+        ),
+        ("visuals.weather.location.font_style", &["normal", "italic"]),
+        (
+            "visuals.now_playing.artist.font_style",
+            &["normal", "italic"],
+        ),
+        (
+            "visuals.now_playing.title.font_style",
+            &["normal", "italic"],
+        ),
+        ("visuals.outputs.ui_mode", &["all", "single"]),
+    ];
+    for (key, accepted) in enum_sets {
+        for value in *accepted {
+            let quoted = format!("\"{value}\"");
+            let output = run(&[
+                "set",
+                "veila",
+                "--path",
+                key,
+                "--value",
+                &quoted,
+                "--config",
+                path.to_str().unwrap(),
+            ]);
+            assert!(
+                output.status.success(),
+                "{key}={value}: {}",
+                stderr(&output)
+            );
+        }
+        let invalid = run(&[
+            "set",
+            "veila",
+            "--path",
+            key,
+            "--value",
+            "\"bogus\"",
+            "--config",
+            path.to_str().unwrap(),
+        ]);
+        assert_eq!(invalid.status.code(), Some(2), "accepted invalid {key}");
+    }
+
+    for (key, value) in [
+        ("background.color", "\"#12345\""),
+        ("background.color", "\"#GGGGGG\""),
+        ("background.color", "\"rgb(256, 0, 0)\""),
+        ("background.color", "\"rgba(1, 2, 3, nan)\""),
+        ("background.color", "[1, 2]"),
+        ("background.color", "[1, 2, 256]"),
+        ("background.color", "[1, 2, 3, 4, 5]"),
+        ("background.tint", "\"#1234567\""),
+        ("visuals.palette.foreground", "[1.0, 2, 3]"),
+    ] {
+        let output = run(&[
+            "set",
+            "veila",
+            "--path",
+            key,
+            "--value",
+            value,
+            "--config",
+            path.to_str().unwrap(),
+        ]);
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "accepted invalid {key}={value}"
+        );
+    }
+
+    for (data, expected_success) in [
+        ("{\"mode\":\"solid\",\"show_when\":\"weather\"}", true),
+        ("{\"show_when\":\"bogus\"}", false),
+        ("{\"mode\":\"blurred\"}", false),
+        ("{\"halign\":\"middle\"}", false),
+        ("{\"valign\":\"bottomless\"}", false),
+    ] {
+        let output = run_item(
+            "veila",
+            "visuals-backdrop",
+            "update",
+            &["--key", "card", "--data", data],
+            &path,
+        );
+        assert_eq!(
+            output.status.success(),
+            expected_success,
+            "{data}: {}",
+            stderr(&output)
+        );
+    }
+    for (data, expected_success) in [
+        ("{\"kind\":\"icon\",\"font_style\":\"italic\"}", true),
+        ("{\"kind\":\"shape\"}", false),
+        ("{\"font_style\":\"bold\"}", false),
+        ("{\"halign\":\"middle\"}", false),
+        ("{\"valign\":\"bottomless\"}", false),
+    ] {
+        let output = run_item(
+            "veila",
+            "visuals-layer",
+            "update",
+            &["--key", "header", "--data", data],
+            &path,
+        );
+        assert_eq!(
+            output.status.success(),
+            expected_success,
+            "{data}: {}",
+            stderr(&output)
+        );
+    }
+    let blob = run_item(
+        "veila",
+        "layered-blobs",
+        "add",
+        &["--data", "{\"color\":[24,30,42]}"],
+        &path,
+    );
+    assert!(blob.status.success(), "{}", stderr(&blob));
+    let rendered = fs::read_to_string(&path).expect("read Veila after items");
+    assert!(rendered.contains("color = [24, 30, 42]"), "{rendered}");
+    let values = VeilaConfig::parse(&rendered)
+        .expect("parse Veila after items")
+        .into_values();
+    assert_eq!(
+        values
+            .background
+            .as_ref()
+            .unwrap()
+            .layered
+            .as_ref()
+            .unwrap()
+            .blobs[0]
+            .color,
+        Some(Color::Array(vec![24, 30, 42]))
+    );
+
+    let apply_bad_enum = run(&[
+        "apply",
+        "veila",
+        "--data",
+        "{\"background\":{\"mode\":\"bogus\"}}",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+    assert_eq!(apply_bad_enum.status.code(), Some(2));
+    let apply_bad_color = run(&[
+        "apply",
+        "veila",
+        "--data",
+        "{\"background\":{\"color\":\"#12345\"}}",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+    assert_eq!(apply_bad_color.status.code(), Some(2));
+
+    let invalid_color_path = temp_config(
+        "veila-invalid-color-read",
+        b"[background]\ncolor = \"#12345\"\n",
+    );
+    let invalid_color = run(&[
+        "validate",
+        "veila",
+        "--config",
+        invalid_color_path.to_str().unwrap(),
+    ]);
+    assert!(
+        !invalid_color.status.success(),
+        "accepted invalid color read"
+    );
+    let invalid_enum_path = temp_config(
+        "veila-invalid-enum-read",
+        b"[background]\nmode = \"bogus\"\n",
+    );
+    let invalid_enum = run(&[
+        "validate",
+        "veila",
+        "--config",
+        invalid_enum_path.to_str().unwrap(),
+    ]);
+    assert!(!invalid_enum.status.success(), "accepted invalid enum read");
+}
+
+#[test]
 fn veila_named_list_adds_require_identity_and_blobs_stay_indexed() {
     let path = temp_config("veila-named-add", b"[background]\nmode = \"file\"\n");
     for (kind, data) in [

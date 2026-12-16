@@ -1,10 +1,10 @@
 {
   "goal": "desktop-settings: a daemon-free Rust/iced GUI that edits ashell and Niri configuration with lossless writes, blocking validation, and explicit Apply.",
-  "status": "release-0.58.0",
+  "status": "release-0.59.0",
   "repository": "https://github.com/skea999/desktop-settings",
   "active_goals": [
     "Phases 1-11 complete; Phase 9 upstream follow-up backlogged.",
-    "v0.58.0 released with GUI error retention, awww/addon hardening, and Niri 25.11 coverage; Niri per-output/workspace layout overrides released.",
+    "v0.59.0 released with GUI error retention, awww/addon hardening, and Niri 25.11 coverage; Niri per-output/workspace layout overrides released.",
     "All declared integration groups implemented for ashell, Niri managed subset, greetd, ReGreet, Veila, Stasis, Raffi, awww, and XDG defaults."
   ],
   "decisions": [
@@ -52,10 +52,7 @@
     "The upstream ashell validate command does not exist yet."
   ],
   "next_actions": [
-    "Veila RGB array color parsing and closed enum validation.",
-    "Performance backlog: Apps cache/discovery, incremental draft rebuilds, off-UI validation, clone reduction, CI caching.",
-    "Residual infra: Containerfile non-root image rebuild.",
-    "Raffi launchers explicitly deferred; historical PII rewrite requires user confirmation."
+    "Remaining: performance backlog, Containerfile non-root image rebuild, historical PII rewrite confirmation, Raffi launchers deferred."
   ],
   "upstream": {
     "ashell": {

@@ -309,10 +309,11 @@ Deferred: no new review deferrals; existing open gaps remain listed below.
 
 - Niri deferred items: scroll-factor split property forms and unknown rule
   match predicates remain preserved-only (see `docs/coverage/niri.md`).
-- Veila's declared config groups have GUI and per-item CLI coverage
-  (`docs/coverage/veila.md`), but runtime/sentinel validation remains deferred
-  until upstream provides a validator. Stasis profile blocks are CLI-editable
-  but have no GUI profile table yet.
+- Veila's declared config groups have GUI and per-item CLI coverage including
+  RGB array colors and closed enum validation (`docs/coverage/veila.md`), but
+  theme/include files remain read-only and runtime/sentinel validation remains
+  deferred until upstream provides a validator. Stasis profile blocks have GUI
+  and CLI parity. Raffi launchers remain explicitly deferred.
 - **Runtime validation for greetd, ReGreet, and Veila.** Their formats are
   checked structurally only. Upstream exposes no validation command. Do not
   add a runtime validator until upstream provides one or a safe contract
@@ -321,6 +322,17 @@ Deferred: no new review deferrals; existing open gaps remain listed below.
   Makefile and workflows harden `docker run` with a read-only rootfs, tmpfs
   `/tmp`, dropped capabilities, no-new-privileges, and read-only source mounts;
   a non-root image user remains to be added without breaking the toolchain.
+- **Performance review backlog.** Cache Apps effective defaults, discovered
+  entries, and search indexes instead of rereading files per render; make draft
+  rendering incremental/debounced to avoid full TOML/KDL/YAML/RUNE reparse and
+  clones per keystroke; cache Veila JSON/path lookups and borrow list rows in
+  views; move validation subprocesses off the UI thread and remove output
+  polling; cache parsed Fluent bundles and path detection; add CI target/cargo
+  cache and reduce debuginfo/link cost. Track with benchmarks before changing
+  behavior.
+- **Historical PII rewrite.** Old git blobs still contain a personal email and
+  local path; current tree is clean. Rewriting all refs/tags and force-pushing
+  requires explicit maintainer confirmation.
 
 ## Dependency graph
 

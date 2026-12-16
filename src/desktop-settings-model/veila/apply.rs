@@ -13,7 +13,12 @@ pub fn apply(config: &VeilaConfig, values: &VeilaValues) -> Result<String, Error
 fn validate(values: &VeilaValues) -> Result<(), Error> {
     let serialized = toml::Value::try_from(values)
         .map_err(|error| Error::Invalid(format!("cannot serialize Veila values: {error}")))?;
-    check_value(&serialized)
+    check_value(&serialized)?;
+    let rendered = toml::to_string(values)
+        .map_err(|error| Error::Invalid(format!("cannot serialize Veila values: {error}")))?;
+    toml::from_str::<VeilaValues>(&rendered)
+        .map_err(|error| Error::Invalid(format!("invalid Veila values: {error}")))?;
+    Ok(())
 }
 
 fn check_value(value: &toml::Value) -> Result<(), Error> {

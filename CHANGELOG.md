@@ -2,6 +2,21 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.59.0] — 2026-12-16
+
+### Added
+
+- Veila color fields now support lossless string (`#RRGGBB`, `#RRGGBBAA`,
+  `rgb()`, `rgba()`) and integer `[r,g,b]`/`[r,g,b,a]` array representations
+  with syntax, bounds, finite-alpha, and control-character validation. The
+  original representation is preserved across reads and applies, and CLI
+  `set veila` accepts TOML arrays.
+- Closed-enum validation for all Veila enum fields in the model, read, apply,
+  CLI, and GUI dropdowns, with clear rejection of unsupported values.
+- Model, CLI, and GUI tests for RGB array/string round-trips, representation
+  preservation, comments/unknown keys, accepted enum values, and invalid
+  color/enum rejection.
+
 ## [0.58.0] — 2026-12-15
 
 ### Added

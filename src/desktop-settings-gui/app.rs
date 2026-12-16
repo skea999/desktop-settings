@@ -34,7 +34,7 @@ use desktop_settings_model::stasis::{
     self, StasisAction, StasisConfig, StasisDefaults, StasisPattern, StasisProfile, StasisValues,
     valid_action_name, valid_profile_name,
 };
-use desktop_settings_model::veila::{self, VeilaConfig, VeilaValues};
+use desktop_settings_model::veila::{self, Color, VeilaConfig, VeilaValues};
 use iced::widget::{
     button, checkbox, column, container, pick_list, row, scrollable, text, text_input,
 };
@@ -5124,8 +5124,24 @@ impl App {
                 .map(Some)
                 .ok_or_else(|| format!("Veila value needs a valid {kind} number"))
         };
+        let parsed_color = |value: &str| -> Result<Option<JsonValue>, String> {
+            if value.trim().is_empty() {
+                return Ok(None);
+            }
+            let color = Color::parse_text(value)
+                .map_err(|error| format!("invalid Veila color: {error}"))?;
+            serde_json::to_value(color)
+                .map(Some)
+                .map_err(|error| format!("cannot serialize Veila color: {error}"))
+        };
         let parsed: Result<(String, Option<JsonValue>), String> = match field {
-            VeilaField::PathText(path) => Ok((path.to_owned(), optional_text())),
+            VeilaField::PathText(path) => {
+                if is_veila_color_path(path) {
+                    parsed_color(value).map(|json| (path.to_owned(), json))
+                } else {
+                    Ok((path.to_owned(), optional_text()))
+                }
+            }
             VeilaField::PathChoice(path) => {
                 Ok((path.to_owned(), Some(JsonValue::String(value.to_owned()))))
             }
@@ -5135,12 +5151,16 @@ impl App {
             VeilaField::PathI16(path) => parsed_number("i16").map(|value| (path.to_owned(), value)),
             VeilaField::RowText(base, index, field_name) => {
                 let path = veila_row_path(base, index, field_name);
-                let json_value = if field_name.is_empty() {
-                    Some(JsonValue::String(value.to_owned()))
+                if is_veila_color_path(&path) {
+                    parsed_color(value).map(|json_value| (path, json_value))
                 } else {
-                    optional_text()
-                };
-                Ok((path, json_value))
+                    let json_value = if field_name.is_empty() {
+                        Some(JsonValue::String(value.to_owned()))
+                    } else {
+                        optional_text()
+                    };
+                    Ok((path, json_value))
+                }
             }
             VeilaField::RowChoice(base, index, field_name) => Ok((
                 veila_row_path(base, index, field_name),
@@ -17998,8 +18018,54 @@ fn json_text(root: &JsonValue, path: &str) -> String {
         Some(JsonValue::String(value)) => value.clone(),
         Some(JsonValue::Number(value)) => value.to_string(),
         Some(JsonValue::Bool(value)) => value.to_string(),
+        Some(JsonValue::Array(items)) => {
+            let parts = items.iter().map(ToString::to_string).collect::<Vec<_>>();
+            format!("[{}]", parts.join(", "))
+        }
         _ => String::new(),
     }
+}
+
+fn is_veila_color_path(path: &str) -> bool {
+    if matches!(path, "background.color" | "background.tint") {
+        return true;
+    }
+    if path.starts_with("background.gradient.")
+        || path.starts_with("background.radial.")
+        || path.starts_with("background.layered.base.gradient.")
+        || path.starts_with("background.layered.base.radial.")
+    {
+        return matches!(
+            path.rsplit('.').next(),
+            Some("top_left" | "top_right" | "bottom_left" | "bottom_right" | "center" | "edge")
+        );
+    }
+    if path == "background.layered.base.color"
+        || (path.starts_with("background.layered.blobs[") && path.ends_with(".color"))
+    {
+        return true;
+    }
+    if path.starts_with("visuals.") {
+        return matches!(
+            path.rsplit('.').next(),
+            Some(
+                "color"
+                    | "background_color"
+                    | "border_color"
+                    | "ring_color"
+                    | "icon_color"
+                    | "mask_color"
+                    | "pending_color"
+                    | "rejected_color"
+                    | "major_color"
+                    | "foreground"
+                    | "muted"
+                    | "pending"
+                    | "rejected"
+            )
+        );
+    }
+    false
 }
 
 fn json_choice(root: &JsonValue, path: &str) -> Option<String> {

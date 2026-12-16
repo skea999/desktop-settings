@@ -1,7 +1,7 @@
 # Handoff
 
 **Active state:** `state/session-state.json`
-**Release:** `v0.58.0`
+**Release:** `v0.59.0`
 **Changelog:** `CHANGELOG.md`
 
 ## Current position
@@ -44,10 +44,10 @@ compliance/CI/release changes are staged for review:
   files; `.info-scan-allow` records benign documentation examples.
 - Derived `ashell-validate` parser and ported upstream tests carry SPDX and
   upstream attribution; NOTICE describes derived parser code and tests.
-- Docs reflect v0.58.0, accurate upstream pin/manual-review checks, Veila
+- Docs reflect v0.59.0, accurate upstream pin/manual-review checks, Veila
   complete declared-group coverage, and the remaining root container user.
 
-Earlier releases up to `v0.53.0` and the v0.58.0 fixes are recorded in
+Earlier releases up to `v0.53.0` and the v0.59.0 fixes are recorded in
 `CHANGELOG.md`; all backlogged integrations are implemented and released.
 
 ## Key decisions

@@ -20,7 +20,7 @@ use desktop_settings_model::niri::{
 use desktop_settings_model::raffi::RaffiConfig;
 use desktop_settings_model::regreet::RegreetConfig;
 use desktop_settings_model::stasis::StasisConfig;
-use desktop_settings_model::veila::{VeilaConfig, VeilaValues};
+use desktop_settings_model::veila::{Color, VeilaConfig, VeilaValues};
 
 fn args() -> Args {
     Args {
@@ -960,6 +960,10 @@ fn veila_file_values(path: &std::path::Path) -> VeilaValues {
         .into_values()
 }
 
+fn color_str(color: &Option<Color>) -> Option<&str> {
+    color.as_ref().and_then(Color::as_str)
+}
+
 #[test]
 fn veila_background_and_layered_gui_reach_the_file() {
     let (mut app, path) = veila_app(
@@ -1046,16 +1050,16 @@ fn veila_background_and_layered_gui_reach_the_file() {
     assert_eq!(background.mode.as_deref(), Some("layered"));
     assert_eq!(background.path.as_deref(), Some("/wall.png"));
     assert_eq!(background.video_path.as_deref(), Some("/loop.mp4"));
-    assert_eq!(background.color.as_deref(), Some("#102030"));
+    assert_eq!(color_str(&background.color), Some("#102030"));
     assert_eq!(background.scaling.as_deref(), Some("fit"));
-    assert_eq!(background.tint.as_deref(), Some("rgba(1, 2, 3, 0.5)"));
+    assert_eq!(color_str(&background.tint), Some("rgba(1, 2, 3, 0.5)"));
     assert_eq!(background.blur_strength, Some(5));
     assert_eq!(background.dim_strength, Some(7));
     let gradient = background.gradient.as_ref().unwrap();
-    assert_eq!(gradient.top_left.as_deref(), Some("#111111"));
-    assert_eq!(gradient.bottom_right.as_deref(), Some("#222222"));
+    assert_eq!(color_str(&gradient.top_left), Some("#111111"));
+    assert_eq!(color_str(&gradient.bottom_right), Some("#222222"));
     let radial = background.radial.as_ref().unwrap();
-    assert_eq!(radial.center.as_deref(), Some("#333333"));
+    assert_eq!(color_str(&radial.center), Some("#333333"));
     assert_eq!(radial.radius, Some(70));
     assert_eq!(background.outputs.len(), 1);
     assert_eq!(background.outputs[0].name, "HDMI-A-1");
@@ -1070,18 +1074,18 @@ fn veila_background_and_layered_gui_reach_the_file() {
     let layered = background.layered.as_ref().unwrap();
     let base = layered.base.as_ref().unwrap();
     assert_eq!(base.mode.as_deref(), Some("radial"));
-    assert_eq!(base.color.as_deref(), Some("#444444"));
+    assert_eq!(color_str(&base.color), Some("#444444"));
     assert_eq!(
-        base.gradient.as_ref().unwrap().top_left.as_deref(),
+        color_str(&base.gradient.as_ref().unwrap().top_left),
         Some("#555555")
     );
     assert_eq!(
-        base.radial.as_ref().unwrap().center.as_deref(),
+        color_str(&base.radial.as_ref().unwrap().center),
         Some("#666666")
     );
     assert_eq!(base.radial.as_ref().unwrap().radius, Some(60));
     assert_eq!(layered.blobs.len(), 1);
-    assert_eq!(layered.blobs[0].color.as_deref(), Some("#ffffff"));
+    assert_eq!(color_str(&layered.blobs[0].color), Some("#ffffff"));
     assert_eq!(layered.blobs[0].opacity, Some(42));
 }
 
@@ -1212,7 +1216,7 @@ fn veila_visuals_input_identity_and_indicators_gui_reach_the_file() {
     assert_eq!(input.font_weight, Some(500));
     assert_eq!(input.font_style.as_deref(), Some("italic"));
     assert_eq!(input.font_size, Some(18));
-    assert_eq!(input.mask_color.as_deref(), Some("#ffffff"));
+    assert_eq!(color_str(&input.mask_color), Some("#ffffff"));
     assert_eq!(input.position.halign.as_deref(), Some("center"));
     assert_eq!(input.position.valign.as_deref(), Some("bottom"));
     assert_eq!(input.position.x, Some(-12));
@@ -1226,7 +1230,7 @@ fn veila_visuals_input_identity_and_indicators_gui_reach_the_file() {
     assert_eq!(username.text.as_deref(), Some("alice"));
     assert_eq!(username.font_weight, Some(600));
     assert_eq!(
-        visuals.placeholder.as_ref().unwrap().color.as_deref(),
+        color_str(&visuals.placeholder.as_ref().unwrap().color),
         Some("#555555")
     );
     let reveal = visuals.reveal.as_ref().unwrap();
@@ -1234,9 +1238,9 @@ fn veila_visuals_input_identity_and_indicators_gui_reach_the_file() {
     assert_eq!(reveal.font_size, Some(16));
     let status = visuals.status.as_ref().unwrap();
     assert_eq!(status.mode.as_deref(), Some("external"));
-    assert_eq!(status.rejected_color.as_deref(), Some("#999999"));
+    assert_eq!(color_str(&status.rejected_color), Some("#999999"));
     assert_eq!(
-        visuals.eye.as_ref().unwrap().color.as_deref(),
+        color_str(&visuals.eye.as_ref().unwrap().color),
         Some("#aaaaaa")
     );
     assert_eq!(visuals.caps_lock.as_ref().unwrap().enabled, Some(false));
@@ -1428,7 +1432,7 @@ fn veila_visuals_clock_widgets_and_power_gui_reach_the_file() {
     let grid = visuals.grid.as_ref().unwrap();
     assert_eq!(grid.cell_size, Some(40));
     assert_eq!(grid.major_every, Some(4));
-    assert_eq!(grid.major_color.as_deref(), Some("#888888"));
+    assert_eq!(color_str(&grid.major_color), Some("#888888"));
 }
 
 #[test]
@@ -1573,7 +1577,7 @@ fn veila_visuals_weather_now_playing_outputs_and_palette_gui_reach_the_file() {
         Some("single")
     );
     assert_eq!(
-        visuals.palette.as_ref().unwrap().rejected.as_deref(),
+        color_str(&visuals.palette.as_ref().unwrap().rejected),
         Some("#cccccc")
     );
 }
@@ -1715,7 +1719,7 @@ fn veila_visuals_backdrop_and_layer_gui_reach_the_file() {
     assert_eq!(backdrop.enabled, Some(true));
     assert_eq!(backdrop.show_when.as_deref(), Some("weather"));
     assert_eq!(backdrop.mode.as_deref(), Some("solid"));
-    assert_eq!(backdrop.color.as_deref(), Some("#111111"));
+    assert_eq!(color_str(&backdrop.color), Some("#111111"));
     assert_eq!(backdrop.blur_strength, Some(10));
     assert_eq!(backdrop.radius, Some(8));
     assert_eq!(backdrop.full_width, Some(true));
@@ -1739,6 +1743,178 @@ fn veila_visuals_backdrop_and_layer_gui_reach_the_file() {
     assert_eq!(layer.z, Some(9));
     assert_eq!(layer.position.halign.as_deref(), Some("left"));
     assert_eq!(layer.position.relative_to.as_deref(), Some("backdrop"));
+}
+
+#[test]
+fn veila_gui_color_arrays_preserve_source_and_reject_invalid() {
+    let (mut app, path) = veila_app(
+        "veila-color-arrays-gui",
+        b"# keep\n[background]\nmode = \"solid\"\ncolor = [24, 30, 42]\ncustom = \"keep\"\n\n[visuals.palette]\nforeground = [ 1,2, 3,4 ]\n",
+    );
+    veila_set_text(&mut app, "background.tint", " [10, 20, 30] ");
+    assert!(app.form_error(Component::Veila).is_none());
+    let _ = app.update(Message::Apply(Component::Veila));
+    let rendered = std::fs::read_to_string(&path).expect("read Veila");
+    assert!(rendered.contains("# keep"), "{rendered}");
+    assert!(rendered.contains("custom = \"keep\""), "{rendered}");
+    assert!(rendered.contains("color = [24, 30, 42]"), "{rendered}");
+    assert!(rendered.contains("tint = [10, 20, 30]"), "{rendered}");
+    assert!(rendered.contains("foreground = [ 1,2, 3,4 ]"), "{rendered}");
+    let values = veila_file_values(&path);
+    let background = values.background.as_ref().expect("background");
+    assert_eq!(background.color, Some(Color::Array(vec![24, 30, 42])));
+    assert_eq!(background.tint, Some(Color::Array(vec![10, 20, 30])));
+    assert_eq!(
+        values
+            .visuals
+            .as_ref()
+            .unwrap()
+            .palette
+            .as_ref()
+            .unwrap()
+            .foreground,
+        Some(Color::Array(vec![1, 2, 3, 4]))
+    );
+
+    veila_set_text(&mut app, "background.color", "[25, 30, 42]");
+    veila_set_text(&mut app, "background.tint", "rgba(1, 2, 3, 0.5)");
+    assert!(app.form_error(Component::Veila).is_none());
+    let _ = app.update(Message::Apply(Component::Veila));
+    let rendered = std::fs::read_to_string(&path).expect("read changed colors");
+    assert!(rendered.contains("color = [25, 30, 42]"), "{rendered}");
+    assert!(
+        rendered.contains("tint = \"rgba(1, 2, 3, 0.5)\""),
+        "{rendered}"
+    );
+    let values = veila_file_values(&path);
+    let background = values.background.as_ref().unwrap();
+    assert_eq!(background.color, Some(Color::Array(vec![25, 30, 42])));
+    assert_eq!(
+        background.tint,
+        Some(Color::String("rgba(1, 2, 3, 0.5)".to_owned()))
+    );
+
+    for (path_name, invalid, valid, marker) in [
+        (
+            "background.color",
+            "#12345",
+            "[25, 30, 42]",
+            "color = [25, 30, 42]",
+        ),
+        (
+            "background.color",
+            "[1, 2]",
+            "[25, 30, 42]",
+            "color = [25, 30, 42]",
+        ),
+        (
+            "background.tint",
+            "rgb(256, 0, 0)",
+            "rgba(1, 2, 3, 0.5)",
+            "tint = \"rgba(1, 2, 3, 0.5)\"",
+        ),
+    ] {
+        veila_set_text(&mut app, path_name, invalid);
+        assert!(
+            app.form_error(Component::Veila)
+                .is_some_and(|error| error.contains("invalid Veila color")),
+            "accepted invalid color {invalid}"
+        );
+        let draft = String::from_utf8(app.draft(Component::Veila).unwrap().to_vec()).unwrap();
+        assert!(draft.contains(marker), "{draft}");
+        veila_set_text(&mut app, path_name, valid);
+        assert!(
+            app.form_error(Component::Veila).is_none(),
+            "recovery failed for {path_name}"
+        );
+        let draft = String::from_utf8(app.draft(Component::Veila).unwrap().to_vec()).unwrap();
+        assert!(draft.contains(marker), "{draft}");
+    }
+}
+
+#[test]
+fn veila_gui_rejects_invalid_closed_enum_values() {
+    let (mut app, path) = veila_app(
+        "veila-enums-gui-invalid",
+        b"# keep\n[background]\nmode = \"solid\"\n",
+    );
+    for (path_name, invalid) in [
+        ("background.mode", "bogus"),
+        ("background.scaling", "bogus"),
+        ("background.slideshow.order", "bogus"),
+        ("background.slideshow.mode", "bogus"),
+        ("background.layered.base.mode", "bogus"),
+        ("weather.unit", "kelvin"),
+        ("visuals.input.reveal_mode", "bogus"),
+        ("visuals.input.font_style", "bold"),
+        ("visuals.input.halign", "middle"),
+        ("visuals.input.valign", "bottomless"),
+        ("visuals.username.font_style", "bold"),
+        ("visuals.clock.font_style", "bold"),
+        ("visuals.clock.style", "plain"),
+        ("visuals.clock.format", "24"),
+        ("visuals.date.format", "slashes"),
+        ("visuals.date.font_style", "bold"),
+        ("visuals.reveal.mode", "opaque"),
+        ("visuals.reveal.font_style", "bold"),
+        ("visuals.status.mode", "floating"),
+        ("visuals.weather.temperature.font_style", "bold"),
+        ("visuals.weather.location.font_style", "bold"),
+        ("visuals.now_playing.artist.font_style", "bold"),
+        ("visuals.now_playing.title.font_style", "bold"),
+        ("visuals.outputs.ui_mode", "dual"),
+    ] {
+        veila_set_choice(&mut app, path_name, invalid);
+        assert!(
+            app.form_error(Component::Veila)
+                .is_some_and(|error| error.contains("expected one of")),
+            "accepted invalid {path_name}={invalid}"
+        );
+    }
+    veila_set_choice(&mut app, "weather.unit", "fahrenheit");
+    assert!(app.form_error(Component::Veila).is_none());
+    let _ = app.update(Message::Apply(Component::Veila));
+    let values = veila_file_values(&path);
+    assert_eq!(
+        values.weather.as_ref().unwrap().unit.as_deref(),
+        Some("fahrenheit")
+    );
+    assert!(std::fs::read_to_string(&path).unwrap().contains("# keep"));
+
+    let _ = app.update(Message::VeilaListAdd(VeilaListKind::VisualsBackdrop));
+    for (field, invalid) in [
+        ("show_when", "sometimes"),
+        ("mode", "blurred"),
+        ("halign", "middle"),
+        ("valign", "bottomless"),
+    ] {
+        let _ = app.update(Message::VeilaChoice(
+            VeilaField::RowChoice("visuals.backdrop", 0, field),
+            invalid.to_owned(),
+        ));
+        assert!(
+            app.form_error(Component::Veila)
+                .is_some_and(|error| error.contains("expected one of")),
+            "accepted invalid backdrop.{field}={invalid}"
+        );
+    }
+    let _ = app.update(Message::VeilaListAdd(VeilaListKind::VisualsLayer));
+    for (field, invalid) in [
+        ("kind", "shape"),
+        ("font_style", "bold"),
+        ("halign", "middle"),
+        ("valign", "bottomless"),
+    ] {
+        let _ = app.update(Message::VeilaChoice(
+            VeilaField::RowChoice("visuals.layer", 0, field),
+            invalid.to_owned(),
+        ));
+        assert!(
+            app.form_error(Component::Veila)
+                .is_some_and(|error| error.contains("expected one of")),
+            "accepted invalid layer.{field}={invalid}"
+        );
+    }
 }
 
 #[test]
