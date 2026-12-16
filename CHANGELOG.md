@@ -2,6 +2,17 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.59.1] — 2026-12-16
+
+### Fixed
+
+- CI and release workflows pre-create world-writable `artifacts/home`,
+  `artifacts/cargo-home`, and `artifacts/dist` before starting the
+  capability-dropped container, fixing `mkdir: Permission denied` on
+  GitHub-hosted runners where the checkout is owned by a non-root user.
+- `make build/check/fmt/upstream-check` pre-create writable artifact
+  directories with the same rationale.
+
 ## [0.59.0] — 2026-12-16
 
 ### Added

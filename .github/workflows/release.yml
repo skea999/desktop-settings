@@ -52,7 +52,9 @@ jobs:
         run: docker build --file ci/Containerfile --tag "$CI_IMAGE" .
 
       - name: Create writable artifact directories
-        run: mkdir -p artifacts
+        run: |
+          mkdir -p artifacts/home artifacts/cargo-home artifacts/dist
+          chmod a+rwx artifacts artifacts/home artifacts/cargo-home artifacts/dist
 
       - name: Verify and build in the container
         run: |

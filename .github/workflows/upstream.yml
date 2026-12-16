@@ -24,7 +24,8 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          mkdir -p artifacts
+          mkdir -p artifacts/home artifacts/cargo-home
+          chmod a+rwx artifacts artifacts/home artifacts/cargo-home
           docker run --rm --network=host \
             --cap-drop=ALL \
             --security-opt=no-new-privileges \

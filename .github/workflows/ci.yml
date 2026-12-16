@@ -39,8 +39,10 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Create the artifact directory
-        run: mkdir -p artifacts
+      - name: Create writable artifact directories
+        run: |
+          mkdir -p artifacts/home artifacts/cargo-home
+          chmod a+rwx artifacts artifacts/home artifacts/cargo-home
 
       - name: Verify in the container
         run: |
