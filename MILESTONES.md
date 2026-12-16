@@ -1,5 +1,19 @@
 # Milestones
 
+## 2026-12-16 — v0.63.0 — async GUI and remaining performance pass
+
+- Cached Fluent bundles and single-pass PATH detection; CI cargo registry cache
+  with pinned action; dev/test dependency debug=0; documented geiger per-crate
+  requirement.
+- GUI validation, file I/O/apply, pkexec, awww, and Apps read/write run off the
+  UI thread via iced Tasks with per-component pending states, operation ids,
+  stale-draft aborts, overwrite confirmation preservation, and deterministic
+  inline/manual/threaded test executors; draft rendering coalesces with flush
+  before Validate/Apply.
+- Shared `TomlRenderCache` baseline `DocumentMut` per TOML form (Ashell, Veila,
+  greetd, ReGreet) avoids re-serializing/parsing old values each edit while
+  preserving lossless output and invalid-input retention.
+
 ## 2026-12-16 — v0.62.0 — performance optimization pass
 
 - Removed TOML read DocumentMut clone and unchanged-apply serialization/parse

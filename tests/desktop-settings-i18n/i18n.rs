@@ -136,6 +136,40 @@ fn format_args_handles_empty_and_present_arguments() {
 }
 
 #[test]
+fn translators_share_cached_catalogs_across_threads() {
+    fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<Translator>();
+
+    let handles: Vec<_> = (0..8_u8)
+        .map(|worker| {
+            std::thread::spawn(move || {
+                for round in 0..16_u8 {
+                    let locale = if (worker + round) % 2 == 0 {
+                        Locale::EnUs
+                    } else {
+                        Locale::ItIt
+                    };
+                    let translator = Translator::new(locale).expect("load catalog");
+                    let expected_title = match locale {
+                        Locale::EnUs => "Desktop Settings",
+                        Locale::ItIt => "Impostazioni Desktop",
+                    };
+                    assert_eq!(translator.text("app-title"), expected_title);
+                    let version = translator
+                        .format_args("about-version", &[("version", "1.2.3")])
+                        .expect("format version");
+                    assert!(version.contains("1.2.3"));
+                    assert_eq!(translator.text("missing-key"), "missing-key");
+                }
+            })
+        })
+        .collect();
+    for handle in handles {
+        handle.join().expect("translator worker");
+    }
+}
+
+#[test]
 fn catalogs_have_identical_keys() {
     let english = message_ids(EN_US);
     let italian = message_ids(IT_IT);

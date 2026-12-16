@@ -78,6 +78,8 @@ sast_group() {
   if need cargo-geiger; then
     # The crate-level forbid(unsafe_code) is the gate. Full geiger traversal
     # rebuilds the entire iced/wgpu graph and is not worth the CI time.
+    # cargo-geiger 0.13.0 rejects virtual workspace manifests, so each crate
+    # stays a separate invocation.
     step "cargo geiger --forbid-only"
     for manifest in "$ROOT"/src/*/Cargo.toml; do
       crate=$(basename "$(dirname "$manifest")")

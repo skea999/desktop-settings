@@ -55,9 +55,45 @@ pub(crate) fn parse_values<T: DeserializeOwned>(source: &str, label: &str) -> Re
         .map_err(|error| Error::Invalid(format!("invalid {label} config: {error}")))
 }
 
-/// Validate, render, and reparse a changed TOML config.
-pub(crate) fn apply_checked<C>(
+/// Cached serialized baseline values for repeated lossless TOML renders.
+///
+/// The cache is tied to one parsed baseline config. Rebuild it whenever the
+/// baseline source/values change (reload, draft replacement, or apply).
+#[doc(hidden)]
+#[derive(Debug, Clone, Default)]
+pub struct TomlRenderCache {
+    baseline: Option<DocumentMut>,
+}
+
+impl TomlRenderCache {
+    /// Create an empty cache that fills itself on first use.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Pre-serialize baseline values so the first render also avoids old-value
+    /// serialization.
+    #[doc(hidden)]
+    pub fn from_values<T: Serialize>(values: &T) -> Result<Self, Error> {
+        Ok(Self {
+            baseline: Some(serialize(values)?),
+        })
+    }
+
+    /// Whether baseline serialization is present.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn is_initialized(&self) -> bool {
+        self.baseline.is_some()
+    }
+}
+
+/// Validate, render, and reparse a changed TOML config using a cached baseline.
+pub(crate) fn apply_checked_cached<C>(
     config: &C,
+    cache: &mut TomlRenderCache,
     values: &C::Values,
     validate: impl FnOnce(&C::Values) -> Result<(), Error>,
     validate_rendered: impl FnOnce(&str) -> Result<(), Error>,
@@ -71,7 +107,7 @@ where
         return Ok(source.to_owned());
     }
     validate(values)?;
-    let rendered = render(document, current, values)?;
+    let rendered = render_cached(document, cache, current, values)?;
     validate_rendered(&rendered)?;
     Ok(rendered)
 }
@@ -81,10 +117,36 @@ pub(crate) fn render<T>(document: &DocumentMut, old: &T, desired: &T) -> Result<
 where
     T: Serialize + DeserializeOwned + PartialEq,
 {
-    let old = serialize(old)?;
+    let mut cache = TomlRenderCache::from_values(old)?;
+    render_cached(document, &mut cache, old, desired)
+}
+
+/// Render typed values into a document while reusing the cached serialized
+/// baseline old-value document.
+pub(crate) fn render_cached<T>(
+    document: &DocumentMut,
+    cache: &mut TomlRenderCache,
+    old: &T,
+    desired: &T,
+) -> Result<String, Error>
+where
+    T: Serialize,
+{
+    if cache.baseline.is_none() {
+        cache.baseline = Some(serialize(old)?);
+    }
     let desired = serialize(desired)?;
     let mut document = document.clone();
-    merge_table(document.as_table_mut(), old.as_table(), desired.as_table());
+    let Some(baseline) = cache.baseline.as_ref() else {
+        return Err(Error::Invalid(
+            "cannot populate TOML render baseline cache".to_owned(),
+        ));
+    };
+    merge_table(
+        document.as_table_mut(),
+        baseline.as_table(),
+        desired.as_table(),
+    );
     Ok(document.to_string())
 }
 

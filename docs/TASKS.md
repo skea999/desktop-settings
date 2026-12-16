@@ -341,6 +341,39 @@ Unreleased review blockers addressed:
   for repeated validation and overwrite confirmation while edits, reloads, and
   detection changes invalidate the cache and core external-change checks stay
   intact. Covered by GUI cache and validation tests.
+- [x] Review 2.0 core/CI performance pass: Fluent catalogs parse and install
+  once per locale into shared concurrent bundles reused by every translator
+  and thread; path detection splits `PATH` once and resolves all binaries in
+  one pass with unchanged precedence and missing-binary semantics; the CI
+  workflow restores bounded Cargo registry index/cache paths under
+  `artifacts/cargo-home` with pinned `actions/cache` v6.1.0 and an explicit
+  `push: false` image build (target excluded because the debug target is tens
+  of GiB); the release workflow stays cache-free to avoid cache poisoning of
+  published artifacts; dev/test dependency debuginfo is disabled while
+  workspace debug remains and release settings are unchanged. `cargo-geiger`
+  0.13.0 rejects virtual workspace manifests, so per-crate forbid-only checks
+  stay; release LTO/linker settings were evaluated but left unchanged pending
+  benchmarks. Covered by i18n thread-cache and detection PATH-parity tests.
+- [x] Review 2.0 GUI async/performance pass: validation subprocesses, in-process
+  validation parses, component apply file I/O/fsync, privileged pkexec apply,
+  awww runtime updates, and Apps writes run as worker operations delivered via
+  iced Tasks with injected inline/deferred/threaded test executors; pending
+  operations are tracked per component, duplicate Validate/Apply/Reload/Reset/
+  Awww actions are disabled while pending, stale validation or apply snapshots
+  abort without writing when drafts change, newer edits stay dirty after an
+  in-flight apply, and validation cache and overwrite-confirmation semantics
+  are preserved. Draft rendering is coalesced/debounced with a deterministic
+  flush message, timer subscription, and synchronous flush before
+  Validate/Apply/accessors so invalid input errors survive pending flushes.
+  Ashell, Veila, greetd, and ReGreet forms cache their serialized baseline
+  `DocumentMut` through `TomlRenderCache`/`apply_cached`, reusing the baseline
+  across edits and rebuilding it on reload/rebuild/apply while preserving
+  byte-identical comments, unknown keys, and invalid-draft retention. Covered
+  by slow-validator non-blocking tests, async overwrite-confirmation and
+  component-error association tests, stale-draft tests, Apps deferred-write
+  tests, debounce/flush/invalid-input-retention tests, model cached-render
+  parity tests, and GUI cache edit/reload/apply/language/component-switch
+  invalidation tests.
 
 Deferred: no new review deferrals; existing open gaps remain listed below.
 
@@ -360,12 +393,14 @@ Deferred: no new review deferrals; existing open gaps remain listed below.
   structural and closed-enum validation. Do not add a runtime validator until
   upstream provides one or a safe contract exists. Reset to defaults stays
   disabled for every component except Ashell.
-- **Performance review backlog (remaining).** Make draft rendering
-  incremental/debounced to avoid full TOML/KDL/YAML/RUNE reparse and clones per
-  keystroke; move validation subprocesses off the UI thread and evaluate
-  further output polling removal; cache parsed Fluent bundles and path
-  detection; add CI target/cargo cache and reduce link cost. Track with
-  benchmarks before changing behavior.
+- **Performance review backlog (remaining).** Draft rendering is
+  coalesced/debounced with per-form TOML baseline document caching, and
+  validation/apply work runs off the UI thread (completed above). Remaining:
+  evaluate further output polling removal; evaluate a bounded CI target cache
+  and release linker/LTO cost with benchmarks before changing release
+  guarantees. Fluent bundle caching, single-pass path detection, and bounded
+  CI Cargo download caching are complete above. Track with benchmarks before
+  changing behavior.
 - **Historical PII rewrite.** Old git blobs still contain a personal email and
   local path; current tree is clean. Rewriting all refs/tags and force-pushing
   requires explicit maintainer confirmation.

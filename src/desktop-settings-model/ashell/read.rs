@@ -13,6 +13,8 @@ pub struct AshellConfig {
     pub(crate) values: AshellValues,
 }
 
+crate::toml::impl_toml_config!(AshellConfig, AshellValues);
+
 impl AshellConfig {
     /// Parse an ashell config and read the typed values.
     pub fn parse(source: impl Into<String>) -> Result<Self, Error> {

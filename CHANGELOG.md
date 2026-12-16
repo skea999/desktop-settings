@@ -2,6 +2,45 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.63.0] — 2026-12-16
+
+### Changed
+
+- GUI performance and responsiveness pass: validation subprocesses, in-process
+  validation parses, component apply file I/O/fsync, privileged pkexec applies,
+  awww runtime updates, and Applications writes now run as worker operations
+  delivered through iced Tasks instead of blocking `update()`. Per-component
+  pending state disables duplicate Validate/Apply/Reload/Reset/Awww actions,
+  associates results with their component and draft, aborts stale validation
+  snapshots if the draft changes, keeps newer edits dirty after an in-flight
+  apply, and preserves validation-report caching, mandatory validation,
+  external-change guards, and overwrite confirmation. Draft rendering is
+  coalesced/debounced and flushed deterministically before Validate/Apply and
+  accessors so rapid edits avoid per-keystroke full config re-renders while
+  invalid-input errors remain retained; covered by slow-validator,
+  deferred/threaded executor, stale-draft, overwrite-confirmation,
+  Apps-write, and debounce/flush tests. Ashell, Veila, greetd, and ReGreet
+  forms now cache the serialized baseline `DocumentMut` via
+  `TomlRenderCache`/`apply_cached`, avoiding old-value serialization and
+  parsing on every draft render while rebuilding the cache on reload,
+  draft replacement, and apply; covered by model parity tests and GUI
+  edit/reload/external-apply/language/component-switch cache tests.
+- Fluent catalogs now parse and install once per locale into shared concurrent
+  bundles, so repeated translator creation and language switches reuse safe
+  cached state without changing output or fallback; PATH detection splits
+  `PATH` once and resolves all binaries in one pass with unchanged precedence
+  and missing-binary behavior. Covered by thread-sharing and PATH-parity tests.
+- The CI workflow restores bounded Cargo registry index/cache directories
+  under `artifacts/cargo-home` using pinned `actions/cache` commit
+  `55cc8345863c7cc4c66a329aec7e433d2d1c52a9` (v6.1.0), keyed by `Cargo.lock`,
+  `ci/Containerfile`, and `rust-toolchain.toml`, and makes the image build
+  explicitly non-pushing; the release workflow stays cache-free to avoid cache
+  poisoning of published artifacts. Dev/test profiles disable dependency
+  debuginfo while keeping workspace debug and release settings unchanged;
+  `cargo-geiger` stays per-crate because 0.13.0 rejects virtual workspace
+  manifests, and release LTO/linker settings remain unchanged pending
+  benchmarks.
+
 ## [0.62.0] — 2026-12-16
 
 ### Changed

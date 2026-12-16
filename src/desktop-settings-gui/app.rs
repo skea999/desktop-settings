@@ -1,10 +1,12 @@
 //! Application state and the Elm update/view cycle.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::env;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::time::Duration;
 
 use desktop_settings_core::applications::{self, DesktopApp};
 use desktop_settings_core::detect::{Component, Detection};
@@ -18,6 +20,7 @@ use desktop_settings_core::validate::{
 };
 use desktop_settings_core::wallpaper;
 use desktop_settings_i18n::{Locale, Translator};
+use desktop_settings_model::TomlRenderCache;
 use desktop_settings_model::ashell::{
     self, AshellConfig, AshellValues, CustomButton, CustomModule,
 };
@@ -91,6 +94,7 @@ pub struct App {
     awww_notice: Option<String>,
     awww_error: Option<String>,
     pending_awww: Option<(PathBuf, PathBuf)>,
+    apps_write_pending: Option<u64>,
     apps_cache: Option<AppsCache>,
     apps_cache_loads: u64,
     apps_roots: Option<(Option<PathBuf>, Vec<PathBuf>)>,
@@ -101,6 +105,104 @@ pub struct App {
     niri_version: Option<String>,
     validation: Option<ValidationState>,
     validation_cache: Option<ValidationCacheEntry>,
+    pending_operations: BTreeMap<Component, PendingOperation>,
+    next_operation_id: u64,
+    operation_runtime: OperationRuntime,
+    draft_render_pending: BTreeSet<Component>,
+    draft_render_count: BTreeMap<Component, u64>,
+    form_cache_builds: BTreeMap<Component, u64>,
+}
+
+type OperationJob = Box<dyn FnOnce() -> Message + Send + 'static>;
+
+struct QueuedOperation {
+    job: OperationJob,
+    fallback: Message,
+}
+
+enum OperationRuntime {
+    Iced,
+    TestInline,
+    TestManual {
+        jobs: VecDeque<QueuedOperation>,
+    },
+    TestThreaded {
+        receivers: VecDeque<Receiver<Message>>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[doc(hidden)]
+pub enum PendingPhase {
+    Validating,
+    Applying,
+    Runtime,
+}
+
+#[derive(Debug, Clone)]
+struct PendingOperation {
+    id: u64,
+    phase: PendingPhase,
+}
+
+#[doc(hidden)]
+#[derive(Debug, Clone)]
+pub struct ApplyContext {
+    path: PathBuf,
+    original: Vec<u8>,
+    overwrite: bool,
+    request: ApplyRequest,
+}
+
+#[derive(Debug, Clone)]
+enum ApplyRequest {
+    User,
+    Overwrite,
+    AwwwApply {
+        awww: PathBuf,
+        image: PathBuf,
+    },
+    AwwwRemove,
+    AwwwConfirm {
+        awww: PathBuf,
+        image: PathBuf,
+    },
+    RaffiAddon {
+        draft: Vec<u8>,
+        dirty: bool,
+        notice: Option<String>,
+    },
+}
+
+#[doc(hidden)]
+#[derive(Debug, Clone)]
+pub enum ApplyJobResult {
+    Applied(ApplyOutcome),
+    ExternalChange,
+    Failed(String),
+}
+
+#[doc(hidden)]
+#[derive(Debug, Clone)]
+pub enum ValidationFailure {
+    MissingBinary(&'static str),
+    Message(String),
+}
+
+#[doc(hidden)]
+#[derive(Debug, Clone)]
+pub enum ValidationPurpose {
+    Validate,
+    Apply(ApplyContext),
+}
+
+#[doc(hidden)]
+#[derive(Debug, Clone)]
+pub enum AppsApplyResult {
+    Applied(ApplyOutcome),
+    ExternalChange,
+    Failed(String),
+    NotUtf8,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -281,6 +383,7 @@ impl AppsCache {
 struct AshellForm {
     baseline: AshellConfig,
     values: AshellValues,
+    render_cache: TomlRenderCache,
     error: Option<String>,
 }
 
@@ -295,6 +398,7 @@ struct NiriForm {
 struct GreetdForm {
     baseline: GreetdConfig,
     values: GreetdValues,
+    render_cache: TomlRenderCache,
     error: Option<String>,
 }
 
@@ -303,6 +407,7 @@ struct RegreetForm {
     baseline: RegreetConfig,
     values: RegreetValues,
     env_rows: Vec<(String, String)>,
+    render_cache: TomlRenderCache,
     error: Option<String>,
 }
 
@@ -311,6 +416,7 @@ struct VeilaForm {
     baseline: VeilaConfig,
     values: VeilaValues,
     json: JsonValue,
+    render_cache: TomlRenderCache,
     error: Option<String>,
 }
 
@@ -2177,16 +2283,6 @@ pub struct ValidationState {
     pub result: Result<ValidationReport, String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ApplyStatus {
-    Applied,
-    Unchanged,
-    Blocked,
-    ValidationFailed,
-    ExternalChange,
-    Failed,
-}
-
 impl GreetdField {
     fn placeholder(self) -> &'static str {
         match self {
@@ -2274,6 +2370,34 @@ pub enum Message {
     SelectComponent(Component),
     ValidateCurrent,
     Apply(Component),
+    FlushPendingDrafts,
+    ValidationFinished {
+        id: u64,
+        component: Component,
+        draft: Vec<u8>,
+        detection: Detection,
+        purpose: ValidationPurpose,
+        result: Result<ValidationReport, ValidationFailure>,
+    },
+    ApplyFinished {
+        id: u64,
+        component: Component,
+        draft: Vec<u8>,
+        report: ValidationReport,
+        context: ApplyContext,
+        result: ApplyJobResult,
+    },
+    AwwwRuntimeFinished {
+        id: u64,
+        component: Component,
+        persisted: bool,
+        result: Result<(), String>,
+    },
+    AppsApplyFinished {
+        id: u64,
+        notice: Option<String>,
+        result: AppsApplyResult,
+    },
     Reload(Component),
     ResetDefaults(Component),
     AshellText(AshellField, String),
@@ -2455,6 +2579,7 @@ impl App {
                 awww_notice: None,
                 awww_error: None,
                 pending_awww: None,
+                apps_write_pending: None,
                 apps_cache: None,
                 apps_cache_loads: 0,
                 apps_roots: None,
@@ -2465,6 +2590,12 @@ impl App {
                 niri_version,
                 validation: None,
                 validation_cache: None,
+                pending_operations: BTreeMap::new(),
+                next_operation_id: 0,
+                operation_runtime: OperationRuntime::Iced,
+                draft_render_pending: BTreeSet::new(),
+                draft_render_count: BTreeMap::new(),
+                form_cache_builds: BTreeMap::new(),
             },
             open.map(Message::WindowOpened),
         )
@@ -2474,6 +2605,40 @@ impl App {
     #[doc(hidden)]
     #[must_use]
     pub fn for_test(args: Args, detection: Detection) -> Self {
+        Self::for_test_with_runtime(args, detection, OperationRuntime::TestInline)
+    }
+
+    /// Build a test `App` whose operations run only when driven by the test.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn for_test_deferred(args: Args, detection: Detection) -> Self {
+        Self::for_test_with_runtime(
+            args,
+            detection,
+            OperationRuntime::TestManual {
+                jobs: VecDeque::new(),
+            },
+        )
+    }
+
+    /// Build a test `App` whose operations run on real worker threads.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn for_test_threaded(args: Args, detection: Detection) -> Self {
+        Self::for_test_with_runtime(
+            args,
+            detection,
+            OperationRuntime::TestThreaded {
+                receivers: VecDeque::new(),
+            },
+        )
+    }
+
+    fn for_test_with_runtime(
+        args: Args,
+        detection: Detection,
+        operation_runtime: OperationRuntime,
+    ) -> Self {
         let paths =
             ConfigPaths::from_dirs(Some(Path::new("/nonexistent")), None, &overrides(&args)).map(
                 |mut paths| {
@@ -2515,6 +2680,7 @@ impl App {
             awww_notice: None,
             awww_error: None,
             pending_awww: None,
+            apps_write_pending: None,
             apps_cache: None,
             apps_cache_loads: 0,
             apps_roots: None,
@@ -2525,6 +2691,12 @@ impl App {
             niri_version: None,
             validation: None,
             validation_cache: None,
+            pending_operations: BTreeMap::new(),
+            next_operation_id: 0,
+            operation_runtime,
+            draft_render_pending: BTreeSet::new(),
+            draft_render_count: BTreeMap::new(),
+            form_cache_builds: BTreeMap::new(),
         }
     }
 
@@ -2594,12 +2766,41 @@ impl App {
                 }
                 Task::none()
             }
-            Message::ValidateCurrent => {
-                self.validate_current();
+            Message::ValidateCurrent => self.validate_current(),
+            Message::Apply(component) => self.apply_component(component, false),
+            Message::FlushPendingDrafts => {
+                self.flush_all_pending_drafts();
                 Task::none()
             }
-            Message::Apply(component) => self.apply_component(component, false),
+            Message::ValidationFinished {
+                id,
+                component,
+                draft,
+                detection,
+                purpose,
+                result,
+            } => self.handle_validation_finished(id, component, draft, detection, purpose, result),
+            Message::ApplyFinished {
+                id,
+                component,
+                draft,
+                report,
+                context,
+                result,
+            } => self.handle_apply_finished(id, component, draft, report, context, result),
+            Message::AwwwRuntimeFinished {
+                id,
+                component,
+                persisted,
+                result,
+            } => self.handle_awww_runtime_finished(id, component, persisted, result),
+            Message::AppsApplyFinished { id, notice, result } => {
+                self.handle_apps_apply_finished(id, notice, result)
+            }
             Message::Reload(component) => {
+                if self.is_pending_operation(component) {
+                    return Task::none();
+                }
                 self.reload_component(component);
                 if self.apps_cache.is_some() || self.section == Section::Apps {
                     self.load_apps();
@@ -2607,7 +2808,7 @@ impl App {
                 Task::none()
             }
             Message::ResetDefaults(component) => {
-                if component == Component::Ashell {
+                if component == Component::Ashell && !self.is_pending_operation(component) {
                     self.open_confirm(ConfirmKind::ResetDefaults(component))
                 } else {
                     Task::none()
@@ -2841,22 +3042,10 @@ impl App {
                 self.apps_page = self.apps_page.saturating_add(1);
                 Task::none()
             }
-            Message::AppsSetRole(index, desktop) => {
-                self.apps_set_role(index, &desktop);
-                Task::none()
-            }
-            Message::AppsResetRole(index) => {
-                self.apps_reset_role(index);
-                Task::none()
-            }
-            Message::AppsSetType(mime_type, desktop) => {
-                self.apps_set_type(&mime_type, &desktop);
-                Task::none()
-            }
-            Message::AppsResetType(mime_type) => {
-                self.apps_reset_type(&mime_type);
-                Task::none()
-            }
+            Message::AppsSetRole(index, desktop) => self.apps_set_role(index, &desktop),
+            Message::AppsResetRole(index) => self.apps_reset_role(index),
+            Message::AppsSetType(mime_type, desktop) => self.apps_set_type(&mime_type, &desktop),
+            Message::AppsResetType(mime_type) => self.apps_reset_type(&mime_type),
             Message::SetLanguage(tag) => {
                 self.set_language(&tag);
                 Task::none()
@@ -3079,7 +3268,11 @@ impl App {
                 Task::none()
             }
             Message::CustomModuleDelete(index) => {
-                self.open_confirm(ConfirmKind::DeleteCustomModule(index))
+                if self.is_pending_operation(Component::Ashell) {
+                    Task::none()
+                } else {
+                    self.open_confirm(ConfirmKind::DeleteCustomModule(index))
+                }
             }
             Message::CustomModuleMove(index, direction) => {
                 self.move_custom_module(index, direction);
@@ -3206,17 +3399,100 @@ impl App {
         self.validation.as_ref()
     }
 
-    /// Whether one component has unsaved edits.
+    /// Pending operation phase for one component, exposed for tests.
+    #[doc(hidden)]
     #[must_use]
-    pub fn is_dirty(&self, component: Component) -> bool {
+    pub fn pending_phase(&self, component: Component) -> Option<PendingPhase> {
+        self.pending_operations
+            .get(&component)
+            .map(|pending| pending.phase)
+    }
+
+    /// Whether one component has an operation in flight.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn is_pending_operation(&self, component: Component) -> bool {
+        self.pending_operations.contains_key(&component)
+    }
+
+    /// Whether a debounced draft render is waiting for one component.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn draft_render_pending(&self, component: Component) -> bool {
+        self.draft_render_pending.contains(&component)
+    }
+
+    /// Number of completed draft renders for one component, exposed for tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn draft_render_count(&self, component: Component) -> u64 {
+        self.draft_render_count
+            .get(&component)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// Number of TOML baseline cache builds for one component, exposed for tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn form_cache_builds(&self, component: Component) -> u64 {
+        self.form_cache_builds.get(&component).copied().unwrap_or(0)
+    }
+
+    /// Execute and deliver one deferred test operation.
+    #[doc(hidden)]
+    pub fn run_next_operation(&mut self) -> bool {
+        let Some(queued) = (match &mut self.operation_runtime {
+            OperationRuntime::TestManual { jobs } => jobs.pop_front(),
+            _ => None,
+        }) else {
+            return false;
+        };
+        let message = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (queued.job)()))
+            .unwrap_or(queued.fallback);
+        let _ = self.update(message);
+        true
+    }
+
+    /// Wait for and deliver one real worker-thread operation in tests.
+    #[doc(hidden)]
+    pub fn wait_for_operation(&mut self, timeout: Duration) -> bool {
+        let message = {
+            let OperationRuntime::TestThreaded { receivers } = &mut self.operation_runtime else {
+                return false;
+            };
+            let Some(receiver) = receivers.pop_front() else {
+                return false;
+            };
+            match receiver.recv_timeout(timeout) {
+                Ok(message) => message,
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    receivers.push_front(receiver);
+                    return false;
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => return false,
+            }
+        };
+        let _ = self.update(message);
+        true
+    }
+
+    /// Whether one component has unsaved edits.
+    pub fn is_dirty(&mut self, component: Component) -> bool {
+        self.flush_component_draft(component);
+        self.is_dirty_for_view(component)
+    }
+
+    fn is_dirty_for_view(&self, component: Component) -> bool {
         self.editors
             .get(&component)
             .is_some_and(|editor| editor.dirty)
+            || self.draft_render_pending.contains(&component)
     }
 
     /// Current draft bytes for one component, exposed for tests.
-    #[must_use]
-    pub fn draft(&self, component: Component) -> Option<&[u8]> {
+    pub fn draft(&mut self, component: Component) -> Option<&[u8]> {
+        self.flush_component_draft(component);
         self.editors
             .get(&component)
             .map(|editor| editor.draft.as_slice())
@@ -3245,8 +3521,8 @@ impl App {
     }
 
     /// Visible form error for one component, exposed for tests.
-    #[must_use]
-    pub fn form_error(&self, component: Component) -> Option<&str> {
+    pub fn form_error(&mut self, component: Component) -> Option<&str> {
+        self.flush_component_draft(component);
         match component {
             Component::Ashell => self
                 .ashell_form
@@ -3285,6 +3561,7 @@ impl App {
     pub fn set_draft(&mut self, component: Component, draft: Vec<u8>) {
         self.ensure_editor(component);
         self.validation_cache = None;
+        self.draft_render_pending.remove(&component);
         if let Some(editor) = self.editors.get_mut(&component) {
             editor.draft = draft;
             editor.dirty = editor.draft != editor.original;
@@ -3332,38 +3609,29 @@ impl App {
         let close = window::close(id);
         match kind {
             ConfirmKind::Overwrite(component) => {
-                let task = self.apply_component(component, true);
-                if component == Component::Niri
-                    && let Some((awww, image)) = self.pending_awww.take()
-                {
-                    let persisted = self
-                        .editors
-                        .get(&Component::Niri)
-                        .is_some_and(|editor| !editor.dirty);
-                    if persisted {
-                        match wallpaper::set(&awww, &image) {
-                            Ok(()) => {
-                                self.awww_error = None;
-                                self.awww_notice = Some(self.tr("awww-applied", &[]));
-                            }
-                            Err(error) => {
-                                self.awww_notice = None;
-                                self.awww_error = Some(
-                                    self.tr("awww-runtime-failed", &[("error", error.as_str())]),
-                                );
-                            }
-                        }
-                    } else {
-                        self.pending_awww = Some((awww, image));
-                    }
-                }
+                let request = if component == Component::Niri {
+                    self.pending_awww
+                        .take()
+                        .map_or(ApplyRequest::Overwrite, |(awww, image)| {
+                            ApplyRequest::AwwwConfirm { awww, image }
+                        })
+                } else {
+                    ApplyRequest::Overwrite
+                };
+                let task = self.start_apply(component, true, request);
                 Task::batch([close, task])
             }
             ConfirmKind::ResetDefaults(component) => {
+                if self.is_pending_operation(component) {
+                    return close;
+                }
                 self.set_draft(component, Vec::new());
                 Task::batch([close, self.apply_component(component, false)])
             }
             ConfirmKind::DeleteCustomModule(index) => {
+                if self.is_pending_operation(Component::Ashell) {
+                    return close;
+                }
                 self.delete_custom_module(index);
                 Task::batch([close, self.apply_component(Component::Ashell, false)])
             }
@@ -3461,10 +3729,128 @@ impl App {
         })
     }
 
-    fn validate_current(&mut self) {
-        let Some(component) = self.section.component() else {
+    fn flush_component_draft(&mut self, component: Component) {
+        if !self.draft_render_pending.contains(&component) {
             return;
+        }
+        match component {
+            Component::Ashell => self.flush_ashell_draft(false),
+            Component::Niri => self.flush_niri_draft(false),
+            Component::Greetd => self.flush_greetd_draft(false),
+            Component::Regreet => self.flush_regreet_draft(false),
+            Component::Veila => self.flush_veila_draft(false),
+            Component::Stasis => self.flush_stasis_draft(false),
+            Component::Raffi => self.flush_raffi_draft(false),
+            Component::Awww => {
+                self.draft_render_pending.remove(&component);
+            }
+        }
+    }
+
+    fn flush_all_pending_drafts(&mut self) {
+        let pending: Vec<Component> = self.draft_render_pending.iter().copied().collect();
+        for component in pending {
+            self.flush_component_draft(component);
+        }
+    }
+
+    fn allocate_operation_id(&mut self) -> u64 {
+        let id = self.next_operation_id;
+        self.next_operation_id = self.next_operation_id.saturating_add(1);
+        id
+    }
+
+    fn spawn_job(
+        &mut self,
+        job: impl FnOnce() -> Message + Send + 'static,
+        fallback: Message,
+    ) -> Task<Message> {
+        let job: OperationJob = Box::new(job);
+        if matches!(self.operation_runtime, OperationRuntime::TestInline) {
+            let message =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(job)).unwrap_or(fallback);
+            let _ = self.update(message);
+            return Task::none();
+        }
+        match &mut self.operation_runtime {
+            OperationRuntime::Iced => {
+                let (sender, receiver) = iced::futures::channel::oneshot::channel();
+                let thread_fallback = fallback.clone();
+                let receiver_fallback = fallback;
+                std::thread::spawn(move || {
+                    let message = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job))
+                        .unwrap_or(thread_fallback);
+                    let _ = sender.send(message);
+                });
+                Task::perform(
+                    async move { receiver.await.unwrap_or(receiver_fallback) },
+                    |message| message,
+                )
+            }
+            OperationRuntime::TestManual { jobs } => {
+                jobs.push_back(QueuedOperation { job, fallback });
+                Task::none()
+            }
+            OperationRuntime::TestThreaded { receivers } => {
+                let (sender, receiver) = mpsc::channel();
+                std::thread::spawn(move || {
+                    let message = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job))
+                        .unwrap_or(fallback);
+                    let _ = sender.send(message);
+                });
+                receivers.push_back(receiver);
+                Task::none()
+            }
+            OperationRuntime::TestInline => Task::none(),
+        }
+    }
+
+    fn validation_failure_text(&self, failure: ValidationFailure) -> String {
+        match failure {
+            ValidationFailure::MissingBinary(binary) => {
+                self.tr("validate-not-found", &[("binary", binary)])
+            }
+            ValidationFailure::Message(error) => error,
+        }
+    }
+
+    fn validation_cache_hit(&self, component: Component, draft: &[u8]) -> Option<ValidationReport> {
+        self.validation_cache.as_ref().and_then(|entry| {
+            entry
+                .matches(component, draft, &self.detection)
+                .then(|| entry.report.clone())
+        })
+    }
+
+    fn store_validation_result(
+        &mut self,
+        component: Component,
+        draft: &[u8],
+        detection: &Detection,
+        report: &ValidationReport,
+    ) {
+        self.validation_cache = Some(ValidationCacheEntry {
+            component,
+            draft: draft.to_vec(),
+            detection: detection.clone(),
+            report: report.clone(),
+        });
+    }
+
+    fn editor_draft_matches(&self, component: Component, draft: &[u8]) -> bool {
+        self.editors
+            .get(&component)
+            .is_some_and(|editor| editor.draft.as_slice() == draft)
+    }
+
+    fn validate_current(&mut self) -> Task<Message> {
+        let Some(component) = self.section.component() else {
+            return Task::none();
         };
+        self.flush_component_draft(component);
+        if self.is_pending_operation(component) {
+            return Task::none();
+        }
         self.ensure_editor(component);
         if let Some(error) = self
             .editors
@@ -3475,255 +3861,506 @@ impl App {
                 component,
                 result: Err(error),
             });
-            return;
+            return Task::none();
         }
-        let result = self.cached_validation(component);
-        self.validation = Some(ValidationState { component, result });
-    }
-
-    fn cached_validation(&mut self, component: Component) -> Result<ValidationReport, String> {
-        let detection = self.detection.clone();
-        let hit = self.validation_cache.as_ref().and_then(|entry| {
-            let editor = self.editors.get(&component)?;
-            entry
-                .matches(component, &editor.draft, &detection)
-                .then(|| entry.report.clone())
-        });
-        if let Some(report) = hit {
-            return Ok(report);
-        }
-        self.validation_cache = None;
-        let result = match self.editors.get(&component) {
-            Some(editor) => self.run_validation(component, &editor.draft),
-            None => self.run_validation(component, &[]),
-        };
-        if let Ok(report) = &result {
-            let draft = self
-                .editors
-                .get(&component)
-                .map_or_else(Vec::new, |editor| editor.draft.clone());
-            self.validation_cache = Some(ValidationCacheEntry {
-                component,
-                draft,
-                detection,
-                report: report.clone(),
-            });
-        }
-        result
-    }
-
-    fn run_validation(
-        &self,
-        component: Component,
-        content: &[u8],
-    ) -> Result<ValidationReport, String> {
-        match component {
-            Component::Ashell => {
-                let validator = self.detection.ashell_validate.as_deref().ok_or_else(|| {
-                    self.tr("validate-not-found", &[("binary", "ashell-validate")])
-                })?;
-                validate::validate_ashell(validator, content).map_err(|error| error.to_string())
-            }
-            Component::Niri => {
-                let niri = self
-                    .detection
-                    .niri
-                    .as_deref()
-                    .ok_or_else(|| self.tr("validate-not-found", &[("binary", "niri")]))?;
-                validate::validate_niri(niri, content).map_err(|error| error.to_string())
-            }
-            Component::Raffi => {
-                let text = String::from_utf8_lossy(content);
-                match RaffiConfig::parse(text.as_ref()) {
-                    Ok(_) => Ok(ValidationReport {
-                        exit_code: Some(0),
-                        stdout: String::new(),
-                        stderr: String::new(),
-                        truncated: false,
-                    }),
-                    Err(error) => Ok(ValidationReport {
-                        exit_code: Some(1),
-                        stdout: String::new(),
-                        stderr: error.to_string(),
-                        truncated: false,
-                    }),
-                }
-            }
-            Component::Stasis => {
-                let text = String::from_utf8_lossy(content);
-                match StasisConfig::parse(text.as_ref()) {
-                    Ok(_) => Ok(ValidationReport {
-                        exit_code: Some(0),
-                        stdout: String::new(),
-                        stderr: String::new(),
-                        truncated: false,
-                    }),
-                    Err(error) => Ok(ValidationReport {
-                        exit_code: Some(1),
-                        stdout: String::new(),
-                        stderr: error.to_string(),
-                        truncated: false,
-                    }),
-                }
-            }
-            Component::Veila => {
-                let text = String::from_utf8_lossy(content);
-                match VeilaConfig::parse(text.as_ref()) {
-                    Ok(_) => Ok(ValidationReport {
-                        exit_code: Some(0),
-                        stdout: String::new(),
-                        stderr: String::new(),
-                        truncated: false,
-                    }),
-                    Err(error) => Ok(ValidationReport {
-                        exit_code: Some(1),
-                        stdout: String::new(),
-                        stderr: error.to_string(),
-                        truncated: false,
-                    }),
-                }
-            }
-            Component::Regreet => {
-                let text = String::from_utf8_lossy(content);
-                match RegreetConfig::parse(text.as_ref()) {
-                    Ok(_) => Ok(ValidationReport {
-                        exit_code: Some(0),
-                        stdout: String::new(),
-                        stderr: String::new(),
-                        truncated: false,
-                    }),
-                    Err(error) => Ok(ValidationReport {
-                        exit_code: Some(1),
-                        stdout: String::new(),
-                        stderr: error.to_string(),
-                        truncated: false,
-                    }),
-                }
-            }
-            Component::Awww => Ok(ValidationReport {
-                exit_code: Some(0),
-                stdout: String::new(),
-                stderr: String::new(),
-                truncated: false,
-            }),
-            Component::Greetd => {
-                let text = String::from_utf8_lossy(content);
-                match GreetdConfig::parse(text.as_ref()) {
-                    Ok(_) => Ok(ValidationReport {
-                        exit_code: Some(0),
-                        stdout: String::new(),
-                        stderr: String::new(),
-                        truncated: false,
-                    }),
-                    Err(error) => Ok(ValidationReport {
-                        exit_code: Some(1),
-                        stdout: String::new(),
-                        stderr: error.to_string(),
-                        truncated: false,
-                    }),
-                }
-            }
-        }
-    }
-
-    fn apply_component(&mut self, component: Component, overwrite: bool) -> Task<Message> {
-        self.apply_component_with_status(component, overwrite).0
-    }
-
-    fn apply_component_with_status(
-        &mut self,
-        component: Component,
-        overwrite: bool,
-    ) -> (Task<Message>, ApplyStatus) {
-        self.ensure_editor(component);
-        if self.form_error(component).is_some() {
-            return (Task::none(), ApplyStatus::Blocked);
-        }
-        let Some(editor) = self.editors.get(&component) else {
-            return (Task::none(), ApplyStatus::Failed);
-        };
-        if !editor.dirty && !overwrite {
-            return (Task::none(), ApplyStatus::Unchanged);
-        }
-        let path = match self.component_path(component) {
-            Ok(path) => path,
-            Err(error) => {
-                self.set_read_error(component, error);
-                return (Task::none(), ApplyStatus::Failed);
-            }
-        };
-        let report = match self.cached_validation(component) {
-            Ok(report) => report,
-            Err(error) => {
-                self.validation = Some(ValidationState {
-                    component,
-                    result: Err(error.clone()),
-                });
-                self.set_read_error(component, error);
-                return (Task::none(), ApplyStatus::ValidationFailed);
-            }
-        };
-        if !report.is_valid() {
+        let draft = self
+            .editors
+            .get(&component)
+            .map_or_else(Vec::new, |editor| editor.draft.clone());
+        if let Some(report) = self.validation_cache_hit(component, &draft) {
             self.validation = Some(ValidationState {
                 component,
                 result: Ok(report),
             });
-            return (Task::none(), ApplyStatus::ValidationFailed);
+            return Task::none();
         }
-        let Some(editor) = self.editors.get(&component) else {
-            return (Task::none(), ApplyStatus::Failed);
-        };
-        let original = editor.original.clone();
-        let draft = editor.draft.clone();
+        let detection = self.detection.clone();
+        self.start_validation_job(component, draft, detection, ValidationPurpose::Validate)
+    }
 
+    fn start_validation_job(
+        &mut self,
+        component: Component,
+        draft: Vec<u8>,
+        detection: Detection,
+        purpose: ValidationPurpose,
+    ) -> Task<Message> {
+        let id = self.allocate_operation_id();
+        self.validation_cache = None;
+        self.pending_operations.insert(
+            component,
+            PendingOperation {
+                id,
+                phase: PendingPhase::Validating,
+            },
+        );
+        let draft_job = draft.clone();
+        let draft_fallback = draft.clone();
+        let detection_job = detection.clone();
+        let detection_fallback = detection.clone();
+        let purpose_job = purpose.clone();
+        let purpose_fallback = purpose;
+        let fallback = Message::ValidationFinished {
+            id,
+            component,
+            draft: draft_fallback,
+            detection: detection_fallback,
+            purpose: purpose_fallback,
+            result: Err(ValidationFailure::Message(
+                "validation worker failed".to_owned(),
+            )),
+        };
+        self.spawn_job(
+            move || {
+                let result = run_validation_job(component, &draft_job, &detection_job);
+                Message::ValidationFinished {
+                    id,
+                    component,
+                    draft: draft_job,
+                    detection: detection_job,
+                    purpose: purpose_job,
+                    result,
+                }
+            },
+            fallback,
+        )
+    }
+
+    fn spawn_apply_job(
+        &mut self,
+        id: u64,
+        component: Component,
+        draft: Vec<u8>,
+        report: ValidationReport,
+        context: ApplyContext,
+    ) -> Task<Message> {
         let privileged = match component {
             Component::Greetd => Some(PrivilegedComponent::Greetd),
             Component::Regreet => Some(PrivilegedComponent::Regreet),
             _ => None,
         };
-        if let Some(privileged) = privileged
-            && let Some(parent) = path.parent()
-            && !privilege::directory_writable(parent)
-        {
-            return match privilege::apply_with_pkexec(
-                privileged, &path, &original, &draft, overwrite,
-            ) {
-                Ok(outcome) => (
-                    self.finish_apply(component, draft, report, outcome),
-                    ApplyStatus::Applied,
-                ),
-                Err(error) => {
-                    self.validation = Some(ValidationState {
-                        component,
-                        result: Err(error.clone()),
-                    });
-                    self.set_read_error(component, error);
-                    (Task::none(), ApplyStatus::Failed)
-                }
-            };
-        }
-        let report_for_apply = report.clone();
-        let result = apply::apply(&path, &original, &draft, overwrite, move |_| {
-            Ok(report_for_apply)
-        });
-        match result {
-            Ok(outcome) => (
-                self.finish_apply(component, draft, report, outcome),
-                ApplyStatus::Applied,
-            ),
-            Err(ApplyError::ExternalChange) => (
-                self.open_confirm(ConfirmKind::Overwrite(component)),
-                ApplyStatus::ExternalChange,
-            ),
-            Err(error) => {
-                self.validation = Some(ValidationState {
+        let path = context.path.clone();
+        let original = context.original.clone();
+        let overwrite = context.overwrite;
+        let draft_job = draft.clone();
+        let draft_fallback = draft.clone();
+        let report_job = report.clone();
+        let report_fallback = report.clone();
+        let context_fallback = context.clone();
+        let fallback = Message::ApplyFinished {
+            id,
+            component,
+            draft: draft_fallback,
+            report: report_fallback,
+            context: context_fallback,
+            result: ApplyJobResult::Failed("apply worker failed".to_owned()),
+        };
+        self.spawn_job(
+            move || {
+                let result = run_apply_job(
+                    &path,
+                    &original,
+                    &draft_job,
+                    overwrite,
+                    &report_job,
+                    privileged,
+                );
+                Message::ApplyFinished {
+                    id,
                     component,
-                    result: Err(error.to_string()),
-                });
-                self.set_read_error(component, error.to_string());
-                (Task::none(), ApplyStatus::Failed)
+                    draft: draft_job,
+                    report: report_job,
+                    context,
+                    result,
+                }
+            },
+            fallback,
+        )
+    }
+
+    fn begin_awww_runtime(
+        &mut self,
+        id: u64,
+        component: Component,
+        persisted: bool,
+        awww: PathBuf,
+        image: PathBuf,
+    ) -> Task<Message> {
+        self.pending_operations.insert(
+            component,
+            PendingOperation {
+                id,
+                phase: PendingPhase::Runtime,
+            },
+        );
+        let job_awww = awww;
+        let job_image = image;
+        let fallback = Message::AwwwRuntimeFinished {
+            id,
+            component,
+            persisted,
+            result: Err("wallpaper worker failed".to_owned()),
+        };
+        self.spawn_job(
+            move || {
+                let result = wallpaper::set(&job_awww, &job_image);
+                Message::AwwwRuntimeFinished {
+                    id,
+                    component,
+                    persisted,
+                    result,
+                }
+            },
+            fallback,
+        )
+    }
+
+    fn handle_validation_finished(
+        &mut self,
+        id: u64,
+        component: Component,
+        draft: Vec<u8>,
+        detection: Detection,
+        purpose: ValidationPurpose,
+        result: Result<ValidationReport, ValidationFailure>,
+    ) -> Task<Message> {
+        let Some(pending) = self.pending_operations.get(&component) else {
+            return Task::none();
+        };
+        if pending.id != id || pending.phase != PendingPhase::Validating {
+            return Task::none();
+        }
+        self.flush_component_draft(component);
+        let detection_matches = detection == self.detection;
+        match purpose {
+            ValidationPurpose::Validate => {
+                self.pending_operations.remove(&component);
+                let current_matches =
+                    detection_matches && self.editor_draft_matches(component, &draft);
+                match result {
+                    Ok(report) => {
+                        self.store_validation_result(component, &draft, &detection, &report);
+                        if current_matches {
+                            self.validation = Some(ValidationState {
+                                component,
+                                result: Ok(report),
+                            });
+                        }
+                    }
+                    Err(failure) => {
+                        let error = self.validation_failure_text(failure);
+                        if current_matches {
+                            self.validation = Some(ValidationState {
+                                component,
+                                result: Err(error),
+                            });
+                        }
+                    }
+                }
+                Task::none()
+            }
+            ValidationPurpose::Apply(context) => {
+                if !detection_matches {
+                    self.pending_operations.remove(&component);
+                    self.restore_request_after_abandon(context.request);
+                    return Task::none();
+                }
+                let draft_matches = self.editor_draft_matches(component, &draft);
+                match result {
+                    Ok(report) => {
+                        self.store_validation_result(component, &draft, &detection, &report);
+                        if !draft_matches {
+                            self.pending_operations.remove(&component);
+                            self.restore_request_after_abandon(context.request);
+                            return Task::none();
+                        }
+                        if !report.is_valid() {
+                            self.pending_operations.remove(&component);
+                            self.validation = Some(ValidationState {
+                                component,
+                                result: Ok(report),
+                            });
+                            let message = self.validation_error(component);
+                            self.handle_apply_request_failure(component, context.request, message);
+                            return Task::none();
+                        }
+                        let current_matches = self.form_error(component).is_none();
+                        if !current_matches {
+                            self.pending_operations.remove(&component);
+                            self.restore_request_after_abandon(context.request);
+                            return Task::none();
+                        }
+                        if let Some(pending) = self.pending_operations.get_mut(&component) {
+                            pending.phase = PendingPhase::Applying;
+                        }
+                        self.spawn_apply_job(id, component, draft, report, context)
+                    }
+                    Err(failure) => {
+                        self.pending_operations.remove(&component);
+                        if !draft_matches {
+                            self.restore_request_after_abandon(context.request);
+                            return Task::none();
+                        }
+                        let error = self.validation_failure_text(failure);
+                        self.validation = Some(ValidationState {
+                            component,
+                            result: Err(error.clone()),
+                        });
+                        self.set_read_error(component, error.clone());
+                        self.handle_apply_request_failure(component, context.request, Some(error));
+                        Task::none()
+                    }
+                }
             }
         }
+    }
+
+    fn handle_apply_finished(
+        &mut self,
+        id: u64,
+        component: Component,
+        draft: Vec<u8>,
+        report: ValidationReport,
+        context: ApplyContext,
+        result: ApplyJobResult,
+    ) -> Task<Message> {
+        let Some(pending) = self.pending_operations.get(&component) else {
+            return Task::none();
+        };
+        if pending.id != id || pending.phase != PendingPhase::Applying {
+            return Task::none();
+        }
+        self.pending_operations.remove(&component);
+        match result {
+            ApplyJobResult::Applied(outcome) => {
+                self.finish_apply(component, draft, report, outcome);
+                match context.request {
+                    ApplyRequest::AwwwApply { awww, image } => {
+                        self.begin_awww_runtime(id, component, true, awww, image)
+                    }
+                    ApplyRequest::AwwwConfirm { awww, image } => {
+                        let persisted = self
+                            .editors
+                            .get(&component)
+                            .is_some_and(|editor| !editor.dirty);
+                        if persisted {
+                            self.begin_awww_runtime(id, component, true, awww, image)
+                        } else {
+                            self.pending_awww = Some((awww, image));
+                            Task::none()
+                        }
+                    }
+                    ApplyRequest::AwwwRemove => {
+                        self.awww_notice = Some(self.tr("awww-removed", &[]));
+                        Task::none()
+                    }
+                    ApplyRequest::RaffiAddon { .. }
+                    | ApplyRequest::User
+                    | ApplyRequest::Overwrite => Task::none(),
+                }
+            }
+            ApplyJobResult::ExternalChange => {
+                match context.request {
+                    ApplyRequest::AwwwApply { awww, image } => {
+                        self.pending_awww = Some((awww, image));
+                    }
+                    ApplyRequest::AwwwConfirm { awww, image } => {
+                        self.pending_awww = Some((awww, image));
+                    }
+                    ApplyRequest::AwwwRemove
+                    | ApplyRequest::RaffiAddon { .. }
+                    | ApplyRequest::User
+                    | ApplyRequest::Overwrite => {}
+                }
+                self.open_confirm(ConfirmKind::Overwrite(component))
+            }
+            ApplyJobResult::Failed(error) => {
+                self.validation = Some(ValidationState {
+                    component,
+                    result: Err(error.clone()),
+                });
+                self.set_read_error(component, error.clone());
+                self.handle_apply_request_failure(component, context.request, Some(error));
+                Task::none()
+            }
+        }
+    }
+
+    fn handle_awww_runtime_finished(
+        &mut self,
+        id: u64,
+        component: Component,
+        persisted: bool,
+        result: Result<(), String>,
+    ) -> Task<Message> {
+        if self
+            .pending_operations
+            .get(&component)
+            .is_some_and(|pending| pending.id == id && pending.phase == PendingPhase::Runtime)
+        {
+            self.pending_operations.remove(&component);
+        }
+        match result {
+            Ok(()) => {
+                self.awww_error = None;
+                self.awww_notice = Some(if persisted {
+                    self.tr("awww-applied", &[])
+                } else {
+                    self.tr("awww-applied-runtime", &[])
+                });
+            }
+            Err(error) => {
+                self.awww_notice = None;
+                self.awww_error = Some(if persisted {
+                    self.tr("awww-runtime-failed", &[("error", error.as_str())])
+                } else {
+                    error
+                });
+            }
+        }
+        Task::none()
+    }
+
+    fn handle_apply_request_failure(
+        &mut self,
+        component: Component,
+        request: ApplyRequest,
+        message: Option<String>,
+    ) {
+        match request {
+            ApplyRequest::RaffiAddon {
+                draft,
+                dirty,
+                notice,
+            } => {
+                if let Some(editor) = self.editors.get_mut(&component) {
+                    editor.draft = draft;
+                    editor.dirty = dirty;
+                    editor.notice = notice;
+                }
+                self.rebuild_raffi_form();
+                let error = message.unwrap_or_else(|| self.tr("raffi-addon-failed", &[]));
+                self.set_raffi_error(&error);
+            }
+            ApplyRequest::AwwwApply { .. } | ApplyRequest::AwwwRemove => {
+                let error = message.unwrap_or_else(|| self.tr("awww-persist-failed", &[]));
+                self.awww_error = Some(error);
+            }
+            ApplyRequest::AwwwConfirm { awww, image } => {
+                self.pending_awww = Some((awww, image));
+            }
+            ApplyRequest::User | ApplyRequest::Overwrite => {}
+        }
+    }
+
+    fn restore_request_after_abandon(&mut self, request: ApplyRequest) {
+        if let ApplyRequest::AwwwConfirm { awww, image } = request {
+            self.pending_awww = Some((awww, image));
+        }
+    }
+
+    fn handle_apply_request_unchanged(
+        &mut self,
+        component: Component,
+        request: ApplyRequest,
+    ) -> Task<Message> {
+        match request {
+            ApplyRequest::AwwwApply { awww, image } => {
+                let id = self.allocate_operation_id();
+                self.begin_awww_runtime(id, component, true, awww, image)
+            }
+            ApplyRequest::AwwwRemove => {
+                self.awww_notice = Some(self.tr("awww-removed", &[]));
+                Task::none()
+            }
+            ApplyRequest::RaffiAddon { .. }
+            | ApplyRequest::AwwwConfirm { .. }
+            | ApplyRequest::User
+            | ApplyRequest::Overwrite => Task::none(),
+        }
+    }
+
+    fn apply_component(&mut self, component: Component, overwrite: bool) -> Task<Message> {
+        let request = if overwrite {
+            ApplyRequest::Overwrite
+        } else {
+            ApplyRequest::User
+        };
+        self.start_apply(component, overwrite, request)
+    }
+
+    fn start_apply(
+        &mut self,
+        component: Component,
+        overwrite: bool,
+        request: ApplyRequest,
+    ) -> Task<Message> {
+        self.flush_component_draft(component);
+        if self.is_pending_operation(component) {
+            self.restore_request_after_abandon(request);
+            return Task::none();
+        }
+        self.ensure_editor(component);
+        if let Some(error) = self.form_error(component).map(str::to_owned) {
+            self.handle_apply_request_failure(component, request, Some(error));
+            return Task::none();
+        }
+        let Some(editor) = self.editors.get(&component) else {
+            self.handle_apply_request_failure(component, request, None);
+            return Task::none();
+        };
+        if !editor.dirty && !overwrite {
+            return self.handle_apply_request_unchanged(component, request);
+        }
+        let path = match self.component_path(component) {
+            Ok(path) => path,
+            Err(error) => {
+                self.set_read_error(component, error);
+                self.handle_apply_request_failure(component, request, None);
+                return Task::none();
+            }
+        };
+        let original = editor.original.clone();
+        let draft = editor.draft.clone();
+        if let Some(report) = self.validation_cache_hit(component, &draft) {
+            if !report.is_valid() {
+                self.validation = Some(ValidationState {
+                    component,
+                    result: Ok(report),
+                });
+                let message = self.validation_error(component);
+                self.handle_apply_request_failure(component, request, message);
+                return Task::none();
+            }
+            let id = self.allocate_operation_id();
+            self.pending_operations.insert(
+                component,
+                PendingOperation {
+                    id,
+                    phase: PendingPhase::Applying,
+                },
+            );
+            let context = ApplyContext {
+                path,
+                original,
+                overwrite,
+                request,
+            };
+            return self.spawn_apply_job(id, component, draft, report, context);
+        }
+        let context = ApplyContext {
+            path,
+            original,
+            overwrite,
+            request,
+        };
+        let detection = self.detection.clone();
+        self.start_validation_job(
+            component,
+            draft,
+            detection,
+            ValidationPurpose::Apply(context),
+        )
     }
 
     fn validation_error(&self, component: Component) -> Option<String> {
@@ -3752,19 +4389,16 @@ impl App {
         }
     }
 
-    fn application_error(&self, component: Component) -> Option<String> {
-        self.form_error(component)
-            .map(str::to_owned)
-            .or_else(|| self.validation_error(component))
-    }
-
     fn finish_apply(
         &mut self,
         component: Component,
         draft: Vec<u8>,
         report: ValidationReport,
         outcome: ApplyOutcome,
-    ) -> Task<Message> {
+    ) -> bool {
+        self.flush_component_draft(component);
+        let current_matches =
+            self.editor_draft_matches(component, &draft) && self.form_error(component).is_none();
         let success = outcome.backup.as_ref().map_or_else(
             || self.tr("apply-success", &[]),
             |backup| {
@@ -3777,40 +4411,40 @@ impl App {
         let note = self.tr("apply-success-note", &[]);
         if let Some(editor) = self.editors.get_mut(&component) {
             editor.original = draft;
-            editor.draft = editor.original.clone();
-            editor.dirty = false;
+            if current_matches {
+                editor.draft = editor.original.clone();
+                editor.dirty = false;
+            } else {
+                editor.dirty = true;
+            }
             editor.read_error = None;
             editor.notice = Some(format!("{success} {note}"));
         }
-        self.validation = Some(ValidationState {
-            component,
-            result: Ok(report),
-        });
-        if component == Component::Ashell {
-            self.rebuild_ashell_form();
+        if current_matches {
+            self.validation = Some(ValidationState {
+                component,
+                result: Ok(report),
+            });
+            self.rebuild_component_form(component);
         }
-        if component == Component::Niri {
-            self.rebuild_niri_form();
+        current_matches
+    }
+
+    fn rebuild_component_form(&mut self, component: Component) {
+        match component {
+            Component::Ashell => self.rebuild_ashell_form(),
+            Component::Niri => self.rebuild_niri_form(),
+            Component::Greetd => self.rebuild_greetd_form(),
+            Component::Regreet => self.rebuild_regreet_form(),
+            Component::Veila => self.rebuild_veila_form(),
+            Component::Stasis => self.rebuild_stasis_form(),
+            Component::Raffi => self.rebuild_raffi_form(),
+            Component::Awww => {}
         }
-        if component == Component::Greetd {
-            self.rebuild_greetd_form();
-        }
-        if component == Component::Regreet {
-            self.rebuild_regreet_form();
-        }
-        if component == Component::Veila {
-            self.rebuild_veila_form();
-        }
-        if component == Component::Stasis {
-            self.rebuild_stasis_form();
-        }
-        if component == Component::Raffi {
-            self.rebuild_raffi_form();
-        }
-        Task::none()
     }
 
     fn rebuild_ashell_form(&mut self) {
+        self.draft_render_pending.remove(&Component::Ashell);
         let Some(editor) = self.editors.get(&Component::Ashell) else {
             self.ashell_form = None;
             return;
@@ -3818,27 +4452,46 @@ impl App {
         let source = String::from_utf8(editor.draft.clone());
         let form = match source {
             Ok(source) => match AshellConfig::parse(source) {
-                Ok(baseline) => AshellForm {
-                    values: baseline.values().clone(),
+                Ok(baseline) => {
+                    let values = baseline.values().clone();
+                    let render_cache = TomlRenderCache::from_values(&values).unwrap_or_default();
+                    AshellForm {
+                        baseline,
+                        values,
+                        render_cache,
+                        error: None,
+                    }
+                }
+                Err(error) => {
+                    let baseline = AshellConfig::parse("").expect("empty config parses");
+                    let values = AshellValues::default();
+                    let render_cache = TomlRenderCache::from_values(&values).unwrap_or_default();
+                    AshellForm {
+                        baseline,
+                        values,
+                        render_cache,
+                        error: Some(error.to_string()),
+                    }
+                }
+            },
+            Err(error) => {
+                let baseline = AshellConfig::parse("").expect("empty config parses");
+                let values = AshellValues::default();
+                let render_cache = TomlRenderCache::from_values(&values).unwrap_or_default();
+                AshellForm {
                     baseline,
-                    error: None,
-                },
-                Err(error) => AshellForm {
-                    baseline: AshellConfig::parse("").expect("empty config parses"),
-                    values: AshellValues::default(),
+                    values,
+                    render_cache,
                     error: Some(error.to_string()),
-                },
-            },
-            Err(error) => AshellForm {
-                baseline: AshellConfig::parse("").expect("empty config parses"),
-                values: AshellValues::default(),
-                error: Some(error.to_string()),
-            },
+                }
+            }
         };
         self.ashell_form = Some(form);
+        *self.form_cache_builds.entry(Component::Ashell).or_default() += 1;
     }
 
     fn rebuild_niri_form(&mut self) {
+        self.draft_render_pending.remove(&Component::Niri);
         let Some(editor) = self.editors.get(&Component::Niri) else {
             self.niri_form = None;
             return;
@@ -4730,13 +5383,37 @@ impl App {
     }
 
     fn render_niri_draft(&mut self) {
-        self.validation_cache = None;
-        let Some(form) = &mut self.niri_form else {
+        if self.niri_form.is_none() {
             return;
+        }
+        if self
+            .niri_form
+            .as_ref()
+            .is_some_and(|form| form.error.is_some())
+        {
+            self.flush_niri_draft(true);
+        } else {
+            self.draft_render_pending.insert(Component::Niri);
+        }
+    }
+
+    fn flush_niri_draft(&mut self, clear_error: bool) {
+        self.draft_render_pending.remove(&Component::Niri);
+        self.validation_cache = None;
+        *self.draft_render_count.entry(Component::Niri).or_default() += 1;
+        let result = {
+            let Some(form) = &self.niri_form else {
+                return;
+            };
+            niri::apply::apply_full(&form.baseline, &form.values)
         };
-        match niri::apply::apply_full(&form.baseline, &form.values) {
+        match result {
             Ok(draft) => {
-                form.error = None;
+                if let Some(form) = &mut self.niri_form
+                    && clear_error
+                {
+                    form.error = None;
+                }
                 if let Some(editor) = self.editors.get_mut(&Component::Niri) {
                     editor.draft = draft.into_bytes();
                     editor.dirty = editor.draft != editor.original;
@@ -4744,12 +5421,15 @@ impl App {
                 }
             }
             Err(error) => {
-                form.error = Some(error.to_string());
+                if let Some(form) = &mut self.niri_form {
+                    form.error = Some(error.to_string());
+                }
             }
         }
     }
 
     fn rebuild_greetd_form(&mut self) {
+        self.draft_render_pending.remove(&Component::Greetd);
         let Some(editor) = self.editors.get(&Component::Greetd) else {
             self.greetd_form = None;
             return;
@@ -4757,26 +5437,44 @@ impl App {
         let source = String::from_utf8(editor.draft.clone());
         let form = match source {
             Ok(source) => match GreetdConfig::parse(source) {
-                Ok(baseline) => GreetdForm {
-                    values: baseline.values().clone(),
+                Ok(baseline) => {
+                    let values = baseline.values().clone();
+                    let render_cache = TomlRenderCache::from_values(&values).unwrap_or_default();
+                    GreetdForm {
+                        baseline,
+                        values,
+                        render_cache,
+                        error: None,
+                    }
+                }
+                Err(error) => {
+                    let baseline =
+                        GreetdConfig::parse_unvalidated("").expect("empty greetd baseline parses");
+                    let values = GreetdValues::default();
+                    let render_cache = TomlRenderCache::from_values(&values).unwrap_or_default();
+                    GreetdForm {
+                        baseline,
+                        values,
+                        render_cache,
+                        error: Some(error.to_string()),
+                    }
+                }
+            },
+            Err(error) => {
+                let baseline =
+                    GreetdConfig::parse_unvalidated("").expect("empty greetd baseline parses");
+                let values = GreetdValues::default();
+                let render_cache = TomlRenderCache::from_values(&values).unwrap_or_default();
+                GreetdForm {
                     baseline,
-                    error: None,
-                },
-                Err(error) => GreetdForm {
-                    baseline: GreetdConfig::parse_unvalidated("")
-                        .expect("empty greetd baseline parses"),
-                    values: GreetdValues::default(),
+                    values,
+                    render_cache,
                     error: Some(error.to_string()),
-                },
-            },
-            Err(error) => GreetdForm {
-                baseline: GreetdConfig::parse_unvalidated("")
-                    .expect("empty greetd baseline parses"),
-                values: GreetdValues::default(),
-                error: Some(error.to_string()),
-            },
+                }
+            }
         };
         self.greetd_form = Some(form);
+        *self.form_cache_builds.entry(Component::Greetd).or_default() += 1;
     }
 
     fn update_greetd_text(&mut self, field: GreetdField, value: &str) {
@@ -4868,16 +5566,44 @@ impl App {
     }
 
     fn render_greetd_draft(&mut self) {
+        if self.greetd_form.is_none() {
+            return;
+        }
+        if self
+            .greetd_form
+            .as_ref()
+            .is_some_and(|form| form.error.is_some())
+        {
+            self.flush_greetd_draft(true);
+        } else {
+            self.draft_render_pending.insert(Component::Greetd);
+        }
+    }
+
+    fn flush_greetd_draft(&mut self, clear_error: bool) {
+        self.draft_render_pending.remove(&Component::Greetd);
         self.validation_cache = None;
+        *self
+            .draft_render_count
+            .entry(Component::Greetd)
+            .or_default() += 1;
         let result = {
-            let Some(form) = &self.greetd_form else {
+            let Some(form) = &mut self.greetd_form else {
                 return;
             };
-            greetd::apply::apply(&form.baseline, &form.values)
+            let GreetdForm {
+                baseline,
+                values,
+                render_cache,
+                ..
+            } = form;
+            greetd::apply::apply_cached(baseline, render_cache, values)
         };
         match result {
             Ok(draft) => {
-                if let Some(form) = &mut self.greetd_form {
+                if let Some(form) = &mut self.greetd_form
+                    && clear_error
+                {
                     form.error = None;
                 }
                 if let Some(editor) = self.editors.get_mut(&Component::Greetd) {
@@ -4895,6 +5621,7 @@ impl App {
     }
 
     fn rebuild_regreet_form(&mut self) {
+        self.draft_render_pending.remove(&Component::Regreet);
         let Some(editor) = self.editors.get(&Component::Regreet) else {
             self.regreet_form = None;
             return;
@@ -4919,12 +5646,19 @@ impl App {
             .iter()
             .flat_map(|env| env.iter().map(|(key, value)| (key.clone(), value.clone())))
             .collect();
+        let values = baseline.values().clone();
+        let render_cache = TomlRenderCache::from_values(&values).unwrap_or_default();
         self.regreet_form = Some(RegreetForm {
-            values: baseline.values().clone(),
+            values,
             baseline,
             env_rows,
+            render_cache,
             error,
         });
+        *self
+            .form_cache_builds
+            .entry(Component::Regreet)
+            .or_default() += 1;
     }
 
     fn update_regreet_text(&mut self, field: RegreetField, value: &str) {
@@ -5107,9 +5841,29 @@ impl App {
     }
 
     fn render_regreet_draft(&mut self) {
+        if self.regreet_form.is_none() {
+            return;
+        }
+        if self
+            .regreet_form
+            .as_ref()
+            .is_some_and(|form| form.error.is_some())
+        {
+            self.flush_regreet_draft(true);
+        } else {
+            self.draft_render_pending.insert(Component::Regreet);
+        }
+    }
+
+    fn flush_regreet_draft(&mut self, clear_error: bool) {
+        self.draft_render_pending.remove(&Component::Regreet);
         self.validation_cache = None;
+        *self
+            .draft_render_count
+            .entry(Component::Regreet)
+            .or_default() += 1;
         if let Some(form) = &mut self.regreet_form {
-            let env: std::collections::BTreeMap<String, String> = form
+            let env: BTreeMap<String, String> = form
                 .env_rows
                 .iter()
                 .filter(|(key, _)| !key.is_empty())
@@ -5118,14 +5872,22 @@ impl App {
             form.values.env = (!env.is_empty()).then_some(env);
         }
         let result = {
-            let Some(form) = &self.regreet_form else {
+            let Some(form) = &mut self.regreet_form else {
                 return;
             };
-            regreet::apply::apply(&form.baseline, &form.values)
+            let RegreetForm {
+                baseline,
+                values,
+                render_cache,
+                ..
+            } = form;
+            regreet::apply::apply_cached(baseline, render_cache, values)
         };
         match result {
             Ok(draft) => {
-                if let Some(form) = &mut self.regreet_form {
+                if let Some(form) = &mut self.regreet_form
+                    && clear_error
+                {
                     form.error = None;
                 }
                 if let Some(editor) = self.editors.get_mut(&Component::Regreet) {
@@ -5143,6 +5905,7 @@ impl App {
     }
 
     fn rebuild_veila_form(&mut self) {
+        self.draft_render_pending.remove(&Component::Veila);
         let Some(editor) = self.editors.get(&Component::Veila) else {
             self.veila_form = None;
             return;
@@ -5163,12 +5926,15 @@ impl App {
         };
         let values = baseline.values().clone();
         let json = serde_json::to_value(&values).unwrap_or(JsonValue::Null);
+        let render_cache = TomlRenderCache::from_values(&values).unwrap_or_default();
         self.veila_form = Some(VeilaForm {
             values,
             baseline,
             json,
+            render_cache,
             error,
         });
+        *self.form_cache_builds.entry(Component::Veila).or_default() += 1;
     }
 
     fn update_veila_text(&mut self, field: VeilaField, value: &str) {
@@ -5553,14 +6319,46 @@ impl App {
     }
 
     fn render_veila_draft(&mut self) {
-        self.validation_cache = None;
-        let Some(form) = &mut self.veila_form else {
+        if self.veila_form.is_none() {
             return;
+        }
+        if let Some(form) = &mut self.veila_form {
+            form.json = serde_json::to_value(&form.values).unwrap_or(JsonValue::Null);
+        }
+        if self
+            .veila_form
+            .as_ref()
+            .is_some_and(|form| form.error.is_some())
+        {
+            self.flush_veila_draft(true);
+        } else {
+            self.draft_render_pending.insert(Component::Veila);
+        }
+    }
+
+    fn flush_veila_draft(&mut self, clear_error: bool) {
+        self.draft_render_pending.remove(&Component::Veila);
+        self.validation_cache = None;
+        *self.draft_render_count.entry(Component::Veila).or_default() += 1;
+        let result = {
+            let Some(form) = &mut self.veila_form else {
+                return;
+            };
+            let VeilaForm {
+                baseline,
+                values,
+                render_cache,
+                ..
+            } = form;
+            veila::apply::apply_cached(baseline, render_cache, values)
         };
-        form.json = serde_json::to_value(&form.values).unwrap_or(JsonValue::Null);
-        match veila::apply::apply(&form.baseline, &form.values) {
+        match result {
             Ok(draft) => {
-                form.error = None;
+                if let Some(form) = &mut self.veila_form
+                    && clear_error
+                {
+                    form.error = None;
+                }
                 if let Some(editor) = self.editors.get_mut(&Component::Veila) {
                     editor.draft = draft.into_bytes();
                     editor.dirty = editor.draft != editor.original;
@@ -5568,12 +6366,15 @@ impl App {
                 }
             }
             Err(error) => {
-                form.error = Some(error.to_string());
+                if let Some(form) = &mut self.veila_form {
+                    form.error = Some(error.to_string());
+                }
             }
         }
     }
 
     fn rebuild_stasis_form(&mut self) {
+        self.draft_render_pending.remove(&Component::Stasis);
         let Some(editor) = self.editors.get(&Component::Stasis) else {
             self.stasis_form = None;
             return;
@@ -6042,7 +6843,26 @@ impl App {
     }
 
     fn render_stasis_draft(&mut self) {
+        let Some(form) = &self.stasis_form else {
+            return;
+        };
+        if form.baseline.is_none() {
+            return;
+        }
+        if form.error.is_some() {
+            self.flush_stasis_draft(true);
+        } else {
+            self.draft_render_pending.insert(Component::Stasis);
+        }
+    }
+
+    fn flush_stasis_draft(&mut self, clear_error: bool) {
+        self.draft_render_pending.remove(&Component::Stasis);
         self.validation_cache = None;
+        *self
+            .draft_render_count
+            .entry(Component::Stasis)
+            .or_default() += 1;
         let result = {
             let Some(form) = &self.stasis_form else {
                 return;
@@ -6054,7 +6874,9 @@ impl App {
         };
         match result {
             Ok(draft) => {
-                if let Some(form) = &mut self.stasis_form {
+                if let Some(form) = &mut self.stasis_form
+                    && clear_error
+                {
                     form.error = None;
                 }
                 if let Some(editor) = self.editors.get_mut(&Component::Stasis) {
@@ -6072,6 +6894,7 @@ impl App {
     }
 
     fn rebuild_raffi_form(&mut self) {
+        self.draft_render_pending.remove(&Component::Raffi);
         let Some(editor) = self.editors.get(&Component::Raffi) else {
             self.raffi_form = None;
             return;
@@ -6243,6 +7066,9 @@ impl App {
     }
 
     fn toggle_raffi_addon(&mut self, name: &str, enabled: bool) -> Task<Message> {
+        if self.is_pending_operation(Component::Raffi) {
+            return Task::none();
+        }
         self.ensure_editor(Component::Raffi);
         if self.form_error(Component::Raffi).is_some() {
             return Task::none();
@@ -6275,26 +7101,15 @@ impl App {
             editor.notice = None;
         }
         self.rebuild_raffi_form();
-        let (task, status) = self.apply_component_with_status(Component::Raffi, false);
-        if matches!(
-            status,
-            ApplyStatus::Blocked | ApplyStatus::ValidationFailed | ApplyStatus::Failed
-        ) {
-            let message = self
-                .application_error(Component::Raffi)
-                .unwrap_or_else(|| self.tr("raffi-addon-failed", &[]));
-            if let Some(editor) = self.editors.get_mut(&Component::Raffi)
-                && let Some((draft, dirty, notice)) = previous
-            {
-                editor.draft = draft;
-                editor.dirty = dirty;
-                editor.notice = notice;
-            }
-            self.rebuild_raffi_form();
-            self.set_raffi_error(&message);
-            return Task::none();
-        }
-        task
+        let request = match previous {
+            Some((draft, dirty, notice)) => ApplyRequest::RaffiAddon {
+                draft,
+                dirty,
+                notice,
+            },
+            None => ApplyRequest::User,
+        };
+        self.start_apply(Component::Raffi, false, request)
     }
 
     fn set_raffi_error(&mut self, message: &str) {
@@ -6348,7 +7163,24 @@ impl App {
     }
 
     fn render_raffi_draft(&mut self) {
+        if self.raffi_form.is_none() {
+            return;
+        }
+        if self
+            .raffi_form
+            .as_ref()
+            .is_some_and(|form| form.error.is_some())
+        {
+            self.flush_raffi_draft(true);
+        } else {
+            self.draft_render_pending.insert(Component::Raffi);
+        }
+    }
+
+    fn flush_raffi_draft(&mut self, clear_error: bool) {
+        self.draft_render_pending.remove(&Component::Raffi);
         self.validation_cache = None;
+        *self.draft_render_count.entry(Component::Raffi).or_default() += 1;
         let result = {
             let Some(form) = &self.raffi_form else {
                 return;
@@ -6357,7 +7189,9 @@ impl App {
         };
         match result {
             Ok(draft) => {
-                if let Some(form) = &mut self.raffi_form {
+                if let Some(form) = &mut self.raffi_form
+                    && clear_error
+                {
                     form.error = None;
                 }
                 if let Some(editor) = self.editors.get_mut(&Component::Raffi) {
@@ -6436,6 +7270,10 @@ impl App {
     }
 
     fn apply_awww(&mut self) -> Task<Message> {
+        if self.is_pending_operation(Component::Niri) || self.is_pending_operation(Component::Awww)
+        {
+            return Task::none();
+        }
         self.awww_notice = None;
         self.awww_error = None;
         self.pending_awww = None;
@@ -6457,11 +7295,11 @@ impl App {
         };
 
         let mut persisted = false;
-        let mut task = Task::none();
         if self.detection.is_available(Component::Niri) {
             self.ensure_editor(Component::Niri);
-            if let Some(error) = self.form_error(Component::Niri) {
-                self.awww_error = Some(error.to_owned());
+            self.flush_component_draft(Component::Niri);
+            if let Some(error) = self.form_error(Component::Niri).map(str::to_owned) {
+                self.awww_error = Some(error);
                 return Task::none();
             }
             let source = self
@@ -6481,29 +7319,11 @@ impl App {
                                         editor.dirty = editor.draft != editor.original;
                                         editor.notice = None;
                                     }
-                                    let (apply_task, status) =
-                                        self.apply_component_with_status(Component::Niri, false);
-                                    task = apply_task;
-                                    match status {
-                                        ApplyStatus::Applied | ApplyStatus::Unchanged => {
-                                            persisted = true;
-                                        }
-                                        ApplyStatus::ExternalChange => {
-                                            self.pending_awww = Some((awww, image));
-                                            return task;
-                                        }
-                                        ApplyStatus::Blocked
-                                        | ApplyStatus::ValidationFailed
-                                        | ApplyStatus::Failed => {
-                                            self.awww_error = Some(
-                                                self.application_error(Component::Niri)
-                                                    .unwrap_or_else(|| {
-                                                        self.tr("awww-persist-failed", &[])
-                                                    }),
-                                            );
-                                            return task;
-                                        }
-                                    }
+                                    return self.start_apply(
+                                        Component::Niri,
+                                        false,
+                                        ApplyRequest::AwwwApply { awww, image },
+                                    );
                                 }
                                 Err(error) => {
                                     self.awww_error = Some(error.to_string());
@@ -6526,23 +7346,15 @@ impl App {
             }
         }
 
-        if let Err(error) = wallpaper::set(&awww, &image) {
-            if persisted {
-                self.awww_error = Some(self.tr("awww-runtime-failed", &[("error", &error)]));
-            } else {
-                self.awww_error = Some(error);
-            }
-            return task;
-        }
-        self.awww_notice = Some(if persisted {
-            self.tr("awww-applied", &[])
-        } else {
-            self.tr("awww-applied-runtime", &[])
-        });
-        task
+        let id = self.allocate_operation_id();
+        self.begin_awww_runtime(id, Component::Awww, persisted, awww, image)
     }
 
     fn remove_awww(&mut self) -> Task<Message> {
+        if self.is_pending_operation(Component::Niri) || self.is_pending_operation(Component::Awww)
+        {
+            return Task::none();
+        }
         self.awww_notice = None;
         self.awww_error = None;
         self.pending_awww = None;
@@ -6551,8 +7363,9 @@ impl App {
             return Task::none();
         }
         self.ensure_editor(Component::Niri);
-        if let Some(error) = self.form_error(Component::Niri) {
-            self.awww_error = Some(error.to_owned());
+        self.flush_component_draft(Component::Niri);
+        if let Some(error) = self.form_error(Component::Niri).map(str::to_owned) {
+            self.awww_error = Some(error);
             return Task::none();
         }
         let source = self
@@ -6587,20 +7400,7 @@ impl App {
             editor.dirty = editor.draft != editor.original;
             editor.notice = None;
         }
-        let (task, status) = self.apply_component_with_status(Component::Niri, false);
-        match status {
-            ApplyStatus::Applied | ApplyStatus::Unchanged => {
-                self.awww_notice = Some(self.tr("awww-removed", &[]));
-            }
-            ApplyStatus::ExternalChange => return task,
-            ApplyStatus::Blocked | ApplyStatus::ValidationFailed | ApplyStatus::Failed => {
-                self.awww_error = Some(
-                    self.application_error(Component::Niri)
-                        .unwrap_or_else(|| self.tr("awww-persist-failed", &[])),
-                );
-            }
-        }
-        task
+        self.start_apply(Component::Niri, false, ApplyRequest::AwwwRemove)
     }
 
     fn open_apps(&mut self) {
@@ -6622,104 +7422,115 @@ impl App {
         self.apps_cache_loads = self.apps_cache_loads.saturating_add(1);
     }
 
-    fn apps_write(&mut self, mutate: impl FnOnce(&mut MimeappsValues)) {
+    fn apps_write(
+        &mut self,
+        mutate: impl FnOnce(&mut MimeappsValues) + Send + 'static,
+        notice: Option<String>,
+    ) -> Task<Message> {
+        if self.apps_write_pending.is_some() {
+            return Task::none();
+        }
         self.apps_notice = None;
         self.apps_error = None;
         let path = match &self.paths {
             Ok(paths) => paths.mimeapps.clone(),
             Err(error) => {
                 self.apps_error = Some(error.to_string());
-                return;
+                return Task::none();
             }
         };
-        let original = match guard::read(&path) {
-            Ok(original) => original,
-            Err(error) => {
-                self.apps_error = Some(error.to_string());
-                return;
-            }
+        let id = self.allocate_operation_id();
+        self.apps_write_pending = Some(id);
+        let mutate_job: Box<dyn FnOnce(&mut MimeappsValues) + Send> = Box::new(mutate);
+        let fallback = Message::AppsApplyFinished {
+            id,
+            notice: notice.clone(),
+            result: AppsApplyResult::Failed("apps apply worker failed".to_owned()),
         };
-        let source = match String::from_utf8(original.clone()) {
-            Ok(source) => source,
-            Err(_) => {
-                self.apps_error = Some(self.tr("apps-not-utf8", &[]));
-                return;
-            }
-        };
-        let config = match MimeappsConfig::parse(source) {
-            Ok(config) => config,
-            Err(error) => {
-                self.apps_error = Some(error.to_string());
-                return;
-            }
-        };
-        let mut values = config.values().clone();
-        mutate(&mut values);
-        let proposed = match mimeapps::apply(&config, &values) {
-            Ok(proposed) => proposed.into_bytes(),
-            Err(error) => {
-                self.apps_error = Some(error.to_string());
-                return;
-            }
-        };
-        let report = ValidationReport {
-            exit_code: Some(0),
-            stdout: String::new(),
-            stderr: String::new(),
-            truncated: false,
-        };
-        let apply_report = report.clone();
-        match apply::apply(&path, &original, &proposed, false, move |_| {
-            Ok(apply_report)
-        }) {
-            Ok(_) => {
-                self.apps_notice = Some(self.tr("apps-applied", &[]));
-                self.load_apps();
-            }
-            Err(ApplyError::ExternalChange) => {
-                self.apps_error = Some(self.tr("apps-external-change", &[]));
-            }
-            Err(error) => self.apps_error = Some(error.to_string()),
-        }
+        self.spawn_job(
+            move || {
+                let result = run_apps_write_job(&path, mutate_job);
+                Message::AppsApplyFinished { id, notice, result }
+            },
+            fallback,
+        )
     }
 
-    fn apps_set_role(&mut self, index: usize, desktop: &str) {
+    fn handle_apps_apply_finished(
+        &mut self,
+        id: u64,
+        notice: Option<String>,
+        result: AppsApplyResult,
+    ) -> Task<Message> {
+        if self.apps_write_pending != Some(id) {
+            return Task::none();
+        }
+        self.apps_write_pending = None;
+        match result {
+            AppsApplyResult::Applied(_) => {
+                self.apps_error = None;
+                self.apps_notice = Some(notice.unwrap_or_else(|| self.tr("apps-applied", &[])));
+                self.load_apps();
+            }
+            AppsApplyResult::ExternalChange => {
+                self.apps_notice = None;
+                self.apps_error = Some(self.tr("apps-external-change", &[]));
+            }
+            AppsApplyResult::Failed(error) => {
+                self.apps_notice = None;
+                self.apps_error = Some(error);
+            }
+            AppsApplyResult::NotUtf8 => {
+                self.apps_notice = None;
+                self.apps_error = Some(self.tr("apps-not-utf8", &[]));
+            }
+        }
+        Task::none()
+    }
+
+    fn apps_set_role(&mut self, index: usize, desktop: &str) -> Task<Message> {
         if let Err(error) = mimeapps::validate_desktop_id(desktop) {
             self.apps_error = Some(error);
-            return;
+            return Task::none();
         }
         let Some((_, keys)) = ROLES.get(index) else {
-            return;
+            return Task::none();
         };
         let keys: Vec<String> = keys.iter().map(|key| (*key).to_owned()).collect();
         let desktop = desktop.to_owned();
-        self.apps_write(move |values| {
-            for key in &keys {
-                values.defaults.insert(key.clone(), vec![desktop.clone()]);
-            }
-        });
+        self.apps_write(
+            move |values| {
+                for key in &keys {
+                    values.defaults.insert(key.clone(), vec![desktop.clone()]);
+                }
+            },
+            None,
+        )
     }
 
-    fn apps_reset_role(&mut self, index: usize) {
+    fn apps_reset_role(&mut self, index: usize) -> Task<Message> {
         let Some((_, keys)) = ROLES.get(index) else {
-            return;
+            return Task::none();
         };
         let keys: Vec<String> = keys.iter().map(|key| (*key).to_owned()).collect();
-        self.apps_write(move |values| {
-            for key in &keys {
-                values.defaults.remove(key);
-            }
-        });
+        self.apps_write(
+            move |values| {
+                for key in &keys {
+                    values.defaults.remove(key);
+                }
+            },
+            None,
+        )
     }
 
-    fn apps_set_type(&mut self, mime_type: &str, desktop: &str) {
+    fn apps_set_type(&mut self, mime_type: &str, desktop: &str) -> Task<Message> {
         if let Err(error) = mimeapps::validate_mime_type(mime_type) {
             self.apps_error = Some(error);
-            return;
+            return Task::none();
         }
         if let Err(error) = mimeapps::validate_desktop_id(desktop) {
             self.apps_error = Some(error);
-            return;
+            return Task::none();
         }
         let undeclared = self.apps_cache.as_ref().is_some_and(|cache| {
             cache
@@ -6736,21 +7547,22 @@ impl App {
                 &[("desktop", desktop.as_str()), ("mime", mime_type.as_str())],
             )
         });
-        self.apps_write(move |values| {
-            values.defaults.insert(mime_type, vec![desktop]);
-        });
-        if let Some(notice) = notice
-            && self.apps_error.is_none()
-        {
-            self.apps_notice = Some(notice);
-        }
+        self.apps_write(
+            move |values| {
+                values.defaults.insert(mime_type, vec![desktop]);
+            },
+            notice,
+        )
     }
 
-    fn apps_reset_type(&mut self, mime_type: &str) {
+    fn apps_reset_type(&mut self, mime_type: &str) -> Task<Message> {
         let mime_type = mime_type.to_owned();
-        self.apps_write(move |values| {
-            values.defaults.remove(&mime_type);
-        });
+        self.apps_write(
+            move |values| {
+                values.defaults.remove(&mime_type);
+            },
+            None,
+        )
     }
 
     fn update_ashell_text(&mut self, field: AshellField, value: &str) {
@@ -7856,16 +8668,44 @@ impl App {
     }
 
     fn render_ashell_draft(&mut self) {
+        if self.ashell_form.is_none() {
+            return;
+        }
+        if self
+            .ashell_form
+            .as_ref()
+            .is_some_and(|form| form.error.is_some())
+        {
+            self.flush_ashell_draft(true);
+        } else {
+            self.draft_render_pending.insert(Component::Ashell);
+        }
+    }
+
+    fn flush_ashell_draft(&mut self, clear_error: bool) {
+        self.draft_render_pending.remove(&Component::Ashell);
         self.validation_cache = None;
+        *self
+            .draft_render_count
+            .entry(Component::Ashell)
+            .or_default() += 1;
         let result = {
-            let Some(form) = &self.ashell_form else {
+            let Some(form) = &mut self.ashell_form else {
                 return;
             };
-            ashell::apply::apply(&form.baseline, &form.values)
+            let AshellForm {
+                baseline,
+                values,
+                render_cache,
+                ..
+            } = form;
+            ashell::apply::apply_cached(baseline, render_cache, values)
         };
         match result {
             Ok(draft) => {
-                if let Some(form) = &mut self.ashell_form {
+                if let Some(form) = &mut self.ashell_form
+                    && clear_error
+                {
                     form.error = None;
                 }
                 if let Some(editor) = self.editors.get_mut(&Component::Ashell) {
@@ -7889,7 +8729,7 @@ impl App {
     }
 
     fn any_dirty(&self) -> bool {
-        self.editors.values().any(|editor| editor.dirty)
+        self.editors.values().any(|editor| editor.dirty) || !self.draft_render_pending.is_empty()
     }
 
     fn set_language(&mut self, tag: &str) {
@@ -8107,7 +8947,8 @@ impl App {
         override_path: Option<&Path>,
     ) -> Element<'_, Message> {
         let editor = self.editors.get(&component);
-        let dirty = editor.is_some_and(|editor| editor.dirty);
+        let dirty = editor.is_some_and(|editor| editor.dirty)
+            || self.draft_render_pending.contains(&component);
         let mut items = column![
             text(self.component_name(component)).size(32),
             text(description.to_owned())
@@ -8142,23 +8983,24 @@ impl App {
     }
 
     fn view_editor_actions(&self, component: Component, dirty: bool) -> Element<'_, Message> {
+        let pending = self.is_pending_operation(component);
         let mut actions = row![
             button(text(self.tr("validate-current", &[])))
                 .style(theme::sidebar_button)
-                .on_press(Message::ValidateCurrent),
+                .on_press_maybe((!pending).then_some(Message::ValidateCurrent)),
             button(text(self.tr("apply", &[])))
                 .style(theme::primary_button)
-                .on_press_maybe(dirty.then_some(Message::Apply(component))),
+                .on_press_maybe((!pending && dirty).then_some(Message::Apply(component))),
             button(text(self.tr("reload", &[])))
                 .style(theme::sidebar_button)
-                .on_press(Message::Reload(component)),
+                .on_press_maybe((!pending).then_some(Message::Reload(component))),
         ]
         .spacing(8);
         if component == Component::Ashell {
             actions = actions.push(
                 button(text(self.tr("reset-defaults", &[])))
                     .style(theme::danger_button)
-                    .on_press(Message::ResetDefaults(component)),
+                    .on_press_maybe((!pending).then_some(Message::ResetDefaults(component))),
             );
         }
         actions.into()
@@ -9703,7 +10545,7 @@ impl App {
             );
         };
         let general = &form.values.general;
-        let dirty = self.is_dirty(Component::Raffi);
+        let dirty = self.is_dirty_for_view(Component::Raffi);
         let mut items = column![
             text(self.component_name(Component::Raffi)).size(32),
             text(self.tr("raffi-general", &[])).size(20),
@@ -10153,14 +10995,16 @@ impl App {
             ]
             .spacing(8),
         );
+        let pending = self.is_pending_operation(Component::Niri)
+            || self.is_pending_operation(Component::Awww);
         items = items.push(
             row![
                 button(text(self.tr("awww-apply", &[])))
                     .style(theme::primary_button)
-                    .on_press(Message::AwwwApply),
+                    .on_press_maybe((!pending).then_some(Message::AwwwApply)),
                 button(text(self.tr("awww-remove", &[])))
                     .style(theme::danger_button)
-                    .on_press(Message::AwwwRemove),
+                    .on_press_maybe((!pending).then_some(Message::AwwwRemove)),
             ]
             .spacing(8),
         );
@@ -10228,7 +11072,7 @@ impl App {
             );
         };
         let defaults = &form.values.default;
-        let dirty = self.is_dirty(Component::Stasis);
+        let dirty = self.is_dirty_for_view(Component::Stasis);
         let mut items = column![
             text(self.component_name(Component::Stasis)).size(32),
             text(self.tr("stasis-idle", &[])).size(20),
@@ -10587,7 +11431,7 @@ impl App {
         let battery = values.battery.as_ref();
         let fingerprint = values.fingerprint.as_ref();
         let weather = values.weather.as_ref();
-        let dirty = self.is_dirty(Component::Veila);
+        let dirty = self.is_dirty_for_view(Component::Veila);
         let mut items = column![
             text(self.component_name(Component::Veila)).size(32),
             text(self.tr("veila-theme", &[])).size(20),
@@ -12779,7 +13623,7 @@ impl App {
             .widget
             .as_ref()
             .and_then(|widget| widget.clock.as_ref());
-        let dirty = self.is_dirty(Component::Regreet);
+        let dirty = self.is_dirty_for_view(Component::Regreet);
         let mut items = column![
             text(self.component_name(Component::Regreet)).size(32),
             text(self.tr("regreet-session", &[])).size(20),
@@ -13037,7 +13881,7 @@ impl App {
         let general = values.general.as_ref();
         let default_session = values.default_session.as_ref();
         let initial_session = values.initial_session.as_ref();
-        let dirty = self.is_dirty(Component::Greetd);
+        let dirty = self.is_dirty_for_view(Component::Greetd);
         let mut items = column![
             text(self.component_name(Component::Greetd)).size(32),
             text(self.tr("greetd-terminal", &[])).size(20),
@@ -13307,7 +14151,7 @@ impl App {
             );
         };
         let values = &form.values;
-        let dirty = self.is_dirty(Component::Niri);
+        let dirty = self.is_dirty_for_view(Component::Niri);
         let mut items = column![
             text(self.component_name(Component::Niri)).size(32),
             text(self.tr("niri-layout", &[])).size(20),
@@ -15486,7 +16330,7 @@ impl App {
             );
         };
         let values = &form.values;
-        let dirty = self.is_dirty(Component::Ashell);
+        let dirty = self.is_dirty_for_view(Component::Ashell);
         let mut items = column![
             text(self.component_name(Component::Ashell)).size(32),
             text(self.tr("ashell-general", &[])).size(20),
@@ -17614,10 +18458,19 @@ impl App {
             }
         }
         if let Some(component) = self.section.component() {
-            if self.is_dirty(component) {
+            if self.is_dirty_for_view(component) {
                 parts.push(self.tr("dirty", &[]));
             }
-            if let Some(state) = &self.validation
+            if let Some(phase) = self.pending_phase(component) {
+                parts.push(self.tr(
+                    match phase {
+                        PendingPhase::Validating => "status-validating",
+                        PendingPhase::Applying => "status-applying",
+                        PendingPhase::Runtime => "status-runtime",
+                    },
+                    &[],
+                ));
+            } else if let Some(state) = &self.validation
                 && state.component == component
             {
                 parts.push(self.validation_text(state));
@@ -17638,10 +18491,161 @@ impl App {
     }
 
     fn subscription(&self) -> Subscription<Message> {
-        Subscription::batch([
+        let mut subscriptions = vec![
             window::close_events().map(Message::WindowClosed),
             window::close_requests().map(Message::WindowCloseRequested),
-        ])
+        ];
+        if !self.draft_render_pending.is_empty() {
+            subscriptions.push(
+                iced::time::every(Duration::from_millis(120)).map(|_| Message::FlushPendingDrafts),
+            );
+        }
+        Subscription::batch(subscriptions)
+    }
+}
+
+fn parse_validation_report(result: Result<(), String>) -> ValidationReport {
+    match result {
+        Ok(()) => ValidationReport {
+            exit_code: Some(0),
+            stdout: String::new(),
+            stderr: String::new(),
+            truncated: false,
+        },
+        Err(error) => ValidationReport {
+            exit_code: Some(1),
+            stdout: String::new(),
+            stderr: error,
+            truncated: false,
+        },
+    }
+}
+
+fn run_validation_job(
+    component: Component,
+    content: &[u8],
+    detection: &Detection,
+) -> Result<ValidationReport, ValidationFailure> {
+    match component {
+        Component::Ashell => {
+            let validator = detection
+                .ashell_validate
+                .as_deref()
+                .ok_or(ValidationFailure::MissingBinary("ashell-validate"))?;
+            validate::validate_ashell(validator, content)
+                .map_err(|error| ValidationFailure::Message(error.to_string()))
+        }
+        Component::Niri => {
+            let niri = detection
+                .niri
+                .as_deref()
+                .ok_or(ValidationFailure::MissingBinary("niri"))?;
+            validate::validate_niri(niri, content)
+                .map_err(|error| ValidationFailure::Message(error.to_string()))
+        }
+        Component::Raffi => {
+            let text = String::from_utf8_lossy(content);
+            Ok(parse_validation_report(
+                RaffiConfig::parse(text.as_ref())
+                    .map(|_| ())
+                    .map_err(|error| error.to_string()),
+            ))
+        }
+        Component::Stasis => {
+            let text = String::from_utf8_lossy(content);
+            Ok(parse_validation_report(
+                StasisConfig::parse(text.as_ref())
+                    .map(|_| ())
+                    .map_err(|error| error.to_string()),
+            ))
+        }
+        Component::Veila => {
+            let text = String::from_utf8_lossy(content);
+            Ok(parse_validation_report(
+                VeilaConfig::parse(text.as_ref())
+                    .map(|_| ())
+                    .map_err(|error| error.to_string()),
+            ))
+        }
+        Component::Regreet => {
+            let text = String::from_utf8_lossy(content);
+            Ok(parse_validation_report(
+                RegreetConfig::parse(text.as_ref())
+                    .map(|_| ())
+                    .map_err(|error| error.to_string()),
+            ))
+        }
+        Component::Greetd => {
+            let text = String::from_utf8_lossy(content);
+            Ok(parse_validation_report(
+                GreetdConfig::parse(text.as_ref())
+                    .map(|_| ())
+                    .map_err(|error| error.to_string()),
+            ))
+        }
+        Component::Awww => Ok(parse_validation_report(Ok(()))),
+    }
+}
+
+fn run_apps_write_job(
+    path: &Path,
+    mutate: Box<dyn FnOnce(&mut MimeappsValues) + Send>,
+) -> AppsApplyResult {
+    let original = match guard::read(path) {
+        Ok(original) => original,
+        Err(error) => return AppsApplyResult::Failed(error.to_string()),
+    };
+    let source = match String::from_utf8(original.clone()) {
+        Ok(source) => source,
+        Err(_) => return AppsApplyResult::NotUtf8,
+    };
+    let config = match MimeappsConfig::parse(source) {
+        Ok(config) => config,
+        Err(error) => return AppsApplyResult::Failed(error.to_string()),
+    };
+    let mut values = config.values().clone();
+    mutate(&mut values);
+    let proposed = match mimeapps::apply(&config, &values) {
+        Ok(proposed) => proposed.into_bytes(),
+        Err(error) => return AppsApplyResult::Failed(error.to_string()),
+    };
+    let report = ValidationReport {
+        exit_code: Some(0),
+        stdout: String::new(),
+        stderr: String::new(),
+        truncated: false,
+    };
+    match run_apply_job(path, &original, &proposed, false, &report, None) {
+        ApplyJobResult::Applied(outcome) => AppsApplyResult::Applied(outcome),
+        ApplyJobResult::ExternalChange => AppsApplyResult::ExternalChange,
+        ApplyJobResult::Failed(error) => AppsApplyResult::Failed(error),
+    }
+}
+
+fn run_apply_job(
+    path: &Path,
+    original: &[u8],
+    draft: &[u8],
+    overwrite: bool,
+    report: &ValidationReport,
+    privileged: Option<PrivilegedComponent>,
+) -> ApplyJobResult {
+    if let Some(privileged) = privileged
+        && let Some(parent) = path.parent()
+        && !privilege::directory_writable(parent)
+    {
+        return match privilege::apply_with_pkexec(privileged, path, original, draft, overwrite) {
+            Ok(outcome) => ApplyJobResult::Applied(outcome),
+            Err(error) => ApplyJobResult::Failed(error),
+        };
+    }
+    let report_for_apply = report.clone();
+    match apply::apply(path, original, draft, overwrite, move |_| {
+        Ok(report_for_apply)
+    }) {
+        Ok(outcome) => ApplyJobResult::Applied(outcome),
+        Err(ApplyError::ExternalChange) => ApplyJobResult::ExternalChange,
+        Err(error) => ApplyJobResult::Failed(error.to_string()),
     }
 }
 

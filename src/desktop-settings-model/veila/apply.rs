@@ -3,6 +3,7 @@
 use super::read::{VeilaConfig, validate_rendered};
 use super::values::VeilaValues;
 use crate::error::Error;
+use crate::toml::{TomlRenderCache, apply_checked_cached};
 
 /// Render values into the Veila document, changing only differing keys.
 pub fn apply(config: &VeilaConfig, values: &VeilaValues) -> Result<String, Error> {
@@ -13,6 +14,15 @@ pub fn apply(config: &VeilaConfig, values: &VeilaValues) -> Result<String, Error
     let rendered = crate::toml::render(&config.document, &config.values, values)?;
     validate_rendered(&rendered)?;
     Ok(rendered)
+}
+
+/// Render values using a cached serialized baseline document.
+pub fn apply_cached(
+    config: &VeilaConfig,
+    cache: &mut TomlRenderCache,
+    values: &VeilaValues,
+) -> Result<String, Error> {
+    apply_checked_cached(config, cache, values, validate, validate_rendered)
 }
 
 fn validate(values: &VeilaValues) -> Result<(), Error> {

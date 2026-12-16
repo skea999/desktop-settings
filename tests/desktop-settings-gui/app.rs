@@ -1,15 +1,16 @@
 //! GUI state and CLI argument tests. Tests live outside `src/` by policy.
 
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use desktop_settings_core::detect::{Component, Detection};
 use desktop_settings_gui::app::{
     AshellField, ButtonField, ConfirmKind, CustomModuleField, GreetdField, NiriAnimationField,
     NiriAnimationKind, NiriEnvField, NiriField, NiriLayerRuleField, NiriLayoutField,
     NiriOutputField, NiriRecentBindField, NiriRuleMatchField, NiriWindowRuleField,
-    NiriWorkspaceField, RaffiField, RegreetField, StasisActionField, StasisActionScope,
-    StasisField, StasisListKind, VeilaField, VeilaListKind, WebSearchField, WindowKind,
-    page_bounds,
+    NiriWorkspaceField, PendingPhase, RaffiField, RegreetField, StasisActionField,
+    StasisActionScope, StasisField, StasisListKind, VeilaField, VeilaListKind, WebSearchField,
+    WindowKind, page_bounds,
 };
 use desktop_settings_gui::{App, Args, Message, Section};
 use desktop_settings_model::ashell::AshellConfig;
@@ -5622,4 +5623,708 @@ fn stasis_profile_rename_rejects_reserved_and_injected_names() {
         let _ = app.update(Message::Apply(Component::Stasis));
         assert_eq!(std::fs::read(&path).expect("read unchanged"), source);
     }
+}
+
+#[cfg(unix)]
+fn slow_validator(name: &str, delay: &str) -> (PathBuf, PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = temp_root(name);
+    let marker = directory.join("calls");
+    let script = directory.join("ashell-validate");
+    let body = format!(
+        "#!/bin/sh\nprintf x >> '{}'\nsleep {delay}\necho '{{\"valid\":true,\"errors\":[],\"warnings\":[]}}'\n",
+        marker.display()
+    );
+    std::fs::write(&script, body).expect("write slow validator");
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))
+        .expect("chmod slow validator");
+    (script, marker)
+}
+
+#[cfg(unix)]
+#[test]
+fn slow_validator_does_not_block_update_and_blocks_duplicates() {
+    let (script, marker) = slow_validator("async-slow-validator", "0.3");
+    let path = temp_config("async-slow-config", b"position = \"Top\"\n");
+    let mut args = args();
+    args.ashell_config = Some(path.clone());
+    let detection = Detection {
+        ashell: Some(PathBuf::from("/bin/ashell")),
+        ashell_validate: Some(script),
+        ..Detection::default()
+    };
+    let mut app = App::for_test_threaded(args, detection);
+    let _ = app.update(Message::SelectComponent(Component::Ashell));
+    let _ = app.update(Message::AshellText(
+        AshellField::Position,
+        "Bottom".to_owned(),
+    ));
+
+    let started = Instant::now();
+    let _ = app.update(Message::Apply(Component::Ashell));
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed < Duration::from_millis(200),
+        "apply blocked update for {elapsed:?}"
+    );
+    assert_eq!(
+        app.pending_phase(Component::Ashell),
+        Some(PendingPhase::Validating)
+    );
+    let _ = app.update(Message::Apply(Component::Ashell));
+    let _ = app.update(Message::ValidateCurrent);
+    assert_eq!(
+        app.pending_phase(Component::Ashell),
+        Some(PendingPhase::Validating),
+        "duplicate operations must be ignored while pending"
+    );
+
+    let mut steps = 0;
+    while app.is_pending_operation(Component::Ashell) {
+        assert!(
+            app.wait_for_operation(Duration::from_secs(5)),
+            "async operation timed out"
+        );
+        steps += 1;
+        assert!(steps < 5, "unexpected extra async steps: {steps}");
+    }
+    assert_eq!(
+        validation_calls(&marker),
+        1,
+        "duplicate apply/validate must not spawn extra validators"
+    );
+    assert!(!app.is_dirty(Component::Ashell));
+    assert_eq!(
+        std::fs::read(&path).expect("read applied config"),
+        b"position = \"Bottom\"\n"
+    );
+    assert!(app.pending_phase(Component::Ashell).is_none());
+}
+
+#[cfg(unix)]
+#[test]
+fn async_validation_errors_associate_with_component_and_apply_completes() {
+    let ashell_path = temp_config("deferred-ashell", b"position = \"Top\"\n");
+    let niri_path = temp_niri("deferred-niri", b"layout {\n    gaps 8\n}\n");
+    let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut args = args();
+    args.ashell_config = Some(ashell_path.clone());
+    args.niri_config = Some(niri_path.clone());
+    let detection = Detection {
+        ashell: Some(PathBuf::from("/bin/ashell")),
+        ashell_validate: Some(PathBuf::from("/nonexistent/desktop-settings-validator")),
+        niri: Some(workspace.join("tests/desktop-settings-cli/fixtures/fake-bin/niri")),
+        ..Detection::default()
+    };
+    let mut app = App::for_test_deferred(args, detection);
+    let _ = app.update(Message::SelectComponent(Component::Ashell));
+    let _ = app.update(Message::AshellText(
+        AshellField::Position,
+        "Bottom".to_owned(),
+    ));
+    let _ = app.update(Message::Apply(Component::Ashell));
+    assert_eq!(
+        app.pending_phase(Component::Ashell),
+        Some(PendingPhase::Validating)
+    );
+    let _ = app.update(Message::SelectComponent(Component::Niri));
+    let _ = app.update(Message::NiriText(NiriField::LayoutGaps, "12".to_owned()));
+    let _ = app.update(Message::Apply(Component::Niri));
+    assert_eq!(
+        app.pending_phase(Component::Niri),
+        Some(PendingPhase::Validating)
+    );
+    let _ = app.update(Message::Apply(Component::Niri));
+
+    assert!(app.run_next_operation());
+    let state = app.validation().expect("ashell validation error");
+    assert_eq!(state.component, Component::Ashell);
+    assert!(state.result.is_err());
+    assert!(app.pending_phase(Component::Ashell).is_none());
+    assert_eq!(
+        app.pending_phase(Component::Niri),
+        Some(PendingPhase::Validating)
+    );
+    assert_eq!(
+        std::fs::read(&ashell_path).expect("read unchanged ashell"),
+        b"position = \"Top\"\n"
+    );
+
+    assert!(app.run_next_operation());
+    assert_eq!(
+        app.pending_phase(Component::Niri),
+        Some(PendingPhase::Applying)
+    );
+    assert!(app.run_next_operation());
+    assert!(!app.is_pending_operation(Component::Niri));
+    let state = app.validation().expect("niri validation state");
+    assert_eq!(state.component, Component::Niri);
+    assert!(state.result.as_ref().is_ok_and(|report| report.is_valid()));
+    assert!(
+        std::fs::read_to_string(&niri_path)
+            .expect("read applied niri")
+            .contains("gaps 12")
+    );
+    assert!(
+        !app.run_next_operation(),
+        "duplicate apply must not queue extra work"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn async_overwrite_confirmation_reuses_validation_and_writes_draft() {
+    let (script, marker) = counting_validator("deferred-overwrite");
+    let path = temp_config("deferred-overwrite-config", b"position = \"Top\"\n");
+    let mut args = args();
+    args.ashell_config = Some(path.clone());
+    let detection = Detection {
+        ashell: Some(PathBuf::from("/bin/ashell")),
+        ashell_validate: Some(script),
+        ..Detection::default()
+    };
+    let mut app = App::for_test_deferred(args, detection);
+    let _ = app.update(Message::SelectComponent(Component::Ashell));
+    let _ = app.update(Message::AshellText(
+        AshellField::Position,
+        "Bottom".to_owned(),
+    ));
+    std::fs::write(&path, b"position = \"Left\"\n").expect("external write");
+
+    let _ = app.update(Message::Apply(Component::Ashell));
+    assert!(app.run_next_operation());
+    assert_eq!(
+        app.pending_phase(Component::Ashell),
+        Some(PendingPhase::Applying)
+    );
+    assert!(app.run_next_operation());
+    assert!(app.pending_phase(Component::Ashell).is_none());
+    assert!(app.is_dirty(Component::Ashell));
+    assert_eq!(
+        std::fs::read(&path).expect("read external change"),
+        b"position = \"Left\"\n"
+    );
+    assert_eq!(validation_calls(&marker), 1);
+
+    let confirm = confirm_window(&mut app, ConfirmKind::Overwrite(Component::Ashell));
+    let _ = app.update(Message::Confirm(confirm));
+    assert_eq!(
+        app.pending_phase(Component::Ashell),
+        Some(PendingPhase::Applying),
+        "overwrite cache hit applies asynchronously"
+    );
+    assert!(app.run_next_operation());
+    assert_eq!(
+        validation_calls(&marker),
+        1,
+        "overwrite confirmation reuses cached validation"
+    );
+    assert_eq!(
+        std::fs::read(&path).expect("read overwritten config"),
+        b"position = \"Bottom\"\n"
+    );
+    assert!(!app.is_dirty(Component::Ashell));
+}
+
+#[cfg(unix)]
+#[test]
+fn deferred_draft_rendering_coalesces_edits_and_flushes_before_apply() {
+    let (script, _marker) = counting_validator("debounce-draft");
+    let path = temp_config("debounce-draft-config", b"position = \"Top\"\n");
+    let mut args = args();
+    args.ashell_config = Some(path.clone());
+    let detection = Detection {
+        ashell: Some(PathBuf::from("/bin/ashell")),
+        ashell_validate: Some(script),
+        ..Detection::default()
+    };
+    let mut app = App::for_test_deferred(args, detection);
+    let _ = app.update(Message::SelectComponent(Component::Ashell));
+    for value in ["Bottom", "Left", "Right"] {
+        let _ = app.update(Message::AshellText(AshellField::Position, value.to_owned()));
+    }
+    assert!(app.draft_render_pending(Component::Ashell));
+    assert_eq!(
+        app.draft_render_count(Component::Ashell),
+        0,
+        "rapid edits must not render per keystroke"
+    );
+    let _ = app.update(Message::FlushPendingDrafts);
+    assert!(!app.draft_render_pending(Component::Ashell));
+    assert_eq!(
+        app.draft_render_count(Component::Ashell),
+        1,
+        "debounced flush renders once"
+    );
+    let draft = String::from_utf8(app.draft(Component::Ashell).unwrap().to_vec()).unwrap();
+    assert!(draft.contains("Right"), "{draft}");
+    assert!(!draft.contains("Bottom"), "{draft}");
+    assert!(app.is_dirty(Component::Ashell));
+
+    let _ = app.update(Message::AshellText(
+        AshellField::Position,
+        "Bottom".to_owned(),
+    ));
+    assert_eq!(app.draft_render_count(Component::Ashell), 1);
+    let _ = app.update(Message::Apply(Component::Ashell));
+    assert!(
+        !app.draft_render_pending(Component::Ashell),
+        "apply must flush pending draft"
+    );
+    let draft = String::from_utf8(app.draft(Component::Ashell).unwrap().to_vec()).unwrap();
+    assert!(draft.contains("Bottom"), "{draft}");
+    let mut steps = 0;
+    while app.run_next_operation() {
+        steps += 1;
+        assert!(steps < 5, "unexpected extra operations: {steps}");
+    }
+    assert!(steps >= 2, "validation and apply must both run");
+    assert_eq!(
+        std::fs::read(&path).expect("read applied config"),
+        b"position = \"Bottom\"\n"
+    );
+    assert!(!app.is_dirty(Component::Ashell));
+}
+
+#[cfg(unix)]
+#[test]
+fn debounced_rendering_preserves_invalid_input_error_until_recovery() {
+    let (script, _marker) = counting_validator("debounce-invalid");
+    let source = b"language = \"en-US\"\n\n[system_info]\nindicators = [\"Cpu\"]\n";
+    let path = temp_config("debounce-invalid-config", source);
+    let mut args = args();
+    args.ashell_config = Some(path.clone());
+    let detection = Detection {
+        ashell: Some(PathBuf::from("/bin/ashell")),
+        ashell_validate: Some(script),
+        ..Detection::default()
+    };
+    let mut app = App::for_test_deferred(args, detection);
+    let _ = app.update(Message::SelectComponent(Component::Ashell));
+    let _ = app.update(Message::AshellText(
+        AshellField::Language,
+        "it-IT".to_owned(),
+    ));
+    assert_eq!(app.draft_render_count(Component::Ashell), 0);
+    let _ = app.update(Message::AshellText(
+        AshellField::SystemIndicators,
+        "[broken".to_owned(),
+    ));
+    assert!(app.draft_render_pending(Component::Ashell));
+    let _ = app.update(Message::FlushPendingDrafts);
+    assert!(!app.draft_render_pending(Component::Ashell));
+    assert!(
+        app.form_error(Component::Ashell).is_some(),
+        "invalid input error must survive debounced flush"
+    );
+    let draft = String::from_utf8(app.draft(Component::Ashell).unwrap().to_vec()).unwrap();
+    assert!(draft.contains("it-IT"), "{draft}");
+    assert!(draft.contains("Cpu"), "{draft}");
+    assert!(!draft.contains("broken"), "{draft}");
+
+    let _ = app.update(Message::Apply(Component::Ashell));
+    assert!(
+        app.pending_phase(Component::Ashell).is_none(),
+        "invalid form must block apply before spawning work"
+    );
+    assert!(!app.run_next_operation());
+    assert_eq!(std::fs::read(&path).expect("read unchanged"), source);
+
+    let _ = app.update(Message::AshellText(
+        AshellField::SystemIndicators,
+        "[\"Cpu\", \"Memory\"]".to_owned(),
+    ));
+    assert!(app.form_error(Component::Ashell).is_none());
+    let draft = String::from_utf8(app.draft(Component::Ashell).unwrap().to_vec()).unwrap();
+    assert!(draft.contains("it-IT"), "{draft}");
+    assert!(draft.contains("Memory"), "{draft}");
+    let _ = app.update(Message::Apply(Component::Ashell));
+    let mut steps = 0;
+    while app.run_next_operation() {
+        steps += 1;
+        assert!(steps < 5, "unexpected extra operations: {steps}");
+    }
+    let rendered = std::fs::read_to_string(&path).expect("read recovered config");
+    assert!(rendered.contains("it-IT"), "{rendered}");
+    assert!(rendered.contains("Memory"), "{rendered}");
+}
+
+#[cfg(unix)]
+#[test]
+fn pending_apply_aborts_when_draft_changes_during_validation() {
+    let (script, _marker) = counting_validator("stale-validation");
+    let path = temp_config("stale-validation-config", b"position = \"Top\"\n");
+    let mut args = args();
+    args.ashell_config = Some(path.clone());
+    let detection = Detection {
+        ashell: Some(PathBuf::from("/bin/ashell")),
+        ashell_validate: Some(script),
+        ..Detection::default()
+    };
+    let mut app = App::for_test_deferred(args, detection);
+    let _ = app.update(Message::SelectComponent(Component::Ashell));
+    let _ = app.update(Message::AshellText(
+        AshellField::Position,
+        "Bottom".to_owned(),
+    ));
+    let _ = app.update(Message::Apply(Component::Ashell));
+    assert_eq!(
+        app.pending_phase(Component::Ashell),
+        Some(PendingPhase::Validating)
+    );
+    let _ = app.update(Message::AshellText(
+        AshellField::Position,
+        "Left".to_owned(),
+    ));
+
+    assert!(app.run_next_operation());
+    assert!(app.pending_phase(Component::Ashell).is_none());
+    assert!(
+        !app.run_next_operation(),
+        "stale snapshot must not start an apply job"
+    );
+    assert_eq!(
+        std::fs::read(&path).expect("read unchanged"),
+        b"position = \"Top\"\n"
+    );
+
+    let _ = app.update(Message::Apply(Component::Ashell));
+    let mut steps = 0;
+    while app.run_next_operation() {
+        steps += 1;
+        assert!(steps < 5, "unexpected extra operations: {steps}");
+    }
+    assert_eq!(
+        std::fs::read(&path).expect("read applied newer draft"),
+        b"position = \"Left\"\n"
+    );
+    assert!(!app.is_dirty(Component::Ashell));
+}
+
+#[cfg(unix)]
+#[test]
+fn applying_newer_edits_after_apply_completes_preserves_dirty_draft() {
+    let (script, _marker) = counting_validator("stale-apply-write");
+    let path = temp_config("stale-apply-write-config", b"position = \"Top\"\n");
+    let mut args = args();
+    args.ashell_config = Some(path.clone());
+    let detection = Detection {
+        ashell: Some(PathBuf::from("/bin/ashell")),
+        ashell_validate: Some(script),
+        ..Detection::default()
+    };
+    let mut app = App::for_test_deferred(args, detection);
+    let _ = app.update(Message::SelectComponent(Component::Ashell));
+    let _ = app.update(Message::AshellText(
+        AshellField::Position,
+        "Bottom".to_owned(),
+    ));
+    let _ = app.update(Message::Apply(Component::Ashell));
+    assert!(app.run_next_operation());
+    assert_eq!(
+        app.pending_phase(Component::Ashell),
+        Some(PendingPhase::Applying)
+    );
+    let _ = app.update(Message::AshellText(
+        AshellField::Position,
+        "Right".to_owned(),
+    ));
+
+    assert!(app.run_next_operation());
+    assert!(app.pending_phase(Component::Ashell).is_none());
+    assert_eq!(
+        std::fs::read(&path).expect("read applied snapshot"),
+        b"position = \"Bottom\"\n"
+    );
+    assert!(
+        app.is_dirty(Component::Ashell),
+        "newer edit must stay dirty after apply completion"
+    );
+    let draft = String::from_utf8(app.draft(Component::Ashell).unwrap().to_vec()).unwrap();
+    assert!(draft.contains("Right"), "{draft}");
+    assert!(!draft.contains("Bottom"), "{draft}");
+}
+
+#[test]
+fn deferred_apps_write_completes_after_update() {
+    let mimeapps = temp_config("apps-deferred", b"");
+    let mut args = args();
+    args.mimeapps_config = Some(mimeapps.clone());
+    let detection = Detection {
+        niri: Some(PathBuf::from("/bin/niri")),
+        ..Detection::default()
+    };
+    let mut app = App::for_test_deferred(args, detection);
+    let _ = app.update(Message::OpenApps);
+    let _ = app.update(Message::AppsSetRole(0, "firefox.desktop".to_owned()));
+    assert_eq!(
+        std::fs::read_to_string(&mimeapps).expect("read before worker"),
+        ""
+    );
+    let _ = app.update(Message::AppsSetRole(0, "other.desktop".to_owned()));
+    assert!(
+        app.run_next_operation(),
+        "deferred apps apply job must be queued"
+    );
+    assert!(!app.run_next_operation(), "duplicate write must be ignored");
+    let rendered = std::fs::read_to_string(&mimeapps).expect("read after worker");
+    assert!(rendered.contains("text/html=firefox.desktop"), "{rendered}");
+    assert!(!rendered.contains("other.desktop"), "{rendered}");
+}
+
+#[cfg(unix)]
+#[test]
+fn toml_form_cache_ashell_reuses_and_invalidates_on_lifecycle() {
+    let source = b"# keep\nunknown_key = 7\nposition = \"Top\"\n";
+    let (script, _marker) = counting_validator("toml-cache-ashell");
+    let path = temp_config("toml-cache-ashell-config", source);
+    let mut args = args();
+    args.ashell_config = Some(path.clone());
+    let detection = Detection {
+        ashell: Some(PathBuf::from("/bin/ashell")),
+        ashell_validate: Some(script),
+        ..Detection::default()
+    };
+    let mut app = App::for_test(args, detection);
+    let _ = app.update(Message::SelectComponent(Component::Ashell));
+    assert_eq!(app.form_cache_builds(Component::Ashell), 1);
+
+    for (value, expected) in [
+        ("Bottom", "# keep\nunknown_key = 7\nposition = \"Bottom\"\n"),
+        ("Left", "# keep\nunknown_key = 7\nposition = \"Left\"\n"),
+    ] {
+        let _ = app.update(Message::AshellText(AshellField::Position, value.to_owned()));
+        let _ = app.update(Message::FlushPendingDrafts);
+        assert_eq!(app.form_cache_builds(Component::Ashell), 1);
+        let draft = String::from_utf8(app.draft(Component::Ashell).unwrap().to_vec()).unwrap();
+        assert_eq!(draft, expected);
+    }
+
+    let _ = app.update(Message::SetLanguage("it-IT".to_owned()));
+    let _ = app.update(Message::ShowOverview);
+    let _ = app.update(Message::SelectComponent(Component::Ashell));
+    assert_eq!(
+        app.form_cache_builds(Component::Ashell),
+        1,
+        "language and component switches must keep the baseline cache"
+    );
+    let _ = app.update(Message::AshellText(
+        AshellField::Position,
+        "Right".to_owned(),
+    ));
+    let _ = app.update(Message::FlushPendingDrafts);
+    assert_eq!(app.form_cache_builds(Component::Ashell), 1);
+
+    let _ = app.update(Message::Reload(Component::Ashell));
+    assert_eq!(app.form_cache_builds(Component::Ashell), 2);
+    let draft = String::from_utf8(app.draft(Component::Ashell).unwrap().to_vec()).unwrap();
+    assert_eq!(draft, String::from_utf8_lossy(source));
+
+    let _ = app.update(Message::AshellText(
+        AshellField::Position,
+        "Bottom".to_owned(),
+    ));
+    let _ = app.update(Message::Apply(Component::Ashell));
+    assert_eq!(app.form_cache_builds(Component::Ashell), 3);
+    assert!(!app.is_dirty(Component::Ashell));
+    assert_eq!(
+        std::fs::read(&path).expect("read applied ashell"),
+        b"# keep\nunknown_key = 7\nposition = \"Bottom\"\n"
+    );
+
+    std::fs::write(&path, b"# external\nposition = \"External\"\n").expect("external write");
+    let _ = app.update(Message::AshellText(
+        AshellField::Position,
+        "Right".to_owned(),
+    ));
+    let _ = app.update(Message::Apply(Component::Ashell));
+    assert_eq!(app.form_cache_builds(Component::Ashell), 3);
+    assert!(app.is_dirty(Component::Ashell));
+    assert_eq!(
+        std::fs::read(&path).expect("read external"),
+        b"# external\nposition = \"External\"\n"
+    );
+    let confirm = confirm_window(&mut app, ConfirmKind::Overwrite(Component::Ashell));
+    let _ = app.update(Message::Confirm(confirm));
+    assert_eq!(app.form_cache_builds(Component::Ashell), 4);
+    assert!(!app.is_dirty(Component::Ashell));
+    assert_eq!(
+        std::fs::read(&path).expect("read overwritten"),
+        b"# keep\nunknown_key = 7\nposition = \"Right\"\n"
+    );
+}
+
+#[test]
+fn toml_form_cache_greetd_reuses_cache_and_retains_invalid_draft() {
+    let source = b"# greetd keep\n[terminal]\nvt = 1\n\n[default_session]\ncommand = \"agreety --cmd /bin/sh\"\nuser = \"greeter\"\nunknown_key = \"keep\"\n";
+    let path = temp_config("toml-cache-greetd-config", source);
+    let mut args = args();
+    args.greetd_config = Some(path.clone());
+    let detection = Detection {
+        greetd: Some(PathBuf::from("/bin/greetd")),
+        ..Detection::default()
+    };
+    let mut app = App::for_test(args, detection);
+    let _ = app.update(Message::SelectComponent(Component::Greetd));
+    assert_eq!(app.form_cache_builds(Component::Greetd), 1);
+
+    let _ = app.update(Message::GreetdText(
+        GreetdField::DefaultCommand,
+        "agreety --cmd /bin/zsh".to_owned(),
+    ));
+    let _ = app.update(Message::FlushPendingDrafts);
+    assert_eq!(app.form_cache_builds(Component::Greetd), 1);
+    let draft = String::from_utf8(app.draft(Component::Greetd).unwrap().to_vec()).unwrap();
+    assert!(draft.contains("# greetd keep"), "{draft}");
+    assert!(draft.contains("unknown_key = \"keep\""), "{draft}");
+    assert!(draft.contains("/bin/zsh"), "{draft}");
+
+    let _ = app.update(Message::GreetdText(
+        GreetdField::DefaultUser,
+        "nobody".to_owned(),
+    ));
+    let _ = app.update(Message::FlushPendingDrafts);
+    assert_eq!(app.form_cache_builds(Component::Greetd), 1);
+    let previous = String::from_utf8(app.draft(Component::Greetd).unwrap().to_vec()).unwrap();
+    assert!(previous.contains("user = \"nobody\""), "{previous}");
+
+    let _ = app.update(Message::GreetdText(
+        GreetdField::TerminalVt,
+        "bogus".to_owned(),
+    ));
+    let _ = app.update(Message::FlushPendingDrafts);
+    assert!(app.form_error(Component::Greetd).is_some());
+    assert_eq!(app.form_cache_builds(Component::Greetd), 1);
+    let draft = String::from_utf8(app.draft(Component::Greetd).unwrap().to_vec()).unwrap();
+    assert_eq!(draft, previous);
+    assert!(!draft.contains("bogus"), "{draft}");
+
+    let _ = app.update(Message::GreetdText(
+        GreetdField::TerminalVt,
+        "next".to_owned(),
+    ));
+    assert!(app.form_error(Component::Greetd).is_none());
+    let draft = String::from_utf8(app.draft(Component::Greetd).unwrap().to_vec()).unwrap();
+    assert!(draft.contains("vt = \"next\""), "{draft}");
+    assert_eq!(app.form_cache_builds(Component::Greetd), 1);
+
+    let _ = app.update(Message::Reload(Component::Greetd));
+    assert_eq!(app.form_cache_builds(Component::Greetd), 2);
+    let draft = String::from_utf8(app.draft(Component::Greetd).unwrap().to_vec()).unwrap();
+    assert_eq!(draft, String::from_utf8_lossy(source));
+}
+
+#[test]
+fn toml_form_cache_regreet_reuses_cache_and_retains_invalid_draft() {
+    let source = b"# regreet keep\n[background]\npath = \"/old.jpg\"\nunknown_field = \"keep\"\n\n[widget.clock]\nlabel_width = 150\n";
+    let path = temp_config("toml-cache-regreet-config", source);
+    let mut args = args();
+    args.regreet_config = Some(path.clone());
+    let detection = Detection {
+        regreet: Some(PathBuf::from("/bin/regreet")),
+        ..Detection::default()
+    };
+    let mut app = App::for_test(args, detection);
+    let _ = app.update(Message::SelectComponent(Component::Regreet));
+    assert_eq!(app.form_cache_builds(Component::Regreet), 1);
+
+    let _ = app.update(Message::RegreetText(
+        RegreetField::Greeting,
+        "Welcome back".to_owned(),
+    ));
+    let _ = app.update(Message::FlushPendingDrafts);
+    assert_eq!(app.form_cache_builds(Component::Regreet), 1);
+    let draft = String::from_utf8(app.draft(Component::Regreet).unwrap().to_vec()).unwrap();
+    assert!(draft.contains("# regreet keep"), "{draft}");
+    assert!(draft.contains("unknown_field = \"keep\""), "{draft}");
+    assert!(draft.contains("Welcome back"), "{draft}");
+
+    let _ = app.update(Message::RegreetText(
+        RegreetField::BackgroundPath,
+        "/new.jpg".to_owned(),
+    ));
+    let _ = app.update(Message::FlushPendingDrafts);
+    assert_eq!(app.form_cache_builds(Component::Regreet), 1);
+    let previous = String::from_utf8(app.draft(Component::Regreet).unwrap().to_vec()).unwrap();
+    assert!(previous.contains("/new.jpg"), "{previous}");
+
+    let _ = app.update(Message::RegreetText(
+        RegreetField::BackgroundFit,
+        "Stretch".to_owned(),
+    ));
+    let _ = app.update(Message::FlushPendingDrafts);
+    assert!(app.form_error(Component::Regreet).is_some());
+    assert_eq!(app.form_cache_builds(Component::Regreet), 1);
+    let draft = String::from_utf8(app.draft(Component::Regreet).unwrap().to_vec()).unwrap();
+    assert_eq!(draft, previous);
+    assert!(!draft.contains("Stretch"), "{draft}");
+
+    let _ = app.update(Message::RegreetText(
+        RegreetField::BackgroundFit,
+        "Contain".to_owned(),
+    ));
+    assert!(app.form_error(Component::Regreet).is_none());
+    let draft = String::from_utf8(app.draft(Component::Regreet).unwrap().to_vec()).unwrap();
+    assert!(draft.contains("fit = \"Contain\""), "{draft}");
+    assert_eq!(app.form_cache_builds(Component::Regreet), 1);
+
+    let _ = app.update(Message::Reload(Component::Regreet));
+    assert_eq!(app.form_cache_builds(Component::Regreet), 2);
+    let draft = String::from_utf8(app.draft(Component::Regreet).unwrap().to_vec()).unwrap();
+    assert_eq!(draft, String::from_utf8_lossy(source));
+}
+
+#[test]
+fn toml_form_cache_veila_reuses_cache_and_retains_invalid_draft() {
+    let source = b"# veila keep\ntheme = \"normandy\"\nunknown_top = 1\n\n[background]\nmode = \"solid\"\ncolor = [1, 2, 3]\nunknown_bg = \"keep\"\n";
+    let path = temp_config("toml-cache-veila-config", source);
+    let mut args = args();
+    args.veila_config = Some(path.clone());
+    let detection = Detection {
+        veila: Some(PathBuf::from("/bin/veila")),
+        ..Detection::default()
+    };
+    let mut app = App::for_test(args, detection);
+    let _ = app.update(Message::SelectComponent(Component::Veila));
+    assert_eq!(app.form_cache_builds(Component::Veila), 1);
+
+    let _ = app.update(Message::VeilaText(
+        VeilaField::Theme,
+        "catppuccin".to_owned(),
+    ));
+    let _ = app.update(Message::FlushPendingDrafts);
+    assert_eq!(app.form_cache_builds(Component::Veila), 1);
+    let draft = String::from_utf8(app.draft(Component::Veila).unwrap().to_vec()).unwrap();
+    assert!(draft.contains("# veila keep"), "{draft}");
+    assert!(draft.contains("unknown_top = 1"), "{draft}");
+    assert!(draft.contains("unknown_bg = \"keep\""), "{draft}");
+    assert!(draft.contains("catppuccin"), "{draft}");
+
+    veila_set_text(&mut app, "background.color", "[25, 30, 42]");
+    let _ = app.update(Message::FlushPendingDrafts);
+    assert_eq!(app.form_cache_builds(Component::Veila), 1);
+    let previous = String::from_utf8(app.draft(Component::Veila).unwrap().to_vec()).unwrap();
+    assert!(previous.contains("[25, 30, 42]"), "{previous}");
+
+    let _ = app.update(Message::VeilaText(
+        VeilaField::Theme,
+        "bad\nvalue".to_owned(),
+    ));
+    let _ = app.update(Message::FlushPendingDrafts);
+    assert!(app.form_error(Component::Veila).is_some());
+    assert_eq!(app.form_cache_builds(Component::Veila), 1);
+    let draft = String::from_utf8(app.draft(Component::Veila).unwrap().to_vec()).unwrap();
+    assert_eq!(draft, previous);
+
+    let _ = app.update(Message::VeilaText(VeilaField::Theme, "tokyo".to_owned()));
+    assert!(app.form_error(Component::Veila).is_none());
+    let draft = String::from_utf8(app.draft(Component::Veila).unwrap().to_vec()).unwrap();
+    assert!(draft.contains("tokyo"), "{draft}");
+    assert_eq!(app.form_cache_builds(Component::Veila), 1);
+
+    let _ = app.update(Message::Reload(Component::Veila));
+    assert_eq!(app.form_cache_builds(Component::Veila), 2);
+    let draft = String::from_utf8(app.draft(Component::Veila).unwrap().to_vec()).unwrap();
+    assert_eq!(draft, String::from_utf8_lossy(source));
 }

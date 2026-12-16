@@ -2,8 +2,10 @@
 //! Fluent catalogs and locale resolution for desktop-settings.
 
 use std::env;
+use std::sync::{Arc, OnceLock};
 
-use fluent_bundle::{FluentArgs, FluentBundle, FluentResource};
+use fluent_bundle::concurrent::FluentBundle as ConcurrentFluentBundle;
+use fluent_bundle::{FluentArgs, FluentResource};
 use unic_langid::LanguageIdentifier;
 
 /// English catalog.
@@ -88,33 +90,77 @@ impl Locale {
     }
 }
 
+type CachedBundle = ConcurrentFluentBundle<Arc<FluentResource>>;
+
+struct CatalogCache {
+    resource: OnceLock<Result<Arc<FluentResource>, String>>,
+    bundle: OnceLock<Result<CachedBundle, String>>,
+}
+
+impl CatalogCache {
+    const fn new() -> Self {
+        Self {
+            resource: OnceLock::new(),
+            bundle: OnceLock::new(),
+        }
+    }
+}
+
+static EN_US_CACHE: CatalogCache = CatalogCache::new();
+static IT_IT_CACHE: CatalogCache = CatalogCache::new();
+
+fn catalog_cache(locale: Locale) -> &'static CatalogCache {
+    match locale {
+        Locale::EnUs => &EN_US_CACHE,
+        Locale::ItIt => &IT_IT_CACHE,
+    }
+}
+
 /// Loaded Fluent catalog for one locale.
+///
+/// The concurrent bundle uses a mutex-backed memoizer, so one parsed catalog
+/// can be shared safely by every translator and thread.
 pub struct Translator {
     locale: Locale,
-    bundle: FluentBundle<FluentResource>,
+    bundle: &'static CachedBundle,
 }
 
 impl Translator {
-    /// Parse and install one catalog.
+    /// Parse and install one catalog once per locale, then reuse the bundle.
     pub fn new(locale: Locale) -> Result<Self, I18nError> {
         let identifier: LanguageIdentifier = locale
             .tag()
             .parse()
             .map_err(|error| I18nError::Locale(format!("{error:?}")))?;
-        let resource =
-            FluentResource::try_new(locale.catalog().to_owned()).map_err(|(_, errors)| {
-                I18nError::Parse {
+        let cache = catalog_cache(locale);
+        let resource = match cache.resource.get_or_init(|| {
+            FluentResource::try_new(locale.catalog().to_owned())
+                .map(Arc::new)
+                .map_err(|(_, errors)| format!("{errors:?}"))
+        }) {
+            Ok(resource) => resource,
+            Err(errors) => {
+                return Err(I18nError::Parse {
                     locale: locale.tag(),
-                    errors: format!("{errors:?}"),
-                }
-            })?;
-        let mut bundle = FluentBundle::new(vec![identifier]);
-        bundle
-            .add_resource(resource)
-            .map_err(|errors| I18nError::Bundle {
-                locale: locale.tag(),
-                errors: format!("{errors:?}"),
-            })?;
+                    errors: errors.clone(),
+                });
+            }
+        };
+        let bundle = match cache.bundle.get_or_init(move || {
+            let mut bundle = ConcurrentFluentBundle::new_concurrent(vec![identifier]);
+            bundle
+                .add_resource(Arc::clone(resource))
+                .map(|()| bundle)
+                .map_err(|errors| format!("{errors:?}"))
+        }) {
+            Ok(bundle) => bundle,
+            Err(errors) => {
+                return Err(I18nError::Bundle {
+                    locale: locale.tag(),
+                    errors: errors.clone(),
+                });
+            }
+        };
         Ok(Self { locale, bundle })
     }
 

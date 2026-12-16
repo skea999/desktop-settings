@@ -14,3 +14,4 @@ mod toml;
 pub mod veila;
 
 pub use error::Error;
+pub use toml::TomlRenderCache;

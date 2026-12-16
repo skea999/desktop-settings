@@ -13,6 +13,8 @@ pub struct VeilaConfig {
     pub(crate) values: VeilaValues,
 }
 
+crate::toml::impl_toml_config!(VeilaConfig, VeilaValues);
+
 impl VeilaConfig {
     /// Parse Veila TOML and read typed values.
     pub fn parse(source: impl Into<String>) -> Result<Self, Error> {

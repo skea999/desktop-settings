@@ -83,16 +83,40 @@ impl Detection {
 
     #[must_use]
     pub fn from_path_var(path: &OsStr) -> Self {
+        let [
+            ashell,
+            ashell_validate,
+            niri,
+            greetd,
+            regreet,
+            veila,
+            stasis,
+            raffi,
+            awww,
+        ] = find_executables(
+            [
+                Component::Ashell.binary(),
+                "ashell-validate",
+                Component::Niri.binary(),
+                Component::Greetd.binary(),
+                Component::Regreet.binary(),
+                Component::Veila.binary(),
+                Component::Stasis.binary(),
+                Component::Raffi.binary(),
+                Component::Awww.binary(),
+            ],
+            path,
+        );
         Self {
-            ashell: find_in_path(Component::Ashell, path),
-            ashell_validate: find_executable("ashell-validate", path),
-            niri: find_in_path(Component::Niri, path),
-            greetd: find_in_path(Component::Greetd, path),
-            regreet: find_in_path(Component::Regreet, path),
-            veila: find_in_path(Component::Veila, path),
-            stasis: find_in_path(Component::Stasis, path),
-            raffi: find_in_path(Component::Raffi, path),
-            awww: find_in_path(Component::Awww, path),
+            ashell,
+            ashell_validate,
+            niri,
+            greetd,
+            regreet,
+            veila,
+            stasis,
+            raffi,
+            awww,
         }
     }
 
@@ -146,6 +170,31 @@ pub fn find_executable(binary: &str, path: &OsStr) -> Option<PathBuf> {
     env::split_paths(path)
         .map(|directory| directory.join(binary))
         .find(|candidate| is_executable(candidate))
+}
+
+/// Resolve several binaries while splitting `PATH` only once.
+fn find_executables<const N: usize>(binaries: [&str; N], path: &OsStr) -> [Option<PathBuf>; N] {
+    let mut found: [Option<PathBuf>; N] = std::array::from_fn(|_| None);
+    if N == 0 {
+        return found;
+    }
+    let mut remaining = N;
+    for directory in env::split_paths(path) {
+        for (index, binary) in binaries.iter().enumerate() {
+            if found[index].is_some() {
+                continue;
+            }
+            let candidate = directory.join(binary);
+            if is_executable(&candidate) {
+                found[index] = Some(candidate);
+                remaining -= 1;
+            }
+        }
+        if remaining == 0 {
+            break;
+        }
+    }
+    found
 }
 
 fn is_executable(path: &Path) -> bool {

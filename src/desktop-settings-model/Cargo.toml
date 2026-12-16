@@ -58,6 +58,10 @@ name = "raffi"
 path = "../../tests/desktop-settings-model/raffi.rs"
 
 [[test]]
+name = "toml_cache"
+path = "../../tests/desktop-settings-model/toml_cache.rs"
+
+[[test]]
 name = "mimeapps"
 path = "../../tests/desktop-settings-model/mimeapps.rs"
 
