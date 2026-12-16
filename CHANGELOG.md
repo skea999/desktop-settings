@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.62.0] — 2026-12-16
+
+### Changed
+
+- Low-risk performance pass: shared TOML readers parse typed values without cloning the lossless document; unchanged TOML and Veila applies return source before serialization or validation round-trips; validation polling backs off from 1 ms and ephemeral validation drafts skip fsync while privileged uploads and atomic writes stay durable; empty-argument Fluent formatting skips argument allocation; GUI startup resolves paths and preferences once and the test constructor skips the Niri version probe; CLI localizes only `detect`; dev/test profiles use `debug = 1` with release settings unchanged.
+- GUI performance pass: Apps view caches discovered entries, effective mimeapps defaults, role options, MIME-to-app indexes, lowercased search rows, and filtered page indices, reloading on open/refresh/reload/write; Veila caches its JSON tree and static path tokens with direct row lookups; Niri, Ashell, and Raffi list views borrow cached rows instead of cloning full vectors; GUI validation reports are cached by component, exact draft bytes, and detection identity and reused across repeated validation and overwrite confirmation while edits, reloads, and detection changes invalidate the cache and external-change checks remain intact.
+
 ## [0.61.1] — 2026-12-16
 
 ### Fixed

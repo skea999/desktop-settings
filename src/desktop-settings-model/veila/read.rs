@@ -20,8 +20,7 @@ impl VeilaConfig {
         let document = source
             .parse::<DocumentMut>()
             .map_err(|error| Error::Invalid(format!("invalid Veila TOML: {error}")))?;
-        let values = toml_edit::de::from_document(document.clone())
-            .map_err(|error| Error::Invalid(format!("invalid Veila config: {error}")))?;
+        let values = crate::toml::parse_values::<VeilaValues>(&source, "Veila")?;
         Ok(Self {
             source,
             document,
@@ -43,4 +42,9 @@ impl VeilaConfig {
     pub fn into_values(self) -> VeilaValues {
         self.values
     }
+}
+
+/// Reparse rendered source without cloning it.
+pub(crate) fn validate_rendered(source: &str) -> Result<(), Error> {
+    crate::toml::parse_values::<VeilaValues>(source, "Veila").map(|_| ())
 }

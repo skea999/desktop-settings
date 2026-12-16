@@ -1,12 +1,12 @@
 # Handoff
 
 **Active state:** `state/session-state.json`
-**Release:** `v0.61.1`
+**Release:** `v0.62.0`
 **Changelog:** `CHANGELOG.md`
 
 ## Current position
 
-Current release is `v0.61.1`. All declared integration groups are implemented
+Current release is `v0.62.0`. All declared integration groups are implemented
 and released for Ashell, Niri (managed subset plus gradients, springs, layout
 overrides, recent-windows binds), greetd, ReGreet, Veila (RGB arrays, closed
 enums), Stasis, Raffi (real YAML parser, 4-space indentation), awww, and XDG
@@ -25,7 +25,7 @@ defaults.
   is under `/opt/rustup` and `/opt/cargo`. Makefile and CI/release/upstream
   containers pass host UID/GID and run with read-only rootfs/mounts, dropped
   capabilities, tmpfs `/tmp`, and no-new-privileges.
-- `v0.61.1` is released with binary/source tarballs, sha256, CycloneDX SBOMs,
+- `v0.62.0` is released with binary/source tarballs, sha256, CycloneDX SBOMs,
   root-owned archive metadata, and updated docs/state.
 - `docs/TASKS.md` records the performance review backlog and historical PII
   rewrite decision; `docs/coverage/` records upstream coverage/deferrals.

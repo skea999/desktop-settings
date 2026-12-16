@@ -24,6 +24,21 @@ fn ashell_accepts_a_private_temp_file() {
 }
 
 #[test]
+fn ashell_reads_the_private_draft_and_cleans_it_up() {
+    let report =
+        validate_ashell(&fake("ashell-echo.sh"), b"position = \"Top\"\n").expect("run validator");
+    let path = PathBuf::from(&report.stderr);
+
+    assert_eq!(report.stdout, "position = \"Top\"\n");
+    assert!(
+        !path.exists(),
+        "temp draft was not removed: {}",
+        path.display()
+    );
+    assert!(!path.parent().expect("parent").exists());
+}
+
+#[test]
 fn ashell_rejection_is_a_result_not_an_error() {
     let report = validate_ashell(&fake("ashell-invalid.sh"), b"").expect("run validator");
 

@@ -323,6 +323,24 @@ Unreleased review blockers addressed:
   artifact directories, musl 1.2.6-r7 and `owned_ttf_parser` 0.25.3 with
   `ab_glyph` 0.2.33 updates, and docs/state/CHANGELOG consistency with
   expanded `docs-check`.
+- [x] Review 2.0 low-risk performance pass: TOML readers parse typed values
+  without cloning the lossless document; unchanged TOML/Veila applies return
+  source before serialization or validation round-trips; validation polling
+  backs off from 1 ms and validation drafts skip fsync while privileged and
+  atomic writes stay durable; empty-argument Fluent formatting skips argument
+  allocation; GUI startup resolves paths/preferences once and its test
+  constructor skips the Niri probe; CLI localizes only `detect`; dev/test
+  profiles use `debug = 1`. Covered by model, core, i18n, GUI, and CLI tests.
+- [x] Review 2.0 GUI performance pass: Apps view caches discovered entries,
+  effective mimeapps defaults, role options, MIME-to-app indexes, lowercased
+  MIME rows, and filtered page indices, reloading on open/refresh/reload/write;
+  Veila caches its JSON tree and static path tokens with direct row lookups;
+  Niri binds/lists/outputs, Ashell custom buttons/modules, and Raffi web rows
+  borrow cached slices instead of cloning full vectors; GUI validation reports
+  are cached by component, exact draft bytes, and detection identity and reused
+  for repeated validation and overwrite confirmation while edits, reloads, and
+  detection changes invalidate the cache and core external-change checks stay
+  intact. Covered by GUI cache and validation tests.
 
 Deferred: no new review deferrals; existing open gaps remain listed below.
 
@@ -342,14 +360,12 @@ Deferred: no new review deferrals; existing open gaps remain listed below.
   structural and closed-enum validation. Do not add a runtime validator until
   upstream provides one or a safe contract exists. Reset to defaults stays
   disabled for every component except Ashell.
-- **Performance review backlog.** Cache Apps effective defaults, discovered
-  entries, and search indexes instead of rereading files per render; make draft
-  rendering incremental/debounced to avoid full TOML/KDL/YAML/RUNE reparse and
-  clones per keystroke; cache Veila JSON/path lookups and borrow list rows in
-  views; move validation subprocesses off the UI thread and remove output
-  polling; cache parsed Fluent bundles and path detection; add CI target/cargo
-  cache and reduce debuginfo/link cost. Track with benchmarks before changing
-  behavior.
+- **Performance review backlog (remaining).** Make draft rendering
+  incremental/debounced to avoid full TOML/KDL/YAML/RUNE reparse and clones per
+  keystroke; move validation subprocesses off the UI thread and evaluate
+  further output polling removal; cache parsed Fluent bundles and path
+  detection; add CI target/cargo cache and reduce link cost. Track with
+  benchmarks before changing behavior.
 - **Historical PII rewrite.** Old git blobs still contain a personal email and
   local path; current tree is clean. Rewriting all refs/tags and force-pushing
   requires explicit maintainer confirmation.

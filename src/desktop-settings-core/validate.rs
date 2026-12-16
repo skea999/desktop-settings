@@ -175,14 +175,19 @@ fn wait_with_timeout(
     timeout: Duration,
 ) -> Result<WaitOutcome, ValidationError> {
     let deadline = Instant::now() + timeout;
+    let mut backoff = Duration::from_millis(1);
     loop {
         match child.try_wait() {
             Ok(Some(status)) => return Ok(WaitOutcome::Exited(status)),
-            Ok(None) if Instant::now() >= deadline => {
-                terminate(child, pid);
-                return Ok(WaitOutcome::TimedOut);
+            Ok(None) => {
+                let now = Instant::now();
+                if now >= deadline {
+                    terminate(child, pid);
+                    return Ok(WaitOutcome::TimedOut);
+                }
+                thread::sleep(backoff.min(deadline.saturating_duration_since(now)));
+                backoff = backoff.saturating_mul(2).min(Duration::from_millis(10));
             }
-            Ok(None) => thread::sleep(Duration::from_millis(10)),
             Err(source) => {
                 terminate(child, pid);
                 return Err(ValidationError::Io(source));
@@ -248,7 +253,7 @@ impl TempConfig {
             match private::create_dir(&directory) {
                 Ok(()) => {
                     let path = directory.join("config");
-                    private::write_file(&path, content).map_err(ValidationError::Temp)?;
+                    private::write_file_unsynced(&path, content).map_err(ValidationError::Temp)?;
                     return Ok(Self { directory, path });
                 }
                 Err(source) if source.kind() == io::ErrorKind::AlreadyExists => continue,

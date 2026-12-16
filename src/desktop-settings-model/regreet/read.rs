@@ -241,6 +241,12 @@ fn has_managed_content(values: &RegreetValues) -> bool {
         || clock
 }
 
+/// Reparse rendered source and enforce semantic validity without cloning it.
+pub(crate) fn validate_rendered(source: &str) -> Result<(), Error> {
+    let values = crate::toml::parse_values::<RegreetValues>(source, "ReGreet")?;
+    validate_values(&values)
+}
+
 /// Strict semantic validation shared by CLI, GUI validation, apply, and helper.
 pub(crate) fn validate_values(values: &RegreetValues) -> Result<(), Error> {
     if !has_managed_content(values) {

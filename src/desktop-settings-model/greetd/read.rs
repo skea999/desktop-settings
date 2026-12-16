@@ -88,6 +88,12 @@ fn validate_session(session: &Session, name: &str, require_user: bool) -> Result
     lines::validate_optional_text(session.service.as_ref(), &format!("{name}.service"))
 }
 
+/// Reparse rendered source and enforce semantic validity without cloning it.
+pub(crate) fn validate_rendered(source: &str) -> Result<(), Error> {
+    let values = crate::toml::parse_values::<GreetdValues>(source, "greetd")?;
+    validate_values(&values)
+}
+
 /// Strict semantic validation shared by CLI, GUI validation, apply, and helper.
 pub(crate) fn validate_values(values: &GreetdValues) -> Result<(), Error> {
     let terminal = values

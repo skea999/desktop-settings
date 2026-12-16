@@ -441,26 +441,9 @@ fn execute_cli(cli: Cli) -> ExitCode {
 }
 
 fn execute(cli: Cli) -> Result<ExitCode, CliError> {
-    let stored = ConfigPaths::resolve(&PathOverrides::default())
-        .ok()
-        .and_then(|paths| Preferences::load(&paths.preferences).ok())
-        .and_then(|preferences| preferences.language);
-    let lc_all = env::var("LC_ALL").ok();
-    let lc_messages = env::var("LC_MESSAGES").ok();
-    let lang = env::var("LANG").ok();
-    let locale = Locale::resolve(
-        cli.lang.as_deref().or(stored.as_deref()),
-        lc_all.as_deref(),
-        lc_messages.as_deref(),
-        lang.as_deref(),
-    );
-    let translator = Translator::new(locale).map_err(failure)?;
-
-    match cli.command {
-        Command::Detect => {
-            print_detection(&Detection::detect(), &translator);
-            Ok(ExitCode::SUCCESS)
-        }
+    let Cli { lang, command } = cli;
+    match command {
+        Command::Detect => detect(lang.as_deref()),
         Command::Show {
             component,
             config,
@@ -549,6 +532,25 @@ fn execute(cli: Cli) -> Result<ExitCode, CliError> {
             Ok(ExitCode::SUCCESS)
         }
     }
+}
+
+fn detect(explicit: Option<&str>) -> Result<ExitCode, CliError> {
+    let stored = ConfigPaths::resolve(&PathOverrides::default())
+        .ok()
+        .and_then(|paths| Preferences::load(&paths.preferences).ok())
+        .and_then(|preferences| preferences.language);
+    let lc_all = env::var("LC_ALL").ok();
+    let lc_messages = env::var("LC_MESSAGES").ok();
+    let lang = env::var("LANG").ok();
+    let locale = Locale::resolve(
+        explicit.or(stored.as_deref()),
+        lc_all.as_deref(),
+        lc_messages.as_deref(),
+        lang.as_deref(),
+    );
+    let translator = Translator::new(locale).map_err(failure)?;
+    print_detection(&Detection::detect(), &translator);
+    Ok(ExitCode::SUCCESS)
 }
 
 fn print_detection(detection: &Detection, translator: &Translator) {

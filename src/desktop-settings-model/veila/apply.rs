@@ -1,17 +1,17 @@
 //! Lossless Veila TOML applier.
 
-use super::read::VeilaConfig;
+use super::read::{VeilaConfig, validate_rendered};
 use super::values::VeilaValues;
 use crate::error::Error;
 
 /// Render values into the Veila document, changing only differing keys.
 pub fn apply(config: &VeilaConfig, values: &VeilaValues) -> Result<String, Error> {
-    validate(values)?;
-    let rendered =
-        crate::toml::apply_values(&config.source, &config.document, &config.values, values)?;
-    if rendered != config.source {
-        VeilaConfig::parse(rendered.clone())?;
+    if values == &config.values {
+        return Ok(config.source.clone());
     }
+    validate(values)?;
+    let rendered = crate::toml::render(&config.document, &config.values, values)?;
+    validate_rendered(&rendered)?;
     Ok(rendered)
 }
 

@@ -20,8 +20,7 @@ impl AshellConfig {
         let document = source
             .parse::<DocumentMut>()
             .map_err(|error| Error::Invalid(format!("invalid TOML: {error}")))?;
-        let values = toml_edit::de::from_document(document.clone())
-            .map_err(|error| Error::Invalid(format!("invalid ashell config: {error}")))?;
+        let values = crate::toml::parse_values::<AshellValues>(&source, "ashell")?;
         Ok(Self {
             source,
             document,
@@ -46,4 +45,9 @@ impl AshellConfig {
     pub fn into_values(self) -> AshellValues {
         self.values
     }
+}
+
+/// Reparse rendered source without cloning it.
+pub(crate) fn validate_rendered(source: &str) -> Result<(), Error> {
+    crate::toml::parse_values::<AshellValues>(source, "ashell").map(|_| ())
 }

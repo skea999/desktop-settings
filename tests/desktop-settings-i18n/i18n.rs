@@ -106,6 +106,36 @@ fn catalogs_translate_the_title() {
 }
 
 #[test]
+fn format_args_handles_empty_and_present_arguments() {
+    let english = Translator::new(Locale::EnUs).expect("load en-US");
+    let italian = Translator::new(Locale::ItIt).expect("load it-IT");
+
+    assert_eq!(
+        english.format_args("app-title", &[]).as_deref(),
+        Some("Desktop Settings")
+    );
+    assert_eq!(
+        italian.format_args("app-title", &[]).as_deref(),
+        Some("Impostazioni Desktop")
+    );
+    let english_version = english
+        .format_args("about-version", &[("version", "1.2.3")])
+        .expect("format English version");
+    assert!(english_version.starts_with("Version: "));
+    assert!(english_version.contains("1.2.3"));
+    let italian_version = italian
+        .format_args("about-version", &[("version", "1.2.3")])
+        .expect("format Italian version");
+    assert!(italian_version.starts_with("Versione: "));
+    assert!(italian_version.contains("1.2.3"));
+    assert_eq!(english.format_args("missing-key", &[]), None);
+    assert_eq!(
+        english.format_args("missing-key", &[("name", "value")]),
+        None
+    );
+}
+
+#[test]
 fn catalogs_have_identical_keys() {
     let english = message_ids(EN_US);
     let italian = message_ids(IT_IT);

@@ -45,9 +45,14 @@ pub(crate) fn parse_lossless<C: TomlConfig>(
     let document = source
         .parse::<DocumentMut>()
         .map_err(|error| Error::Invalid(format!("invalid {label} TOML: {error}")))?;
-    let values = toml_edit::de::from_document::<C::Values>(document.clone())
-        .map_err(|error| Error::Invalid(format!("invalid {label} config: {error}")))?;
+    let values = parse_values::<C::Values>(&source, label)?;
     Ok(C::from_parts(source, document, values))
+}
+
+/// Parse typed values from source without cloning the lossless document.
+pub(crate) fn parse_values<T: DeserializeOwned>(source: &str, label: &str) -> Result<T, Error> {
+    toml_edit::de::from_str(source)
+        .map_err(|error| Error::Invalid(format!("invalid {label} config: {error}")))
 }
 
 /// Validate, render, and reparse a changed TOML config.
@@ -55,35 +60,20 @@ pub(crate) fn apply_checked<C>(
     config: &C,
     values: &C::Values,
     validate: impl FnOnce(&C::Values) -> Result<(), Error>,
-    parse: impl FnOnce(String) -> Result<C, Error>,
+    validate_rendered: impl FnOnce(&str) -> Result<(), Error>,
 ) -> Result<String, Error>
 where
     C: TomlConfig,
     C::Values: Serialize + PartialEq,
 {
-    validate(values)?;
     let (source, document, current) = config.parts();
-    let rendered = apply_values(source, document, current, values)?;
-    if rendered != source {
-        parse(rendered.clone()).map(|_| ())?;
-    }
-    Ok(rendered)
-}
-
-/// Return the source unchanged when values match; otherwise merge changed keys.
-pub(crate) fn apply_values<T>(
-    source: &str,
-    document: &DocumentMut,
-    old: &T,
-    desired: &T,
-) -> Result<String, Error>
-where
-    T: Serialize + DeserializeOwned + PartialEq,
-{
-    if old == desired {
+    if current == values {
         return Ok(source.to_owned());
     }
-    render(document, old, desired)
+    validate(values)?;
+    let rendered = render(document, current, values)?;
+    validate_rendered(&rendered)?;
+    Ok(rendered)
 }
 
 /// Render typed values into an existing document, changing only changed keys.

@@ -1,6 +1,6 @@
 //! GUI state and CLI argument tests. Tests live outside `src/` by policy.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use desktop_settings_core::detect::{Component, Detection};
 use desktop_settings_gui::app::{
@@ -195,6 +195,38 @@ fn startup_locale_precedence_honors_lc_all() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn test_constructor_skips_niri_probe_but_detection_refresh_runs_it() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("gui")
+        .join(format!("for-test-probe-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).expect("create probe dir");
+    let marker = directory.join("probed");
+    let script = directory.join("niri");
+    let body = format!("#!/bin/sh\nprintf probed > '{}'\n", marker.display());
+    std::fs::write(&script, body).expect("write probe script");
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))
+        .expect("mark probe script executable");
+    let detection = Detection {
+        niri: Some(script),
+        ..Detection::default()
+    };
+
+    let mut app = App::for_test(args(), detection.clone());
+    assert!(!marker.exists(), "for_test must not spawn the niri probe");
+
+    app.set_detection(detection);
+    assert!(
+        marker.exists(),
+        "set_detection must refresh the niri version"
+    );
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
 #[test]
 fn validation_uses_the_detected_validator() {
     let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -233,6 +265,143 @@ fn validation_uses_the_detected_validator() {
     assert!(state.result.as_ref().is_ok_and(|report| report.is_valid()));
 }
 
+#[cfg(unix)]
+fn counting_validator(name: &str) -> (PathBuf, PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = temp_root(name);
+    let marker = directory.join("calls");
+    let script = directory.join("ashell-validate");
+    let body = format!(
+        "#!/bin/sh\nprintf x >> '{}'\necho '{{\"valid\":true,\"errors\":[],\"warnings\":[]}}'\n",
+        marker.display()
+    );
+    std::fs::write(&script, body).expect("write counting validator");
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))
+        .expect("chmod counting validator");
+    (script, marker)
+}
+
+fn validation_calls(marker: &Path) -> usize {
+    std::fs::read(marker).map_or(0, |bytes| bytes.len())
+}
+
+fn ashell_cache_app(name: &str, validator: PathBuf) -> (App, PathBuf) {
+    let path = temp_config(name, b"position = \"Top\"\n");
+    let mut args = args();
+    args.ashell_config = Some(path.clone());
+    let detection = Detection {
+        ashell: Some(PathBuf::from("/bin/ashell")),
+        ashell_validate: Some(validator),
+        ..Detection::default()
+    };
+    let mut app = App::for_test(args, detection);
+    let _ = app.update(Message::SelectComponent(Component::Ashell));
+    (app, path)
+}
+
+#[cfg(unix)]
+#[test]
+fn validation_cache_reuses_reports_and_invalidates_on_edits_and_detection() {
+    let (script, marker) = counting_validator("validation-cache");
+    let (mut app, path) = ashell_cache_app("validation-cache-config", script.clone());
+    let detection = Detection {
+        ashell: Some(PathBuf::from("/bin/ashell")),
+        ashell_validate: Some(script),
+        ..Detection::default()
+    };
+
+    let _ = app.update(Message::ValidateCurrent);
+    assert_eq!(validation_calls(&marker), 1);
+    let _ = app.update(Message::ValidateCurrent);
+    assert_eq!(
+        validation_calls(&marker),
+        1,
+        "repeated validation is cached"
+    );
+
+    let _ = app.update(Message::AshellText(
+        AshellField::Position,
+        "Bottom".to_owned(),
+    ));
+    let _ = app.update(Message::ValidateCurrent);
+    assert_eq!(validation_calls(&marker), 2, "edit invalidates the cache");
+
+    std::fs::write(&path, b"position = \"Left\"\n").expect("external write");
+    let _ = app.update(Message::Apply(Component::Ashell));
+    assert_eq!(validation_calls(&marker), 2);
+    assert_eq!(
+        std::fs::read(&path).expect("read external change"),
+        b"position = \"Left\"\n"
+    );
+    let confirm = confirm_window(&mut app, ConfirmKind::Overwrite(Component::Ashell));
+    let _ = app.update(Message::Confirm(confirm));
+    assert_eq!(
+        validation_calls(&marker),
+        2,
+        "overwrite confirmation reuses the cached report"
+    );
+    assert_eq!(
+        std::fs::read(&path).expect("read overwritten config"),
+        b"position = \"Bottom\"\n"
+    );
+
+    let _ = app.update(Message::Apply(Component::Ashell));
+    assert_eq!(
+        validation_calls(&marker),
+        2,
+        "unchanged draft apply skips validation"
+    );
+    let _ = app.update(Message::ValidateCurrent);
+    assert_eq!(validation_calls(&marker), 2);
+    app.set_detection(detection);
+    let _ = app.update(Message::ValidateCurrent);
+    assert_eq!(
+        validation_calls(&marker),
+        3,
+        "detection change invalidates the cache"
+    );
+
+    let _ = app.update(Message::AshellText(
+        AshellField::Position,
+        "Right".to_owned(),
+    ));
+    let _ = app.update(Message::Apply(Component::Ashell));
+    assert_eq!(
+        validation_calls(&marker),
+        4,
+        "apply after an edit validates before writing"
+    );
+    assert!(
+        std::fs::read_to_string(&path)
+            .expect("read applied config")
+            .contains("Right")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn validation_errors_are_not_cached_and_recover_after_detection_change() {
+    let (script, marker) = counting_validator("validation-error");
+    let (mut app, _path) = ashell_cache_app(
+        "validation-error-config",
+        PathBuf::from("/nonexistent/desktop-settings-validator"),
+    );
+    let _ = app.update(Message::ValidateCurrent);
+    assert!(app.validation().is_some_and(|state| state.result.is_err()));
+    let _ = app.update(Message::ValidateCurrent);
+    assert!(app.validation().is_some_and(|state| state.result.is_err()));
+    assert_eq!(validation_calls(&marker), 0);
+    app.set_detection(Detection {
+        ashell: Some(PathBuf::from("/bin/ashell")),
+        ashell_validate: Some(script),
+        ..Detection::default()
+    });
+    let _ = app.update(Message::ValidateCurrent);
+    assert!(app.validation().is_some_and(|state| state.result.is_ok()));
+    assert_eq!(validation_calls(&marker), 1);
+}
+
 fn temp_file(name: &str, file_name: &str, contents: &[u8]) -> PathBuf {
     let directory = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join("gui")
@@ -246,6 +415,38 @@ fn temp_file(name: &str, file_name: &str, contents: &[u8]) -> PathBuf {
 
 fn temp_config(name: &str, contents: &[u8]) -> PathBuf {
     temp_file(name, "config.toml", contents)
+}
+
+fn temp_root(name: &str) -> PathBuf {
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("gui")
+        .join(format!("{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).expect("create temp root");
+    root
+}
+
+fn write_desktop(root: &Path, file_name: &str, name: &str, mime_types: &str) {
+    let applications = root.join("data-home/applications");
+    std::fs::create_dir_all(&applications).expect("create applications dir");
+    let body = format!("[Desktop Entry]\nName={name}\nType=Application\nMimeType={mime_types}\n");
+    std::fs::write(applications.join(file_name), body).expect("write desktop file");
+}
+
+fn apps_app(root: &Path, detection: Detection) -> App {
+    let mimeapps = root.join("mimeapps.list");
+    let mut args = args();
+    args.mimeapps_config = Some(mimeapps);
+    let mut app = App::for_test(args, detection);
+    app.set_apps_data_roots(Some(root.join("data-home")), Vec::new());
+    app
+}
+
+fn apps_detection() -> Detection {
+    Detection {
+        niri: Some(PathBuf::from("/bin/niri")),
+        ..Detection::default()
+    }
 }
 
 fn validator() -> PathBuf {
@@ -962,6 +1163,132 @@ fn veila_file_values(path: &std::path::Path) -> VeilaValues {
 
 fn color_str(color: &Option<Color>) -> Option<&str> {
     color.as_ref().and_then(Color::as_str)
+}
+
+fn veila_pointer_text(app: &App, pointer: &str) -> Option<String> {
+    app.veila_json()
+        .and_then(|json| json.pointer(pointer))
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned)
+}
+
+#[test]
+fn veila_json_cache_tracks_edits_lists_reloads_and_clears() {
+    let (mut app, path) = veila_app(
+        "veila-json-cache",
+        b"theme = \"normandy\"\n[background]\nmode = \"solid\"\npath = \"/old.png\"\n\n[[background.outputs]]\nname = \"eDP-1\"\npath = \"/one.png\"\n",
+    );
+    assert_eq!(
+        veila_pointer_text(&app, "/theme").as_deref(),
+        Some("normandy")
+    );
+    assert_eq!(
+        veila_pointer_text(&app, "/background/path").as_deref(),
+        Some("/old.png")
+    );
+    assert_eq!(
+        app.veila_json()
+            .unwrap()
+            .pointer("/background/outputs")
+            .and_then(serde_json::Value::as_array)
+            .map_or(0, Vec::len),
+        1
+    );
+
+    veila_set_text(&mut app, "background.path", "/new.png");
+    assert_eq!(
+        veila_pointer_text(&app, "/background/path").as_deref(),
+        Some("/new.png")
+    );
+    app.render_content_for_test();
+    veila_set_text(&mut app, "background.path", "");
+    assert!(
+        app.veila_json()
+            .unwrap()
+            .pointer("/background/path")
+            .is_none_or(serde_json::Value::is_null)
+    );
+    veila_set_bool(&mut app, "background.slideshow.enabled", true);
+    assert_eq!(
+        app.veila_json()
+            .unwrap()
+            .pointer("/background/slideshow/enabled")
+            .and_then(serde_json::Value::as_bool),
+        Some(true)
+    );
+    veila_set_row_text(&mut app, "background.outputs", 0, "path", "/edited.png");
+    assert_eq!(
+        veila_pointer_text(&app, "/background/outputs/0/path").as_deref(),
+        Some("/edited.png")
+    );
+    let _ = app.update(Message::VeilaListAdd(VeilaListKind::BackgroundOutputs));
+    assert_eq!(
+        app.veila_json()
+            .unwrap()
+            .pointer("/background/outputs")
+            .and_then(serde_json::Value::as_array)
+            .map_or(0, Vec::len),
+        2
+    );
+    let _ = app.update(Message::VeilaListDelete(
+        VeilaListKind::BackgroundOutputs,
+        1,
+    ));
+    assert_eq!(
+        veila_pointer_text(&app, "/background/outputs/0/path").as_deref(),
+        Some("/edited.png")
+    );
+    let _ = app.update(Message::VeilaListDelete(
+        VeilaListKind::BackgroundOutputs,
+        0,
+    ));
+    assert!(
+        app.veila_json()
+            .unwrap()
+            .pointer("/background/outputs")
+            .is_none_or(|value| value.as_array().is_none_or(Vec::is_empty))
+    );
+    let _ = app.update(Message::VeilaText(
+        VeilaField::Theme,
+        "catppuccin".to_owned(),
+    ));
+    assert_eq!(
+        veila_pointer_text(&app, "/theme").as_deref(),
+        Some("catppuccin")
+    );
+
+    app.set_draft(
+        Component::Veila,
+        b"theme = \"undo\"\n[background]\npath = \"/undo.png\"\n".to_vec(),
+    );
+    assert_eq!(veila_pointer_text(&app, "/theme").as_deref(), Some("undo"));
+    assert_eq!(
+        veila_pointer_text(&app, "/background/path").as_deref(),
+        Some("/undo.png")
+    );
+    assert!(
+        app.veila_json()
+            .unwrap()
+            .pointer("/background/slideshow")
+            .is_none_or(serde_json::Value::is_null)
+    );
+
+    std::fs::write(
+        &path,
+        b"theme = \"reloaded\"\n[background]\npath = \"/disk.png\"\n",
+    )
+    .expect("write reloaded veila");
+    let _ = app.update(Message::Reload(Component::Veila));
+    assert_eq!(
+        veila_pointer_text(&app, "/theme").as_deref(),
+        Some("reloaded")
+    );
+    assert_eq!(
+        veila_pointer_text(&app, "/background/path").as_deref(),
+        Some("/disk.png")
+    );
+    assert!(app.form_error(Component::Veila).is_none());
+    app.render_content_for_test();
 }
 
 #[test]
@@ -2640,6 +2967,148 @@ fn advanced_pages_cover_every_row() {
     assert_eq!(page_bounds(120, 0, 50), (0, 50, 3));
     assert_eq!(page_bounds(120, 2, 50), (100, 120, 3));
     assert_eq!(page_bounds(120, 9, 50), (100, 120, 3));
+}
+
+#[test]
+fn apps_view_cache_reuses_until_reload_refresh_or_write() {
+    let root = temp_root("apps-cache");
+    let mimeapps = root.join("mimeapps.list");
+    std::fs::write(
+        &mimeapps,
+        b"[Default Applications]\ntext/html=firefox.desktop\napplication/pdf=zathura.desktop\n",
+    )
+    .expect("write mimeapps");
+    write_desktop(
+        &root,
+        "firefox.desktop",
+        "Firefox",
+        "text/html;application/pdf;",
+    );
+    write_desktop(&root, "zathura.desktop", "Zathura", "application/pdf;");
+    let mut app = apps_app(&root, apps_detection());
+    let _ = app.update(Message::OpenApps);
+
+    assert_eq!(app.section(), Section::Apps);
+    assert_eq!(app.apps_cache_loads(), 1);
+    let snapshot = app.apps_view_snapshot().expect("apps snapshot");
+    assert_eq!(snapshot.role_current[0].as_deref(), Some("firefox.desktop"));
+    assert_eq!(snapshot.role_options[0], vec!["firefox.desktop"]);
+    assert_eq!(snapshot.filtered_mimes, ["application/pdf", "text/html"]);
+    assert_eq!(
+        snapshot.page_current,
+        [
+            Some("zathura.desktop".to_owned()),
+            Some("firefox.desktop".to_owned())
+        ]
+    );
+    app.render_content_for_test();
+
+    std::fs::write(
+        &mimeapps,
+        b"[Default Applications]\ntext/html=zathura.desktop\napplication/pdf=firefox.desktop\nx-scheme-handler/http=zathura.desktop\n",
+    )
+    .expect("write external mimeapps");
+    write_desktop(
+        &root,
+        "firefox.desktop",
+        "Firefox",
+        "text/html;application/pdf;audio/mpeg;",
+    );
+    write_desktop(&root, "music.desktop", "Music", "audio/mpeg;");
+
+    let _ = app.update(Message::AppsSearch("TEXT".to_owned()));
+    let snapshot = app.apps_view_snapshot().expect("search snapshot");
+    assert_eq!(snapshot.filtered_mimes, ["text/html"]);
+    assert_eq!(snapshot.page_current, [Some("firefox.desktop".to_owned())]);
+    assert_eq!(snapshot.page_options, [vec!["firefox.desktop".to_owned()]]);
+    assert_eq!(app.apps_cache_loads(), 1, "search must reuse the cache");
+    let _ = app.update(Message::AppsSearch("audio".to_owned()));
+    assert!(app.apps_view_snapshot().unwrap().filtered_mimes.is_empty());
+    assert_eq!(app.apps_cache_loads(), 1);
+    app.render_content_for_test();
+
+    let _ = app.update(Message::AppsSearch(String::new()));
+    let _ = app.update(Message::Reload(Component::Niri));
+    assert_eq!(app.apps_cache_loads(), 2);
+    let snapshot = app.apps_view_snapshot().expect("reloaded snapshot");
+    assert_eq!(snapshot.role_current[0].as_deref(), Some("zathura.desktop"));
+    assert_eq!(
+        snapshot.filtered_mimes,
+        ["application/pdf", "text/html", "x-scheme-handler/http"]
+    );
+
+    let _ = app.update(Message::AppsSearch("AUDIO".to_owned()));
+    assert_eq!(
+        app.apps_view_snapshot().unwrap().filtered_mimes,
+        ["audio/mpeg"]
+    );
+    std::fs::write(
+        &mimeapps,
+        b"[Default Applications]\napplication/pdf=firefox.desktop\n",
+    )
+    .expect("write refreshed mimeapps");
+    app.set_detection(apps_detection());
+    assert_eq!(app.apps_cache_loads(), 3);
+    assert_eq!(
+        app.apps_view_snapshot().unwrap().filtered_mimes,
+        ["audio/mpeg"]
+    );
+
+    let _ = app.update(Message::AppsSearch(String::new()));
+    std::fs::write(
+        &mimeapps,
+        b"[Default Applications]\napplication/pdf=zathura.desktop\n",
+    )
+    .expect("write before app apply");
+    let _ = app.update(Message::AppsSetType(
+        "application/pdf".to_owned(),
+        "firefox.desktop".to_owned(),
+    ));
+    assert!(app.apps_error().is_none(), "{:?}", app.apps_error());
+    assert_eq!(app.apps_cache_loads(), 4);
+    let snapshot = app.apps_view_snapshot().expect("written snapshot");
+    assert_eq!(snapshot.filtered_mimes, ["application/pdf"]);
+    assert_eq!(snapshot.page_current, [Some("firefox.desktop".to_owned())]);
+    let rendered = std::fs::read_to_string(&mimeapps).expect("read mimeapps");
+    assert!(
+        rendered.contains("application/pdf=firefox.desktop"),
+        "{rendered}"
+    );
+}
+
+#[test]
+fn apps_cache_paginates_and_filters_cached_mime_rows() {
+    let root = temp_root("apps-pages");
+    let mimeapps = root.join("mimeapps.list");
+    let mut source = String::from("[Default Applications]\n");
+    for index in 0..55 {
+        source.push_str(&format!("application/x-{index}=firefox.desktop\n"));
+    }
+    std::fs::write(&mimeapps, source).expect("write mimeapps");
+    write_desktop(&root, "firefox.desktop", "Firefox", "application/x-0;");
+    let mut app = apps_app(&root, apps_detection());
+    let _ = app.update(Message::OpenApps);
+
+    let mut expected: Vec<String> = (0..55)
+        .map(|index| format!("application/x-{index}"))
+        .collect();
+    expected.sort();
+    let snapshot = app.apps_view_snapshot().expect("first page");
+    assert_eq!(snapshot.pages, 2);
+    assert_eq!(snapshot.page, 0);
+    assert_eq!(snapshot.filtered_mimes, expected);
+    assert_eq!(snapshot.page_mimes, expected[..50]);
+    let _ = app.update(Message::AppsNextPage);
+    let snapshot = app.apps_view_snapshot().expect("second page");
+    assert_eq!(snapshot.page, 1);
+    assert_eq!(snapshot.page_mimes, expected[50..]);
+    let _ = app.update(Message::AppsSearch("X-1".to_owned()));
+    let snapshot = app.apps_view_snapshot().expect("filtered page");
+    assert_eq!(snapshot.page, 0);
+    assert_eq!(snapshot.filtered_mimes.len(), 11);
+    assert_eq!(snapshot.page_mimes[0], "application/x-1");
+    assert_eq!(snapshot.page_mimes[10], "application/x-19");
+    assert_eq!(app.apps_cache_loads(), 1);
 }
 
 #[test]

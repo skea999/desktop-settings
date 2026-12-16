@@ -1,5 +1,17 @@
 # Milestones
 
+## 2026-12-16 — v0.62.0 — performance optimization pass
+
+- Removed TOML read DocumentMut clone and unchanged-apply serialization/parse
+  roundtrips; validation polling uses bounded backoff and ephemeral drafts skip
+  fsync; i18n avoids empty-argument allocations; GUI resolves startup paths
+  once and skips Niri version probing in tests; dev/test debuginfo reduced.
+- GUI Apps tab caches discovered apps, effective defaults, role options,
+  MIME→app index, and search rows with reload/write invalidation; Veila caches
+  its JSON tree and static path tokens; list child views borrow slices; GUI
+  validation reuses cached reports keyed by component/draft/detection across
+  Validate/Apply/overwrite while invalidating on edits/reloads/detection.
+
 ## 2026-12-16 — v0.61.1
 
 - Privileged-helper setuid/setgid tests no longer panic when the sandbox

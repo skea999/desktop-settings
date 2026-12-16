@@ -151,7 +151,10 @@ impl Translator {
     /// Translate a key with string arguments.
     #[must_use]
     pub fn format_args(&self, key: &str, args: &[(&str, &str)]) -> Option<String> {
-        let mut fluent = FluentArgs::new();
+        if args.is_empty() {
+            return self.format(key, None);
+        }
+        let mut fluent = FluentArgs::with_capacity(args.len());
         for (name, value) in args {
             fluent.set(*name, *value);
         }

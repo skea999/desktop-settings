@@ -46,6 +46,16 @@ fn reads_all_groups() {
 }
 
 #[test]
+fn unchanged_apply_is_byte_identical() {
+    let source = format!("{SAMPLE}\n[future]\nflag = true\n");
+    let config = RegreetConfig::parse(source.clone()).expect("parse ReGreet");
+
+    let rendered = apply(&config, config.values()).expect("apply unchanged");
+
+    assert_eq!(rendered, source);
+}
+
+#[test]
 fn apply_preserves_comments_and_unknown_keys() {
     let source = format!("{SAMPLE}\n[future]\nflag = true\n");
     let config = RegreetConfig::parse(source).expect("parse ReGreet");

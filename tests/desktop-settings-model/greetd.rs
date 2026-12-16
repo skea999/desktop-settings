@@ -25,6 +25,16 @@ fn reads_terminal_general_and_sessions() {
 }
 
 #[test]
+fn unchanged_apply_is_byte_identical() {
+    let source = format!("{SAMPLE}\n[future]\nflag = true\n");
+    let config = GreetdConfig::parse(source.clone()).expect("parse greetd");
+
+    let rendered = apply(&config, config.values()).expect("apply unchanged");
+
+    assert_eq!(rendered, source);
+}
+
+#[test]
 fn apply_preserves_comments_and_changes_one_field() {
     let config = GreetdConfig::parse(SAMPLE).expect("parse greetd");
     let mut values = config.values().clone();

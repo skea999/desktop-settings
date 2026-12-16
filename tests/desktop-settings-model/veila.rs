@@ -32,6 +32,16 @@ fn reads_the_managed_subset() {
 }
 
 #[test]
+fn unchanged_apply_is_byte_identical() {
+    let source = "# keep\ntheme = \"normandy\"\nunknown_top = 1\n\n[lock]\nacquire_timeout_seconds = 5\nunknown_lock = \"keep\"\n";
+    let config = VeilaConfig::parse(source).expect("parse Veila");
+
+    let rendered = apply(&config, config.values()).expect("apply unchanged");
+
+    assert_eq!(rendered, source);
+}
+
+#[test]
 fn apply_preserves_comments_and_unmanaged_groups() {
     let config = VeilaConfig::parse(SAMPLE).expect("parse Veila");
     let mut values = config.values().clone();

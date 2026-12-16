@@ -19,6 +19,18 @@ pub(crate) fn create_dir(path: &Path) -> io::Result<()> {
 
 /// Create a new file with mode 0600, refusing to replace an existing path.
 pub(crate) fn write_file(path: &Path, contents: &[u8]) -> io::Result<()> {
+    let mut file = create_file(path)?;
+    file.write_all(contents)?;
+    file.sync_all()
+}
+
+/// Write an ephemeral validation draft without paying for fsync.
+pub(crate) fn write_file_unsynced(path: &Path, contents: &[u8]) -> io::Result<()> {
+    let mut file = create_file(path)?;
+    file.write_all(contents)
+}
+
+fn create_file(path: &Path) -> io::Result<std::fs::File> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -26,7 +38,5 @@ pub(crate) fn write_file(path: &Path, contents: &[u8]) -> io::Result<()> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    let mut file = options.open(path)?;
-    file.write_all(contents)?;
-    file.sync_all()
+    options.open(path)
 }

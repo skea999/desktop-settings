@@ -1,9 +1,10 @@
 //! Application state and the Elm update/view cycle.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::env;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use desktop_settings_core::applications::{self, DesktopApp};
 use desktop_settings_core::detect::{Component, Detection};
@@ -90,13 +91,190 @@ pub struct App {
     awww_notice: Option<String>,
     awww_error: Option<String>,
     pending_awww: Option<(PathBuf, PathBuf)>,
-    apps: Vec<DesktopApp>,
+    apps_cache: Option<AppsCache>,
+    apps_cache_loads: u64,
+    apps_roots: Option<(Option<PathBuf>, Vec<PathBuf>)>,
     apps_search: String,
     apps_page: usize,
     apps_notice: Option<String>,
     apps_error: Option<String>,
     niri_version: Option<String>,
     validation: Option<ValidationState>,
+    validation_cache: Option<ValidationCacheEntry>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct AppsCache {
+    apps: Vec<DesktopApp>,
+    values: MimeappsValues,
+    roles: Vec<AppsRoleRow>,
+    mime_rows: Vec<AppsMimeRow>,
+    filtered: Vec<usize>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct AppsRoleRow {
+    current: Option<String>,
+    options: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct AppsMimeRow {
+    mime: String,
+    lower: String,
+    is_default: bool,
+    current: Option<String>,
+    options: Vec<String>,
+}
+
+#[doc(hidden)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppsViewSnapshot {
+    pub role_current: Vec<Option<String>>,
+    pub role_options: Vec<Vec<String>>,
+    pub filtered_mimes: Vec<String>,
+    pub page_mimes: Vec<String>,
+    pub page_current: Vec<Option<String>>,
+    pub page_options: Vec<Vec<String>>,
+    pub page: usize,
+    pub pages: usize,
+}
+
+#[derive(Debug, Clone)]
+struct ValidationCacheEntry {
+    component: Component,
+    draft: Vec<u8>,
+    detection: Detection,
+    report: ValidationReport,
+}
+
+impl ValidationCacheEntry {
+    fn matches(&self, component: Component, draft: &[u8], detection: &Detection) -> bool {
+        self.component == component
+            && self.draft.as_slice() == draft
+            && self.detection == *detection
+    }
+}
+
+impl AppsCache {
+    fn build(apps: Vec<DesktopApp>, values: MimeappsValues, search: &str) -> Self {
+        let all_app_ids: Vec<String> = apps.iter().map(|app| app.id.clone()).collect();
+        let mut mime_apps: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for app in &apps {
+            for mime in &app.mime_types {
+                mime_apps
+                    .entry(mime.clone())
+                    .or_default()
+                    .push(app.id.clone());
+            }
+        }
+        for ids in mime_apps.values_mut() {
+            ids.sort();
+            ids.dedup();
+        }
+        let roles = ROLES
+            .iter()
+            .map(|(_, keys)| {
+                let current_set: BTreeSet<&str> = keys
+                    .iter()
+                    .filter_map(|key| values.defaults.get(*key))
+                    .filter_map(|desktop| desktop.first().map(String::as_str))
+                    .collect();
+                let current = (current_set.len() == 1).then(|| {
+                    current_set
+                        .into_iter()
+                        .next()
+                        .expect("one value")
+                        .to_owned()
+                });
+                let mut options: Vec<String> = apps
+                    .iter()
+                    .filter(|app| {
+                        app.mime_types
+                            .iter()
+                            .any(|mime| keys.contains(&mime.as_str()))
+                    })
+                    .map(|app| app.id.clone())
+                    .collect();
+                if let Some(current) = &current
+                    && !options.contains(current)
+                {
+                    options.push(current.clone());
+                }
+                if options.is_empty() {
+                    options = all_app_ids.clone();
+                }
+                options.sort();
+                options.dedup();
+                AppsRoleRow { current, options }
+            })
+            .collect();
+        let mut types: BTreeSet<String> = values.defaults.keys().cloned().collect();
+        for app in &apps {
+            types.extend(app.mime_types.iter().cloned());
+        }
+        let mime_rows = types
+            .into_iter()
+            .map(|mime| {
+                let current = values
+                    .defaults
+                    .get(&mime)
+                    .and_then(|desktop| desktop.first())
+                    .cloned();
+                let mut options = mime_apps.get(&mime).cloned().unwrap_or_default();
+                if let Some(current) = &current
+                    && !options.contains(current)
+                {
+                    options.push(current.clone());
+                }
+                if options.is_empty() {
+                    options = all_app_ids.clone();
+                } else {
+                    options.sort();
+                    options.dedup();
+                }
+                AppsMimeRow {
+                    lower: mime.to_lowercase(),
+                    is_default: values.defaults.contains_key(&mime),
+                    mime,
+                    current,
+                    options,
+                }
+            })
+            .collect();
+        let mut cache = Self {
+            apps,
+            values,
+            roles,
+            mime_rows,
+            filtered: Vec::new(),
+        };
+        cache.apply_search(search);
+        cache
+    }
+
+    fn apply_search(&mut self, search: &str) {
+        let search = search.to_lowercase();
+        self.filtered = self
+            .mime_rows
+            .iter()
+            .enumerate()
+            .filter_map(|(index, row)| {
+                let matches = if search.is_empty() {
+                    row.is_default
+                } else {
+                    row.lower.contains(&search)
+                };
+                matches.then_some(index)
+            })
+            .collect();
+    }
+
+    fn page_slice(&self, page: usize) -> (usize, usize, usize, usize) {
+        let (start, end, pages) = page_bounds(self.filtered.len(), page, 50);
+        let current = page.min(pages.saturating_sub(1));
+        (start, end, pages, current)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -132,6 +310,7 @@ struct RegreetForm {
 struct VeilaForm {
     baseline: VeilaConfig,
     values: VeilaValues,
+    json: JsonValue,
     error: Option<String>,
 }
 
@@ -2244,7 +2423,10 @@ impl App {
             }
             paths
         });
-        let locale = initial_locale(&args);
+        let locale = initial_locale(
+            &args,
+            paths.as_ref().ok().map(|paths| paths.preferences.as_path()),
+        );
         let detection = Detection::detect();
         let niri_version = query_niri_version(&detection.niri);
 
@@ -2273,13 +2455,16 @@ impl App {
                 awww_notice: None,
                 awww_error: None,
                 pending_awww: None,
-                apps: Vec::new(),
+                apps_cache: None,
+                apps_cache_loads: 0,
+                apps_roots: None,
                 apps_search: String::new(),
                 apps_page: 0,
                 apps_notice: None,
                 apps_error: None,
                 niri_version,
                 validation: None,
+                validation_cache: None,
             },
             open.map(Message::WindowOpened),
         )
@@ -2303,7 +2488,6 @@ impl App {
             .as_deref()
             .and_then(Locale::from_tag)
             .unwrap_or(Locale::EnUs);
-        let niri_version = query_niri_version(&detection.niri);
         let main_window = window::Id::unique();
         let mut windows = BTreeMap::new();
         windows.insert(main_window, WindowKind::Main);
@@ -2331,13 +2515,16 @@ impl App {
             awww_notice: None,
             awww_error: None,
             pending_awww: None,
-            apps: Vec::new(),
+            apps_cache: None,
+            apps_cache_loads: 0,
+            apps_roots: None,
             apps_search: String::new(),
             apps_page: 0,
             apps_notice: None,
             apps_error: None,
-            niri_version,
+            niri_version: None,
             validation: None,
+            validation_cache: None,
         }
     }
 
@@ -2414,6 +2601,9 @@ impl App {
             Message::Apply(component) => self.apply_component(component, false),
             Message::Reload(component) => {
                 self.reload_component(component);
+                if self.apps_cache.is_some() || self.section == Section::Apps {
+                    self.load_apps();
+                }
                 Task::none()
             }
             Message::ResetDefaults(component) => {
@@ -2638,6 +2828,9 @@ impl App {
             Message::AppsSearch(value) => {
                 self.apps_search = value;
                 self.apps_page = 0;
+                if let Some(cache) = &mut self.apps_cache {
+                    cache.apply_search(&self.apps_search);
+                }
                 Task::none()
             }
             Message::AppsPrevPage => {
@@ -2908,9 +3101,78 @@ impl App {
     pub fn set_detection(&mut self, detection: Detection) {
         self.niri_version = query_niri_version(&detection.niri);
         self.detection = detection;
+        self.validation_cache = None;
         if !self.section_available() {
             self.section = Section::Overview;
         }
+        if self.apps_cache.is_some() || self.section == Section::Apps {
+            self.load_apps();
+        }
+    }
+
+    /// Override XDG roots used by the Apps cache in tests.
+    #[doc(hidden)]
+    pub fn set_apps_data_roots(&mut self, data_home: Option<PathBuf>, data_dirs: Vec<PathBuf>) {
+        self.apps_roots = Some((data_home, data_dirs));
+    }
+
+    /// Number of Apps cache loads, exposed for tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn apps_cache_loads(&self) -> u64 {
+        self.apps_cache_loads
+    }
+
+    /// Cached effective mimeapps defaults, exposed for tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn apps_defaults(&self) -> Option<&MimeappsValues> {
+        self.apps_cache.as_ref().map(|cache| &cache.values)
+    }
+
+    /// Rendered Apps view data derived from the cache, exposed for tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn apps_view_snapshot(&self) -> Option<AppsViewSnapshot> {
+        let cache = self.apps_cache.as_ref()?;
+        let (start, end, pages, page) = cache.page_slice(self.apps_page);
+        let rows = cache.filtered.get(start..end).unwrap_or_default();
+        Some(AppsViewSnapshot {
+            role_current: cache.roles.iter().map(|row| row.current.clone()).collect(),
+            role_options: cache.roles.iter().map(|row| row.options.clone()).collect(),
+            filtered_mimes: cache
+                .filtered
+                .iter()
+                .map(|&index| cache.mime_rows[index].mime.clone())
+                .collect(),
+            page_mimes: rows
+                .iter()
+                .map(|&index| cache.mime_rows[index].mime.clone())
+                .collect(),
+            page_current: rows
+                .iter()
+                .map(|&index| cache.mime_rows[index].current.clone())
+                .collect(),
+            page_options: rows
+                .iter()
+                .map(|&index| cache.mime_rows[index].options.clone())
+                .collect(),
+            page,
+            pages,
+        })
+    }
+
+    /// Cached Veila JSON tree, exposed for tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn veila_json(&self) -> Option<&JsonValue> {
+        self.veila_form.as_ref().map(|form| &form.json)
+    }
+
+    /// Render the active content view for tests without exposing widgets.
+    #[doc(hidden)]
+    pub fn render_content_for_test(&self) {
+        let _ = self.view_content();
     }
 
     /// Current section, exposed for tests.
@@ -3022,6 +3284,7 @@ impl App {
     #[doc(hidden)]
     pub fn set_draft(&mut self, component: Component, draft: Vec<u8>) {
         self.ensure_editor(component);
+        self.validation_cache = None;
         if let Some(editor) = self.editors.get_mut(&component) {
             editor.draft = draft;
             editor.dirty = editor.draft != editor.original;
@@ -3144,6 +3407,7 @@ impl App {
         let editor = self.load_editor(component);
         self.editors.insert(component, editor);
         self.validation = None;
+        self.validation_cache = None;
         if component == Component::Ashell {
             self.rebuild_ashell_form();
         }
@@ -3197,28 +3461,55 @@ impl App {
         })
     }
 
-    fn edit_state(&mut self, component: Component) -> &mut EditorState {
-        self.ensure_editor(component);
-        self.editors
-            .get_mut(&component)
-            .expect("editor was just inserted")
-    }
-
     fn validate_current(&mut self) {
         let Some(component) = self.section.component() else {
             return;
         };
-        let editor = self.edit_state(component);
-        if let Some(error) = &editor.read_error {
+        self.ensure_editor(component);
+        if let Some(error) = self
+            .editors
+            .get(&component)
+            .and_then(|editor| editor.read_error.clone())
+        {
             self.validation = Some(ValidationState {
                 component,
-                result: Err(error.clone()),
+                result: Err(error),
             });
             return;
         }
-        let draft = editor.draft.clone();
-        let result = self.run_validation(component, &draft);
+        let result = self.cached_validation(component);
         self.validation = Some(ValidationState { component, result });
+    }
+
+    fn cached_validation(&mut self, component: Component) -> Result<ValidationReport, String> {
+        let detection = self.detection.clone();
+        let hit = self.validation_cache.as_ref().and_then(|entry| {
+            let editor = self.editors.get(&component)?;
+            entry
+                .matches(component, &editor.draft, &detection)
+                .then(|| entry.report.clone())
+        });
+        if let Some(report) = hit {
+            return Ok(report);
+        }
+        self.validation_cache = None;
+        let result = match self.editors.get(&component) {
+            Some(editor) => self.run_validation(component, &editor.draft),
+            None => self.run_validation(component, &[]),
+        };
+        if let Ok(report) = &result {
+            let draft = self
+                .editors
+                .get(&component)
+                .map_or_else(Vec::new, |editor| editor.draft.clone());
+            self.validation_cache = Some(ValidationCacheEntry {
+                component,
+                draft,
+                detection,
+                report: report.clone(),
+            });
+        }
+        result
     }
 
     fn run_validation(
@@ -3354,8 +3645,6 @@ impl App {
         if !editor.dirty && !overwrite {
             return (Task::none(), ApplyStatus::Unchanged);
         }
-        let original = editor.original.clone();
-        let draft = editor.draft.clone();
         let path = match self.component_path(component) {
             Ok(path) => path,
             Err(error) => {
@@ -3363,7 +3652,7 @@ impl App {
                 return (Task::none(), ApplyStatus::Failed);
             }
         };
-        let report = match self.run_validation(component, &draft) {
+        let report = match self.cached_validation(component) {
             Ok(report) => report,
             Err(error) => {
                 self.validation = Some(ValidationState {
@@ -3381,6 +3670,11 @@ impl App {
             });
             return (Task::none(), ApplyStatus::ValidationFailed);
         }
+        let Some(editor) = self.editors.get(&component) else {
+            return (Task::none(), ApplyStatus::Failed);
+        };
+        let original = editor.original.clone();
+        let draft = editor.draft.clone();
 
         let privileged = match component {
             Component::Greetd => Some(PrivilegedComponent::Greetd),
@@ -4436,6 +4730,7 @@ impl App {
     }
 
     fn render_niri_draft(&mut self) {
+        self.validation_cache = None;
         let Some(form) = &mut self.niri_form else {
             return;
         };
@@ -4573,6 +4868,7 @@ impl App {
     }
 
     fn render_greetd_draft(&mut self) {
+        self.validation_cache = None;
         let result = {
             let Some(form) = &self.greetd_form else {
                 return;
@@ -4811,6 +5107,7 @@ impl App {
     }
 
     fn render_regreet_draft(&mut self) {
+        self.validation_cache = None;
         if let Some(form) = &mut self.regreet_form {
             let env: std::collections::BTreeMap<String, String> = form
                 .env_rows
@@ -4864,9 +5161,12 @@ impl App {
                 Some("Veila config is not UTF-8".to_owned()),
             ),
         };
+        let values = baseline.values().clone();
+        let json = serde_json::to_value(&values).unwrap_or(JsonValue::Null);
         self.veila_form = Some(VeilaForm {
-            values: baseline.values().clone(),
+            values,
             baseline,
+            json,
             error,
         });
     }
@@ -5214,12 +5514,7 @@ impl App {
             let Some(form) = &self.veila_form else {
                 return;
             };
-            let Ok(mut root) = serde_json::to_value(&form.values) else {
-                if let Some(form) = &mut self.veila_form {
-                    form.error = Some("cannot serialize Veila values".to_owned());
-                }
-                return;
-            };
+            let mut root = form.json.clone();
             mutate(&mut root);
             prune_json(&mut root);
             serde_json::from_value::<VeilaValues>(root)
@@ -5258,9 +5553,11 @@ impl App {
     }
 
     fn render_veila_draft(&mut self) {
+        self.validation_cache = None;
         let Some(form) = &mut self.veila_form else {
             return;
         };
+        form.json = serde_json::to_value(&form.values).unwrap_or(JsonValue::Null);
         match veila::apply::apply(&form.baseline, &form.values) {
             Ok(draft) => {
                 form.error = None;
@@ -5745,6 +6042,7 @@ impl App {
     }
 
     fn render_stasis_draft(&mut self) {
+        self.validation_cache = None;
         let result = {
             let Some(form) = &self.stasis_form else {
                 return;
@@ -6050,6 +6348,7 @@ impl App {
     }
 
     fn render_raffi_draft(&mut self) {
+        self.validation_cache = None;
         let result = {
             let Some(form) = &self.raffi_form else {
                 return;
@@ -6305,9 +6604,22 @@ impl App {
     }
 
     fn open_apps(&mut self) {
-        self.apps = applications::discover();
         self.apps_notice = None;
         self.apps_error = None;
+        self.load_apps();
+    }
+
+    fn load_apps(&mut self) {
+        let apps = match &self.apps_roots {
+            Some((home, data_dirs)) => applications::discover_in(home.as_deref(), data_dirs),
+            None => applications::discover(),
+        };
+        let values = match &self.paths {
+            Ok(paths) => applications::effective_defaults(&paths.mimeapps),
+            Err(_) => MimeappsValues::default(),
+        };
+        self.apps_cache = Some(AppsCache::build(apps, values, &self.apps_search));
+        self.apps_cache_loads = self.apps_cache_loads.saturating_add(1);
     }
 
     fn apps_write(&mut self, mutate: impl FnOnce(&mut MimeappsValues)) {
@@ -6360,7 +6672,10 @@ impl App {
         match apply::apply(&path, &original, &proposed, false, move |_| {
             Ok(apply_report)
         }) {
-            Ok(_) => self.apps_notice = Some(self.tr("apps-applied", &[])),
+            Ok(_) => {
+                self.apps_notice = Some(self.tr("apps-applied", &[]));
+                self.load_apps();
+            }
             Err(ApplyError::ExternalChange) => {
                 self.apps_error = Some(self.tr("apps-external-change", &[]));
             }
@@ -6406,11 +6721,13 @@ impl App {
             self.apps_error = Some(error);
             return;
         }
-        let undeclared = self
-            .apps
-            .iter()
-            .find(|app| app.id == desktop)
-            .is_some_and(|app| !app.mime_types.iter().any(|mime| mime == mime_type));
+        let undeclared = self.apps_cache.as_ref().is_some_and(|cache| {
+            cache
+                .apps
+                .iter()
+                .find(|app| app.id == desktop)
+                .is_some_and(|app| !app.mime_types.iter().any(|mime| mime == mime_type))
+        });
         let mime_type = mime_type.to_owned();
         let desktop = desktop.to_owned();
         let notice = undeclared.then(|| {
@@ -7539,6 +7856,7 @@ impl App {
     }
 
     fn render_ashell_draft(&mut self) {
+        self.validation_cache = None;
         let result = {
             let Some(form) = &self.ashell_form else {
                 return;
@@ -8977,7 +9295,7 @@ impl App {
         let binds = self
             .niri_form
             .as_ref()
-            .map(|form| form.values.keybinds.clone())
+            .map(|form| form.values.keybinds.as_slice())
             .unwrap_or_default();
         let mut items = column![
             text(self.tr("niri-binds", &[])).size(24),
@@ -9041,16 +9359,20 @@ impl App {
     }
 
     fn view_niri_lists(&self, id: window::Id) -> Element<'_, Message> {
-        let (environment, spawn, recent_binds) = self
+        let environment = self
             .niri_form
             .as_ref()
-            .map(|form| {
-                (
-                    form.values.environment.clone(),
-                    form.values.spawn_at_startup.clone(),
-                    form.values.recent_windows_binds.clone().unwrap_or_default(),
-                )
-            })
+            .map(|form| form.values.environment.as_slice())
+            .unwrap_or_default();
+        let spawn = self
+            .niri_form
+            .as_ref()
+            .map(|form| form.values.spawn_at_startup.as_slice())
+            .unwrap_or_default();
+        let recent_binds = self
+            .niri_form
+            .as_ref()
+            .and_then(|form| form.values.recent_windows_binds.as_deref())
             .unwrap_or_default();
         let mut items = column![
             text(self.tr("niri-lists", &[])).size(24),
@@ -9182,10 +9504,9 @@ impl App {
                     text_input(
                         NiriRecentBindField::Title.placeholder(),
                         bind.hotkey_overlay_title
-                            .clone()
-                            .flatten()
-                            .unwrap_or_default()
-                            .as_str(),
+                            .as_ref()
+                            .and_then(|title| title.as_deref())
+                            .unwrap_or_default(),
                     )
                     .on_input(move |value| Message::NiriRecentBindText(
                         index,
@@ -9226,7 +9547,7 @@ impl App {
         let outputs = self
             .niri_form
             .as_ref()
-            .map(|form| form.values.outputs.clone())
+            .map(|form| form.values.outputs.as_slice())
             .unwrap_or_default();
         let mut items = column![
             text(self.tr("niri-outputs", &[])).size(24),
@@ -9617,21 +9938,22 @@ impl App {
         }
         items = items.push(text(self.tr("raffi-web-searches", &[])).size(20));
         for (index, search) in form.values.web_searches.iter().enumerate() {
+            let close_on_action = search
+                .close_on_action
+                .map(|value| value.to_string())
+                .unwrap_or_default();
             let fields = [
-                ("name", search.name.clone(), WebSearchField::Name),
-                ("keyword", search.keyword.clone(), WebSearchField::Keyword),
-                ("url", search.url.clone(), WebSearchField::Url),
+                ("name", search.name.as_str(), WebSearchField::Name),
+                ("keyword", search.keyword.as_str(), WebSearchField::Keyword),
+                ("url", search.url.as_str(), WebSearchField::Url),
                 (
                     "icon",
-                    search.icon.clone().unwrap_or_default(),
+                    search.icon.as_deref().unwrap_or_default(),
                     WebSearchField::Icon,
                 ),
                 (
                     "close_on_action",
-                    search
-                        .close_on_action
-                        .map(|value| value.to_string())
-                        .unwrap_or_default(),
+                    close_on_action.as_str(),
                     WebSearchField::CloseOnAction,
                 ),
             ];
@@ -9639,7 +9961,7 @@ impl App {
                 items = items.push(
                     row![
                         text(label),
-                        text_input(field.placeholder(), &value)
+                        text_input(field.placeholder(), value)
                             .on_input(move |value| Message::RaffiWebText(index, field, value))
                             .width(Fill),
                     ]
@@ -9659,10 +9981,9 @@ impl App {
         );
         items = items.push(text(self.tr("raffi-addons", &[])).size(20));
         for (name, enabled) in &form.addons {
-            let name = name.clone();
             items = items.push(
                 checkbox(*enabled)
-                    .label(name.clone())
+                    .label(name.as_str())
                     .on_toggle(move |value| Message::RaffiAddon(name.clone(), value)),
             );
         }
@@ -9683,13 +10004,12 @@ impl App {
     fn raffi_text_field(
         &self,
         label: &str,
-        value: impl Into<String>,
+        value: impl AsRef<str>,
         field: RaffiField,
     ) -> Element<'_, Message> {
-        let value: String = value.into();
         row![
             text(self.tr(label, &[])),
-            text_input(field.placeholder(), &value)
+            text_input(field.placeholder(), value.as_ref())
                 .on_input(move |value| Message::RaffiText(field, value))
                 .width(Fill),
         ]
@@ -9717,40 +10037,23 @@ impl App {
     }
 
     fn view_apps(&self) -> Element<'_, Message> {
-        let values = self.apps_values();
+        let Some(cache) = self.apps_cache.as_ref() else {
+            return scrollable(column![
+                text(self.tr("section-apps-title", &[])).size(32),
+                text(self.tr("apps-common", &[])).size(20),
+            ])
+            .height(Fill)
+            .into();
+        };
         let mut items = column![
             text(self.tr("section-apps-title", &[])).size(32),
             text(self.tr("apps-common", &[])).size(20),
         ]
         .spacing(10);
-        for (index, (role, keys)) in ROLES.iter().enumerate() {
-            let current = keys
-                .iter()
-                .filter_map(|key| values.defaults.get(*key))
-                .filter_map(|desktop| desktop.first())
-                .collect::<std::collections::BTreeSet<_>>();
-            let current =
-                (current.len() == 1).then(|| (*current.first().expect("one value")).clone());
-            let mut options: Vec<String> = self
-                .apps
-                .iter()
-                .filter(|app| {
-                    app.mime_types
-                        .iter()
-                        .any(|mime| keys.contains(&mime.as_str()))
-                })
-                .map(|app| app.id.clone())
-                .collect();
-            if let Some(current) = &current
-                && !options.contains(current)
-            {
-                options.push(current.clone());
-            }
-            if options.is_empty() {
-                options = self.apps.iter().map(|app| app.id.clone()).collect();
-            }
-            options.sort();
-            options.dedup();
+        for (index, (role, _)) in ROLES.iter().enumerate() {
+            let role_row = cache.roles.get(index);
+            let current = role_row.and_then(|row| row.current.as_ref());
+            let options = role_row.map_or(&[][..], |row| row.options.as_slice());
             items = items.push(
                 row![
                     text(self.tr(&format!("apps-{role}"), &[])),
@@ -9773,54 +10076,19 @@ impl App {
         );
         items = items.push(text(self.tr("apps-advanced-hint", &[])));
 
-        let mut types: std::collections::BTreeSet<String> =
-            values.defaults.keys().cloned().collect();
-        for app in &self.apps {
-            types.extend(app.mime_types.iter().cloned());
-        }
-        let search = self.apps_search.to_lowercase();
-        let filtered: Vec<String> = types
-            .into_iter()
-            .filter(|mime_type| {
-                if search.is_empty() {
-                    values.defaults.contains_key(mime_type)
-                } else {
-                    mime_type.to_lowercase().contains(&search)
-                }
-            })
-            .collect();
-        let (start, end, pages) = page_bounds(filtered.len(), self.apps_page, 50);
-        let page = self.apps_page.min(pages.saturating_sub(1));
-        for mime_type in filtered.get(start..end).unwrap_or_default() {
-            let current = values
-                .defaults
-                .get(mime_type)
-                .and_then(|desktop| desktop.first())
-                .cloned();
-            let mut options: Vec<String> = self
-                .apps
-                .iter()
-                .filter(|app| app.mime_types.iter().any(|mime| mime == mime_type))
-                .map(|app| app.id.clone())
-                .collect();
-            if let Some(current) = &current
-                && !options.contains(current)
-            {
-                options.push(current.clone());
-            }
-            options.sort();
-            options.dedup();
-            if options.is_empty() {
-                options = self.apps.iter().map(|app| app.id.clone()).collect();
-            }
-            let mime_for_set = mime_type.clone();
-            let mime_for_reset = mime_type.clone();
+        let (start, end, pages, page) = cache.page_slice(self.apps_page);
+        for &row_index in cache.filtered.get(start..end).unwrap_or_default() {
+            let row = &cache.mime_rows[row_index];
+            let mime_for_set = row.mime.clone();
+            let mime_for_reset = row.mime.clone();
             items = items.push(
                 row![
-                    text(mime_type.clone()).width(Length::Fixed(260.0)),
-                    pick_list(options, current, move |desktop| {
-                        Message::AppsSetType(mime_for_set.clone(), desktop)
-                    })
+                    text(row.mime.as_str()).width(Length::Fixed(260.0)),
+                    pick_list(
+                        row.options.as_slice(),
+                        row.current.as_ref(),
+                        move |desktop| Message::AppsSetType(mime_for_set.clone(), desktop),
+                    )
                     .width(Fill),
                     button(text(self.tr("apps-unset", &[])))
                         .style(theme::danger_button)
@@ -9829,7 +10097,7 @@ impl App {
                 .spacing(8),
             );
         }
-        if filtered.is_empty() {
+        if cache.filtered.is_empty() {
             items = items.push(text(self.tr("apps-no-matches", &[])));
         } else {
             items = items.push(
@@ -9858,13 +10126,6 @@ impl App {
             items = items.push(text(notice));
         }
         scrollable(items).height(Fill).into()
-    }
-
-    fn apps_values(&self) -> MimeappsValues {
-        let Ok(paths) = &self.paths else {
-            return MimeappsValues::default();
-        };
-        applications::effective_defaults(&paths.mimeapps)
     }
 
     fn view_awww(&self) -> Element<'_, Message> {
@@ -10337,7 +10598,7 @@ impl App {
         }
         items = items.push(self.veila_text_field(
             "veila-theme-name",
-            values.theme.clone().unwrap_or_default(),
+            values.theme.as_deref().unwrap_or_default(),
             VeilaField::Theme,
         ));
         items = items.push(text(self.tr("veila-lock", &[])).size(20));
@@ -10523,7 +10784,7 @@ impl App {
             weather.and_then(|weather| weather.unit.clone()),
             VeilaField::WeatherUnit,
         ));
-        let json = serde_json::to_value(values).unwrap_or(JsonValue::Null);
+        let json = &form.json;
         macro_rules! position_rows {
             ($json:expr, $base:literal) => {{
                 items = items.push(self.veila_path_choice(
@@ -10673,7 +10934,7 @@ impl App {
             "veila-background-mode",
             "background.mode",
             VEILA_BACKGROUND_MODES,
-            &json,
+            json,
         ));
         for (label, path, placeholder) in [
             (
@@ -10694,30 +10955,25 @@ impl App {
                 path,
                 placeholder,
                 VeilaField::PathText,
-                &json,
+                json,
             ));
         }
         items = items.push(self.veila_path_choice(
             "veila-background-scaling",
             "background.scaling",
             VEILA_BACKGROUND_SCALINGS,
-            &json,
+            json,
         ));
         for (label, path) in [
             ("veila-background-blur-strength", "background.blur_strength"),
             ("veila-background-dim-strength", "background.dim_strength"),
         ] {
-            items = items.push(self.veila_path_input(
-                label,
-                path,
-                "0..255",
-                VeilaField::PathU64,
-                &json,
-            ));
+            items =
+                items.push(self.veila_path_input(label, path, "0..255", VeilaField::PathU64, json));
         }
 
         items = items.push(text(self.tr("veila-background-outputs", &[])).size(16));
-        for index in 0..json_array_len(&json, "background.outputs") {
+        for index in 0..json_array_len(json, "background.outputs") {
             items = items.push(
                 column![
                     row![
@@ -10728,7 +10984,7 @@ impl App {
                             "name",
                             "eDP-1",
                             VeilaField::RowText,
-                            &json,
+                            json,
                         ),
                         self.veila_row_delete(VeilaListKind::BackgroundOutputs, index),
                     ]
@@ -10740,7 +10996,7 @@ impl App {
                         "path",
                         "/path/to/image",
                         VeilaField::RowText,
-                        &json,
+                        json,
                     ),
                 ]
                 .spacing(6),
@@ -10756,36 +11012,36 @@ impl App {
             "veila-background-slideshow-enabled",
             "background.slideshow.enabled",
             true,
-            &json,
+            json,
         ));
         items = items.push(self.veila_path_input(
             "veila-background-slideshow-directory",
             "background.slideshow.directory",
             "/path/to/wallpapers",
             VeilaField::PathText,
-            &json,
+            json,
         ));
         items = items.push(self.veila_path_choice(
             "veila-background-slideshow-order",
             "background.slideshow.order",
             VEILA_SLIDESHOW_ORDERS,
-            &json,
+            json,
         ));
         items = items.push(self.veila_path_choice(
             "veila-background-slideshow-mode",
             "background.slideshow.mode",
             VEILA_SLIDESHOW_MODES,
-            &json,
+            json,
         ));
         items = items.push(self.veila_path_input(
             "veila-background-slideshow-change-every",
             "background.slideshow.change_every_seconds",
             "300",
             VeilaField::PathU64,
-            &json,
+            json,
         ));
         items = items.push(text(self.tr("veila-background-slideshow-files", &[])).size(16));
-        for index in 0..json_array_len(&json, "background.slideshow.files") {
+        for index in 0..json_array_len(json, "background.slideshow.files") {
             items = items.push(
                 row![
                     self.veila_row_input(
@@ -10795,7 +11051,7 @@ impl App {
                         "",
                         "/path/to/image",
                         VeilaField::RowText,
-                        &json,
+                        json,
                     ),
                     self.veila_row_delete(VeilaListKind::SlideshowFiles, index),
                 ]
@@ -10831,7 +11087,7 @@ impl App {
                 path,
                 "#rrggbb",
                 VeilaField::PathText,
-                &json,
+                json,
             ));
         }
         items = items.push(text(self.tr("veila-background-radial", &[])).size(18));
@@ -10852,7 +11108,7 @@ impl App {
                 path,
                 placeholder,
                 VeilaField::PathText,
-                &json,
+                json,
             ));
         }
         for (label, path) in [
@@ -10866,8 +11122,7 @@ impl App {
             ),
             ("veila-background-radial-radius", "background.radial.radius"),
         ] {
-            items =
-                items.push(self.veila_path_input(label, path, "50", VeilaField::PathU64, &json));
+            items = items.push(self.veila_path_input(label, path, "50", VeilaField::PathU64, json));
         }
 
         items = items.push(text(self.tr("veila-background-layered", &[])).size(20));
@@ -10876,14 +11131,14 @@ impl App {
             "veila-background-layered-base-mode",
             "background.layered.base.mode",
             VEILA_LAYERED_BASE_MODES,
-            &json,
+            json,
         ));
         items = items.push(self.veila_path_input(
             "veila-background-layered-base-color",
             "background.layered.base.color",
             "#rrggbb",
             VeilaField::PathText,
-            &json,
+            json,
         ));
         items = items.push(text(self.tr("veila-background-gradient", &[])).size(16));
         for (label, path) in [
@@ -10909,7 +11164,7 @@ impl App {
                 path,
                 "#rrggbb",
                 VeilaField::PathText,
-                &json,
+                json,
             ));
         }
         items = items.push(text(self.tr("veila-background-radial", &[])).size(16));
@@ -10930,7 +11185,7 @@ impl App {
                 path,
                 placeholder,
                 VeilaField::PathText,
-                &json,
+                json,
             ));
         }
         for (label, path) in [
@@ -10947,11 +11202,10 @@ impl App {
                 "background.layered.base.radial.radius",
             ),
         ] {
-            items =
-                items.push(self.veila_path_input(label, path, "50", VeilaField::PathU64, &json));
+            items = items.push(self.veila_path_input(label, path, "50", VeilaField::PathU64, json));
         }
         items = items.push(text(self.tr("veila-background-layered-blobs", &[])).size(18));
-        for index in 0..json_array_len(&json, "background.layered.blobs") {
+        for index in 0..json_array_len(json, "background.layered.blobs") {
             items = items.push(
                 column![
                     row![
@@ -10962,7 +11216,7 @@ impl App {
                             "color",
                             "#rrggbb",
                             VeilaField::RowText,
-                            &json,
+                            json,
                         ),
                         self.veila_row_delete(VeilaListKind::LayeredBlobs, index),
                     ]
@@ -10975,7 +11229,7 @@ impl App {
                             "opacity",
                             "18",
                             VeilaField::RowU8,
-                            &json,
+                            json,
                         ),
                         self.veila_row_input(
                             "veila-field-x",
@@ -10984,7 +11238,7 @@ impl App {
                             "x",
                             "50",
                             VeilaField::RowU8,
-                            &json,
+                            json,
                         ),
                         self.veila_row_input(
                             "veila-field-y",
@@ -10993,7 +11247,7 @@ impl App {
                             "y",
                             "50",
                             VeilaField::RowU8,
-                            &json,
+                            json,
                         ),
                         self.veila_row_input(
                             "veila-field-size",
@@ -11002,7 +11256,7 @@ impl App {
                             "size",
                             "36",
                             VeilaField::RowU8,
-                            &json,
+                            json,
                         ),
                     ]
                     .spacing(8),
@@ -11029,7 +11283,7 @@ impl App {
             ),
         ] {
             items = items.push(text(self.tr(heading, &[])).size(16));
-            for index in 0..json_array_len(&json, base) {
+            for index in 0..json_array_len(json, base) {
                 items = items.push(
                     row![
                         self.veila_row_input(
@@ -11039,7 +11293,7 @@ impl App {
                             "",
                             "spotify",
                             VeilaField::RowText,
-                            &json,
+                            json,
                         ),
                         self.veila_row_delete(kind, index),
                     ]
@@ -11094,26 +11348,26 @@ impl App {
                 path,
                 placeholder,
                 VeilaField::PathText,
-                &json,
+                json,
             ));
         }
         items = items.push(self.veila_path_bool(
             "veila-field-reveal-on-interaction",
             "visuals.input.reveal_on_interaction",
             false,
-            &json,
+            json,
         ));
         items = items.push(self.veila_path_choice(
             "veila-field-reveal-mode",
             "visuals.input.reveal_mode",
             VEILA_INPUT_REVEAL_MODES,
-            &json,
+            json,
         ));
         items = items.push(self.veila_path_choice(
             "veila-field-font-style",
             "visuals.input.font_style",
             VEILA_FONT_STYLES,
-            &json,
+            json,
         ));
         for (label, path, placeholder) in [
             (
@@ -11136,17 +11390,17 @@ impl App {
                 path,
                 placeholder,
                 VeilaField::PathU16,
-                &json,
+                json,
             ));
         }
-        position_rows!(&json, "visuals.input");
+        position_rows!(json, "visuals.input");
 
         items = items.push(text(self.tr("veila-visuals-avatar", &[])).size(18));
         items = items.push(self.veila_path_bool(
             "veila-field-enabled",
             "visuals.avatar.enabled",
             true,
-            &json,
+            json,
         ));
         for (label, path, placeholder) in [
             (
@@ -11175,7 +11429,7 @@ impl App {
                 path,
                 placeholder,
                 VeilaField::PathText,
-                &json,
+                json,
             ));
         }
         for (label, path, placeholder) in [
@@ -11193,17 +11447,17 @@ impl App {
                 path,
                 placeholder,
                 VeilaField::PathU16,
-                &json,
+                json,
             ));
         }
-        position_rows!(&json, "visuals.avatar");
+        position_rows!(json, "visuals.avatar");
 
         items = items.push(text(self.tr("veila-visuals-username", &[])).size(18));
         items = items.push(self.veila_path_bool(
             "veila-field-enabled",
             "visuals.username.enabled",
             true,
-            &json,
+            json,
         ));
         for (label, path, placeholder) in [
             ("veila-field-text", "visuals.username.text", "username"),
@@ -11219,14 +11473,14 @@ impl App {
                 path,
                 placeholder,
                 VeilaField::PathText,
-                &json,
+                json,
             ));
         }
         items = items.push(self.veila_path_choice(
             "veila-field-font-style",
             "visuals.username.font_style",
             VEILA_FONT_STYLES,
-            &json,
+            json,
         ));
         for (label, path, placeholder) in [
             (
@@ -11241,17 +11495,17 @@ impl App {
                 path,
                 placeholder,
                 VeilaField::PathU16,
-                &json,
+                json,
             ));
         }
-        position_rows!(&json, "visuals.username");
+        position_rows!(json, "visuals.username");
 
         items = items.push(text(self.tr("veila-visuals-clock", &[])).size(18));
         items = items.push(self.veila_path_bool(
             "veila-field-enabled",
             "visuals.clock.enabled",
             true,
-            &json,
+            json,
         ));
         for (label, path, placeholder) in [
             (
@@ -11266,7 +11520,7 @@ impl App {
                 path,
                 placeholder,
                 VeilaField::PathText,
-                &json,
+                json,
             ));
         }
         for (label, path, placeholder) in [
@@ -11287,7 +11541,7 @@ impl App {
                 path,
                 placeholder,
                 VeilaField::PathU16,
-                &json,
+                json,
             ));
         }
         for (label, path, placeholder) in [
@@ -11299,7 +11553,7 @@ impl App {
                 path,
                 placeholder,
                 VeilaField::PathI16,
-                &json,
+                json,
             ));
         }
         for (label, path, options) in [
@@ -11319,22 +11573,22 @@ impl App {
                 VEILA_CLOCK_FORMATS,
             ),
         ] {
-            items = items.push(self.veila_path_choice(label, path, options, &json));
+            items = items.push(self.veila_path_choice(label, path, options, json));
         }
-        position_rows!(&json, "visuals.clock");
+        position_rows!(json, "visuals.clock");
 
         items = items.push(text(self.tr("veila-visuals-date", &[])).size(18));
         items = items.push(self.veila_path_bool(
             "veila-field-enabled",
             "visuals.date.enabled",
             true,
-            &json,
+            json,
         ));
         items = items.push(self.veila_path_choice(
             "veila-field-format",
             "visuals.date.format",
             VEILA_DATE_FORMATS,
-            &json,
+            json,
         ));
         for (label, path, placeholder) in [
             (
@@ -11349,14 +11603,14 @@ impl App {
                 path,
                 placeholder,
                 VeilaField::PathText,
-                &json,
+                json,
             ));
         }
         items = items.push(self.veila_path_choice(
             "veila-field-font-style",
             "visuals.date.font_style",
             VEILA_FONT_STYLES,
-            &json,
+            json,
         ));
         for (label, path, placeholder) in [
             ("veila-field-font-weight", "visuals.date.font_weight", "600"),
@@ -11367,24 +11621,24 @@ impl App {
                 path,
                 placeholder,
                 VeilaField::PathU16,
-                &json,
+                json,
             ));
         }
-        position_rows!(&json, "visuals.date");
+        position_rows!(json, "visuals.date");
 
         items = items.push(text(self.tr("veila-visuals-placeholder", &[])).size(18));
         items = items.push(self.veila_path_bool(
             "veila-field-enabled",
             "visuals.placeholder.enabled",
             true,
-            &json,
+            json,
         ));
         items = items.push(self.veila_path_input(
             "veila-field-color",
             "visuals.placeholder.color",
             "rgba(...)",
             VeilaField::PathText,
-            &json,
+            json,
         ));
 
         items = items.push(text(self.tr("veila-visuals-reveal", &[])).size(18));
@@ -11392,7 +11646,7 @@ impl App {
             "veila-field-mode",
             "visuals.reveal.mode",
             VEILA_REVEAL_DISPLAY_MODES,
-            &json,
+            json,
         ));
         for (label, path, placeholder) in [
             (
@@ -11412,14 +11666,14 @@ impl App {
                 path,
                 placeholder,
                 VeilaField::PathText,
-                &json,
+                json,
             ));
         }
         items = items.push(self.veila_path_choice(
             "veila-field-font-style",
             "visuals.reveal.font_style",
             VEILA_FONT_STYLES,
-            &json,
+            json,
         ));
         for (label, path, placeholder) in [
             (
@@ -11434,7 +11688,7 @@ impl App {
                 path,
                 placeholder,
                 VeilaField::PathU16,
-                &json,
+                json,
             ));
         }
 
@@ -11443,13 +11697,13 @@ impl App {
             "veila-field-enabled",
             "visuals.status.enabled",
             true,
-            &json,
+            json,
         ));
         items = items.push(self.veila_path_choice(
             "veila-field-mode",
             "visuals.status.mode",
             VEILA_STATUS_DISPLAY_MODES,
-            &json,
+            json,
         ));
         for (label, path) in [
             ("veila-field-color", "visuals.status.color"),
@@ -11464,10 +11718,10 @@ impl App {
                 path,
                 "rgba(...)",
                 VeilaField::PathText,
-                &json,
+                json,
             ));
         }
-        position_rows!(&json, "visuals.status");
+        position_rows!(json, "visuals.status");
 
         for (heading, base, default) in [
             ("veila-visuals-eye", "visuals.eye", true),
@@ -11488,14 +11742,14 @@ impl App {
                 "veila-field-enabled",
                 enabled_path,
                 default,
-                &json,
+                json,
             ));
             items = items.push(self.veila_path_input(
                 "veila-field-color",
                 color_path,
                 "rgba(...)",
                 VeilaField::PathText,
-                &json,
+                json,
             ));
         }
 
@@ -11534,7 +11788,7 @@ impl App {
                 "visuals.battery.enabled"
             };
             items =
-                items.push(self.veila_path_bool("veila-field-enabled", enabled_path, true, &json));
+                items.push(self.veila_path_bool("veila-field-enabled", enabled_path, true, json));
             for (label, path, placeholder) in [
                 (
                     "veila-field-background-color",
@@ -11548,7 +11802,7 @@ impl App {
                     path,
                     placeholder,
                     VeilaField::PathText,
-                    &json,
+                    json,
                 ));
             }
             for (label, path, placeholder) in [
@@ -11561,7 +11815,7 @@ impl App {
                     path,
                     placeholder,
                     VeilaField::PathU16,
-                    &json,
+                    json,
                 ));
             }
             let position_base = if base == "visuals.keyboard" {
@@ -11570,9 +11824,9 @@ impl App {
                 "visuals.battery"
             };
             if position_base == "visuals.keyboard" {
-                position_rows!(&json, "visuals.keyboard");
+                position_rows!(json, "visuals.keyboard");
             } else {
-                position_rows!(&json, "visuals.battery");
+                position_rows!(json, "visuals.battery");
             }
         }
 
@@ -11581,25 +11835,25 @@ impl App {
             "veila-field-enabled",
             "visuals.power_status.enabled",
             false,
-            &json,
+            json,
         ));
-        position_rows!(&json, "visuals.power_status");
+        position_rows!(json, "visuals.power_status");
 
         items = items.push(text(self.tr("veila-visuals-power", &[])).size(18));
         power_button_group!(
-            &json,
+            json,
             "visuals.power.suspend",
             "veila-visuals-power-suspend",
             false
         );
         power_button_group!(
-            &json,
+            json,
             "visuals.power.reboot",
             "veila-visuals-power-reboot",
             true
         );
         power_button_group!(
-            &json,
+            json,
             "visuals.power.poweroff",
             "veila-visuals-power-poweroff",
             true
@@ -11610,35 +11864,35 @@ impl App {
             "veila-field-enabled",
             "visuals.grid.enabled",
             false,
-            &json,
+            json,
         ));
         items = items.push(self.veila_path_input(
             "veila-field-cell-size",
             "visuals.grid.cell_size",
             "40",
             VeilaField::PathU16,
-            &json,
+            json,
         ));
         items = items.push(self.veila_path_input(
             "veila-field-color",
             "visuals.grid.color",
             "rgba(...)",
             VeilaField::PathText,
-            &json,
+            json,
         ));
         items = items.push(self.veila_path_input(
             "veila-field-major-every",
             "visuals.grid.major_every",
             "4",
             VeilaField::PathU8,
-            &json,
+            json,
         ));
         items = items.push(self.veila_path_input(
             "veila-field-major-color",
             "visuals.grid.major_color",
             "rgba(...)",
             VeilaField::PathText,
-            &json,
+            json,
         ));
 
         items = items.push(text(self.tr("veila-visuals-weather", &[])).size(18));
@@ -11647,30 +11901,30 @@ impl App {
             "veila-field-enabled",
             "visuals.weather.icon.enabled",
             true,
-            &json,
+            json,
         ));
         items = items.push(self.veila_path_input(
             "veila-field-size",
             "visuals.weather.icon.size",
             "40",
             VeilaField::PathU16,
-            &json,
+            json,
         ));
         items = items.push(self.veila_path_input(
             "veila-field-opacity",
             "visuals.weather.icon.opacity",
             "80",
             VeilaField::PathU8,
-            &json,
+            json,
         ));
-        position_rows!(&json, "visuals.weather.icon");
+        position_rows!(json, "visuals.weather.icon");
 
         items = items.push(text(self.tr("veila-visuals-weather-temperature", &[])).size(16));
         items = items.push(self.veila_path_bool(
             "veila-field-enabled",
             "visuals.weather.temperature.enabled",
             true,
-            &json,
+            json,
         ));
         for (label, path, placeholder) in [
             (
@@ -11689,14 +11943,14 @@ impl App {
                 path,
                 placeholder,
                 VeilaField::PathText,
-                &json,
+                json,
             ));
         }
         items = items.push(self.veila_path_choice(
             "veila-field-font-style",
             "visuals.weather.temperature.font_style",
             VEILA_FONT_STYLES,
-            &json,
+            json,
         ));
         for (label, path, placeholder) in [
             (
@@ -11720,17 +11974,17 @@ impl App {
                 path,
                 placeholder,
                 VeilaField::PathU16,
-                &json,
+                json,
             ));
         }
-        position_rows!(&json, "visuals.weather.temperature");
+        position_rows!(json, "visuals.weather.temperature");
 
         items = items.push(text(self.tr("veila-visuals-weather-location", &[])).size(16));
         items = items.push(self.veila_path_bool(
             "veila-field-enabled",
             "visuals.weather.location.enabled",
             true,
-            &json,
+            json,
         ));
         for (label, path, placeholder) in [
             (
@@ -11749,14 +12003,14 @@ impl App {
                 path,
                 placeholder,
                 VeilaField::PathText,
-                &json,
+                json,
             ));
         }
         items = items.push(self.veila_path_choice(
             "veila-field-font-style",
             "visuals.weather.location.font_style",
             VEILA_FONT_STYLES,
-            &json,
+            json,
         ));
         for (label, path, placeholder) in [
             (
@@ -11775,13 +12029,13 @@ impl App {
                 path,
                 placeholder,
                 VeilaField::PathU16,
-                &json,
+                json,
             ));
         }
-        position_rows!(&json, "visuals.weather.location");
+        position_rows!(json, "visuals.weather.location");
 
         items = items.push(text(self.tr("veila-visuals-backdrop", &[])).size(18));
-        for index in 0..json_array_len(&json, "visuals.backdrop") {
+        for index in 0..json_array_len(json, "visuals.backdrop") {
             const BACKDROP: &str = "visuals.backdrop";
             items = items.push(
                 column![
@@ -11793,7 +12047,7 @@ impl App {
                             "name",
                             "card",
                             VeilaField::RowText,
-                            &json,
+                            json,
                         ),
                         self.veila_row_delete(VeilaListKind::VisualsBackdrop, index),
                     ]
@@ -11804,7 +12058,7 @@ impl App {
                         index,
                         "enabled",
                         true,
-                        &json,
+                        json,
                     ),
                     self.veila_row_choice(
                         "veila-field-show-when",
@@ -11812,7 +12066,7 @@ impl App {
                         index,
                         "show_when",
                         VEILA_BACKDROP_SHOW_WHEN,
-                        &json,
+                        json,
                     ),
                     self.veila_row_choice(
                         "veila-field-mode",
@@ -11820,7 +12074,7 @@ impl App {
                         index,
                         "mode",
                         VEILA_BACKDROP_MODES,
-                        &json,
+                        json,
                     ),
                     row![
                         self.veila_row_input(
@@ -11830,7 +12084,7 @@ impl App {
                             "color",
                             "rgba(...)",
                             VeilaField::RowText,
-                            &json,
+                            json,
                         ),
                         self.veila_row_input(
                             "veila-field-border-color",
@@ -11839,7 +12093,7 @@ impl App {
                             "border_color",
                             "rgba(...)",
                             VeilaField::RowText,
-                            &json,
+                            json,
                         ),
                     ]
                     .spacing(8),
@@ -11851,7 +12105,7 @@ impl App {
                             "blur_strength",
                             "12",
                             VeilaField::RowU8,
-                            &json,
+                            json,
                         ),
                         self.veila_row_input(
                             "veila-field-radius",
@@ -11860,7 +12114,7 @@ impl App {
                             "radius",
                             "10",
                             VeilaField::RowU16,
-                            &json,
+                            json,
                         ),
                         self.veila_row_input(
                             "veila-field-border-width",
@@ -11869,7 +12123,7 @@ impl App {
                             "border_width",
                             "0",
                             VeilaField::RowU16,
-                            &json,
+                            json,
                         ),
                     ]
                     .spacing(8),
@@ -11880,7 +12134,7 @@ impl App {
                             index,
                             "full_width",
                             false,
-                            &json,
+                            json,
                         ),
                         self.veila_row_bool(
                             "veila-field-full-height",
@@ -11888,7 +12142,7 @@ impl App {
                             index,
                             "full_height",
                             false,
-                            &json,
+                            json,
                         ),
                     ]
                     .spacing(8),
@@ -11900,7 +12154,7 @@ impl App {
                             "inset_top",
                             "0",
                             VeilaField::RowU16,
-                            &json,
+                            json,
                         ),
                         self.veila_row_input(
                             "veila-field-inset-bottom",
@@ -11909,7 +12163,7 @@ impl App {
                             "inset_bottom",
                             "0",
                             VeilaField::RowU16,
-                            &json,
+                            json,
                         ),
                         self.veila_row_input(
                             "veila-field-inset-left",
@@ -11918,7 +12172,7 @@ impl App {
                             "inset_left",
                             "0",
                             VeilaField::RowU16,
-                            &json,
+                            json,
                         ),
                         self.veila_row_input(
                             "veila-field-inset-right",
@@ -11927,7 +12181,7 @@ impl App {
                             "inset_right",
                             "0",
                             VeilaField::RowU16,
-                            &json,
+                            json,
                         ),
                     ]
                     .spacing(8),
@@ -11939,7 +12193,7 @@ impl App {
                             "width",
                             "400",
                             VeilaField::RowU16,
-                            &json,
+                            json,
                         ),
                         self.veila_row_input(
                             "veila-field-height",
@@ -11948,7 +12202,7 @@ impl App {
                             "height",
                             "60",
                             VeilaField::RowU16,
-                            &json,
+                            json,
                         ),
                         self.veila_row_input(
                             "veila-field-rotate",
@@ -11957,7 +12211,7 @@ impl App {
                             "rotate",
                             "0",
                             VeilaField::RowI16,
-                            &json,
+                            json,
                         ),
                         self.veila_row_input(
                             "veila-field-z",
@@ -11966,7 +12220,7 @@ impl App {
                             "z",
                             "0",
                             VeilaField::RowI16,
-                            &json,
+                            json,
                         ),
                     ]
                     .spacing(8),
@@ -11977,7 +12231,7 @@ impl App {
                             index,
                             "halign",
                             VEILA_HORIZONTAL_ALIGN,
-                            &json,
+                            json,
                         ),
                         self.veila_row_choice(
                             "veila-field-valign",
@@ -11985,7 +12239,7 @@ impl App {
                             index,
                             "valign",
                             VEILA_VERTICAL_ALIGN,
-                            &json,
+                            json,
                         ),
                     ]
                     .spacing(8),
@@ -11997,7 +12251,7 @@ impl App {
                             "x",
                             "0",
                             VeilaField::RowI16,
-                            &json,
+                            json,
                         ),
                         self.veila_row_input(
                             "veila-field-y",
@@ -12006,7 +12260,7 @@ impl App {
                             "y",
                             "0",
                             VeilaField::RowI16,
-                            &json,
+                            json,
                         ),
                         self.veila_row_input(
                             "veila-field-relative-to",
@@ -12015,7 +12269,7 @@ impl App {
                             "relative_to",
                             "input",
                             VeilaField::RowText,
-                            &json,
+                            json,
                         ),
                     ]
                     .spacing(8),
@@ -12030,7 +12284,7 @@ impl App {
             ));
 
         items = items.push(text(self.tr("veila-visuals-layer", &[])).size(18));
-        for index in 0..json_array_len(&json, "visuals.layer") {
+        for index in 0..json_array_len(json, "visuals.layer") {
             const LAYER: &str = "visuals.layer";
             items = items.push(
                 column![
@@ -12042,7 +12296,7 @@ impl App {
                             "name",
                             "header",
                             VeilaField::RowText,
-                            &json,
+                            json,
                         ),
                         self.veila_row_delete(VeilaListKind::VisualsLayer, index),
                     ]
@@ -12054,7 +12308,7 @@ impl App {
                             index,
                             "enabled",
                             true,
-                            &json,
+                            json,
                         ),
                         self.veila_row_choice(
                             "veila-field-kind",
@@ -12062,7 +12316,7 @@ impl App {
                             index,
                             "kind",
                             VEILA_LAYER_KINDS,
-                            &json,
+                            json,
                         ),
                     ]
                     .spacing(8),
@@ -12074,7 +12328,7 @@ impl App {
                             "text",
                             "text",
                             VeilaField::RowText,
-                            &json,
+                            json,
                         ),
                         self.veila_row_input(
                             "veila-field-font-family",
@@ -12083,7 +12337,7 @@ impl App {
                             "font_family",
                             "Rajdhani",
                             VeilaField::RowText,
-                            &json,
+                            json,
                         ),
                     ]
                     .spacing(8),
@@ -12095,7 +12349,7 @@ impl App {
                             "font_weight",
                             "400",
                             VeilaField::RowU16,
-                            &json,
+                            json,
                         ),
                         self.veila_row_input(
                             "veila-field-font-size",
@@ -12104,7 +12358,7 @@ impl App {
                             "font_size",
                             "24",
                             VeilaField::RowU16,
-                            &json,
+                            json,
                         ),
                         self.veila_row_choice(
                             "veila-field-font-style",
@@ -12112,7 +12366,7 @@ impl App {
                             index,
                             "font_style",
                             VEILA_FONT_STYLES,
-                            &json,
+                            json,
                         ),
                     ]
                     .spacing(8),
@@ -12124,7 +12378,7 @@ impl App {
                             "color",
                             "rgba(...)",
                             VeilaField::RowText,
-                            &json,
+                            json,
                         ),
                         self.veila_row_input(
                             "veila-field-background-color",
@@ -12133,7 +12387,7 @@ impl App {
                             "background_color",
                             "rgba(...)",
                             VeilaField::RowText,
-                            &json,
+                            json,
                         ),
                     ]
                     .spacing(8),
@@ -12145,7 +12399,7 @@ impl App {
                             "width",
                             "100",
                             VeilaField::RowU16,
-                            &json,
+                            json,
                         ),
                         self.veila_row_input(
                             "veila-field-height",
@@ -12154,7 +12408,7 @@ impl App {
                             "height",
                             "30",
                             VeilaField::RowU16,
-                            &json,
+                            json,
                         ),
                         self.veila_row_input(
                             "veila-field-padding",
@@ -12163,7 +12417,7 @@ impl App {
                             "padding",
                             "0",
                             VeilaField::RowU16,
-                            &json,
+                            json,
                         ),
                         self.veila_row_input(
                             "veila-field-radius",
@@ -12172,7 +12426,7 @@ impl App {
                             "radius",
                             "0",
                             VeilaField::RowU16,
-                            &json,
+                            json,
                         ),
                     ]
                     .spacing(8),
@@ -12184,7 +12438,7 @@ impl App {
                             "z",
                             "0",
                             VeilaField::RowI16,
-                            &json,
+                            json,
                         ),
                         self.veila_row_choice(
                             "veila-field-halign",
@@ -12192,7 +12446,7 @@ impl App {
                             index,
                             "halign",
                             VEILA_HORIZONTAL_ALIGN,
-                            &json,
+                            json,
                         ),
                         self.veila_row_choice(
                             "veila-field-valign",
@@ -12200,7 +12454,7 @@ impl App {
                             index,
                             "valign",
                             VEILA_VERTICAL_ALIGN,
-                            &json,
+                            json,
                         ),
                     ]
                     .spacing(8),
@@ -12212,7 +12466,7 @@ impl App {
                             "x",
                             "0",
                             VeilaField::RowI16,
-                            &json,
+                            json,
                         ),
                         self.veila_row_input(
                             "veila-field-y",
@@ -12221,7 +12475,7 @@ impl App {
                             "y",
                             "0",
                             VeilaField::RowI16,
-                            &json,
+                            json,
                         ),
                         self.veila_row_input(
                             "veila-field-relative-to",
@@ -12230,7 +12484,7 @@ impl App {
                             "relative_to",
                             "backdrop",
                             VeilaField::RowText,
-                            &json,
+                            json,
                         ),
                     ]
                     .spacing(8),
@@ -12247,21 +12501,21 @@ impl App {
             "veila-field-enabled",
             "visuals.now_playing.enabled",
             true,
-            &json,
+            json,
         ));
         items = items.push(self.veila_path_input(
             "veila-field-fade-duration",
             "visuals.now_playing.fade_duration_ms",
             "320",
             VeilaField::PathU16,
-            &json,
+            json,
         ));
         items = items.push(text(self.tr("veila-visuals-now-playing-artwork", &[])).size(16));
         items = items.push(self.veila_path_bool(
             "veila-field-enabled",
             "visuals.now_playing.artwork.enabled",
             true,
-            &json,
+            json,
         ));
         for (label, path, placeholder) in [
             ("veila-field-size", "visuals.now_playing.artwork.size", "44"),
@@ -12276,7 +12530,7 @@ impl App {
                 path,
                 placeholder,
                 VeilaField::PathU16,
-                &json,
+                json,
             ));
         }
         items = items.push(self.veila_path_input(
@@ -12284,16 +12538,16 @@ impl App {
             "visuals.now_playing.artwork.opacity",
             "90",
             VeilaField::PathU8,
-            &json,
+            json,
         ));
-        position_rows!(&json, "visuals.now_playing.artwork");
+        position_rows!(json, "visuals.now_playing.artwork");
         now_playing_text_group!(
-            &json,
+            json,
             "visuals.now_playing.artist",
             "veila-visuals-now-playing-artist"
         );
         now_playing_text_group!(
-            &json,
+            json,
             "visuals.now_playing.title",
             "veila-visuals-now-playing-title"
         );
@@ -12303,14 +12557,14 @@ impl App {
             "veila-field-ui-mode",
             "visuals.outputs.ui_mode",
             VEILA_OUTPUT_UI_MODES,
-            &json,
+            json,
         ));
         items = items.push(self.veila_path_input(
             "veila-field-ui-output",
             "visuals.outputs.ui_output",
             "eDP-1",
             VeilaField::PathText,
-            &json,
+            json,
         ));
 
         items = items.push(text(self.tr("veila-visuals-palette", &[])).size(18));
@@ -12325,7 +12579,7 @@ impl App {
                 path,
                 "rgba(...)",
                 VeilaField::PathText,
-                &json,
+                json,
             ));
         }
         items = items.push(self.view_editor_actions(Component::Veila, dirty));
@@ -12345,13 +12599,12 @@ impl App {
     fn veila_text_field(
         &self,
         label: &str,
-        value: impl Into<String>,
+        value: impl AsRef<str>,
         field: VeilaField,
     ) -> Element<'_, Message> {
-        let value: String = value.into();
         row![
             text(self.tr(label, &[])),
-            text_input(field.placeholder(), &value)
+            text_input(field.placeholder(), value.as_ref())
                 .on_input(move |value| Message::VeilaText(field, value))
                 .width(Fill),
         ]
@@ -12443,8 +12696,7 @@ impl App {
         make: fn(&'static str, usize, &'static str) -> VeilaField,
         json: &JsonValue,
     ) -> Element<'_, Message> {
-        let path = veila_row_path(base, index, field_name);
-        let value = json_text(json, &path);
+        let value = json_row_text(json, base, index, field_name);
         let field = make(base, index, field_name);
         row![
             text(self.tr(label, &[])),
@@ -12466,8 +12718,7 @@ impl App {
         json: &JsonValue,
     ) -> Element<'_, Message> {
         let options: Vec<String> = options.iter().map(|option| (*option).to_owned()).collect();
-        let path = veila_row_path(base, index, field_name);
-        let value = json_choice(json, &path);
+        let value = json_row_choice(json, base, index, field_name);
         let field = VeilaField::RowChoice(base, index, field_name);
         row![
             text(self.tr(label, &[])),
@@ -12489,8 +12740,7 @@ impl App {
         default: bool,
         json: &JsonValue,
     ) -> Element<'_, Message> {
-        let path = veila_row_path(base, index, field_name);
-        checkbox(json_bool(json, &path, default))
+        checkbox(json_row_bool(json, base, index, field_name, default))
             .label(self.tr(label, &[]))
             .on_toggle(move |value| {
                 Message::VeilaBool(VeilaField::RowBool(base, index, field_name), value)
@@ -16936,7 +17186,7 @@ impl App {
             .ashell_form
             .as_ref()
             .and_then(|form| form.values.settings.as_ref())
-            .and_then(|settings| settings.custom_buttons.clone())
+            .and_then(|settings| settings.custom_buttons.as_deref())
             .unwrap_or_default();
         let mut items = column![text(self.tr("settings-buttons", &[])).size(24)].spacing(10);
         for (index, custom_button) in buttons.iter().enumerate() {
@@ -17102,7 +17352,7 @@ impl App {
         let modules = self
             .ashell_form
             .as_ref()
-            .and_then(|form| form.values.custom_modules.clone())
+            .and_then(|form| form.values.custom_modules.as_deref())
             .unwrap_or_default();
         let mut items = column![
             text(self.tr("custom-modules", &[])).size(24),
@@ -17910,11 +18160,14 @@ fn veila_row_path(base: &str, index: usize, field: &str) -> String {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 enum JsonPathToken {
     Key(String),
     Index(usize),
 }
+
+type VeilaPathCache = Mutex<HashMap<&'static str, Arc<[JsonPathToken]>>>;
+static VEILA_PATH_TOKENS: OnceLock<VeilaPathCache> = OnceLock::new();
 
 fn parse_json_path(path: &str) -> Vec<JsonPathToken> {
     let mut tokens = Vec::new();
@@ -17947,15 +18200,44 @@ fn parse_json_path(path: &str) -> Vec<JsonPathToken> {
     tokens
 }
 
-fn json_get_path<'a>(root: &'a JsonValue, path: &str) -> Option<&'a JsonValue> {
+fn static_json_path_tokens(path: &'static str) -> Arc<[JsonPathToken]> {
+    let cache = VEILA_PATH_TOKENS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut guard = cache.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(tokens) = guard.get(path) {
+        return Arc::clone(tokens);
+    }
+    let tokens: Arc<[JsonPathToken]> = parse_json_path(path).into();
+    guard.insert(path, Arc::clone(&tokens));
+    tokens
+}
+
+fn json_get_tokens<'a>(root: &'a JsonValue, tokens: &[JsonPathToken]) -> Option<&'a JsonValue> {
     let mut current = root;
-    for token in parse_json_path(path) {
+    for token in tokens {
         current = match token {
-            JsonPathToken::Key(key) => current.as_object()?.get(&key)?,
-            JsonPathToken::Index(index) => current.as_array()?.get(index)?,
+            JsonPathToken::Key(key) => current.as_object()?.get(key)?,
+            JsonPathToken::Index(index) => current.as_array()?.get(*index)?,
         };
     }
     Some(current)
+}
+
+fn json_get_static<'a>(root: &'a JsonValue, path: &'static str) -> Option<&'a JsonValue> {
+    json_get_tokens(root, &static_json_path_tokens(path))
+}
+
+fn json_get_row<'a>(
+    root: &'a JsonValue,
+    base: &'static str,
+    index: usize,
+    field: &str,
+) -> Option<&'a JsonValue> {
+    let entry = json_get_static(root, base)?.as_array()?.get(index)?;
+    if field.is_empty() {
+        Some(entry)
+    } else {
+        entry.as_object()?.get(field)
+    }
 }
 
 fn json_set_path(root: &mut JsonValue, path: &str, value: Option<JsonValue>) {
@@ -18051,8 +18333,8 @@ fn prune_json(value: &mut JsonValue) {
     }
 }
 
-fn json_text(root: &JsonValue, path: &str) -> String {
-    match json_get_path(root, path) {
+fn json_value_text(value: Option<&JsonValue>) -> String {
+    match value {
         Some(JsonValue::String(value)) => value.clone(),
         Some(JsonValue::Number(value)) => value.to_string(),
         Some(JsonValue::Bool(value)) => value.to_string(),
@@ -18062,6 +18344,14 @@ fn json_text(root: &JsonValue, path: &str) -> String {
         }
         _ => String::new(),
     }
+}
+
+fn json_text(root: &JsonValue, path: &'static str) -> String {
+    json_value_text(json_get_static(root, path))
+}
+
+fn json_row_text(root: &JsonValue, base: &'static str, index: usize, field: &str) -> String {
+    json_value_text(json_get_row(root, base, index, field))
 }
 
 fn is_veila_color_path(path: &str) -> bool {
@@ -18106,20 +18396,43 @@ fn is_veila_color_path(path: &str) -> bool {
     false
 }
 
-fn json_choice(root: &JsonValue, path: &str) -> Option<String> {
-    json_get_path(root, path)
+fn json_choice(root: &JsonValue, path: &'static str) -> Option<String> {
+    json_get_static(root, path)
         .and_then(JsonValue::as_str)
         .map(str::to_owned)
 }
 
-fn json_bool(root: &JsonValue, path: &str, default: bool) -> bool {
-    json_get_path(root, path)
+fn json_row_choice(
+    root: &JsonValue,
+    base: &'static str,
+    index: usize,
+    field: &str,
+) -> Option<String> {
+    json_get_row(root, base, index, field)
+        .and_then(JsonValue::as_str)
+        .map(str::to_owned)
+}
+
+fn json_bool(root: &JsonValue, path: &'static str, default: bool) -> bool {
+    json_get_static(root, path)
         .and_then(JsonValue::as_bool)
         .unwrap_or(default)
 }
 
-fn json_array_len(root: &JsonValue, path: &str) -> usize {
-    json_get_path(root, path)
+fn json_row_bool(
+    root: &JsonValue,
+    base: &'static str,
+    index: usize,
+    field: &str,
+    default: bool,
+) -> bool {
+    json_get_row(root, base, index, field)
+        .and_then(JsonValue::as_bool)
+        .unwrap_or(default)
+}
+
+fn json_array_len(root: &JsonValue, path: &'static str) -> usize {
+    json_get_static(root, path)
         .and_then(JsonValue::as_array)
         .map_or(0, Vec::len)
 }
@@ -18296,10 +18609,9 @@ fn overrides(args: &Args) -> PathOverrides {
     }
 }
 
-fn initial_locale(args: &Args) -> Locale {
-    let stored = ConfigPaths::resolve(&overrides(args))
-        .ok()
-        .and_then(|paths| Preferences::load(&paths.preferences).ok())
+fn initial_locale(args: &Args, preferences_path: Option<&Path>) -> Locale {
+    let stored = preferences_path
+        .and_then(|path| Preferences::load(path).ok())
         .and_then(|preferences| preferences.language);
     let lc_all = env::var("LC_ALL").ok();
     let lc_messages = env::var("LC_MESSAGES").ok();

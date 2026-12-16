@@ -1,11 +1,11 @@
 {
   "goal": "desktop-settings: a daemon-free Rust/iced GUI that edits ashell and Niri configuration with lossless writes, blocking validation, and explicit Apply.",
-  "status": "release-0.61.1",
+  "status": "release-0.62.0",
   "repository": "https://github.com/skea999/desktop-settings",
   "active_goals": [
     "Phases 1-11 complete; Phase 9 upstream follow-up backlogged.",
-    "v0.61.1 released: non-root builder CI image and hardened Makefile/CI containers.",
-    "v0.61.1 released: review-2 security/correctness/compliance fixes (helper subcommand restriction, strict Greetd/ReGreet validation, atomic/backup hardening, Stasis/Raffi/CLI correctness, root-owned release archives, newline-safe upstream checks, harden upstream workflow, owned_ttf_parser 0.25.3, ab_glyph 0.2.33, musl 1.2.6-r7).",
+    "v0.62.0 released: non-root builder CI image and hardened Makefile/CI containers.",
+    "v0.62.0 released: review-2 security/correctness/compliance fixes (helper subcommand restriction, strict Greetd/ReGreet validation, atomic/backup hardening, Stasis/Raffi/CLI correctness, root-owned release archives, newline-safe upstream checks, harden upstream workflow, owned_ttf_parser 0.25.3, ab_glyph 0.2.33, musl 1.2.6-r7).",
     "All declared integration groups implemented for ashell, Niri managed subset, greetd, ReGreet, Veila, Stasis, Raffi, awww, and XDG defaults."
   ],
   "decisions": [
@@ -54,7 +54,7 @@
     "The upstream ashell validate command does not exist yet."
   ],
   "next_actions": [
-    "Remaining: performance review backlog, historical PII rewrite confirmation, Raffi launchers deferred."
+    "Remaining: incremental/debounced draft rendering, off-UI-thread validation evaluation, Fluent bundle/path-detection caching, CI target/cargo cache/link cost; historical PII rewrite confirmation; Raffi launchers deferred."
   ],
   "upstream": {
     "ashell": {
