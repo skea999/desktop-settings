@@ -16,8 +16,18 @@
       inherit (pkgs) lib;
       src = lib.cleanSourceWith {
         src = ./.;
+        # Match the release source archive: keep local agent/skill tooling and
+        # upstream reference checkouts out of the Nix source derivation.
         filter = path: _type: let
           name = baseNameOf (toString path);
+          rel = lib.removePrefix (toString ./. + "/") (toString path);
+          parts = lib.splitString "/" rel;
+          toolingDirs = [ ".agents" ".agent-memory" ".opencode" ];
+          toolingFiles = [
+            ".opencode-agents-version"
+            "opencode.json"
+            "skills-lock.json"
+          ];
         in
           !(builtins.elem name [
             ".git"
@@ -27,11 +37,13 @@
             "target"
             "result"
           ])
+          && !(builtins.elem rel toolingFiles)
+          && !(builtins.any (part: builtins.elem part toolingDirs) parts)
           && !(lib.hasPrefix "result-" name);
       };
       desktop-settings = pkgs.rustPlatform.buildRustPackage {
         pname = "desktop-settings";
-        version = "0.63.0";
+        version = "0.64.0";
         inherit src;
 
         cargoLock.lockFile = ./Cargo.lock;

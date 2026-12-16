@@ -6,12 +6,14 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use desktop_settings_core::fs::guard::MAX_CONFIG_BYTES;
 use desktop_settings_core::privilege::{
-    INSTALLED_HELPER_PATH, PrivilegedComponent, apply_with_pkexec, create_private_upload,
-    helper_args_allowed, helper_path, is_helper_invocation, is_privileged_root, privileged_apply,
-    privileged_apply_in, validate_helper, validate_helper_owner, validate_privileged_uids,
+    INSTALLED_HELPER_PATH, PKEXEC_TIMEOUT, PrivilegedComponent, apply_with_pkexec,
+    apply_with_pkexec_with_timeout, create_private_upload, helper_args_allowed, helper_path,
+    is_helper_invocation, is_privileged_root, privileged_apply, privileged_apply_in,
+    validate_helper, validate_helper_owner, validate_private_parent, validate_privileged_uids,
 };
 
 fn root(name: &str) -> PathBuf {
@@ -252,6 +254,102 @@ fn wrong_owner_is_rejected() {
 }
 
 #[test]
+fn writable_uploads_are_rejected() {
+    let text = greetd_document("agreety --cmd /bin/sh");
+    let fixture = fixture("writable-upload", &text, &text);
+    fs::set_permissions(&fixture.original, fs::Permissions::from_mode(0o620))
+        .expect("set group-writable mode");
+    let error = privileged_apply_in(
+        &fixture.root,
+        PrivilegedComponent::Greetd,
+        &fixture.target,
+        &fixture.original,
+        &fixture.proposed,
+        false,
+        owner(&fixture.original),
+    )
+    .expect_err("writable upload must fail");
+    assert!(error.contains("writable by group or others"), "{error}");
+
+    fs::set_permissions(&fixture.original, fs::Permissions::from_mode(0o644))
+        .expect("restore read/write mode");
+    privileged_apply_in(
+        &fixture.root,
+        PrivilegedComponent::Greetd,
+        &fixture.target,
+        &fixture.original,
+        &fixture.proposed,
+        false,
+        owner(&fixture.original),
+    )
+    .expect("owner-readable upload is accepted");
+    fs::set_permissions(&fixture.proposed, fs::Permissions::from_mode(0o664))
+        .expect("set world-writable mode");
+    let error = privileged_apply_in(
+        &fixture.root,
+        PrivilegedComponent::Greetd,
+        &fixture.target,
+        &fixture.original,
+        &fixture.proposed,
+        true,
+        owner(&fixture.original),
+    )
+    .expect_err("world-writable proposed upload must fail");
+    assert!(error.contains("writable by group or others"), "{error}");
+}
+
+#[test]
+fn hard_linked_uploads_are_rejected() {
+    let text = greetd_document("agreety --cmd /bin/sh");
+    let fixture = fixture("hardlink-upload", &text, &text);
+    fs::hard_link(&fixture.original, fixture.root.join("hardlink.tmp")).expect("create hard link");
+    let error = privileged_apply_in(
+        &fixture.root,
+        PrivilegedComponent::Greetd,
+        &fixture.target,
+        &fixture.original,
+        &fixture.proposed,
+        false,
+        owner(&fixture.original),
+    )
+    .expect_err("hard-linked upload must fail");
+    assert!(error.contains("hard links"), "{error}");
+}
+
+#[test]
+fn writable_or_foreign_upload_parent_is_rejected() {
+    let text = greetd_document("agreety --cmd /bin/sh");
+    let fixture = fixture("upload-parent", &text, &text);
+    let uid = owner(&fixture.original);
+    assert!(validate_private_parent(&fixture.original, uid).is_ok());
+    let error = validate_private_parent(&fixture.original, uid.wrapping_add(1))
+        .expect_err("foreign owner must fail");
+    assert!(
+        error.contains("parent directory") && error.contains("not owned by the caller"),
+        "{error}"
+    );
+
+    fs::set_permissions(&fixture.root, fs::Permissions::from_mode(0o775))
+        .expect("make parent group-writable");
+    let error = privileged_apply_in(
+        &fixture.root,
+        PrivilegedComponent::Greetd,
+        &fixture.target,
+        &fixture.original,
+        &fixture.proposed,
+        false,
+        uid,
+    )
+    .expect_err("group-writable parent must fail");
+    assert!(
+        error.contains("parent directory") && error.contains("writable by group or others"),
+        "{error}"
+    );
+    fs::set_permissions(&fixture.root, fs::Permissions::from_mode(0o755))
+        .expect("restore parent mode");
+}
+
+#[test]
 fn oversized_upload_is_rejected() {
     let root = root("oversized-upload");
     let target = root.join("config.toml");
@@ -441,6 +539,26 @@ fn parent_refuses_missing_installed_helper_without_pkexec() {
     );
     assert!(error.contains("missing"), "{error}");
     assert!(error.contains("install"), "{error}");
+}
+
+#[test]
+fn polkit_timeout_is_generous_and_helper_validation_precedes_spawn() {
+    assert!(PKEXEC_TIMEOUT >= Duration::from_secs(60));
+    if helper_path().exists() {
+        return;
+    }
+    let start = Instant::now();
+    let error = apply_with_pkexec_with_timeout(
+        PrivilegedComponent::Greetd,
+        Path::new("/etc/greetd/config.toml"),
+        b"[terminal]\nvt = 1\n\n[default_session]\ncommand = \"agreety\"\n",
+        b"[terminal]\nvt = 1\n\n[default_session]\ncommand = \"agreety\"\n",
+        false,
+        Duration::from_millis(10),
+    )
+    .expect_err("missing installed helper must fail before pkexec runs");
+    assert!(error.contains("missing"), "{error}");
+    assert!(start.elapsed() < Duration::from_secs(1));
 }
 
 #[test]

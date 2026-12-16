@@ -46,6 +46,13 @@ install -m644 assets/desktop-settings.svg \
 install -m644 assets/org.desktop-settings.policy \
   "$STAGE/share/polkit-1/actions/"
 install -m644 README.md LICENSE NOTICE UPSTREAM.toml "$STAGE/"
+if ! sh scripts/third-party-notices.sh "$STAGE/THIRD-PARTY-NOTICES.md"; then
+  fail "third-party notice generation failed"
+fi
+chmod 644 "$STAGE/THIRD-PARTY-NOTICES.md"
+cp "$STAGE/THIRD-PARTY-NOTICES.md" \
+  "$DIST/desktop-settings-${VERSION}-third-party-notices.md"
+chmod 644 "$DIST/desktop-settings-${VERSION}-third-party-notices.md"
 
 for required in \
   bin/desktop-settings bin/dsctl bin/ashell-validate \
@@ -53,7 +60,7 @@ for required in \
   share/applications/desktop-settings.desktop \
   share/icons/hicolor/scalable/apps/desktop-settings.svg \
   share/polkit-1/actions/org.desktop-settings.policy \
-  README.md LICENSE NOTICE UPSTREAM.toml; do
+  README.md LICENSE NOTICE UPSTREAM.toml THIRD-PARTY-NOTICES.md; do
   [ -f "$STAGE/$required" ] || fail "staged file missing: $required"
 done
 
@@ -68,10 +75,13 @@ if [ "$(uname -m)" = "x86_64" ]; then
 fi
 
 TARBALL="${DIST}/${PACKAGE}.tar.gz"
-tar --owner=0 --group=0 --numeric-owner -C "$DIST" -czf "$TARBALL" "$PACKAGE"
+tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner \
+  --use-compress-program='gzip -n' \
+  -C "$DIST" -cf "$TARBALL" "$PACKAGE"
 (cd "$DIST" && sha256sum "${PACKAGE}.tar.gz" >"${PACKAGE}.tar.gz.sha256")
 for entry in \
   "$PACKAGE/NOTICE" "$PACKAGE/UPSTREAM.toml" \
+  "$PACKAGE/THIRD-PARTY-NOTICES.md" \
   "$PACKAGE/bin/desktop-settings" "$PACKAGE/bin/dsctl" \
   "$PACKAGE/bin/ashell-validate"; do
   tar -tzf "$TARBALL" | grep -qx "$entry" ||
@@ -98,6 +108,7 @@ awk -v pkg="$PACKAGE" '
         path == pkg "/README.md" ||
         path == pkg "/LICENSE" ||
         path == pkg "/NOTICE" ||
+        path == pkg "/THIRD-PARTY-NOTICES.md" ||
         path == pkg "/UPSTREAM.toml")
       return "-rw-r--r--"
     return ""
@@ -111,8 +122,9 @@ awk -v pkg="$PACKAGE" '
     required[6] = pkg "/README.md"
     required[7] = pkg "/LICENSE"
     required[8] = pkg "/NOTICE"
-    required[9] = pkg "/UPSTREAM.toml"
-    required_count = 9
+    required[9] = pkg "/THIRD-PARTY-NOTICES.md"
+    required[10] = pkg "/UPSTREAM.toml"
+    required_count = 10
   }
   {
     mode = $1
@@ -173,6 +185,7 @@ awk -v prefix="$source_prefix" '
         mode != "-rwxr-xr-x")
       bad("unexpected source tarball mode " mode " " path)
     if (path == prefix "/skills-lock.json" ||
+        path == prefix "/opencode.json" ||
         path == prefix "/.opencode-agents-version" ||
         path == prefix "/.agents" || index(path, prefix "/.agents/") == 1 ||
         path == prefix "/.agent-memory" ||

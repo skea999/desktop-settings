@@ -35,14 +35,49 @@ grep -qF "v$VERSION" MILESTONES.md ||
 
 awk '
   /^## \[/ {
-    if ($0 ~ /^## \[Unreleased\]( — [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9])?$/) next
+    if ($0 == "## [Unreleased]") {
+      if (unreleased_seen) {
+        printf "docs-check: duplicate CHANGELOG heading: %s\n", $0 > "/dev/stderr"
+        bad = 1
+      }
+      if (release_seen) {
+        printf "docs-check: CHANGELOG Unreleased must be first: %s\n", $0 > "/dev/stderr"
+        bad = 1
+      }
+      unreleased_seen = 1
+      next
+    }
     if ($0 !~ /^## \[[0-9]+\.[0-9]+\.[0-9]+\] — [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/) {
       printf "docs-check: malformed CHANGELOG heading: %s\n", $0 > "/dev/stderr"
       bad = 1
+      next
     }
+    release_seen = 1
+    version = $0
+    sub(/^## \[/, "", version)
+    sub(/\].*$/, "", version)
+    date = $0
+    sub(/^.* — /, "", date)
+    split(version, v, ".")
+    if (have_version) {
+      if (v[1] + 0 > pv1 + 0 ||
+          (v[1] + 0 == pv1 + 0 && v[2] + 0 > pv2 + 0) ||
+          (v[1] + 0 == pv1 + 0 && v[2] + 0 == pv2 + 0 && v[3] + 0 >= pv3 + 0)) {
+        printf "docs-check: CHANGELOG versions must be strictly descending: %s\n", $0 > "/dev/stderr"
+        bad = 1
+      }
+    }
+    if (have_date && date > prev_date) {
+      printf "docs-check: CHANGELOG dates must be newest first: %s\n", $0 > "/dev/stderr"
+      bad = 1
+    }
+    pv1 = v[1]; pv2 = v[2]; pv3 = v[3]
+    prev_date = date
+    have_version = 1
+    have_date = 1
   }
   END { exit bad ? 1 : 0 }
-' CHANGELOG.md || fail "CHANGELOG.md has malformed release headings or dates"
+' CHANGELOG.md || fail "CHANGELOG.md has malformed/unsorted release headings or dates"
 
 if ! command -v markdownlint-cli2 >/dev/null 2>&1; then
   echo "docs-check: markdownlint-cli2 missing (run in the CI image)" >&2

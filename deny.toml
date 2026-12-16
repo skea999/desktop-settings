@@ -8,12 +8,18 @@ targets = [
 version = 2
 yanked = "deny"
 # Advisory checks are report-only in scripts/static-check.sh per user policy.
-# Review date: 2026-12-15. Review-by: 2027-06-15 or when iced/wgpu update.
-# Upstream-pinned by iced 0.14 / wgpu 27. Revisit when iced bumps them.
-# - RUSTSEC-2026-0253: lru 0.16.4 through cryoglyph; pop() panic safety.
-# - RUSTSEC-2026-0192: ttf-parser 0.25.1 through cosmic-text/fontdb and winit.
-# Target-only RUSTSEC-2024-0436 (paste via metal) is added by static-check
-# for cargo audit and is not in the musl license/bans/sources graph.
+# scripts/advisory-review-check.sh is blocking and fails once Review-by has
+# passed.
+# Reviewed: 2026-12-16
+# Review-by: 2027-06-15
+# Revisit when iced 0.14 / wgpu 27 or their upstream pinned deps bump:
+# - RUSTSEC-2026-0253: lru 0.16.4 through cryoglyph; release profile sets
+#   panic = "abort", mitigating unwinding panic-safety impact (not patched).
+# - RUSTSEC-2026-0192: ttf-parser 0.25.1 through cosmic-text/fontdb and winit;
+#   upstream unmaintained with no patch (owned_ttf_parser 0.25.3 is separate).
+# - RUSTSEC-2024-0436: paste via metal; Apple/target-only, absent from the
+#   x86_64/aarch64 musl license/bans/sources graph. static-check adds this
+#   ignore to cargo audit only.
 ignore = [ "RUSTSEC-2026-0253", "RUSTSEC-2026-0192" ]
 
 [licenses]

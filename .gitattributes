@@ -5,4 +5,5 @@
 .opencode/ export-ignore
 .opencode-agents-version export-ignore
 skills-lock.json export-ignore
+opencode.json export-ignore
 references/ export-ignore

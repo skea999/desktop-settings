@@ -50,6 +50,39 @@ Thumbs.db
 logs/
 *.log
 
+# Profiling, benchmark, and coverage outputs
+perf.data
+perf.data.*
+*.prof
+*.profraw
+*.profdata
+*.pprof
+*.cpuprofile
+*.heapprofile
+*.heapsnapshot
+callgrind.out.*
+flamegraph*.svg
+lcov.info
+*.lcov
+/perf/
+/profile/
+/profiles/
+
+# Local session and credential material (state/session-state.json is tracked)
+state/*.tmp
+state/*.bak
+.opencode/auth.json
+.opencode/credentials*
+.opencode/session/
+.opencode/sessions/
+.opencode/storage/
+.opencode/state/
+*.secret
+credentials.json
+.netrc
+.aws/
+.ssh/
+
 # Temporary
 tmp/
 temp/
@@ -57,6 +90,12 @@ temp/
 
 # Agent installer backups (not the version/manifest files)
 .opencode/.backups/
+
+# OpenCode package install outputs (opencode.json config is tracked)
+.opencode/package.json
+.opencode/package-lock.json
+.opencode/bun.lock
+.opencode/node_modules/
 
 # Cross-agent skill links created by `skills update` (repo is opencode-only)
 .claude/

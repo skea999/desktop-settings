@@ -1,20 +1,19 @@
 {
   "goal": "desktop-settings: a daemon-free Rust/iced GUI that edits ashell and Niri configuration with lossless writes, blocking validation, and explicit Apply.",
-  "status": "release-0.63.0",
+  "status": "release-0.64.0",
   "repository": "https://github.com/skea999/desktop-settings",
   "active_goals": [
     "Phases 1-11 complete; Phase 9 upstream follow-up backlogged.",
-    "v0.63.0 released: non-root builder CI image and hardened Makefile/CI containers.",
-    "v0.63.0 released: review-2 security/correctness/compliance fixes (helper subcommand restriction, strict Greetd/ReGreet validation, atomic/backup hardening, Stasis/Raffi/CLI correctness, root-owned release archives, newline-safe upstream checks, harden upstream workflow, owned_ttf_parser 0.25.3, ab_glyph 0.2.33, musl 1.2.6-r7).",
+    "v0.64.0 released: round-3 security/correctness/compliance/performance fixes and complete performance backlog implementation.",
     "All declared integration groups implemented for ashell, Niri managed subset, greetd, ReGreet, Veila, Stasis, Raffi, awww, and XDG defaults."
   ],
   "decisions": [
     "Repository: public github.com/skea999/desktop-settings, current folder is project root.",
     "License: GPL-3.0-or-later; ashell-derived parser and ported tests in ashell-validate/tests keep upstream attribution and SPDX headers.",
-    "Stack: Rust 2024, MSRV 1.89, iced 0.14, multi-window daemon, features wgpu + tiny-skia + wayland + tokio; iced fallback renderer is automatic.",
-    "Build: Alpine 3.24 CI image, Rust 1.89.0, Niri 25.11-r2, edge repos only for tools absent from 3.24 and musl 1.2.6-r7 (not version-pinned), non-root builder UID/GID 1000. Release binary currently static-pie musl.",
+    "Stack: Rust 2024, MSRV 1.89, iced 0.14, multi-window GUI, no daemon, features wgpu + tiny-skia + wayland + tokio; iced fallback renderer is automatic.",
+    "Build: Alpine 3.24 CI image, Rust 1.89.0, Niri 25.11-r2, edge repos only for tools absent from 3.24 and musl 1.2.6-r7 (not version-pinned), non-root builder UID/GID 1000. Containerfile overlays system musl 1.2.6-r7 and copies system libc/crt into rustup's self-contained sysroot; release binary is static-pie musl and scripts/verify.sh guards its musl strings.",
     "Gate: full Ursine sequence in the Alpine image; container runs harden source:ro, artifacts:rw, read-only rootfs with tmpfs /tmp, cap-drop ALL, no-new-privileges; artifact dirs owner-only 0700; make fmt formats via artifacts copy.",
-    "Advisory ignores: RUSTSEC-2026-0253 (lru via cryoglyph), RUSTSEC-2026-0192 (ttf-parser via cosmic-text/winit), and target-only RUSTSEC-2024-0436 (paste via metal). Advisory checks stay report-only; review date 2026-12-15, review by 2027-06-15.",
+    "Advisory ignores: RUSTSEC-2026-0253 (lru via cryoglyph; release panic=abort mitigation), RUSTSEC-2026-0192 (ttf-parser via cosmic-text/winit; unmaintained, no patch), and target-only RUSTSEC-2024-0436 (paste via metal). Advisory checks stay report-only; Reviewed 2026-12-16, review by 2027-06-15; blocking scripts/advisory-review-check.sh gate fails after review-by.",
     "Deny license/bans/sources graph covers x86_64 and aarch64 musl; unused allowed licenses are denied; allowlist pruned to licenses in use.",
     "CI mounts the project root read-only and only artifacts/ writable; verify passes in that mode.",
     "Distribution: no daemon, IPC server, auto-save, or background watcher.",
@@ -30,10 +29,12 @@
     "Recovery: timestamped sibling backup, keep five, atomic replace, mode preservation, symlink resolution, external-change conflict detection.",
     "Windows: main window plus child windows for confirmations and long lists.",
     "i18n: English and Italian Fluent catalogs, ready for more languages.",
-    "Gate: full Ursine blocking gate plus Nix flake/package, Alpine container only. Duplicate-crate gate pins exact crate version rows and self-tests drift/unknown/stale cases.",
+    "Gate: full Ursine blocking gate in the Alpine container (plus tag-only Nix flake/package workflow outside the gate and not a release-publish dependency). Duplicate-crate gate pins exact crate version rows and self-tests drift/unknown/stale cases.",
     "Upstream monitoring: scripts/upstream-check.sh verifies pinned source checksums and reports latest release tags; weekly workflow opens/updates one issue on failure. Field diffing is manual; upstream-update.sh prints manual steps.",
-    "Release: tag guard checks Cargo.toml version, CHANGELOG entry, and clean tag; binary tarball uses numeric root ownership and fixed 0755/0644 modes with member assertions and includes NOTICE/UPSTREAM.toml; source tarball has fixed modes, excludes agent tooling and references via .gitattributes, and is published with sha256 and CycloneDX SBOMs; package smoke runs in the gate; contents write scoped to publish job.",
-    "PII scanner covers email and phone only in tracked files and staged blobs; temp files live under artifacts/; hook loops are NUL-safe; benign upstream doc examples are exact allowlist entries.",
+    "Release: tag guard checks Cargo.toml version, CHANGELOG entry, and clean tag; binary tarball uses sorted members, fixed mtime/gzip metadata, numeric root ownership, fixed 0755/0644 modes with member assertions, and includes NOTICE/UPSTREAM.toml/THIRD-PARTY-NOTICES.md; compact third-party notice list is generated from locked Cargo metadata; source tarball has fixed modes, excludes agent tooling, opencode.json, and references via .gitattributes, and is published with sha256 and normalized CycloneDX SBOMs; release artifacts get GitHub build provenance attestations; package smoke runs in the gate and checks determinism/exclusions; contents write scoped to publish job; Nix check remains an independent non-gating tag workflow.",
+    "PII scanner covers email and phone only in tracked files and staged blobs, including .agents/.opencode, scans binary/NUL content with grep -a, reports only file:line:category, and requires per-token PII allowlist hashes; temp files live under artifacts/; hook loops are NUL-safe and scan staged index blobs even if the worktree file was deleted.",
+    "Agent/Nix/NOTICE: flake source filter and source release archive exclude .agents/, .agent-memory/, .opencode/, .opencode-agents-version, skills-lock.json, opencode.json, and references/; opencode-rules pinned to 2.0.0; global wildcard permission removed so base .env ask policy applies and external_directory asks.",
+    ".dockerignore excludes .git/artifacts/references/env files/keys/local agent tooling; .gitignore covers profiling/session/credential/opencode package outputs while keeping .env.example and docs/coverage tracked.",
     "Test layout: crate roots keep compiled code only. All tests and fixtures live in the workspace tests/ tree, wired per crate with explicit [[test]] entries (Ursine pattern). No #[cfg(test)] modules in crate roots.",
     "CLI parity: every GUI capability has a headless dsctl equivalent; add both in the same change (DS-077).",
     "CLI parity is per item: every GUI list editor exposes dsctl add/update/delete/move commands. Whole-document apply --data is bulk/recovery only, never sufficient for list parity (ADR 0005).",
@@ -47,15 +48,14 @@
     "Lossless KDL editing is the highest technical risk; use spans, golden files, and byte-preservation tests.",
     "Niri validate output may change between versions; pin 25.11-r2 and show the detected version.",
     "wgpu may fail in the VM; iced's built-in tiny-skia fallback is enabled.",
-    "Three iced/wgpu dependency advisories are ignored until upstream bumps lru, ttf-parser, and metal/paste; advisory checks remain report-only with review date 2026-12-15 and review by 2027-06-15. owned_ttf_parser is updated to 0.25.3 with compatible ab_glyph 0.2.33 (ttf-parser remains 0.25.1).",
+    "Three iced/wgpu dependency advisories are ignored until upstream bumps lru, ttf-parser, and metal/paste; advisory checks remain report-only while blocking advisory-review-check enforces Reviewed 2026-12-16 / review by 2027-06-15 (lru panic=abort mitigation; ttf-parser unmaintained no patch; paste target-only). owned_ttf_parser is updated to 0.25.3 with compatible ab_glyph 0.2.33 (ttf-parser remains 0.25.1).",
     "Full cargo-geiger traversal is too slow for the iced/wgpu graph; the gate uses --forbid-only.",
     "Alpine 3.24 is newer than the generic template default; keep the container and Nix builds reproducible.",
-    "Alpine 3.24 main still ships musl 1.2.6-r3 (CVE-2026-107891); CI image overlays musl/musl-dev/musl-utils 1.2.6-r7 from edge/main until base packages catch up.",
+    "Alpine 3.24 main has shipped musl 1.2.6-r3 (CVE-2026-107891); CI image overlays musl/musl-dev/musl-utils 1.2.6-r7 from edge/main and copies system libc/crt into rustup's self-contained sysroot; scripts/verify.sh guards release binary musl strings until base packages catch up.",
     "The upstream ashell validate command does not exist yet."
   ],
   "next_actions": [
-    "Run another full 8-agent review round and address findings; remaining low-priority perf notes are output-polling evaluation, bounded CI target cache, release linker/LTO benchmarks.",
-    "Historical PII rewrite confirmation; Raffi launchers deferred."
+    "Historical PII rewrite confirmation; Raffi launchers and remaining Niri preserved-only groups deferred; detached GPG/cosign signing and full license texts could be added later."
   ],
   "upstream": {
     "ashell": {

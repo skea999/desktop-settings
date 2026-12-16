@@ -375,6 +375,16 @@ Unreleased review blockers addressed:
   parity tests, and GUI cache edit/reload/apply/language/component-switch
   invalidation tests.
 
+- [x] Review 3 blockers/high/required fixes: awww async/form synchronization
+  and pending-state reconciliation with deferred/threaded regression tests;
+  `TomlRenderCache` baseline pairing plus validate-before-unchanged checks;
+  privileged helper upload metadata/parent checks, atomic unchanged writes, and
+  random validation temp names; GUI validator-identity cache keys with
+  per-component bounded entries and form-error-safe validation; pending-worker
+  close/quit guards; Raffi addon rollback preserving newer edits; and
+  generation-pinned custom-module deletion. Covered by model, core, and GUI
+  tests.
+
 Deferred: no new review deferrals; existing open gaps remain listed below.
 
 ## Known gaps (open)

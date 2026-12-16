@@ -34,9 +34,18 @@ Pinned versions and source paths are recorded in `UPSTREAM.toml`.
 
 ## Release packaging
 
-The source release archive excludes local agent and skill tooling
-(`.agents/`, `.agent-memory/`, `.opencode/`, `.opencode-agents-version`,
-`skills-lock.json`) and local upstream reference checkouts (`references/`).
-Those paths are not redistributed or licensed as part of this project. When
-present in a development checkout, their licensing is defined by their own
-packages and lockfiles.
+This public repository may track local agent and skill tooling (`.agents/`,
+`.agent-memory/`, `.opencode/`, `.opencode-agents-version`, `skills-lock.json`,
+`opencode.json`) for development workflows, and a development checkout may
+contain local upstream reference checkouts (`references/`). The release source
+archive and the Nix flake source exclude those paths. They are not
+redistributed as part of the desktop-settings release, and when present in a
+checkout their licensing is defined by their own packages and lockfiles.
+
+## Third-party notices
+
+Release artifacts include a compact generated `THIRD-PARTY-NOTICES.md` built
+from the locked Cargo metadata. Full third-party license texts are not vendored
+in this repository; they are available from each upstream package distribution,
+licenses are enforced by `cargo deny check licenses`, and dependency metadata
+is recorded in the generated CycloneDX SBOM files.

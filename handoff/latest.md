@@ -1,32 +1,45 @@
 # Handoff
 
 **Active state:** `state/session-state.json`
-**Release:** `v0.63.0`
+**Release:** `v0.64.0`
 **Changelog:** `CHANGELOG.md`
 
 ## Current position
 
-Current release is `v0.63.0`. All declared integration groups are implemented
-and released for Ashell, Niri (managed subset plus gradients, springs, layout
-overrides, recent-windows binds), greetd, ReGreet, Veila (RGB arrays, closed
-enums), Stasis, Raffi (real YAML parser, 4-space indentation), awww, and XDG
-defaults.
+Current tagged release is `v0.64.0`. It includes round-3 performance/helper
+fixes plus compliance/CI/security fixes.
 
-- All 8 review-2 agents completed and fixes are released: critical helper
+Declared integration coverage: Ashell, greetd, ReGreet, Veila (RGB arrays,
+closed enums), Stasis, and XDG defaults are complete. Niri is a managed subset
+with partial status and documented deferred items (`docs/coverage/niri.md`:
+split scroll-factor forms, unknown rule predicates). Raffi is partial: YAML
+config parsing, indentation, addons, and web searches are implemented, while
+launchers are deferred backlog. awww is action-only.
+
+- Review-2 and round-3 fixes were released across `v0.61.0`–`v0.64.0`: helper
   subcommand restriction, strict Greetd/ReGreet validation, atomic/backup
   hardening, Stasis action-name/roundtrip validation, Raffi/TOML/CLI awww
-  correctness fixes, and compliance/packaging/CI hardening including root-owned release archives with per-member mode assertions and
-  smoke test, source archive tooling exclusions via `.gitattributes`,
-  newline-safe upstream checksum verification with self-test, post-tag ashell
-  snapshot `0.12.1-171-g650887e` metadata, hardened non-root upstream
-  workflow, owner-only artifact dirs, musl 1.2.6-r7 (CVE-2026-107891),
-  `owned_ttf_parser` 0.25.3 with `ab_glyph` 0.2.33.
-- `ci/Containerfile` runs as non-root `builder` (UID/GID 1000); Rust toolchain
-  is under `/opt/rustup` and `/opt/cargo`. Makefile and CI/release/upstream
-  containers pass host UID/GID and run with read-only rootfs/mounts, dropped
-  capabilities, tmpfs `/tmp`, and no-new-privileges.
-- `v0.63.0` is released with binary/source tarballs, sha256, CycloneDX SBOMs,
-  root-owned archive metadata, and updated docs/state.
+  correctness, and compliance/packaging/CI hardening (root-owned release
+  archives with per-member mode assertions and smoke test, source archive
+  tooling exclusions via `.gitattributes`, newline-safe upstream checksum
+  verification with self-test, post-tag ashell snapshot
+  `0.12.1-171-g650887e` metadata, hardened non-root upstream workflow,
+  owner-only artifact dirs, `owned_ttf_parser` 0.25.3 with `ab_glyph` 0.2.33).
+- `ci/Containerfile` runs as non-root `builder` (UID/GID 1000), with Rust under
+  `/opt/rustup` and `/opt/cargo`; Makefile and CI/release/upstream containers
+  pass host UID/GID and use read-only rootfs/mounts, dropped capabilities,
+  tmpfs `/tmp`, and no-new-privileges. The image overlays musl 1.2.6-r7 from
+  edge/main and copies system musl libc/crt into rustup's self-contained
+  sysroot; `scripts/verify.sh` guards the release binary against old bundled
+  musl strings.
+- `v0.64.0` publishes binary/source tarballs, sha256, CycloneDX SBOMs,
+  root-owned archive metadata, and updated docs/state. Round-3
+  adds deterministic sorted/mtime-fixed binary tarballs, normalized
+  deterministic SBOM refs/timestamps/serials, compact generated
+  `THIRD-PARTY-NOTICES.md` asset, GitHub build provenance attestations,
+  blocking advisory-review date gate, hardened pre-commit/PII scanners, Nix
+  source exclusions, pinned `opencode-rules@2.0.0`, narrowed permissions, and
+  `.dockerignore`/`.gitignore` updates.
 - `docs/TASKS.md` records the performance review backlog and historical PII
   rewrite decision; `docs/coverage/` records upstream coverage/deferrals.
 
@@ -42,17 +55,28 @@ defaults.
 - GUI edits are drafts in memory; Apply validates, backs up, and atomically
   replaces. External changes open an overwrite confirmation.
 - Child windows share one `App`; no daemon or IPC.
+- Nix source filter matches release-source exclusions (`.agents/`,
+  `.agent-memory/`, `.opencode/`, `.opencode-agents-version`, `skills-lock.json`,
+  `opencode.json`, `references/`). `nix.yml` is an independent tag workflow,
+  not a `release.yml` publish dependency.
+- Advisory scans stay report-only; Reviewed 2026-12-16, review by 2027-06-15
+  (lru panic=abort mitigation, ttf-parser unmaintained no patch, paste
+  target-only). The date gate is blocking.
 
 ## Next work
 
-- Raffi launchers are explicitly deferred backlog.
+- Commit round-3 changes and update release/state after verification.
+- Raffi launchers remain explicitly deferred backlog.
 - Complete remaining Niri partial items in `docs/coverage/niri.md`
   (split scroll-factor forms, unknown rule predicates).
-- PII scan covers email and phone only.
+- PII scan covers email and phone only, now including `.agents/`/`.opencode/`
+  with per-token hash allowlist entries.
 - Duplicate audit: `docs/coverage/dependency-duplicates.md`; version-aware gate
   scoped to the shipped x86_64 musl target.
 - `/etc/greetd` writes use the pkexec helper when the directory is not
   writable.
+- Detached GPG/cosign signing of tags/checksums remains deferred; release
+  artifacts have GitHub build provenance attestations.
 - Upstream proposal `docs/upstream-proposal.md` is a draft; issue not opened.
 
 ## Read next

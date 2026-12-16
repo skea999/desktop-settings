@@ -1,7 +1,7 @@
 # desktop-settings — Product Specification
 
-**Status:** implemented; v0.63.0 released
-**Version:** 0.63.0
+**Status:** implemented; v0.64.0 released
+**Version:** 0.64.0
 **Date:** 2026-12-16
 **Intent:** [`docs/intent/desktop-settings.md`](intent/desktop-settings.md)
 **Plan:** [`docs/TASKS.md`](TASKS.md)
@@ -420,31 +420,38 @@ container:
    `RUSTC_WORKSPACE_WRAPPER=clippy-driver CLIPPY_ARGS=-Dwarnings cargo test --workspace --all-targets --locked`
 3. `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`
 4. `typos`
-5. `pii-scan` self-test and tracked-file scan (email and phone)
+5. `pii-scan` self-test and tracked-file/staged-blob scan (email and phone,
+   including `.agents/`/`.opencode/`, binary/NUL-safe, token-hash allowlist)
 6. `editorconfig-checker`
 7. `shellcheck -x` and `shfmt -d` on scripts and hooks
 8. `taplo fmt --check`
 9. `actionlint`
 10. `zizmor .github/workflows`
 11. `gitleaks detect --source . --log-opts=--all --redact --no-banner`
-12. `cargo deny check advisories` (report only: iced/wgpu/winit stack)
-13. `cargo audit --deny warnings` (report only: iced/wgpu/winit stack)
-14. `cargo deny check licenses bans sources` (blocking; license/bans/sources
+12. `scripts/advisory-review-check.sh` (blocking: fails once deny.toml
+    Review-by has passed)
+13. `cargo deny check advisories` (report only: iced/wgpu/winit stack)
+14. `cargo audit --deny warnings` (report only: iced/wgpu/winit stack)
+15. `cargo deny check licenses bans sources` (blocking; license/bans/sources
     graph covers x86_64 and aarch64 musl)
-15. `cargo machete` (blocking)
-16. `cargo geiger` (blocking)
-17. `jscpd` with the 50-token, threshold-0 config (blocking)
-18. duplicate crate version rows outside
+16. `cargo machete` (blocking)
+17. `cargo geiger` (blocking)
+18. `jscpd` with the 50-token, threshold-0 config (blocking)
+19. duplicate crate version rows outside
     `scripts/duplicate-crate-allowlist.txt` on the shipped musl target
     (blocking; version drift, unknown crates, and stale rows fail; see
     `docs/coverage/dependency-duplicates.md`)
-19. `cargo cyclonedx` SBOM
-20. `markdownlint-cli2`
-21. release build
-22. Nix flake checks and package build (tag-only `nix.yml`, outside this gate)
+20. `cargo cyclonedx` SBOM (normalized refs/timestamp/serial for determinism)
+21. `markdownlint-cli2`
+22. release build
+23. Nix flake checks and package build (tag-only `nix.yml`, outside this gate
+    and not a dependency of release publish)
 
-A missing blocking tool is a failure. The two vulnerability reports are
-intentionally report-only.
+A missing blocking tool is a failure. The vulnerability reports are
+intentionally report-only; the advisory Review-by date gate is blocking. The
+ignored advisories were reviewed on 2026-12-16 with review by 2027-06-15:
+lru panic-safety is mitigated by release `panic = "abort"`, ttf-parser is
+unmaintained with no patch, and paste via metal is Apple/target-only.
 
 Additional application tests:
 
@@ -465,7 +472,10 @@ Additional application tests:
 - Alpine 3.24 container, pinned Rust 1.89. The `@edge` repositories are used
   only for tools absent from the base release and for the musl/musl-dev/
   musl-utils `1.2.6-r7` overlay fixing CVE-2026-107891; edge packages are not
-  version-pinned.
+  version-pinned. The image copies the system musl `libc.a`/CRT objects into
+  rustup's self-contained musl sysroot so the static-pie release binary links
+  system musl 1.2.6-r7; `scripts/verify.sh` asserts the binary strings and
+  rejects the older bundled musl 1.2.3.
 - `ci/Containerfile` is the single build, test, static-analysis, and packaging
   image. It installs the Rust toolchain under `/opt/rustup` and `/opt/cargo`
   and runs as non-root `builder` (UID/GID 1000); Makefile and GitHub CI,
@@ -476,18 +486,29 @@ Additional application tests:
 - Tagged releases publish a binary tarball containing `desktop-settings`,
   `dsctl`, `ashell-validate`, the `libexec/desktop-settings-privileged` helper
   copy, the polkit action policy, the desktop entry, the icon, README, LICENSE,
-  NOTICE, UPSTREAM.toml, and a sha256 file. Tarball members use numeric root
-  ownership (UID/GID 0) and fixed `0755`/`0644` modes. They also publish a
-  source tarball `desktop-settings-<version>-source.tar.gz` with sha256 and
-  the generated CycloneDX SBOM files; the source archive uses fixed modes and
-  excludes agent/skill tooling and local reference checkouts via
-  `.gitattributes`. The helper and policy must be installed root-owned by
-  the package manager or an administrator; privileged greeter writes fail
-  closed without them.
+  NOTICE, UPSTREAM.toml, THIRD-PARTY-NOTICES.md, and a sha256 file. Tarball
+  members use numeric root ownership (UID/GID 0), fixed `0755`/`0644` modes,
+  sorted order, and fixed mtime/gzip metadata so repeated packaging is
+  byte-identical. A separate compact third-party notice asset is also
+  published; full license texts are not vendored (licenses are enforced by
+  cargo-deny and recorded in the SBOMs). They also publish a source tarball
+  `desktop-settings-<version>-source.tar.gz` with fixed modes and sha256,
+  excluding local agent/skill tooling (`.agents/`, `.agent-memory/`,
+  `.opencode/`, `.opencode-agents-version`, `skills-lock.json`, `opencode.json`)
+  and `references/` via `.gitattributes`, plus deterministic CycloneDX SBOM
+  files (normalized work paths/refs, commit timestamp, and serial number).
+  Release artifacts receive GitHub build provenance attestations; detached
+  GPG/cosign signing of tags/checksums remains deferred. The helper and policy
+  must be installed root-owned by the package manager or an administrator;
+  privileged greeter writes fail closed without them.
 - `ci.yml` runs the blocking gate on pushes to `main` and pull requests.
-  `nix.yml` runs only on `v*` tags; `release.yml` validates the tag against
-  `Cargo.toml` and `CHANGELOG.md`, checks the tag is clean, scopes contents
-  write to its publish job, and publishes on `v*` tags.
+  `nix.yml` runs independently on `v*` tags and is not a dependency of
+  `release.yml` publish; a Nix check failure does not block GitHub release
+  publication. `release.yml` validates the tag against `Cargo.toml` and
+  `CHANGELOG.md`, checks the tag is clean, scopes contents write to its publish
+  job, and publishes on `v*` tags.
+- The Nix flake source filter uses the same exclusions as the release source
+  archive for local agent/skill tooling, `opencode.json`, and `references/`.
 
 ## 10. Acceptance Criteria
 

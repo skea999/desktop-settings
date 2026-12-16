@@ -15,6 +15,7 @@ use desktop_settings_core::fs::guard;
 use desktop_settings_core::paths::{ConfigPaths, PathOverrides};
 use desktop_settings_core::prefs::Preferences;
 use desktop_settings_core::privilege::{self, PrivilegedComponent};
+use desktop_settings_core::subprocess::{self, Limits};
 use desktop_settings_core::validate::{
     self, ASHELL_SCHEMA_VERSION, NIRI_TARGET_VERSION, ValidationReport,
 };
@@ -47,6 +48,10 @@ use serde_json::{Map as JsonMap, Value as JsonValue};
 
 use crate::cli::Args;
 use crate::theme;
+
+const DRAFT_DEBOUNCE_INTERVAL: Duration = Duration::from_millis(120);
+const NIRI_VERSION_TIMEOUT: Duration = Duration::from_secs(2);
+const NIRI_VERSION_OUTPUT_LIMIT: usize = 8 * 1024;
 
 macro_rules! parsed_value {
     ($error:ident, $parser:path, $value:expr, $name:expr) => {
@@ -93,24 +98,33 @@ pub struct App {
     awww_picker: Option<window::Id>,
     awww_notice: Option<String>,
     awww_error: Option<String>,
-    pending_awww: Option<(PathBuf, PathBuf)>,
+    pending_awww: Option<PendingAwww>,
     apps_write_pending: Option<u64>,
+    apps_load_pending: Option<u64>,
     apps_cache: Option<AppsCache>,
     apps_cache_loads: u64,
+    apps_index_builds: u64,
+    apps_mime_refreshes: u64,
     apps_roots: Option<(Option<PathBuf>, Vec<PathBuf>)>,
     apps_search: String,
     apps_page: usize,
     apps_notice: Option<String>,
     apps_error: Option<String>,
     niri_version: Option<String>,
+    niri_version_generation: u64,
+    niri_version_timeout: Duration,
+    awww_timeout: Duration,
     validation: Option<ValidationState>,
-    validation_cache: Option<ValidationCacheEntry>,
+    validation_cache: BTreeMap<Component, ValidationCacheEntry>,
     pending_operations: BTreeMap<Component, PendingOperation>,
     next_operation_id: u64,
     operation_runtime: OperationRuntime,
     draft_render_pending: BTreeSet<Component>,
+    draft_edit_generation: u64,
     draft_render_count: BTreeMap<Component, u64>,
     form_cache_builds: BTreeMap<Component, u64>,
+    custom_module_generation: u64,
+    shutdown_refused: bool,
 }
 
 type OperationJob = Box<dyn FnOnce() -> Message + Send + 'static>;
@@ -169,9 +183,25 @@ enum ApplyRequest {
     },
     RaffiAddon {
         draft: Vec<u8>,
+        toggled: Vec<u8>,
         dirty: bool,
         notice: Option<String>,
     },
+}
+
+impl ApplyRequest {
+    fn requires_apply(&self) -> bool {
+        matches!(
+            self,
+            Self::AwwwApply { .. } | Self::AwwwRemove | Self::AwwwConfirm { .. }
+        )
+    }
+}
+
+#[derive(Debug, Clone)]
+enum PendingAwww {
+    Apply { awww: PathBuf, image: PathBuf },
+    Remove,
 }
 
 #[doc(hidden)]
@@ -206,8 +236,73 @@ pub enum AppsApplyResult {
 }
 
 #[derive(Debug, Clone, Default)]
-struct AppsCache {
+struct AppsIndex {
     apps: Vec<DesktopApp>,
+    by_id: HashMap<String, usize>,
+    all_ids: Arc<[String]>,
+    mime_options: BTreeMap<String, Arc<[String]>>,
+    role_options: Vec<Arc<[String]>>,
+}
+
+impl AppsIndex {
+    fn build(apps: Vec<DesktopApp>) -> Self {
+        let mut by_id = HashMap::with_capacity(apps.len());
+        for (index, app) in apps.iter().enumerate() {
+            by_id.entry(app.id.clone()).or_insert(index);
+        }
+        let mut all_ids: Vec<String> = apps.iter().map(|app| app.id.clone()).collect();
+        all_ids.sort();
+        all_ids.dedup();
+        let all_ids: Arc<[String]> = Arc::from(all_ids);
+        let mut mime_ids: BTreeMap<String, BTreeSet<usize>> = BTreeMap::new();
+        for (index, app) in apps.iter().enumerate() {
+            for mime in &app.mime_types {
+                mime_ids.entry(mime.clone()).or_default().insert(index);
+            }
+        }
+        let mime_options = mime_ids
+            .into_iter()
+            .map(|(mime, indices)| {
+                let mut ids: Vec<String> = indices
+                    .into_iter()
+                    .map(|index| apps[index].id.clone())
+                    .collect();
+                ids.sort();
+                ids.dedup();
+                (mime, Arc::from(ids))
+            })
+            .collect();
+        let role_options = ROLES
+            .iter()
+            .map(|(_, keys)| {
+                let key_set: BTreeSet<&str> = keys.iter().copied().collect();
+                let mut ids = BTreeSet::new();
+                for app in &apps {
+                    if app
+                        .mime_types
+                        .iter()
+                        .any(|mime| key_set.contains(mime.as_str()))
+                    {
+                        ids.insert(app.id.clone());
+                    }
+                }
+                Arc::from(ids.into_iter().collect::<Vec<_>>())
+            })
+            .collect();
+        Self {
+            apps,
+            by_id,
+            all_ids,
+            mime_options,
+            role_options,
+        }
+    }
+}
+
+#[doc(hidden)]
+#[derive(Debug, Clone, Default)]
+pub struct AppsCache {
+    index: Arc<AppsIndex>,
     values: MimeappsValues,
     roles: Vec<AppsRoleRow>,
     mime_rows: Vec<AppsMimeRow>,
@@ -217,7 +312,7 @@ struct AppsCache {
 #[derive(Debug, Clone, Default)]
 struct AppsRoleRow {
     current: Option<String>,
-    options: Vec<String>,
+    options: Arc<[String]>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -226,7 +321,7 @@ struct AppsMimeRow {
     lower: String,
     is_default: bool,
     current: Option<String>,
-    options: Vec<String>,
+    options: Arc<[String]>,
 }
 
 #[doc(hidden)]
@@ -242,44 +337,93 @@ pub struct AppsViewSnapshot {
     pub pages: usize,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ValidatorIdentity {
+    path: Option<PathBuf>,
+    fingerprint: Option<(u64, u64, u64, i64, i64, i64, i64)>,
+}
+
 #[derive(Debug, Clone)]
 struct ValidationCacheEntry {
     component: Component,
     draft: Vec<u8>,
     detection: Detection,
+    validator: ValidatorIdentity,
     report: ValidationReport,
 }
 
 impl ValidationCacheEntry {
-    fn matches(&self, component: Component, draft: &[u8], detection: &Detection) -> bool {
+    fn matches(
+        &self,
+        component: Component,
+        draft: &[u8],
+        detection: &Detection,
+        validator: &ValidatorIdentity,
+    ) -> bool {
         self.component == component
             && self.draft.as_slice() == draft
             && self.detection == *detection
+            && self.validator == *validator
     }
+}
+
+fn validator_identity(component: Component, detection: &Detection) -> ValidatorIdentity {
+    let path = detection.validator(component).map(Path::to_path_buf);
+    let fingerprint = path.as_deref().and_then(|path| {
+        let metadata = std::fs::metadata(path).ok()?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            Some((
+                metadata.dev(),
+                metadata.ino(),
+                metadata.len(),
+                metadata.mtime(),
+                metadata.mtime_nsec(),
+                metadata.ctime(),
+                metadata.ctime_nsec(),
+            ))
+        }
+        #[cfg(not(unix))]
+        {
+            let modified = metadata
+                .modified()
+                .ok()
+                .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |duration| duration.as_nanos() as u64);
+            Some((0, 0, metadata.len(), modified as i64, 0, 0, 0))
+        }
+    });
+    ValidatorIdentity { path, fingerprint }
 }
 
 impl AppsCache {
     fn build(apps: Vec<DesktopApp>, values: MimeappsValues, search: &str) -> Self {
-        let all_app_ids: Vec<String> = apps.iter().map(|app| app.id.clone()).collect();
-        let mut mime_apps: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for app in &apps {
-            for mime in &app.mime_types {
-                mime_apps
-                    .entry(mime.clone())
-                    .or_default()
-                    .push(app.id.clone());
-            }
-        }
-        for ids in mime_apps.values_mut() {
-            ids.sort();
-            ids.dedup();
-        }
+        let mut cache = Self {
+            index: Arc::new(AppsIndex::build(apps)),
+            values: MimeappsValues::default(),
+            roles: Vec::new(),
+            mime_rows: Vec::new(),
+            filtered: Vec::new(),
+        };
+        cache.refresh_mime(values, search);
+        cache
+    }
+
+    fn refresh_mime(&mut self, values: MimeappsValues, search: &str) {
+        self.values = values;
+        self.rebuild_rows(search);
+    }
+
+    fn rebuild_rows(&mut self, search: &str) {
+        let index = Arc::clone(&self.index);
         let roles = ROLES
             .iter()
-            .map(|(_, keys)| {
+            .enumerate()
+            .map(|(role_index, (_, keys))| {
                 let current_set: BTreeSet<&str> = keys
                     .iter()
-                    .filter_map(|key| values.defaults.get(*key))
+                    .filter_map(|key| self.values.defaults.get(*key))
                     .filter_map(|desktop| desktop.first().map(String::as_str))
                     .collect();
                 let current = (current_set.len() == 1).then(|| {
@@ -289,70 +433,36 @@ impl AppsCache {
                         .expect("one value")
                         .to_owned()
                 });
-                let mut options: Vec<String> = apps
-                    .iter()
-                    .filter(|app| {
-                        app.mime_types
-                            .iter()
-                            .any(|mime| keys.contains(&mime.as_str()))
-                    })
-                    .map(|app| app.id.clone())
-                    .collect();
-                if let Some(current) = &current
-                    && !options.contains(current)
-                {
-                    options.push(current.clone());
-                }
-                if options.is_empty() {
-                    options = all_app_ids.clone();
-                }
-                options.sort();
-                options.dedup();
+                let base = index.role_options.get(role_index);
+                let options = merged_app_options(base, current.as_deref(), &index.all_ids);
                 AppsRoleRow { current, options }
             })
             .collect();
-        let mut types: BTreeSet<String> = values.defaults.keys().cloned().collect();
-        for app in &apps {
-            types.extend(app.mime_types.iter().cloned());
-        }
+        let mut types: BTreeSet<String> = self.values.defaults.keys().cloned().collect();
+        types.extend(index.mime_options.keys().cloned());
         let mime_rows = types
             .into_iter()
             .map(|mime| {
-                let current = values
+                let current = self
+                    .values
                     .defaults
                     .get(&mime)
                     .and_then(|desktop| desktop.first())
                     .cloned();
-                let mut options = mime_apps.get(&mime).cloned().unwrap_or_default();
-                if let Some(current) = &current
-                    && !options.contains(current)
-                {
-                    options.push(current.clone());
-                }
-                if options.is_empty() {
-                    options = all_app_ids.clone();
-                } else {
-                    options.sort();
-                    options.dedup();
-                }
+                let base = index.mime_options.get(&mime);
+                let options = merged_app_options(base, current.as_deref(), &index.all_ids);
                 AppsMimeRow {
                     lower: mime.to_lowercase(),
-                    is_default: values.defaults.contains_key(&mime),
+                    is_default: self.values.defaults.contains_key(&mime),
                     mime,
                     current,
                     options,
                 }
             })
             .collect();
-        let mut cache = Self {
-            apps,
-            values,
-            roles,
-            mime_rows,
-            filtered: Vec::new(),
-        };
-        cache.apply_search(search);
-        cache
+        self.roles = roles;
+        self.mime_rows = mime_rows;
+        self.apply_search(search);
     }
 
     fn apply_search(&mut self, search: &str) {
@@ -376,6 +486,33 @@ impl AppsCache {
         let (start, end, pages) = page_bounds(self.filtered.len(), page, 50);
         let current = page.min(pages.saturating_sub(1));
         (start, end, pages, current)
+    }
+}
+
+fn merged_app_options(
+    base: Option<&Arc<[String]>>,
+    current: Option<&str>,
+    all_ids: &Arc<[String]>,
+) -> Arc<[String]> {
+    let slice: &[String] = base.map_or(&[], |options| options.as_ref());
+    if let Some(current) = current {
+        if base.is_some_and(|options| {
+            options
+                .binary_search_by(|id| id.as_str().cmp(current))
+                .is_ok()
+        }) {
+            return Arc::clone(base.expect("checked base"));
+        }
+        let mut options = slice.to_vec();
+        let position = options
+            .binary_search_by(|id| id.as_str().cmp(current))
+            .unwrap_or_else(|position| position);
+        options.insert(position, current.to_owned());
+        Arc::from(options)
+    } else if slice.is_empty() {
+        Arc::clone(all_ids)
+    } else {
+        Arc::clone(base.expect("non-empty slice has base"))
     }
 }
 
@@ -750,6 +887,13 @@ impl StasisActionField {
             Self::NotifySecondsBefore => number_text(action.notify_seconds_before),
         }
     }
+}
+
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum VeilaEditTarget {
+    Path(&'static str),
+    Row(&'static str, usize, &'static str),
 }
 
 #[doc(hidden)]
@@ -2341,7 +2485,7 @@ pub enum WindowKind {
 pub enum ConfirmKind {
     Overwrite(Component),
     ResetDefaults(Component),
-    DeleteCustomModule(usize),
+    DeleteCustomModule { index: usize, generation: u64 },
     DiscardAndQuit,
 }
 
@@ -2397,6 +2541,15 @@ pub enum Message {
         id: u64,
         notice: Option<String>,
         result: AppsApplyResult,
+        values: Option<MimeappsValues>,
+    },
+    AppsLoaded {
+        id: u64,
+        result: Result<Box<AppsCache>, String>,
+    },
+    NiriVersionLoaded {
+        generation: u64,
+        version: Option<String>,
     },
     Reload(Component),
     ResetDefaults(Component),
@@ -2552,52 +2705,61 @@ impl App {
             paths.as_ref().ok().map(|paths| paths.preferences.as_path()),
         );
         let detection = Detection::detect();
-        let niri_version = query_niri_version(&detection.niri);
-
+        let mut app = Self {
+            args,
+            detection,
+            section: Section::Overview,
+            windows,
+            main_window: Some(id),
+            paths,
+            locale,
+            translator: translator(locale),
+            editors: BTreeMap::new(),
+            ashell_form: None,
+            niri_form: None,
+            greetd_form: None,
+            regreet_form: None,
+            veila_form: None,
+            stasis_form: None,
+            raffi_form: None,
+            awww_path: String::new(),
+            awww_dir: PathBuf::from("/"),
+            awww_entries: Vec::new(),
+            awww_picker: None,
+            awww_notice: None,
+            awww_error: None,
+            pending_awww: None,
+            apps_write_pending: None,
+            apps_load_pending: None,
+            apps_cache: None,
+            apps_cache_loads: 0,
+            apps_index_builds: 0,
+            apps_mime_refreshes: 0,
+            apps_roots: None,
+            apps_search: String::new(),
+            apps_page: 0,
+            apps_notice: None,
+            apps_error: None,
+            niri_version: None,
+            niri_version_generation: 0,
+            niri_version_timeout: NIRI_VERSION_TIMEOUT,
+            awww_timeout: wallpaper::AWWW_TIMEOUT,
+            validation: None,
+            validation_cache: BTreeMap::new(),
+            pending_operations: BTreeMap::new(),
+            next_operation_id: 0,
+            operation_runtime: OperationRuntime::Iced,
+            draft_render_pending: BTreeSet::new(),
+            draft_edit_generation: 0,
+            draft_render_count: BTreeMap::new(),
+            form_cache_builds: BTreeMap::new(),
+            custom_module_generation: 0,
+            shutdown_refused: false,
+        };
+        let version_task = app.request_niri_version();
         (
-            Self {
-                args,
-                detection,
-                section: Section::Overview,
-                windows,
-                main_window: Some(id),
-                paths,
-                locale,
-                translator: translator(locale),
-                editors: BTreeMap::new(),
-                ashell_form: None,
-                niri_form: None,
-                greetd_form: None,
-                regreet_form: None,
-                veila_form: None,
-                stasis_form: None,
-                raffi_form: None,
-                awww_path: String::new(),
-                awww_dir: PathBuf::from("/"),
-                awww_entries: Vec::new(),
-                awww_picker: None,
-                awww_notice: None,
-                awww_error: None,
-                pending_awww: None,
-                apps_write_pending: None,
-                apps_cache: None,
-                apps_cache_loads: 0,
-                apps_roots: None,
-                apps_search: String::new(),
-                apps_page: 0,
-                apps_notice: None,
-                apps_error: None,
-                niri_version,
-                validation: None,
-                validation_cache: None,
-                pending_operations: BTreeMap::new(),
-                next_operation_id: 0,
-                operation_runtime: OperationRuntime::Iced,
-                draft_render_pending: BTreeSet::new(),
-                draft_render_count: BTreeMap::new(),
-                form_cache_builds: BTreeMap::new(),
-            },
-            open.map(Message::WindowOpened),
+            app,
+            Task::batch(vec![open.map(Message::WindowOpened), version_task]),
         )
     }
 
@@ -2681,22 +2843,31 @@ impl App {
             awww_error: None,
             pending_awww: None,
             apps_write_pending: None,
+            apps_load_pending: None,
             apps_cache: None,
             apps_cache_loads: 0,
+            apps_index_builds: 0,
+            apps_mime_refreshes: 0,
             apps_roots: None,
             apps_search: String::new(),
             apps_page: 0,
             apps_notice: None,
             apps_error: None,
             niri_version: None,
+            niri_version_generation: 0,
+            niri_version_timeout: NIRI_VERSION_TIMEOUT,
+            awww_timeout: wallpaper::AWWW_TIMEOUT,
             validation: None,
-            validation_cache: None,
+            validation_cache: BTreeMap::new(),
             pending_operations: BTreeMap::new(),
             next_operation_id: 0,
             operation_runtime,
             draft_render_pending: BTreeSet::new(),
+            draft_edit_generation: 0,
             draft_render_count: BTreeMap::new(),
             form_cache_builds: BTreeMap::new(),
+            custom_module_generation: 0,
+            shutdown_refused: false,
         }
     }
 
@@ -2733,15 +2904,20 @@ impl App {
                 }
             }
             Message::WindowCloseRequested(id) => match self.windows.get(&id).copied() {
+                Some(WindowKind::Main) if self.has_pending_work() => {
+                    self.shutdown_refused = true;
+                    Task::none()
+                }
                 Some(WindowKind::Main) if self.any_dirty() => {
+                    self.shutdown_refused = false;
                     self.open_confirm(ConfirmKind::DiscardAndQuit)
                 }
-                _ => window::close(id),
+                _ => {
+                    self.shutdown_refused = false;
+                    window::close(id)
+                }
             },
-            Message::RefreshDetection => {
-                self.set_detection(Detection::detect());
-                Task::none()
-            }
+            Message::RefreshDetection => self.replace_detection(Detection::detect()),
             Message::ShowOverview => {
                 self.section = Section::Overview;
                 Task::none()
@@ -2794,17 +2970,27 @@ impl App {
                 persisted,
                 result,
             } => self.handle_awww_runtime_finished(id, component, persisted, result),
-            Message::AppsApplyFinished { id, notice, result } => {
-                self.handle_apps_apply_finished(id, notice, result)
+            Message::AppsApplyFinished {
+                id,
+                notice,
+                result,
+                values,
+            } => self.handle_apps_apply_finished(id, notice, result, values),
+            Message::AppsLoaded { id, result } => self.handle_apps_loaded(id, result),
+            Message::NiriVersionLoaded {
+                generation,
+                version,
+            } => {
+                if generation == self.niri_version_generation {
+                    self.niri_version = version;
+                }
+                Task::none()
             }
             Message::Reload(component) => {
                 if self.is_pending_operation(component) {
                     return Task::none();
                 }
                 self.reload_component(component);
-                if self.apps_cache.is_some() || self.section == Section::Apps {
-                    self.load_apps();
-                }
                 Task::none()
             }
             Message::ResetDefaults(component) => {
@@ -3021,8 +3207,9 @@ impl App {
             Message::AwwwRemove => self.remove_awww(),
             Message::OpenApps => {
                 if self.component_available(Component::Niri) {
-                    self.open_apps();
+                    let task = self.open_apps();
                     self.section = Section::Apps;
+                    return task;
                 }
                 Task::none()
             }
@@ -3271,7 +3458,10 @@ impl App {
                 if self.is_pending_operation(Component::Ashell) {
                     Task::none()
                 } else {
-                    self.open_confirm(ConfirmKind::DeleteCustomModule(index))
+                    self.open_confirm(ConfirmKind::DeleteCustomModule {
+                        index,
+                        generation: self.custom_module_generation,
+                    })
                 }
             }
             Message::CustomModuleMove(index, direction) => {
@@ -3281,9 +3471,14 @@ impl App {
             Message::Confirm(id) => self.confirm(id),
             Message::Cancel(id) => window::close(id),
             Message::Quit => {
-                if self.any_dirty() {
+                if self.has_pending_work() {
+                    self.shutdown_refused = true;
+                    Task::none()
+                } else if self.any_dirty() {
+                    self.shutdown_refused = false;
                     self.open_confirm(ConfirmKind::DiscardAndQuit)
                 } else {
+                    self.shutdown_refused = false;
                     iced::exit()
                 }
             }
@@ -3292,15 +3487,57 @@ impl App {
 
     /// Replace detection results and hide an unavailable active section.
     pub fn set_detection(&mut self, detection: Detection) {
-        self.niri_version = query_niri_version(&detection.niri);
+        let _ = self.replace_detection(detection);
+    }
+
+    fn replace_detection(&mut self, detection: Detection) -> Task<Message> {
         self.detection = detection;
-        self.validation_cache = None;
+        self.validation_cache.clear();
+        self.pending_awww = None;
         if !self.section_available() {
             self.section = Section::Overview;
         }
-        if self.apps_cache.is_some() || self.section == Section::Apps {
-            self.load_apps();
-        }
+        self.request_niri_version()
+    }
+
+    fn request_niri_version(&mut self) -> Task<Message> {
+        self.niri_version_generation = self.niri_version_generation.wrapping_add(1);
+        let generation = self.niri_version_generation;
+        self.niri_version = None;
+        let Some(niri) = self.detection.niri.clone() else {
+            return Task::none();
+        };
+        let timeout = self.niri_version_timeout;
+        let fallback = Message::NiriVersionLoaded {
+            generation,
+            version: None,
+        };
+        self.spawn_job(
+            move || Message::NiriVersionLoaded {
+                generation,
+                version: query_niri_version(&niri, timeout),
+            },
+            fallback,
+        )
+    }
+
+    /// Override the niri version probe timeout in tests.
+    #[doc(hidden)]
+    pub fn set_niri_version_timeout_for_test(&mut self, timeout: Duration) {
+        self.niri_version_timeout = timeout;
+    }
+
+    /// Last resolved niri version, exposed for tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn niri_version(&self) -> Option<&str> {
+        self.niri_version.as_deref()
+    }
+
+    /// Override the awww runtime timeout in tests.
+    #[doc(hidden)]
+    pub fn set_awww_timeout_for_test(&mut self, timeout: Duration) {
+        self.awww_timeout = timeout;
     }
 
     /// Override XDG roots used by the Apps cache in tests.
@@ -3309,11 +3546,32 @@ impl App {
         self.apps_roots = Some((data_home, data_dirs));
     }
 
-    /// Number of Apps cache loads, exposed for tests.
+    /// Number of Apps cache loads or MIME refreshes, exposed for tests.
     #[doc(hidden)]
     #[must_use]
     pub fn apps_cache_loads(&self) -> u64 {
         self.apps_cache_loads
+    }
+
+    /// Number of desktop-entry index builds, exposed for tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn apps_index_builds(&self) -> u64 {
+        self.apps_index_builds
+    }
+
+    /// Number of MIME-only cache refreshes, exposed for tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn apps_mime_refreshes(&self) -> u64 {
+        self.apps_mime_refreshes
+    }
+
+    /// Whether an Apps discovery or MIME refresh worker is pending.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn apps_loading(&self) -> bool {
+        self.apps_load_pending.is_some()
     }
 
     /// Cached effective mimeapps defaults, exposed for tests.
@@ -3332,7 +3590,11 @@ impl App {
         let rows = cache.filtered.get(start..end).unwrap_or_default();
         Some(AppsViewSnapshot {
             role_current: cache.roles.iter().map(|row| row.current.clone()).collect(),
-            role_options: cache.roles.iter().map(|row| row.options.clone()).collect(),
+            role_options: cache
+                .roles
+                .iter()
+                .map(|row| row.options.as_ref().to_vec())
+                .collect(),
             filtered_mimes: cache
                 .filtered
                 .iter()
@@ -3348,7 +3610,7 @@ impl App {
                 .collect(),
             page_options: rows
                 .iter()
-                .map(|&index| cache.mime_rows[index].options.clone())
+                .map(|&index| cache.mime_rows[index].options.as_ref().to_vec())
                 .collect(),
             page,
             pages,
@@ -3399,6 +3661,36 @@ impl App {
         self.validation.as_ref()
     }
 
+    /// Whether any background operation is still running.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn has_pending_work(&self) -> bool {
+        !self.pending_operations.is_empty()
+            || self.apps_write_pending.is_some()
+            || self.apps_load_pending.is_some()
+    }
+
+    /// Whether the last close or quit request was refused because work is pending.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn shutdown_refused(&self) -> bool {
+        self.shutdown_refused
+    }
+
+    /// Whether an overwrite confirmation still carries a pending wallpaper request.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn has_pending_awww(&self) -> bool {
+        self.pending_awww.is_some()
+    }
+
+    /// Custom-module generation used to pin delete confirmations in tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn custom_module_generation(&self) -> u64 {
+        self.custom_module_generation
+    }
+
     /// Pending operation phase for one component, exposed for tests.
     #[doc(hidden)]
     #[must_use]
@@ -3430,6 +3722,13 @@ impl App {
             .get(&component)
             .copied()
             .unwrap_or(0)
+    }
+
+    /// Edit generation used as the trailing-debounce subscription key.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn draft_render_generation(&self) -> u64 {
+        self.draft_edit_generation
     }
 
     /// Number of TOML baseline cache builds for one component, exposed for tests.
@@ -3560,7 +3859,7 @@ impl App {
     #[doc(hidden)]
     pub fn set_draft(&mut self, component: Component, draft: Vec<u8>) {
         self.ensure_editor(component);
-        self.validation_cache = None;
+        self.validation_cache.remove(&component);
         self.draft_render_pending.remove(&component);
         if let Some(editor) = self.editors.get_mut(&component) {
             editor.draft = draft;
@@ -3571,6 +3870,7 @@ impl App {
             self.rebuild_ashell_form();
         }
         if component == Component::Niri {
+            self.pending_awww = None;
             self.rebuild_niri_form();
         }
         if component == Component::Greetd {
@@ -3610,11 +3910,13 @@ impl App {
         match kind {
             ConfirmKind::Overwrite(component) => {
                 let request = if component == Component::Niri {
-                    self.pending_awww
-                        .take()
-                        .map_or(ApplyRequest::Overwrite, |(awww, image)| {
+                    match self.pending_awww.take() {
+                        Some(PendingAwww::Apply { awww, image }) => {
                             ApplyRequest::AwwwConfirm { awww, image }
-                        })
+                        }
+                        Some(PendingAwww::Remove) => ApplyRequest::AwwwRemove,
+                        None => ApplyRequest::Overwrite,
+                    }
                 } else {
                     ApplyRequest::Overwrite
                 };
@@ -3628,14 +3930,20 @@ impl App {
                 self.set_draft(component, Vec::new());
                 Task::batch([close, self.apply_component(component, false)])
             }
-            ConfirmKind::DeleteCustomModule(index) => {
-                if self.is_pending_operation(Component::Ashell) {
+            ConfirmKind::DeleteCustomModule { index, generation } => {
+                if self.is_pending_operation(Component::Ashell)
+                    || generation != self.custom_module_generation
+                {
                     return close;
                 }
                 self.delete_custom_module(index);
                 Task::batch([close, self.apply_component(Component::Ashell, false)])
             }
             ConfirmKind::DiscardAndQuit => {
+                if self.has_pending_work() {
+                    self.shutdown_refused = true;
+                    return close;
+                }
                 self.editors.clear();
                 Task::batch([close, iced::exit()])
             }
@@ -3675,11 +3983,12 @@ impl App {
         let editor = self.load_editor(component);
         self.editors.insert(component, editor);
         self.validation = None;
-        self.validation_cache = None;
+        self.validation_cache.remove(&component);
         if component == Component::Ashell {
             self.rebuild_ashell_form();
         }
         if component == Component::Niri {
+            self.pending_awww = None;
             self.rebuild_niri_form();
         }
         if component == Component::Greetd {
@@ -3747,6 +4056,11 @@ impl App {
         }
     }
 
+    fn mark_draft_render_pending(&mut self, component: Component) {
+        self.draft_render_pending.insert(component);
+        self.draft_edit_generation = self.draft_edit_generation.wrapping_add(1);
+    }
+
     fn flush_all_pending_drafts(&mut self) {
         let pending: Vec<Component> = self.draft_render_pending.iter().copied().collect();
         for component in pending {
@@ -3776,12 +4090,17 @@ impl App {
             OperationRuntime::Iced => {
                 let (sender, receiver) = iced::futures::channel::oneshot::channel();
                 let thread_fallback = fallback.clone();
-                let receiver_fallback = fallback;
-                std::thread::spawn(move || {
-                    let message = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job))
-                        .unwrap_or(thread_fallback);
-                    let _ = sender.send(message);
-                });
+                let receiver_fallback = fallback.clone();
+                let spawned = std::thread::Builder::new()
+                    .name("desktop-settings-worker".to_owned())
+                    .spawn(move || {
+                        let message = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job))
+                            .unwrap_or(thread_fallback);
+                        let _ = sender.send(message);
+                    });
+                if spawned.is_err() {
+                    return Task::done(fallback);
+                }
                 Task::perform(
                     async move { receiver.await.unwrap_or(receiver_fallback) },
                     |message| message,
@@ -3793,11 +4112,18 @@ impl App {
             }
             OperationRuntime::TestThreaded { receivers } => {
                 let (sender, receiver) = mpsc::channel();
-                std::thread::spawn(move || {
-                    let message = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job))
-                        .unwrap_or(fallback);
-                    let _ = sender.send(message);
-                });
+                let worker_sender = sender.clone();
+                let thread_fallback = fallback.clone();
+                let spawned = std::thread::Builder::new()
+                    .name("desktop-settings-test-worker".to_owned())
+                    .spawn(move || {
+                        let message = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job))
+                            .unwrap_or(thread_fallback);
+                        let _ = worker_sender.send(message);
+                    });
+                if spawned.is_err() {
+                    let _ = sender.send(fallback);
+                }
                 receivers.push_back(receiver);
                 Task::none()
             }
@@ -3815,9 +4141,10 @@ impl App {
     }
 
     fn validation_cache_hit(&self, component: Component, draft: &[u8]) -> Option<ValidationReport> {
-        self.validation_cache.as_ref().and_then(|entry| {
+        let validator = validator_identity(component, &self.detection);
+        self.validation_cache.get(&component).and_then(|entry| {
             entry
-                .matches(component, draft, &self.detection)
+                .matches(component, draft, &self.detection, &validator)
                 .then(|| entry.report.clone())
         })
     }
@@ -3829,12 +4156,17 @@ impl App {
         detection: &Detection,
         report: &ValidationReport,
     ) {
-        self.validation_cache = Some(ValidationCacheEntry {
+        let validator = validator_identity(component, detection);
+        self.validation_cache.insert(
             component,
-            draft: draft.to_vec(),
-            detection: detection.clone(),
-            report: report.clone(),
-        });
+            ValidationCacheEntry {
+                component,
+                draft: draft.to_vec(),
+                detection: detection.clone(),
+                validator,
+                report: report.clone(),
+            },
+        );
     }
 
     fn editor_draft_matches(&self, component: Component, draft: &[u8]) -> bool {
@@ -3857,6 +4189,13 @@ impl App {
             .get(&component)
             .and_then(|editor| editor.read_error.clone())
         {
+            self.validation = Some(ValidationState {
+                component,
+                result: Err(error),
+            });
+            return Task::none();
+        }
+        if let Some(error) = self.form_error(component).map(str::to_owned) {
             self.validation = Some(ValidationState {
                 component,
                 result: Err(error),
@@ -3886,7 +4225,7 @@ impl App {
         purpose: ValidationPurpose,
     ) -> Task<Message> {
         let id = self.allocate_operation_id();
-        self.validation_cache = None;
+        self.validation_cache.remove(&component);
         self.pending_operations.insert(
             component,
             PendingOperation {
@@ -3995,6 +4334,7 @@ impl App {
         );
         let job_awww = awww;
         let job_image = image;
+        let timeout = self.awww_timeout;
         let fallback = Message::AwwwRuntimeFinished {
             id,
             component,
@@ -4003,7 +4343,7 @@ impl App {
         };
         self.spawn_job(
             move || {
-                let result = wallpaper::set(&job_awww, &job_image);
+                let result = wallpaper::set_with_timeout(&job_awww, &job_image, timeout);
                 Message::AwwwRuntimeFinished {
                     id,
                     component,
@@ -4031,16 +4371,25 @@ impl App {
             return Task::none();
         }
         self.flush_component_draft(component);
+        let form_error = self.form_error(component).map(str::to_owned);
         let detection_matches = detection == self.detection;
         match purpose {
             ValidationPurpose::Validate => {
                 self.pending_operations.remove(&component);
-                let current_matches =
+                let draft_matches =
                     detection_matches && self.editor_draft_matches(component, &draft);
+                let current_matches = draft_matches && form_error.is_none();
                 match result {
                     Ok(report) => {
-                        self.store_validation_result(component, &draft, &detection, &report);
-                        if current_matches {
+                        if form_error.is_none() {
+                            self.store_validation_result(component, &draft, &detection, &report);
+                        }
+                        if let Some(error) = form_error {
+                            self.validation = Some(ValidationState {
+                                component,
+                                result: Err(error),
+                            });
+                        } else if current_matches {
                             self.validation = Some(ValidationState {
                                 component,
                                 result: Ok(report),
@@ -4049,7 +4398,12 @@ impl App {
                     }
                     Err(failure) => {
                         let error = self.validation_failure_text(failure);
-                        if current_matches {
+                        if let Some(form_error) = form_error {
+                            self.validation = Some(ValidationState {
+                                component,
+                                result: Err(form_error),
+                            });
+                        } else if current_matches {
                             self.validation = Some(ValidationState {
                                 component,
                                 result: Err(error),
@@ -4062,7 +4416,7 @@ impl App {
             ValidationPurpose::Apply(context) => {
                 if !detection_matches {
                     self.pending_operations.remove(&component);
-                    self.restore_request_after_abandon(context.request);
+                    self.restore_request_after_abandon(component, context.request, None);
                     return Task::none();
                 }
                 let draft_matches = self.editor_draft_matches(component, &draft);
@@ -4071,7 +4425,7 @@ impl App {
                         self.store_validation_result(component, &draft, &detection, &report);
                         if !draft_matches {
                             self.pending_operations.remove(&component);
-                            self.restore_request_after_abandon(context.request);
+                            self.restore_request_after_abandon(component, context.request, None);
                             return Task::none();
                         }
                         if !report.is_valid() {
@@ -4084,10 +4438,17 @@ impl App {
                             self.handle_apply_request_failure(component, context.request, message);
                             return Task::none();
                         }
-                        let current_matches = self.form_error(component).is_none();
-                        if !current_matches {
+                        if let Some(error) = form_error {
                             self.pending_operations.remove(&component);
-                            self.restore_request_after_abandon(context.request);
+                            self.validation = Some(ValidationState {
+                                component,
+                                result: Err(error.clone()),
+                            });
+                            self.restore_request_after_abandon(
+                                component,
+                                context.request,
+                                Some(error),
+                            );
                             return Task::none();
                         }
                         if let Some(pending) = self.pending_operations.get_mut(&component) {
@@ -4098,7 +4459,7 @@ impl App {
                     Err(failure) => {
                         self.pending_operations.remove(&component);
                         if !draft_matches {
-                            self.restore_request_after_abandon(context.request);
+                            self.restore_request_after_abandon(component, context.request, None);
                             return Task::none();
                         }
                         let error = self.validation_failure_text(failure);
@@ -4136,21 +4497,15 @@ impl App {
                 self.finish_apply(component, draft, report, outcome);
                 match context.request {
                     ApplyRequest::AwwwApply { awww, image } => {
+                        self.pending_awww = None;
                         self.begin_awww_runtime(id, component, true, awww, image)
                     }
                     ApplyRequest::AwwwConfirm { awww, image } => {
-                        let persisted = self
-                            .editors
-                            .get(&component)
-                            .is_some_and(|editor| !editor.dirty);
-                        if persisted {
-                            self.begin_awww_runtime(id, component, true, awww, image)
-                        } else {
-                            self.pending_awww = Some((awww, image));
-                            Task::none()
-                        }
+                        self.pending_awww = None;
+                        self.begin_awww_runtime(id, component, true, awww, image)
                     }
                     ApplyRequest::AwwwRemove => {
+                        self.pending_awww = None;
                         self.awww_notice = Some(self.tr("awww-removed", &[]));
                         Task::none()
                     }
@@ -4161,16 +4516,20 @@ impl App {
             }
             ApplyJobResult::ExternalChange => {
                 match context.request {
-                    ApplyRequest::AwwwApply { awww, image } => {
-                        self.pending_awww = Some((awww, image));
+                    ApplyRequest::AwwwApply { awww, image }
+                    | ApplyRequest::AwwwConfirm { awww, image } => {
+                        self.pending_awww = Some(PendingAwww::Apply { awww, image });
                     }
-                    ApplyRequest::AwwwConfirm { awww, image } => {
-                        self.pending_awww = Some((awww, image));
+                    ApplyRequest::AwwwRemove => {
+                        self.pending_awww = Some(PendingAwww::Remove);
                     }
-                    ApplyRequest::AwwwRemove
-                    | ApplyRequest::RaffiAddon { .. }
+                    ApplyRequest::RaffiAddon { .. }
                     | ApplyRequest::User
-                    | ApplyRequest::Overwrite => {}
+                    | ApplyRequest::Overwrite => {
+                        if component == Component::Niri {
+                            self.pending_awww = None;
+                        }
+                    }
                 }
                 self.open_confirm(ConfirmKind::Overwrite(component))
             }
@@ -4227,35 +4586,55 @@ impl App {
         request: ApplyRequest,
         message: Option<String>,
     ) {
+        self.flush_component_draft(component);
         match request {
             ApplyRequest::RaffiAddon {
                 draft,
+                toggled,
                 dirty,
                 notice,
             } => {
-                if let Some(editor) = self.editors.get_mut(&component) {
-                    editor.draft = draft;
-                    editor.dirty = dirty;
-                    editor.notice = notice;
+                let current_matches = self.editor_draft_matches(component, &toggled);
+                if current_matches {
+                    if let Some(editor) = self.editors.get_mut(&component) {
+                        editor.draft = draft;
+                        editor.dirty = dirty;
+                        editor.notice = notice;
+                    }
+                    self.rebuild_raffi_form();
                 }
-                self.rebuild_raffi_form();
                 let error = message.unwrap_or_else(|| self.tr("raffi-addon-failed", &[]));
                 self.set_raffi_error(&error);
             }
-            ApplyRequest::AwwwApply { .. } | ApplyRequest::AwwwRemove => {
+            ApplyRequest::AwwwApply { .. }
+            | ApplyRequest::AwwwRemove
+            | ApplyRequest::AwwwConfirm { .. } => {
+                self.pending_awww = None;
+                self.awww_notice = None;
                 let error = message.unwrap_or_else(|| self.tr("awww-persist-failed", &[]));
                 self.awww_error = Some(error);
-            }
-            ApplyRequest::AwwwConfirm { awww, image } => {
-                self.pending_awww = Some((awww, image));
             }
             ApplyRequest::User | ApplyRequest::Overwrite => {}
         }
     }
 
-    fn restore_request_after_abandon(&mut self, request: ApplyRequest) {
-        if let ApplyRequest::AwwwConfirm { awww, image } = request {
-            self.pending_awww = Some((awww, image));
+    fn restore_request_after_abandon(
+        &mut self,
+        component: Component,
+        request: ApplyRequest,
+        message: Option<String>,
+    ) {
+        match request {
+            ApplyRequest::RaffiAddon { .. } => {
+                self.handle_apply_request_failure(component, request, message);
+            }
+            ApplyRequest::AwwwApply { .. }
+            | ApplyRequest::AwwwRemove
+            | ApplyRequest::AwwwConfirm { .. } => {
+                let message = message.or_else(|| Some(self.tr("awww-superseded", &[])));
+                self.handle_apply_request_failure(component, request, message);
+            }
+            ApplyRequest::User | ApplyRequest::Overwrite => {}
         }
     }
 
@@ -4296,8 +4675,11 @@ impl App {
         request: ApplyRequest,
     ) -> Task<Message> {
         self.flush_component_draft(component);
+        if component == Component::Niri && !request.requires_apply() {
+            self.pending_awww = None;
+        }
         if self.is_pending_operation(component) {
-            self.restore_request_after_abandon(request);
+            self.restore_request_after_abandon(component, request, None);
             return Task::none();
         }
         self.ensure_editor(component);
@@ -4309,7 +4691,7 @@ impl App {
             self.handle_apply_request_failure(component, request, None);
             return Task::none();
         };
-        if !editor.dirty && !overwrite {
+        if !editor.dirty && !overwrite && !request.requires_apply() {
             return self.handle_apply_request_unchanged(component, request);
         }
         let path = match self.component_path(component) {
@@ -4488,6 +4870,7 @@ impl App {
         };
         self.ashell_form = Some(form);
         *self.form_cache_builds.entry(Component::Ashell).or_default() += 1;
+        self.custom_module_generation = self.custom_module_generation.wrapping_add(1);
     }
 
     fn rebuild_niri_form(&mut self) {
@@ -5393,13 +5776,13 @@ impl App {
         {
             self.flush_niri_draft(true);
         } else {
-            self.draft_render_pending.insert(Component::Niri);
+            self.mark_draft_render_pending(Component::Niri);
         }
     }
 
     fn flush_niri_draft(&mut self, clear_error: bool) {
         self.draft_render_pending.remove(&Component::Niri);
-        self.validation_cache = None;
+        self.validation_cache.remove(&Component::Niri);
         *self.draft_render_count.entry(Component::Niri).or_default() += 1;
         let result = {
             let Some(form) = &self.niri_form else {
@@ -5576,13 +5959,13 @@ impl App {
         {
             self.flush_greetd_draft(true);
         } else {
-            self.draft_render_pending.insert(Component::Greetd);
+            self.mark_draft_render_pending(Component::Greetd);
         }
     }
 
     fn flush_greetd_draft(&mut self, clear_error: bool) {
         self.draft_render_pending.remove(&Component::Greetd);
-        self.validation_cache = None;
+        self.validation_cache.remove(&Component::Greetd);
         *self
             .draft_render_count
             .entry(Component::Greetd)
@@ -5851,13 +6234,13 @@ impl App {
         {
             self.flush_regreet_draft(true);
         } else {
-            self.draft_render_pending.insert(Component::Regreet);
+            self.mark_draft_render_pending(Component::Regreet);
         }
     }
 
     fn flush_regreet_draft(&mut self, clear_error: bool) {
         self.draft_render_pending.remove(&Component::Regreet);
-        self.validation_cache = None;
+        self.validation_cache.remove(&Component::Regreet);
         *self
             .draft_render_count
             .entry(Component::Regreet)
@@ -5944,7 +6327,12 @@ impl App {
         let Some(form) = &mut self.veila_form else {
             return;
         };
-        let VeilaForm { values, error, .. } = form;
+        let VeilaForm {
+            values,
+            error,
+            json,
+            ..
+        } = form;
         let option = (!value.is_empty()).then(|| value.to_owned());
         match field {
             VeilaField::Theme => values.theme = option,
@@ -6072,6 +6460,13 @@ impl App {
                     .refresh_minutes = parsed;
             }
             VeilaField::WeatherUnit => {
+                if let Some(unit) = option.as_deref()
+                    && let Err(message) =
+                        validate_veila_choice("weather.unit", unit, VEILA_WEATHER_UNITS)
+                {
+                    *error = Some(message);
+                    return;
+                }
                 values.weather.get_or_insert_with(Default::default).unit = option;
             }
             VeilaField::LockAutoReload
@@ -6088,6 +6483,7 @@ impl App {
             | VeilaField::WeatherEnabled => {}
             _ => {}
         }
+        mirror_veila_text_json(field, values, json);
         self.render_veila_draft();
     }
 
@@ -6173,6 +6569,8 @@ impl App {
             }
             _ => {}
         }
+        let VeilaForm { values, json, .. } = form;
+        mirror_veila_bool_json(field, values, json);
         self.render_veila_draft();
     }
 
@@ -6204,50 +6602,73 @@ impl App {
                 .map(Some)
                 .map_err(|error| format!("cannot serialize Veila color: {error}"))
         };
-        let parsed: Result<(String, Option<JsonValue>), String> = match field {
+        let parsed: Result<(VeilaEditTarget, Option<JsonValue>), String> = match field {
             VeilaField::PathText(path) => {
                 if is_veila_color_path(path) {
-                    parsed_color(value).map(|json| (path.to_owned(), json))
+                    parsed_color(value).map(|json| (VeilaEditTarget::Path(path), json))
                 } else {
-                    Ok((path.to_owned(), optional_text()))
+                    Ok((VeilaEditTarget::Path(path), optional_text()))
                 }
             }
             VeilaField::PathChoice(path) => {
-                Ok((path.to_owned(), Some(JsonValue::String(value.to_owned()))))
+                if let Some(allowed) = veila_path_choices(path)
+                    && let Err(message) = validate_veila_choice(path, value, allowed)
+                {
+                    Err(message)
+                } else {
+                    Ok((
+                        VeilaEditTarget::Path(path),
+                        Some(JsonValue::String(value.to_owned())),
+                    ))
+                }
             }
-            VeilaField::PathU8(path) => parsed_number("u8").map(|value| (path.to_owned(), value)),
-            VeilaField::PathU16(path) => parsed_number("u16").map(|value| (path.to_owned(), value)),
-            VeilaField::PathU64(path) => parsed_number("u64").map(|value| (path.to_owned(), value)),
-            VeilaField::PathI16(path) => parsed_number("i16").map(|value| (path.to_owned(), value)),
+            VeilaField::PathU8(path) => {
+                parsed_number("u8").map(|value| (VeilaEditTarget::Path(path), value))
+            }
+            VeilaField::PathU16(path) => {
+                parsed_number("u16").map(|value| (VeilaEditTarget::Path(path), value))
+            }
+            VeilaField::PathU64(path) => {
+                parsed_number("u64").map(|value| (VeilaEditTarget::Path(path), value))
+            }
+            VeilaField::PathI16(path) => {
+                parsed_number("i16").map(|value| (VeilaEditTarget::Path(path), value))
+            }
             VeilaField::RowText(base, index, field_name) => {
+                let target = VeilaEditTarget::Row(base, index, field_name);
                 let path = veila_row_path(base, index, field_name);
                 if is_veila_color_path(&path) {
-                    parsed_color(value).map(|json_value| (path, json_value))
+                    parsed_color(value).map(|json_value| (target, json_value))
                 } else {
                     let json_value = if field_name.is_empty() {
                         Some(JsonValue::String(value.to_owned()))
                     } else {
                         optional_text()
                     };
-                    Ok((path, json_value))
+                    Ok((target, json_value))
                 }
             }
-            VeilaField::RowChoice(base, index, field_name) => Ok((
-                veila_row_path(base, index, field_name),
-                Some(JsonValue::String(value.to_owned())),
-            )),
-            VeilaField::RowU8(base, index, field_name) => {
-                parsed_number("u8").map(|value| (veila_row_path(base, index, field_name), value))
+            VeilaField::RowChoice(base, index, field_name) => {
+                if let Some(allowed) = veila_row_choices(field_name)
+                    && let Err(message) = validate_veila_choice(field_name, value, allowed)
+                {
+                    Err(message)
+                } else {
+                    Ok((
+                        VeilaEditTarget::Row(base, index, field_name),
+                        Some(JsonValue::String(value.to_owned())),
+                    ))
+                }
             }
-            VeilaField::RowU16(base, index, field_name) => {
-                parsed_number("u16").map(|value| (veila_row_path(base, index, field_name), value))
-            }
-            VeilaField::RowI16(base, index, field_name) => {
-                parsed_number("i16").map(|value| (veila_row_path(base, index, field_name), value))
-            }
+            VeilaField::RowU8(base, index, field_name) => parsed_number("u8")
+                .map(|value| (VeilaEditTarget::Row(base, index, field_name), value)),
+            VeilaField::RowU16(base, index, field_name) => parsed_number("u16")
+                .map(|value| (VeilaEditTarget::Row(base, index, field_name), value)),
+            VeilaField::RowI16(base, index, field_name) => parsed_number("i16")
+                .map(|value| (VeilaEditTarget::Row(base, index, field_name), value)),
             _ => return false,
         };
-        let (path, json_value) = match parsed {
+        let (target, json_value) = match parsed {
             Ok(parsed) => parsed,
             Err(message) => {
                 if let Some(form) = &mut self.veila_form {
@@ -6256,53 +6677,73 @@ impl App {
                 return true;
             }
         };
-        self.set_veila_path(&path, json_value);
+        match target {
+            VeilaEditTarget::Path(path) => self.set_veila_path_value(path, json_value),
+            VeilaEditTarget::Row(base, index, field_name) => {
+                self.set_veila_row_value(base, index, field_name, json_value);
+            }
+        }
         true
     }
 
     fn update_veila_path_bool(&mut self, field: VeilaField, value: bool) -> bool {
-        let path = match field {
-            VeilaField::PathBool(path) => path.to_owned(),
-            VeilaField::RowBool(base, index, field_name) => veila_row_path(base, index, field_name),
+        let json_value = Some(JsonValue::Bool(value));
+        match field {
+            VeilaField::PathBool(path) => self.set_veila_path_value(path, json_value),
+            VeilaField::RowBool(base, index, field_name) => {
+                self.set_veila_row_value(base, index, field_name, json_value);
+            }
             _ => return false,
-        };
-        self.set_veila_path(&path, Some(JsonValue::Bool(value)));
+        }
         true
     }
 
-    fn set_veila_path(&mut self, path: &str, value: Option<JsonValue>) {
-        let path = path.to_owned();
-        self.mutate_veila_values(move |root| json_set_path(root, &path, value));
+    fn set_veila_path_value(&mut self, path: &'static str, value: Option<JsonValue>) {
+        if let Some(form) = &mut self.veila_form {
+            let _ = json_set_static(&mut form.json, path, value);
+        }
+        self.render_veila_draft();
+    }
+
+    fn set_veila_row_value(
+        &mut self,
+        base: &'static str,
+        index: usize,
+        field_name: &'static str,
+        value: Option<JsonValue>,
+    ) {
+        if let Some(form) = &mut self.veila_form {
+            let _ = json_set_row_static(&mut form.json, base, index, field_name, value);
+        }
+        self.render_veila_draft();
     }
 
     fn mutate_veila_values(&mut self, mutate: impl FnOnce(&mut JsonValue)) {
         let updated = {
-            let Some(form) = &self.veila_form else {
+            let Some(form) = &mut self.veila_form else {
                 return;
             };
-            let mut root = form.json.clone();
-            mutate(&mut root);
-            prune_json(&mut root);
-            serde_json::from_value::<VeilaValues>(root)
-        };
-        let values = match updated {
-            Ok(values) => values,
-            Err(error) => {
-                if let Some(form) = &mut self.veila_form {
+            let previous = form.json.clone();
+            mutate(&mut form.json);
+            prune_json(&mut form.json);
+            match serde_json::from_value::<VeilaValues>(form.json.clone()) {
+                Ok(values) => values,
+                Err(error) => {
+                    form.json = previous;
                     form.error = Some(format!("invalid Veila value: {error}"));
+                    return;
                 }
-                return;
             }
         };
         if let Some(form) = &mut self.veila_form {
-            form.values = values;
+            form.values = updated;
         }
         self.render_veila_draft();
     }
 
     fn veila_list_add(&mut self, kind: VeilaListKind) {
         self.mutate_veila_values(|root| {
-            if let Some(items) = json_array_mut(root, kind.path()) {
+            if let Some(items) = json_array_mut_static(root, kind.path()) {
                 items.push(kind.default_item());
             }
         });
@@ -6310,7 +6751,7 @@ impl App {
 
     fn veila_list_delete(&mut self, kind: VeilaListKind, index: usize) {
         self.mutate_veila_values(|root| {
-            if let Some(items) = json_array_mut(root, kind.path())
+            if let Some(items) = json_array_mut_static(root, kind.path())
                 && index < items.len()
             {
                 items.remove(index);
@@ -6322,9 +6763,6 @@ impl App {
         if self.veila_form.is_none() {
             return;
         }
-        if let Some(form) = &mut self.veila_form {
-            form.json = serde_json::to_value(&form.values).unwrap_or(JsonValue::Null);
-        }
         if self
             .veila_form
             .as_ref()
@@ -6332,18 +6770,25 @@ impl App {
         {
             self.flush_veila_draft(true);
         } else {
-            self.draft_render_pending.insert(Component::Veila);
+            self.mark_draft_render_pending(Component::Veila);
         }
     }
 
     fn flush_veila_draft(&mut self, clear_error: bool) {
         self.draft_render_pending.remove(&Component::Veila);
-        self.validation_cache = None;
+        self.validation_cache.remove(&Component::Veila);
         *self.draft_render_count.entry(Component::Veila).or_default() += 1;
         let result = {
             let Some(form) = &mut self.veila_form else {
                 return;
             };
+            match serde_json::from_value::<VeilaValues>(form.json.clone()) {
+                Ok(values) => form.values = values,
+                Err(error) => {
+                    form.error = Some(format!("invalid Veila value: {error}"));
+                    return;
+                }
+            }
             let VeilaForm {
                 baseline,
                 values,
@@ -6852,13 +7297,13 @@ impl App {
         if form.error.is_some() {
             self.flush_stasis_draft(true);
         } else {
-            self.draft_render_pending.insert(Component::Stasis);
+            self.mark_draft_render_pending(Component::Stasis);
         }
     }
 
     fn flush_stasis_draft(&mut self, clear_error: bool) {
         self.draft_render_pending.remove(&Component::Stasis);
-        self.validation_cache = None;
+        self.validation_cache.remove(&Component::Stasis);
         *self
             .draft_render_count
             .entry(Component::Stasis)
@@ -7095,8 +7540,9 @@ impl App {
             .editors
             .get(&Component::Raffi)
             .map(|editor| (editor.draft.clone(), editor.dirty, editor.notice.clone()));
+        let toggled = updated.into_bytes();
         if let Some(editor) = self.editors.get_mut(&Component::Raffi) {
-            editor.draft = updated.into_bytes();
+            editor.draft = toggled.clone();
             editor.dirty = editor.draft != editor.original;
             editor.notice = None;
         }
@@ -7104,6 +7550,7 @@ impl App {
         let request = match previous {
             Some((draft, dirty, notice)) => ApplyRequest::RaffiAddon {
                 draft,
+                toggled,
                 dirty,
                 notice,
             },
@@ -7173,13 +7620,13 @@ impl App {
         {
             self.flush_raffi_draft(true);
         } else {
-            self.draft_render_pending.insert(Component::Raffi);
+            self.mark_draft_render_pending(Component::Raffi);
         }
     }
 
     fn flush_raffi_draft(&mut self, clear_error: bool) {
         self.draft_render_pending.remove(&Component::Raffi);
-        self.validation_cache = None;
+        self.validation_cache.remove(&Component::Raffi);
         *self.draft_render_count.entry(Component::Raffi).or_default() += 1;
         let result = {
             let Some(form) = &self.raffi_form else {
@@ -7294,7 +7741,6 @@ impl App {
             return Task::none();
         };
 
-        let mut persisted = false;
         if self.detection.is_available(Component::Niri) {
             self.ensure_editor(Component::Niri);
             self.flush_component_draft(Component::Niri);
@@ -7302,52 +7748,44 @@ impl App {
                 self.awww_error = Some(error);
                 return Task::none();
             }
-            let source = self
-                .editors
-                .get(&Component::Niri)
-                .map(|editor| String::from_utf8(editor.draft.clone()));
-            match source {
-                Some(Ok(source)) => match NiriConfig::parse(source) {
-                    Ok(baseline) => {
-                        let mut values = baseline.values().clone();
-                        let image_text = image.display().to_string();
-                        if niri::wallpaper::set_image(&mut values, &image_text) {
-                            match niri::apply::apply(&baseline, &values) {
-                                Ok(proposed) => {
-                                    if let Some(editor) = self.editors.get_mut(&Component::Niri) {
-                                        editor.draft = proposed.into_bytes();
-                                        editor.dirty = editor.draft != editor.original;
-                                        editor.notice = None;
-                                    }
-                                    return self.start_apply(
-                                        Component::Niri,
-                                        false,
-                                        ApplyRequest::AwwwApply { awww, image },
-                                    );
-                                }
-                                Err(error) => {
-                                    self.awww_error = Some(error.to_string());
-                                    return Task::none();
-                                }
-                            }
-                        } else {
-                            persisted = true;
-                        }
+            let image_text = image.display().to_string();
+            let persist_error = self.tr("awww-persist-failed", &[]);
+            let outcome: Result<Option<String>, String> = match self.niri_form.as_mut() {
+                Some(form) => {
+                    if niri::wallpaper::set_image(&mut form.values, &image_text) {
+                        niri::apply::apply_full(&form.baseline, &form.values)
+                            .map(Some)
+                            .map_err(|error| error.to_string())
+                    } else {
+                        Ok(None)
                     }
-                    Err(error) => {
-                        self.awww_error = Some(error.to_string());
-                        return Task::none();
+                }
+                None => Err(persist_error),
+            };
+            match outcome {
+                Ok(Some(proposed)) => {
+                    if let Some(editor) = self.editors.get_mut(&Component::Niri) {
+                        editor.draft = proposed.into_bytes();
+                        editor.dirty = editor.draft != editor.original;
+                        editor.notice = None;
                     }
-                },
-                Some(Err(_)) | None => {
-                    self.awww_error = Some(self.tr("awww-persist-failed", &[]));
+                    self.rebuild_niri_form();
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    self.awww_error = Some(error);
                     return Task::none();
                 }
             }
+            return self.start_apply(
+                Component::Niri,
+                false,
+                ApplyRequest::AwwwApply { awww, image },
+            );
         }
 
         let id = self.allocate_operation_id();
-        self.begin_awww_runtime(id, Component::Awww, persisted, awww, image)
+        self.begin_awww_runtime(id, Component::Awww, false, awww, image)
     }
 
     fn remove_awww(&mut self) -> Task<Message> {
@@ -7368,58 +7806,118 @@ impl App {
             self.awww_error = Some(error);
             return Task::none();
         }
-        let source = self
-            .editors
-            .get(&Component::Niri)
-            .map(|editor| String::from_utf8(editor.draft.clone()));
-        let Some(Ok(source)) = source else {
-            self.awww_error = Some(self.tr("awww-persist-failed", &[]));
-            return Task::none();
-        };
-        let baseline = match NiriConfig::parse(source) {
-            Ok(baseline) => baseline,
-            Err(error) => {
-                self.awww_error = Some(error.to_string());
-                return Task::none();
+        let persist_error = self.tr("awww-persist-failed", &[]);
+        let outcome: Result<Option<String>, String> = match self.niri_form.as_mut() {
+            Some(form) => {
+                if niri::wallpaper::remove_entries(&mut form.values) {
+                    niri::apply::apply_full(&form.baseline, &form.values)
+                        .map(Some)
+                        .map_err(|error| error.to_string())
+                } else {
+                    Ok(None)
+                }
             }
+            None => Err(persist_error),
         };
-        let mut values = baseline.values().clone();
-        if !niri::wallpaper::remove_entries(&mut values) {
-            self.awww_notice = Some(self.tr("awww-nothing-remove", &[]));
-            return Task::none();
-        }
-        let proposed = match niri::apply::apply(&baseline, &values) {
-            Ok(proposed) => proposed,
-            Err(error) => {
-                self.awww_error = Some(error.to_string());
-                return Task::none();
+        match outcome {
+            Ok(Some(proposed)) => {
+                if let Some(editor) = self.editors.get_mut(&Component::Niri) {
+                    editor.draft = proposed.into_bytes();
+                    editor.dirty = editor.draft != editor.original;
+                    editor.notice = None;
+                }
+                self.rebuild_niri_form();
+                self.start_apply(Component::Niri, false, ApplyRequest::AwwwRemove)
             }
-        };
-        if let Some(editor) = self.editors.get_mut(&Component::Niri) {
-            editor.draft = proposed.into_bytes();
-            editor.dirty = editor.draft != editor.original;
-            editor.notice = None;
+            Ok(None) => {
+                let dirty = self
+                    .editors
+                    .get(&Component::Niri)
+                    .is_some_and(|editor| editor.dirty);
+                if dirty {
+                    self.start_apply(Component::Niri, false, ApplyRequest::AwwwRemove)
+                } else {
+                    self.awww_notice = Some(self.tr("awww-nothing-remove", &[]));
+                    Task::none()
+                }
+            }
+            Err(error) => {
+                self.awww_error = Some(error);
+                Task::none()
+            }
         }
-        self.start_apply(Component::Niri, false, ApplyRequest::AwwwRemove)
     }
 
-    fn open_apps(&mut self) {
+    fn open_apps(&mut self) -> Task<Message> {
         self.apps_notice = None;
         self.apps_error = None;
-        self.load_apps();
+        self.refresh_apps()
     }
 
-    fn load_apps(&mut self) {
-        let apps = match &self.apps_roots {
-            Some((home, data_dirs)) => applications::discover_in(home.as_deref(), data_dirs),
-            None => applications::discover(),
+    fn refresh_apps(&mut self) -> Task<Message> {
+        if self.apps_load_pending.is_some() {
+            return Task::none();
+        }
+        let id = self.allocate_operation_id();
+        self.apps_load_pending = Some(id);
+        let roots = self.apps_roots.clone();
+        let mimeapps = self.paths.as_ref().ok().map(|paths| paths.mimeapps.clone());
+        let search = self.apps_search.clone();
+        let fallback = Message::AppsLoaded {
+            id,
+            result: Err("apps discovery worker failed".to_owned()),
         };
-        let values = match &self.paths {
-            Ok(paths) => applications::effective_defaults(&paths.mimeapps),
-            Err(_) => MimeappsValues::default(),
-        };
-        self.apps_cache = Some(AppsCache::build(apps, values, &self.apps_search));
-        self.apps_cache_loads = self.apps_cache_loads.saturating_add(1);
+        self.spawn_job(
+            move || {
+                let apps = match roots {
+                    Some((home, data_dirs)) => {
+                        applications::discover_in(home.as_deref(), &data_dirs)
+                    }
+                    None => applications::discover(),
+                };
+                let values = match mimeapps {
+                    Some(path) => applications::effective_defaults(&path),
+                    None => MimeappsValues::default(),
+                };
+                let cache = AppsCache::build(apps, values, &search);
+                Message::AppsLoaded {
+                    id,
+                    result: Ok(Box::new(cache)),
+                }
+            },
+            fallback,
+        )
+    }
+
+    fn handle_apps_loaded(
+        &mut self,
+        id: u64,
+        result: Result<Box<AppsCache>, String>,
+    ) -> Task<Message> {
+        if self.apps_load_pending != Some(id) {
+            return Task::none();
+        }
+        self.apps_load_pending = None;
+        match result {
+            Ok(mut cache) => {
+                cache.apply_search(&self.apps_search);
+                self.apps_cache = Some(*cache);
+                self.apps_cache_loads = self.apps_cache_loads.saturating_add(1);
+                self.apps_index_builds = self.apps_index_builds.saturating_add(1);
+                self.apps_error = None;
+            }
+            Err(error) => self.apps_error = Some(error),
+        }
+        Task::none()
+    }
+
+    fn refresh_apps_mime(&mut self, values: MimeappsValues) {
+        let search = self.apps_search.clone();
+        if let Some(cache) = self.apps_cache.as_mut() {
+            cache.refresh_mime(values, &search);
+            self.apps_cache_loads = self.apps_cache_loads.saturating_add(1);
+            self.apps_mime_refreshes = self.apps_mime_refreshes.saturating_add(1);
+        }
     }
 
     fn apps_write(
@@ -7446,11 +7944,17 @@ impl App {
             id,
             notice: notice.clone(),
             result: AppsApplyResult::Failed("apps apply worker failed".to_owned()),
+            values: None,
         };
         self.spawn_job(
             move || {
-                let result = run_apps_write_job(&path, mutate_job);
-                Message::AppsApplyFinished { id, notice, result }
+                let (result, values) = run_apps_write_job(&path, mutate_job);
+                Message::AppsApplyFinished {
+                    id,
+                    notice,
+                    result,
+                    values,
+                }
             },
             fallback,
         )
@@ -7461,6 +7965,7 @@ impl App {
         id: u64,
         notice: Option<String>,
         result: AppsApplyResult,
+        values: Option<MimeappsValues>,
     ) -> Task<Message> {
         if self.apps_write_pending != Some(id) {
             return Task::none();
@@ -7470,7 +7975,11 @@ impl App {
             AppsApplyResult::Applied(_) => {
                 self.apps_error = None;
                 self.apps_notice = Some(notice.unwrap_or_else(|| self.tr("apps-applied", &[])));
-                self.load_apps();
+                if let Some(values) = values {
+                    self.refresh_apps_mime(values);
+                } else {
+                    return self.refresh_apps();
+                }
             }
             AppsApplyResult::ExternalChange => {
                 self.apps_notice = None;
@@ -7534,9 +8043,10 @@ impl App {
         }
         let undeclared = self.apps_cache.as_ref().is_some_and(|cache| {
             cache
-                .apps
-                .iter()
-                .find(|app| app.id == desktop)
+                .index
+                .by_id
+                .get(desktop)
+                .map(|&index| &cache.index.apps[index])
                 .is_some_and(|app| !app.mime_types.iter().any(|mime| mime == mime_type))
         });
         let mime_type = mime_type.to_owned();
@@ -8678,13 +9188,13 @@ impl App {
         {
             self.flush_ashell_draft(true);
         } else {
-            self.draft_render_pending.insert(Component::Ashell);
+            self.mark_draft_render_pending(Component::Ashell);
         }
     }
 
     fn flush_ashell_draft(&mut self, clear_error: bool) {
         self.draft_render_pending.remove(&Component::Ashell);
-        self.validation_cache = None;
+        self.validation_cache.remove(&Component::Ashell);
         *self
             .draft_render_count
             .entry(Component::Ashell)
@@ -10879,23 +11389,30 @@ impl App {
     }
 
     fn view_apps(&self) -> Element<'_, Message> {
+        let loading = self.apps_loading();
         let Some(cache) = self.apps_cache.as_ref() else {
-            return scrollable(column![
+            let mut items = column![
                 text(self.tr("section-apps-title", &[])).size(32),
                 text(self.tr("apps-common", &[])).size(20),
-            ])
-            .height(Fill)
-            .into();
+            ]
+            .spacing(10);
+            if loading {
+                items = items.push(text(self.tr("apps-loading", &[])));
+            }
+            return scrollable(items).height(Fill).into();
         };
         let mut items = column![
             text(self.tr("section-apps-title", &[])).size(32),
             text(self.tr("apps-common", &[])).size(20),
         ]
         .spacing(10);
+        if loading {
+            items = items.push(text(self.tr("apps-loading", &[])));
+        }
         for (index, (role, _)) in ROLES.iter().enumerate() {
             let role_row = cache.roles.get(index);
             let current = role_row.and_then(|row| row.current.as_ref());
-            let options = role_row.map_or(&[][..], |row| row.options.as_slice());
+            let options = role_row.map_or(&[][..], |row| row.options.as_ref());
             items = items.push(
                 row![
                     text(self.tr(&format!("apps-{role}"), &[])),
@@ -10926,11 +11443,9 @@ impl App {
             items = items.push(
                 row![
                     text(row.mime.as_str()).width(Length::Fixed(260.0)),
-                    pick_list(
-                        row.options.as_slice(),
-                        row.current.as_ref(),
-                        move |desktop| Message::AppsSetType(mime_for_set.clone(), desktop),
-                    )
+                    pick_list(row.options.as_ref(), row.current.as_ref(), move |desktop| {
+                        Message::AppsSetType(mime_for_set.clone(), desktop)
+                    },)
                     .width(Fill),
                     button(text(self.tr("apps-unset", &[])))
                         .style(theme::danger_button)
@@ -18096,6 +18611,7 @@ impl App {
                     ..CustomModule::default()
                 });
         }
+        self.custom_module_generation = self.custom_module_generation.wrapping_add(1);
         self.render_ashell_draft();
     }
 
@@ -18133,6 +18649,7 @@ impl App {
             CustomModuleField::ScrollUp => module.on_scroll_up = value,
             CustomModuleField::ScrollDown => module.on_scroll_down = value,
         }
+        self.custom_module_generation = self.custom_module_generation.wrapping_add(1);
         self.render_ashell_draft();
     }
 
@@ -18143,6 +18660,7 @@ impl App {
         {
             modules.remove(index);
         }
+        self.custom_module_generation = self.custom_module_generation.wrapping_add(1);
         self.render_ashell_draft();
     }
 
@@ -18158,6 +18676,7 @@ impl App {
             return;
         }
         modules.swap(index, target as usize);
+        self.custom_module_generation = self.custom_module_generation.wrapping_add(1);
         self.render_ashell_draft();
     }
 
@@ -18370,7 +18889,7 @@ impl App {
                 self.tr("confirm-reset", &[]),
                 self.tr("confirm-reset-action", &[]),
             ),
-            ConfirmKind::DeleteCustomModule(_) => (
+            ConfirmKind::DeleteCustomModule { .. } => (
                 self.tr("confirm-delete-module", &[]),
                 self.tr("confirm-delete-module-action", &[]),
             ),
@@ -18496,8 +19015,12 @@ impl App {
             window::close_requests().map(Message::WindowCloseRequested),
         ];
         if !self.draft_render_pending.is_empty() {
+            let generation = self.draft_edit_generation;
             subscriptions.push(
-                iced::time::every(Duration::from_millis(120)).map(|_| Message::FlushPendingDrafts),
+                iced::time::every(DRAFT_DEBOUNCE_INTERVAL)
+                    .map(|_| Message::FlushPendingDrafts)
+                    .with(generation)
+                    .map(|(_, message)| message),
             );
         }
         Subscription::batch(subscriptions)
@@ -18590,24 +19113,24 @@ fn run_validation_job(
 fn run_apps_write_job(
     path: &Path,
     mutate: Box<dyn FnOnce(&mut MimeappsValues) + Send>,
-) -> AppsApplyResult {
+) -> (AppsApplyResult, Option<MimeappsValues>) {
     let original = match guard::read(path) {
         Ok(original) => original,
-        Err(error) => return AppsApplyResult::Failed(error.to_string()),
+        Err(error) => return (AppsApplyResult::Failed(error.to_string()), None),
     };
     let source = match String::from_utf8(original.clone()) {
         Ok(source) => source,
-        Err(_) => return AppsApplyResult::NotUtf8,
+        Err(_) => return (AppsApplyResult::NotUtf8, None),
     };
     let config = match MimeappsConfig::parse(source) {
         Ok(config) => config,
-        Err(error) => return AppsApplyResult::Failed(error.to_string()),
+        Err(error) => return (AppsApplyResult::Failed(error.to_string()), None),
     };
     let mut values = config.values().clone();
     mutate(&mut values);
     let proposed = match mimeapps::apply(&config, &values) {
         Ok(proposed) => proposed.into_bytes(),
-        Err(error) => return AppsApplyResult::Failed(error.to_string()),
+        Err(error) => return (AppsApplyResult::Failed(error.to_string()), None),
     };
     let report = ValidationReport {
         exit_code: Some(0),
@@ -18616,9 +19139,12 @@ fn run_apps_write_job(
         truncated: false,
     };
     match run_apply_job(path, &original, &proposed, false, &report, None) {
-        ApplyJobResult::Applied(outcome) => AppsApplyResult::Applied(outcome),
-        ApplyJobResult::ExternalChange => AppsApplyResult::ExternalChange,
-        ApplyJobResult::Failed(error) => AppsApplyResult::Failed(error),
+        ApplyJobResult::Applied(outcome) => (
+            AppsApplyResult::Applied(outcome),
+            Some(applications::effective_defaults(path)),
+        ),
+        ApplyJobResult::ExternalChange => (AppsApplyResult::ExternalChange, None),
+        ApplyJobResult::Failed(error) => (AppsApplyResult::Failed(error), None),
     }
 }
 
@@ -18666,10 +19192,21 @@ impl Section {
     }
 }
 
-fn query_niri_version(niri: &Option<PathBuf>) -> Option<String> {
-    let niri = niri.as_ref()?;
-    let output = Command::new(niri).arg("--version").output().ok()?;
-    let text = String::from_utf8_lossy(&output.stdout);
+fn query_niri_version(niri: &Path, timeout: Duration) -> Option<String> {
+    let mut command = Command::new(niri);
+    command.arg("--version");
+    let captured = subprocess::run(
+        &mut command,
+        Limits {
+            timeout,
+            output_limit: NIRI_VERSION_OUTPUT_LIMIT,
+        },
+    )
+    .ok()?;
+    if !captured.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&captured.stdout);
     text.split_whitespace().nth(1).map(str::to_owned)
 }
 
@@ -19155,6 +19692,222 @@ pub const VEILA_BACKDROP_MODES: &[&str] = &["solid", "blur"];
 pub const VEILA_BACKDROP_SHOW_WHEN: &[&str] = &["always", "battery", "now_playing", "weather"];
 pub const VEILA_LAYER_KINDS: &[&str] = &["text", "icon"];
 pub const VEILA_OUTPUT_UI_MODES: &[&str] = &["all", "single"];
+pub const VEILA_WEATHER_UNITS: &[&str] = &["celsius", "fahrenheit"];
+
+fn mirror_veila_text_json(field: VeilaField, values: &VeilaValues, json: &mut JsonValue) {
+    let lock = values.lock.as_ref();
+    let (path, value): (&'static str, Option<JsonValue>) = match field {
+        VeilaField::Theme => ("theme", values.theme.clone().map(JsonValue::String)),
+        VeilaField::LockAcquireTimeout => (
+            "lock.acquire_timeout_seconds",
+            lock.and_then(|lock| lock.acquire_timeout_seconds)
+                .map(JsonValue::from),
+        ),
+        VeilaField::LockAutoReloadDebounce => (
+            "lock.auto_reload_debounce_ms",
+            lock.and_then(|lock| lock.auto_reload_debounce_ms)
+                .map(JsonValue::from),
+        ),
+        VeilaField::LockLogFilePath => (
+            "lock.log_file_path",
+            lock.and_then(|lock| lock.log_file_path.clone())
+                .map(JsonValue::String),
+        ),
+        VeilaField::LockAuthBackoffBase => (
+            "lock.auth_backoff_base_ms",
+            lock.and_then(|lock| lock.auth_backoff_base_ms)
+                .map(JsonValue::from),
+        ),
+        VeilaField::LockAuthBackoffMax => (
+            "lock.auth_backoff_max_seconds",
+            lock.and_then(|lock| lock.auth_backoff_max_seconds)
+                .map(JsonValue::from),
+        ),
+        VeilaField::LockScreenOffSeconds => (
+            "lock.screen_off_seconds",
+            lock.and_then(|lock| lock.screen_off_seconds)
+                .map(JsonValue::from),
+        ),
+        VeilaField::LockSuspendSeconds => (
+            "lock.suspend_seconds",
+            lock.and_then(|lock| lock.suspend_seconds)
+                .map(JsonValue::from),
+        ),
+        VeilaField::LockAvatarPath => (
+            "lock.avatar_path",
+            lock.and_then(|lock| lock.avatar_path.clone())
+                .map(JsonValue::String),
+        ),
+        VeilaField::IdleLockAfterSeconds => (
+            "idle.lock_after_seconds",
+            values
+                .idle
+                .as_ref()
+                .and_then(|idle| idle.lock_after_seconds)
+                .map(JsonValue::from),
+        ),
+        VeilaField::BatteryRefreshSeconds => (
+            "battery.refresh_seconds",
+            values
+                .battery
+                .as_ref()
+                .and_then(|battery| battery.refresh_seconds)
+                .map(JsonValue::from),
+        ),
+        VeilaField::FingerprintMaxFailed => (
+            "fingerprint.max_failed_attempts",
+            values
+                .fingerprint
+                .as_ref()
+                .and_then(|fingerprint| fingerprint.max_failed_attempts)
+                .map(JsonValue::from),
+        ),
+        VeilaField::WeatherLocation => (
+            "weather.location",
+            values
+                .weather
+                .as_ref()
+                .and_then(|weather| weather.location.clone())
+                .map(JsonValue::String),
+        ),
+        VeilaField::WeatherLatitude => (
+            "weather.latitude",
+            values
+                .weather
+                .as_ref()
+                .and_then(|weather| weather.latitude)
+                .map(JsonValue::from),
+        ),
+        VeilaField::WeatherLongitude => (
+            "weather.longitude",
+            values
+                .weather
+                .as_ref()
+                .and_then(|weather| weather.longitude)
+                .map(JsonValue::from),
+        ),
+        VeilaField::WeatherRefreshMinutes => (
+            "weather.refresh_minutes",
+            values
+                .weather
+                .as_ref()
+                .and_then(|weather| weather.refresh_minutes)
+                .map(JsonValue::from),
+        ),
+        VeilaField::WeatherUnit => (
+            "weather.unit",
+            values
+                .weather
+                .as_ref()
+                .and_then(|weather| weather.unit.clone())
+                .map(JsonValue::String),
+        ),
+        _ => return,
+    };
+    let _ = json_set_static(json, path, value);
+}
+
+fn mirror_veila_bool_json(field: VeilaField, values: &VeilaValues, json: &mut JsonValue) {
+    let lock = values.lock.as_ref();
+    let (path, value): (&'static str, Option<bool>) = match field {
+        VeilaField::LockAutoReload => (
+            "lock.auto_reload_config",
+            lock.and_then(|lock| lock.auto_reload_config),
+        ),
+        VeilaField::LockLogToFile => ("lock.log_to_file", lock.and_then(|lock| lock.log_to_file)),
+        VeilaField::LockHideCursor => ("lock.hide_cursor", lock.and_then(|lock| lock.hide_cursor)),
+        VeilaField::LockAllowEmptyPassword => (
+            "lock.allow_empty_password",
+            lock.and_then(|lock| lock.allow_empty_password),
+        ),
+        VeilaField::LockPowerOffSecondary => (
+            "lock.power_off_secondary_outputs",
+            lock.and_then(|lock| lock.power_off_secondary_outputs),
+        ),
+        VeilaField::LockSuspendOnlyOnBattery => (
+            "lock.suspend_only_on_battery",
+            lock.and_then(|lock| lock.suspend_only_on_battery),
+        ),
+        VeilaField::LockSkipSuspendWhileMedia => (
+            "lock.skip_suspend_while_media_playing",
+            lock.and_then(|lock| lock.skip_suspend_while_media_playing),
+        ),
+        VeilaField::IdleEnabled => (
+            "idle.enabled",
+            values.idle.as_ref().and_then(|idle| idle.enabled),
+        ),
+        VeilaField::IdleLockBeforeSleep => (
+            "idle.lock_before_sleep",
+            values.idle.as_ref().and_then(|idle| idle.lock_before_sleep),
+        ),
+        VeilaField::BatteryEnabled => (
+            "battery.enabled",
+            values.battery.as_ref().and_then(|battery| battery.enabled),
+        ),
+        VeilaField::FingerprintEnabled => (
+            "fingerprint.enabled",
+            values
+                .fingerprint
+                .as_ref()
+                .and_then(|fingerprint| fingerprint.enabled),
+        ),
+        VeilaField::WeatherEnabled => (
+            "weather.enabled",
+            values.weather.as_ref().and_then(|weather| weather.enabled),
+        ),
+        _ => return,
+    };
+    let _ = json_set_static(json, path, value.map(JsonValue::Bool));
+}
+
+fn validate_veila_choice(kind: &str, value: &str, allowed: &[&str]) -> Result<(), String> {
+    if value.chars().any(char::is_control) {
+        return Err(format!(
+            "invalid Veila {kind} value: control characters are not allowed"
+        ));
+    }
+    if allowed.contains(&value) {
+        Ok(())
+    } else {
+        Err(format!(
+            "invalid Veila {kind} value `{value}`; expected one of: {}",
+            allowed.join(", ")
+        ))
+    }
+}
+
+fn veila_path_choices(path: &str) -> Option<&'static [&'static str]> {
+    match path {
+        "background.mode" => Some(VEILA_BACKGROUND_MODES),
+        "background.scaling" => Some(VEILA_BACKGROUND_SCALINGS),
+        "background.slideshow.order" => Some(VEILA_SLIDESHOW_ORDERS),
+        "background.slideshow.mode" => Some(VEILA_SLIDESHOW_MODES),
+        "background.layered.base.mode" => Some(VEILA_LAYERED_BASE_MODES),
+        "visuals.input.reveal_mode" => Some(VEILA_INPUT_REVEAL_MODES),
+        "visuals.clock.style" => Some(VEILA_CLOCK_STYLES),
+        "visuals.clock.format" => Some(VEILA_CLOCK_FORMATS),
+        "visuals.date.format" => Some(VEILA_DATE_FORMATS),
+        "visuals.reveal.mode" => Some(VEILA_REVEAL_DISPLAY_MODES),
+        "visuals.status.mode" => Some(VEILA_STATUS_DISPLAY_MODES),
+        "visuals.outputs.ui_mode" => Some(VEILA_OUTPUT_UI_MODES),
+        _ if path.ends_with(".font_style") => Some(VEILA_FONT_STYLES),
+        _ if path.ends_with(".halign") => Some(VEILA_HORIZONTAL_ALIGN),
+        _ if path.ends_with(".valign") => Some(VEILA_VERTICAL_ALIGN),
+        _ => None,
+    }
+}
+
+fn veila_row_choices(field_name: &str) -> Option<&'static [&'static str]> {
+    match field_name {
+        "show_when" => Some(VEILA_BACKDROP_SHOW_WHEN),
+        "mode" => Some(VEILA_BACKDROP_MODES),
+        "halign" => Some(VEILA_HORIZONTAL_ALIGN),
+        "valign" => Some(VEILA_VERTICAL_ALIGN),
+        "kind" => Some(VEILA_LAYER_KINDS),
+        "font_style" => Some(VEILA_FONT_STYLES),
+        _ => None,
+    }
+}
 
 fn veila_row_path(base: &str, index: usize, field: &str) -> String {
     if field.is_empty() {
@@ -19244,14 +19997,32 @@ fn json_get_row<'a>(
     }
 }
 
-fn json_set_path(root: &mut JsonValue, path: &str, value: Option<JsonValue>) {
-    let tokens = parse_json_path(path);
-    json_set_tokens(root, &tokens, value);
+fn json_get_tokens_mut<'a>(
+    root: &'a mut JsonValue,
+    tokens: &[JsonPathToken],
+) -> Option<&'a mut JsonValue> {
+    let mut current = root;
+    for token in tokens {
+        current = match token {
+            JsonPathToken::Key(key) => current.as_object_mut()?.get_mut(key)?,
+            JsonPathToken::Index(index) => current.as_array_mut()?.get_mut(*index)?,
+        };
+    }
+    Some(current)
 }
 
-fn json_set_tokens(root: &mut JsonValue, tokens: &[JsonPathToken], value: Option<JsonValue>) {
+fn json_set_static(root: &mut JsonValue, path: &'static str, value: Option<JsonValue>) -> bool {
+    let tokens = static_json_path_tokens(path);
+    json_set_tokens(root, &tokens, value)
+}
+
+fn json_set_tokens(
+    root: &mut JsonValue,
+    tokens: &[JsonPathToken],
+    value: Option<JsonValue>,
+) -> bool {
     let Some((first, rest)) = tokens.split_first() else {
-        return;
+        return false;
     };
     match first {
         JsonPathToken::Key(key) => {
@@ -19259,7 +20030,7 @@ fn json_set_tokens(root: &mut JsonValue, tokens: &[JsonPathToken], value: Option
                 *root = JsonValue::Object(JsonMap::new());
             }
             let Some(object) = root.as_object_mut() else {
-                return;
+                return false;
             };
             if rest.is_empty() {
                 match value {
@@ -19270,30 +20041,71 @@ fn json_set_tokens(root: &mut JsonValue, tokens: &[JsonPathToken], value: Option
                         object.remove(key);
                     }
                 }
+                true
             } else {
                 let entry = object.entry(key.clone()).or_insert(JsonValue::Null);
-                json_set_tokens(entry, rest, value);
+                json_set_tokens(entry, rest, value)
             }
         }
         JsonPathToken::Index(index) => {
             let Some(array) = root.as_array_mut() else {
-                return;
+                return false;
             };
             let Some(entry) = array.get_mut(*index) else {
-                return;
+                return false;
             };
             if rest.is_empty() {
                 *entry = value.unwrap_or(JsonValue::Null);
+                true
             } else {
-                json_set_tokens(entry, rest, value);
+                json_set_tokens(entry, rest, value)
             }
         }
     }
 }
 
-fn json_array_mut<'a>(root: &'a mut JsonValue, path: &str) -> Option<&'a mut Vec<JsonValue>> {
+fn json_set_row_static(
+    root: &mut JsonValue,
+    base: &'static str,
+    index: usize,
+    field_name: &'static str,
+    value: Option<JsonValue>,
+) -> bool {
+    let tokens = static_json_path_tokens(base);
+    let Some(entry) = json_get_tokens_mut(root, &tokens) else {
+        return false;
+    };
+    let Some(slot) = entry.as_array_mut().and_then(|items| items.get_mut(index)) else {
+        return false;
+    };
+    if field_name.is_empty() {
+        *slot = value.unwrap_or(JsonValue::Null);
+        return true;
+    }
+    match value {
+        Some(value) => {
+            if slot.is_null() {
+                *slot = JsonValue::Object(JsonMap::new());
+            }
+            let Some(object) = slot.as_object_mut() else {
+                return false;
+            };
+            object.insert(field_name.to_owned(), value);
+            true
+        }
+        None => slot
+            .as_object_mut()
+            .is_some_and(|object| object.remove(field_name).is_some()),
+    }
+}
+
+fn json_array_mut_static<'a>(
+    root: &'a mut JsonValue,
+    path: &'static str,
+) -> Option<&'a mut Vec<JsonValue>> {
+    let tokens = static_json_path_tokens(path);
     let mut current = root;
-    for token in parse_json_path(path) {
+    for token in tokens.iter() {
         match token {
             JsonPathToken::Key(key) => {
                 if current.is_null() {
@@ -19301,11 +20113,11 @@ fn json_array_mut<'a>(root: &'a mut JsonValue, path: &str) -> Option<&'a mut Vec
                 }
                 current = current
                     .as_object_mut()?
-                    .entry(key)
+                    .entry(key.clone())
                     .or_insert(JsonValue::Null);
             }
             JsonPathToken::Index(index) => {
-                current = current.as_array_mut()?.get_mut(index)?;
+                current = current.as_array_mut()?.get_mut(*index)?;
             }
         }
     }

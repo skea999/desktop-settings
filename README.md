@@ -5,10 +5,11 @@ A native settings application for **ashell**, **Niri**, **greetd**,
 **awww**, written in Rust with iced. It edits configuration files directly.
 No daemon, no IPC, no background service.
 
-**Status:** alpha; v0.63.0 released. The Ashell, Niri, greetd, ReGreet,
-Veila, Stasis, and Raffi editors, plus the awww wallpaper picker,
-validation/apply pipeline, CLI, i18n, packaging, and release automation are
-implemented.
+**Status:** alpha; v0.64.0 released. The Ashell editor, Niri managed subset,
+greetd, ReGreet, Veila, Stasis, and Raffi config-subset editors, plus the awww
+wallpaper picker, validation/apply pipeline, CLI, i18n, packaging, and release
+automation are implemented. Niri and Raffi still have explicitly deferred
+coverage documented in `docs/coverage/`.
 
 ## Features
 
@@ -84,18 +85,27 @@ nix develop
 
 The release workflow publishes a binary tarball with `desktop-settings`,
 `dsctl`, `ashell-validate`, the privileged helper copy, the polkit policy, the
-desktop entry, the icon, README, LICENSE, NOTICE, and UPSTREAM.toml, plus its
-sha256 file. Tarball members use numeric root ownership (UID/GID 0) and fixed
-modes: binaries and helper `0755`; policy, desktop entry, icon, and docs `0644`.
+desktop entry, the icon, README, LICENSE, NOTICE, UPSTREAM.toml, and
+THIRD-PARTY-NOTICES.md, plus its sha256 file. Tarball members use numeric root
+ownership (UID/GID 0), fixed modes (binaries/helper `0755`; policy, desktop
+entry, icon, and docs `0644`), sorted member order, and fixed timestamps/gzip
+metadata so repeated packaging is byte-identical. A separate
+`desktop-settings-<version>-third-party-notices.md` asset carries the compact
+dependency notice table.
 It also publishes a source tarball
-`desktop-settings-<version>-source.tar.gz` with sha256 and the generated
-CycloneDX SBOM files. The source archive uses fixed `0644`/`0755` modes and
+`desktop-settings-<version>-source.tar.gz` with sha256 and normalized
+CycloneDX SBOM files; the source archive uses fixed `0644`/`0755` modes and
 excludes local agent/skill tooling (`.agents/`, `.agent-memory/`, `.opencode/`,
-`.opencode-agents-version`, `skills-lock.json`) and local `references/`
-checkouts; see NOTICE. Tags must match the `Cargo.toml` version and have a
-`CHANGELOG.md` entry before release. `scripts/release-package-smoke.sh` runs in
-the gate to verify archive ownership/modes, checksums, extracted binaries, and
-the exclusions.
+`.opencode-agents-version`, `skills-lock.json`, `opencode.json`) and local
+`references/` checkouts; see NOTICE. The Nix flake source applies the same
+exclusions. Tags must match the `Cargo.toml` version and have a `CHANGELOG.md`
+entry before release. `scripts/release-package-smoke.sh` runs in the gate to
+verify archive ownership/modes, checksums, extracted binaries, determinism, and
+the exclusions. Release artifacts carry GitHub build provenance attestations
+(`gh attestation verify <file> --repo skea999/desktop-settings`); detached
+GPG/cosign signing of tags and checksum files remains deferred. The tag-only
+`nix.yml` check is an independent workflow and does not gate release
+publication.
 
 ## Privileged greeter writes
 

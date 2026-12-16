@@ -144,3 +144,57 @@ fn regreet_cached_apply_matches_uncached_and_invalidates_on_new_baseline() {
     assert!(rendered.contains("[future]"), "{rendered}");
     assert!(rendered.contains("flag = true"), "{rendered}");
 }
+
+#[test]
+fn unchanged_invalid_values_are_rejected_by_cached_and_uncached_apply() {
+    let greetd = GreetdConfig::parse_unvalidated("").expect("empty greetd parses unvalidated");
+    let mut greetd_cache =
+        TomlRenderCache::from_values(greetd.values()).expect("seed greetd cache");
+    assert!(greetd_apply::apply(&greetd, greetd.values()).is_err());
+    assert!(greetd_apply::apply_cached(&greetd, &mut greetd_cache, greetd.values()).is_err());
+
+    let regreet = RegreetConfig::parse_unvalidated("[background]\nfit = \"Stretch\"\n")
+        .expect("invalid regreet parses unvalidated");
+    let mut regreet_cache =
+        TomlRenderCache::from_values(regreet.values()).expect("seed regreet cache");
+    assert!(regreet_apply::apply(&regreet, regreet.values()).is_err());
+    assert!(regreet_apply::apply_cached(&regreet, &mut regreet_cache, regreet.values()).is_err());
+
+    let veila = VeilaConfig::parse("theme = \"bad\\nvalue\"\n").expect("invalid veila parses");
+    let mut veila_cache = TomlRenderCache::from_values(veila.values()).expect("seed veila cache");
+    assert!(veila_apply::apply(&veila, veila.values()).is_err());
+    assert!(veila_apply::apply_cached(&veila, &mut veila_cache, veila.values()).is_err());
+}
+
+#[test]
+fn stale_cache_reused_with_another_config_is_rejected() {
+    let first = RegreetConfig::parse("skip_selection = false\n").expect("first regreet");
+    let mut cache = TomlRenderCache::from_values(first.values()).expect("seed regreet cache");
+    let mut values = first.values().clone();
+    values.skip_selection = Some(true);
+    assert!(regreet_apply::apply_cached(&first, &mut cache, &values).is_ok());
+
+    let second = RegreetConfig::parse("skip_selection = true\n").expect("second regreet");
+    let mut second_values = second.values().clone();
+    second_values
+        .appearance
+        .get_or_insert_with(Default::default);
+    let error = regreet_apply::apply_cached(&second, &mut cache, &second_values)
+        .expect_err("reusing a cache across baselines must fail");
+    assert!(error.to_string().contains("cache"), "{error}");
+
+    let same_values_other_source =
+        RegreetConfig::parse("skip_selection = false\n# different comment\n")
+            .expect("same values other source");
+    let error = regreet_apply::apply_cached(&same_values_other_source, &mut cache, &values)
+        .expect_err("reusing a cache across sources must fail");
+    assert!(error.to_string().contains("cache"), "{error}");
+
+    let wrong_seed = RegreetConfig::parse("skip_selection = false\n").expect("wrong seed config");
+    let other = RegreetConfig::parse("skip_selection = true\n").expect("other config");
+    let mut wrong_cache =
+        TomlRenderCache::from_values(other.values()).expect("seed mismatched values");
+    let error = regreet_apply::apply_cached(&wrong_seed, &mut wrong_cache, wrong_seed.values())
+        .expect_err("mismatched seed values must fail");
+    assert!(error.to_string().contains("cache"), "{error}");
+}

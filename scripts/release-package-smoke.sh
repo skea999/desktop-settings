@@ -37,6 +37,11 @@ for file in "$TARBALL" "$TARBALL.sha256" "$SOURCE_TARBALL" \
   "$SOURCE_TARBALL.sha256"; do
   [ -f "$file" ] || fail "missing release asset: $file"
 done
+NOTICE_ASSET="$DIST/desktop-settings-${VERSION}-third-party-notices.md"
+[ -f "$NOTICE_ASSET" ] || fail "missing third-party notices asset: $NOTICE_ASSET"
+grep -q '^| Crate | Version | License | Repository |$' "$NOTICE_ASSET" ||
+  fail "third-party notices header missing"
+grep -q '^| ' "$NOTICE_ASSET" || fail "third-party notices rows missing"
 
 (cd "$DIST" && sha256sum -c "$PACKAGE.tar.gz.sha256" >/dev/null) ||
   fail "binary tarball checksum mismatch"
@@ -63,6 +68,7 @@ expect_mode "$PKG/README.md" 644
 expect_mode "$PKG/LICENSE" 644
 expect_mode "$PKG/NOTICE" 644
 expect_mode "$PKG/UPSTREAM.toml" 644
+expect_mode "$PKG/THIRD-PARTY-NOTICES.md" 644
 
 cmp -s "$PKG/bin/dsctl" "$PKG/libexec/desktop-settings-privileged" ||
   fail "privileged helper copy differs from dsctl"
@@ -76,8 +82,17 @@ for binary in desktop-settings dsctl ashell-validate; do
 done
 
 if tar -tzf "$SOURCE_TARBALL" |
-  grep -Eq "^desktop-settings-${VERSION}/(\.agents|\.agent-memory|\.opencode|\.opencode-agents-version|skills-lock\.json|references)(/|$)"; then
+  grep -Eq "^desktop-settings-${VERSION}/(\.agents|\.agent-memory|\.opencode|\.opencode-agents-version|skills-lock\.json|opencode\.json|references)(/|$)"; then
   fail "source tarball still contains excluded tooling/reference paths"
 fi
+
+DIST2="$WORK/dist2"
+mkdir -p "$DIST2"
+DIST_DIR="$DIST2" sh scripts/release-package.sh "$VERSION" >/dev/null ||
+  fail "second release-package.sh run failed"
+cmp -s "$TARBALL" "$DIST2/$PACKAGE.tar.gz" ||
+  fail "binary tarball is not deterministic"
+cmp -s "$NOTICE_ASSET" "$DIST2/desktop-settings-${VERSION}-third-party-notices.md" ||
+  fail "third-party notices are not deterministic"
 
 printf '==> release-package-smoke: PASS\n'

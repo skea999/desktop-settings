@@ -45,6 +45,8 @@ ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo
 RUN mkdir -p /opt/rustup /opt/cargo \
     && rustup-init -y --no-modify-path --profile minimal \
       --default-toolchain 1.89.0 -c clippy -c rustfmt \
+    && d=/opt/rustup/toolchains/1.89.0-x86_64-unknown-linux-musl/lib/rustlib/x86_64-unknown-linux-musl/lib/self-contained \
+    && cp /usr/lib/libc.a /usr/lib/crt1.o /usr/lib/Scrt1.o /usr/lib/rcrt1.o /usr/lib/crti.o /usr/lib/crtn.o "$d"/ \
     && chmod -R a+rX /opt/rustup /opt/cargo
 
 RUN addgroup -g 1000 builder \

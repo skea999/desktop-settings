@@ -2,6 +2,10 @@
 
 Guide for an AI on how to install and configure the global opencode environment on a new machine.
 
+Local project tooling paths described here (`.agents/`, `.opencode/`,
+`opencode.json`) are development-only and excluded from release and Nix
+sources; see NOTICE.
+
 Last verified: 2026-11-13.
 
 ## Version snapshot
@@ -15,7 +19,7 @@ Last verified: 2026-11-13.
 | universal skills (project `.agents/skills/`) | 40 via skills-lock.json (`npx skills update`) |
 | global skills (`~/.agents/skills/`) | caveman suite (23) + ast-grep, ast-grep-outline |
 | context-mode | 2.2.3 (plugin hooks + `mcp.context-mode` tools) |
-| opencode-rules | @latest (auto-updates) |
+| opencode-rules | 2.0.0 (pinned) |
 | ast-grep | apk (Alpine, lags upstream) / nixpkgs#ast-grep (current) |
 
 ## Prerequisites
@@ -137,14 +141,14 @@ v1/v2 key invariant and blocks installer merges):
     }
   },
   "plugins": [
-    "opencode-rules@latest",
+    "opencode-rules@2.0.0",
     { "package": "/home/<user>/.config/opencode/plugins/caveman" },
     "context-mode"
   ]
 }
 ```
 
-Plugins auto-download on first launch. `opencode-rules` uses `@latest` and auto-updates at startup. The caveman entry must be the absolute directory path (relative global paths are not resolved).
+Plugins auto-download on first launch. `opencode-rules` is pinned to `2.0.0`; update deliberately. The caveman entry must be the absolute directory path (relative global paths are not resolved).
 
 ## 3. context-mode
 

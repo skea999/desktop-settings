@@ -104,6 +104,10 @@ The gate runs with the project root read-only and only `artifacts/` writable.
 ## Deferred
 
 - Revisit the `lru`, `ttf-parser`, and `paste` advisory ignores when iced or
-  wgpu bump their pinned dependencies. Review date: 2026-12-15; review by
-  2027-06-15. Advisory checks stay report-only per user policy.
+  wgpu bump their pinned dependencies. Reviewed: 2026-12-16; review by
+  2027-06-15. Rationale: lru panic-safety is mitigated by release
+  `panic = "abort"`; ttf-parser is unmaintained with no patch; paste via metal
+  is Apple/target-only. Advisory checks stay report-only per user policy;
+  `scripts/advisory-review-check.sh` is blocking and fails once review-by has
+  passed.
 - Delegate `ashell-validate` once upstream ships `ashell config validate`.

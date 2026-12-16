@@ -5,16 +5,13 @@
 //! not an orchestration error.
 
 use std::fs;
-use std::io::{self, Read};
+use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::process::Command;
+use std::time::Duration;
 
 use crate::fs::private;
-
-static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+use crate::subprocess::{self, Limits, SubprocessError};
 
 const TEMP_PREFIX: &str = "desktop-settings-validate";
 
@@ -131,110 +128,24 @@ fn run(
     command: &mut Command,
     limits: ValidationLimits,
 ) -> Result<ValidationReport, ValidationError> {
-    let program = PathBuf::from(command.get_program());
-    command.stdout(Stdio::piped()).stderr(Stdio::piped());
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        command.process_group(0);
-    }
-    let mut child = command
-        .spawn()
-        .map_err(|source| ValidationError::Spawn { program, source })?;
-    let pid = child.id();
-    let stdout = child.stdout.take().expect("stdout was piped by run");
-    let stderr = child.stderr.take().expect("stderr was piped by run");
-    let stdout_reader = thread::spawn(move || read_capped(stdout, limits.output_limit));
-    let stderr_reader = thread::spawn(move || read_capped(stderr, limits.output_limit));
-
-    match wait_with_timeout(&mut child, pid, limits.timeout)? {
-        WaitOutcome::TimedOut => Err(ValidationError::Timeout {
+    let captured = subprocess::run(
+        command,
+        Limits {
             timeout: limits.timeout,
-        }),
-        WaitOutcome::Exited(status) => {
-            let (stdout, stdout_truncated) = join_reader(stdout_reader)?;
-            let (stderr, stderr_truncated) = join_reader(stderr_reader)?;
-            Ok(ValidationReport {
-                exit_code: status.code(),
-                stdout,
-                stderr,
-                truncated: stdout_truncated || stderr_truncated,
-            })
-        }
-    }
-}
-
-enum WaitOutcome {
-    Exited(ExitStatus),
-    TimedOut,
-}
-
-fn wait_with_timeout(
-    child: &mut Child,
-    pid: u32,
-    timeout: Duration,
-) -> Result<WaitOutcome, ValidationError> {
-    let deadline = Instant::now() + timeout;
-    let mut backoff = Duration::from_millis(1);
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => return Ok(WaitOutcome::Exited(status)),
-            Ok(None) => {
-                let now = Instant::now();
-                if now >= deadline {
-                    terminate(child, pid);
-                    return Ok(WaitOutcome::TimedOut);
-                }
-                thread::sleep(backoff.min(deadline.saturating_duration_since(now)));
-                backoff = backoff.saturating_mul(2).min(Duration::from_millis(10));
-            }
-            Err(source) => {
-                terminate(child, pid);
-                return Err(ValidationError::Io(source));
-            }
-        }
-    }
-}
-
-fn terminate(child: &mut Child, pid: u32) {
-    #[cfg(unix)]
-    {
-        if let Ok(raw) = i32::try_from(pid)
-            && let Some(pid) = rustix::process::Pid::from_raw(raw)
-        {
-            let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
-        }
-    }
-    let _ = child.kill();
-    let _ = child.wait();
-}
-
-fn read_capped(mut reader: impl Read, limit: usize) -> io::Result<(String, bool)> {
-    let mut output = Vec::new();
-    let mut buffer = [0_u8; 8192];
-    let mut truncated = false;
-    loop {
-        let read = reader.read(&mut buffer)?;
-        if read == 0 {
-            break;
-        }
-        let remaining = limit.saturating_sub(output.len());
-        let take = remaining.min(read);
-        output.extend_from_slice(&buffer[..take]);
-        if take < read {
-            truncated = true;
-        }
-    }
-    Ok((String::from_utf8_lossy(&output).into_owned(), truncated))
-}
-
-fn join_reader(
-    handle: thread::JoinHandle<io::Result<(String, bool)>>,
-) -> Result<(String, bool), ValidationError> {
-    handle
-        .join()
-        .map_err(|_| ValidationError::Io(io::Error::other("validator output reader panicked")))?
-        .map_err(ValidationError::Io)
+            output_limit: limits.output_limit,
+        },
+    )
+    .map_err(|error| match error {
+        SubprocessError::Spawn { program, source } => ValidationError::Spawn { program, source },
+        SubprocessError::Timeout { timeout } => ValidationError::Timeout { timeout },
+        SubprocessError::Io(source) => ValidationError::Io(source),
+    })?;
+    Ok(ValidationReport {
+        exit_code: captured.status.code(),
+        stdout: String::from_utf8_lossy(&captured.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&captured.stderr).into_owned(),
+        truncated: captured.truncated,
+    })
 }
 
 struct TempConfig {
@@ -245,11 +156,8 @@ struct TempConfig {
 impl TempConfig {
     fn new(content: &[u8]) -> Result<Self, ValidationError> {
         for _ in 0..100 {
-            let directory = std::env::temp_dir().join(format!(
-                "{TEMP_PREFIX}-{}-{}",
-                std::process::id(),
-                TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
-            ));
+            let directory =
+                std::env::temp_dir().join(format!("{TEMP_PREFIX}-{}", random_suffix()?));
             match private::create_dir(&directory) {
                 Ok(()) => {
                     let path = directory.join("config");
@@ -264,6 +172,18 @@ impl TempConfig {
             "cannot allocate a unique temp directory",
         )))
     }
+}
+
+fn random_suffix() -> Result<String, ValidationError> {
+    let mut bytes = [0_u8; 16];
+    rustix::rand::getrandom(&mut bytes, rustix::rand::GetRandomFlags::empty())
+        .map_err(|error| ValidationError::Temp(io::Error::other(error.to_string())))?;
+    use std::fmt::Write as _;
+    let mut token = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        let _ = write!(token, "{byte:02x}");
+    }
+    Ok(token)
 }
 
 impl Drop for TempConfig {

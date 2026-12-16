@@ -7,12 +7,13 @@
 # the upstream file changes.
 set -u
 
-echo "=== Pre-commit: Information Scan ==="
+ROOT=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
+ALLOW_FILE="$ROOT/.info-scan-allow"
+WORK_DIR="$ROOT/artifacts/info-scan"
+
 # Container-only policy: lint, tests, deduplication, security scans, and
 # dependency checks run in containers / containerized CI — NEVER on the host.
 # This hook only performs the pure-bash information scan below.
-
-ALLOW_FILE=".info-scan-allow"
 
 # Patterns to block
 PATTERNS=(
@@ -42,27 +43,115 @@ allowed() {
   ' "$ALLOW_FILE"
 }
 
+scan_staged_blobs() {
+  local file=$1
+  if ! git cat-file -e ":${file}" 2>/dev/null; then
+    echo "⚠️  BLOCKED: $file staged blob cannot be read"
+    BLOCKED=1
+    return
+  fi
+  for PATTERN in "${PATTERNS[@]}"; do
+    # Scan index content, never the worktree: a staged file removed from the
+    # worktree still has content in the index. grep -a treats binary/NUL blobs
+    # as text so matches are reported with line numbers instead of being
+    # skipped as binary. cut keeps NUL/secret content out of shell variables.
+    while IFS= read -r LINE; do
+      [ -n "$LINE" ] || continue
+      if allowed "$file" "$LINE"; then
+        echo "allowlisted: $file:$LINE"
+      else
+        echo "⚠️  BLOCKED: $file:$LINE matches secret pattern"
+        BLOCKED=1
+      fi
+    done < <(git cat-file blob ":${file}" | grep -a -nEi -- "$PATTERN" | cut -d: -f1 || true)
+  done
+}
+
+self_test() {
+  local tmp status=0 repo hook fixture
+  mkdir -p "$WORK_DIR" || {
+    echo "pre-commit self-test: cannot create artifact directory" >&2
+    return 2
+  }
+  chmod 700 "$WORK_DIR" 2>/dev/null || true
+  tmp=$(mktemp -d "$WORK_DIR/pre-commit-self-test.XXXXXX") || {
+    echo "pre-commit self-test: cannot create temp directory" >&2
+    return 2
+  }
+  hook="$ROOT/.githooks/pre-commit"
+  fixture="AKIA$(printf 'ABCDEFGHIJKLMNOP')"
+  init_repo() {
+    local dir=$1
+    mkdir -p "$dir"
+    git -C "$dir" init -q
+    git -C "$dir" -c user.name=Tester -c user.email="tester@$(printf 'example.com')" \
+      -c commit.gpgsign=false commit --allow-empty --no-verify -q -m init
+  }
+  run_hook() {
+    (cd "$1" && GIT_DIR="$1/.git" GIT_WORK_TREE="$1" bash "$hook" >/dev/null 2>&1)
+  }
+
+  repo="$tmp/binary-nul"
+  init_repo "$repo"
+  printf 'header\0binary\n%s\n' "$fixture" >"$repo/blob.bin"
+  git -C "$repo" add -- blob.bin
+  if run_hook "$repo"; then
+    echo "pre-commit self-test: NUL binary secret was not blocked" >&2
+    status=1
+  fi
+
+  repo="$tmp/deleted-worktree"
+  init_repo "$repo"
+  printf 'fixture=%s\n' "$fixture" >"$repo/config.toml"
+  git -C "$repo" add -- config.toml
+  rm -f "$repo/config.toml"
+  if run_hook "$repo"; then
+    echo "pre-commit self-test: staged secret deleted from worktree was not blocked" >&2
+    status=1
+  fi
+
+  repo="$tmp/newline-name"
+  init_repo "$repo"
+  name=$'odd\nname.txt'
+  printf 'fixture=%s\n' "$fixture" >"$repo/$name"
+  git -C "$repo" add -- "$name"
+  if run_hook "$repo"; then
+    echo "pre-commit self-test: newline filename secret was not blocked" >&2
+    status=1
+  fi
+
+  repo="$tmp/clean"
+  init_repo "$repo"
+  printf 'header\0binary\nplain text\n' >"$repo/clean.bin"
+  git -C "$repo" add -- clean.bin
+  if ! run_hook "$repo"; then
+    echo "pre-commit self-test: clean binary blob was rejected" >&2
+    status=1
+  fi
+
+  rm -rf "$tmp"
+  if [ "$status" -ne 0 ]; then
+    echo "pre-commit self-test: FAIL" >&2
+    return 1
+  fi
+  echo "pre-commit self-test: PASS"
+}
+
+if [ "${1:-}" = "--self-test" ]; then
+  self_test
+  exit $?
+fi
+
+echo "=== Pre-commit: Information Scan ==="
+
 # Files staged for commit
 BLOCKED=0
 
 while IFS= read -r -d '' FILE; do
-  [ -f "$FILE" ] || continue
-  for PATTERN in "${PATTERNS[@]}"; do
-    MATCHES=$(git show ":${FILE}" | grep -nEi -- "$PATTERN" || true)
-    [ -n "$MATCHES" ] || continue
-    while IFS= read -r MATCH; do
-      LINE=${MATCH%%:*}
-      if allowed "$FILE" "$LINE"; then
-        echo "allowlisted: $FILE:$LINE"
-      else
-        echo "⚠️  BLOCKED: $FILE:$LINE matches secret pattern"
-        BLOCKED=1
-      fi
-    done <<<"$MATCHES"
-  done
+  scan_staged_blobs "$FILE"
 done < <(git diff --cached --name-only --diff-filter=ACMR -z)
 
-if ! bash scripts/pii-scan.sh --staged; then
+if ! bash "$ROOT/scripts/pii-scan.sh" --staged; then
   BLOCKED=1
 fi
 

@@ -63,6 +63,7 @@ pub(crate) fn parse_values<T: DeserializeOwned>(source: &str, label: &str) -> Re
 #[derive(Debug, Clone, Default)]
 pub struct TomlRenderCache {
     baseline: Option<DocumentMut>,
+    baseline_source: Option<String>,
 }
 
 impl TomlRenderCache {
@@ -79,6 +80,7 @@ impl TomlRenderCache {
     pub fn from_values<T: Serialize>(values: &T) -> Result<Self, Error> {
         Ok(Self {
             baseline: Some(serialize(values)?),
+            baseline_source: None,
         })
     }
 
@@ -103,10 +105,30 @@ where
     C::Values: Serialize + PartialEq,
 {
     let (source, document, current) = config.parts();
+    validate(values)?;
+    match &cache.baseline_source {
+        Some(bound) if bound != source => {
+            return Err(Error::Invalid(
+                "TOML render cache belongs to a different baseline config".to_owned(),
+            ));
+        }
+        Some(_) => {}
+        None => {
+            if let Some(baseline) = cache.baseline.as_ref() {
+                if baseline.to_string() != serialize(current)?.to_string() {
+                    return Err(Error::Invalid(
+                        "TOML render cache does not match the baseline values".to_owned(),
+                    ));
+                }
+            } else {
+                cache.baseline = Some(serialize(current)?);
+            }
+            cache.baseline_source = Some(source.to_owned());
+        }
+    }
     if current == values {
         return Ok(source.to_owned());
     }
-    validate(values)?;
     let rendered = render_cached(document, cache, current, values)?;
     validate_rendered(&rendered)?;
     Ok(rendered)

@@ -208,7 +208,10 @@ fn test_constructor_skips_niri_probe_but_detection_refresh_runs_it() {
     std::fs::create_dir_all(&directory).expect("create probe dir");
     let marker = directory.join("probed");
     let script = directory.join("niri");
-    let body = format!("#!/bin/sh\nprintf probed > '{}'\n", marker.display());
+    let body = format!(
+        "#!/bin/sh\nprintf probed > '{}'\nprintf 'niri 25.11.0\\n'\n",
+        marker.display()
+    );
     std::fs::write(&script, body).expect("write probe script");
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))
         .expect("mark probe script executable");
@@ -225,6 +228,83 @@ fn test_constructor_skips_niri_probe_but_detection_refresh_runs_it() {
         marker.exists(),
         "set_detection must refresh the niri version"
     );
+    assert_eq!(app.niri_version(), Some("25.11.0"));
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[cfg(unix)]
+#[test]
+fn stale_niri_version_results_are_dropped_after_refresh() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = temp_root("niri-stale-probe");
+    let first = directory.join("niri-one");
+    let second = directory.join("niri-two");
+    std::fs::write(&first, b"#!/bin/sh\nprintf 'niri 1.0\\n'\n").expect("write first probe");
+    std::fs::write(&second, b"#!/bin/sh\nprintf 'niri 2.0\\n'\n").expect("write second probe");
+    for script in [&first, &second] {
+        std::fs::set_permissions(script, std::fs::Permissions::from_mode(0o755))
+            .expect("mark probe executable");
+    }
+    let mut app = App::for_test_deferred(args(), Detection::default());
+    app.set_detection(Detection {
+        niri: Some(first),
+        ..Detection::default()
+    });
+    app.set_detection(Detection {
+        niri: Some(second),
+        ..Detection::default()
+    });
+    assert!(app.run_next_operation(), "stale probe job must run");
+    assert_eq!(app.niri_version(), None, "stale result must be dropped");
+    assert!(app.run_next_operation(), "current probe job must run");
+    assert_eq!(app.niri_version(), Some("2.0"));
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[cfg(unix)]
+#[test]
+fn hung_niri_version_probe_times_out_off_thread() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("gui")
+        .join(format!("niri-hung-probe-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).expect("create hung probe dir");
+    let marker = directory.join("started");
+    let script = directory.join("niri");
+    let body = format!(
+        "#!/bin/sh\nprintf started > '{}'\nsleep 30\n",
+        marker.display()
+    );
+    std::fs::write(&script, body).expect("write hung probe script");
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))
+        .expect("mark hung probe executable");
+    let detection = Detection {
+        niri: Some(script),
+        ..Detection::default()
+    };
+    let mut app = App::for_test_threaded(args(), detection.clone());
+    app.set_niri_version_timeout_for_test(Duration::from_millis(100));
+
+    let start = Instant::now();
+    app.set_detection(detection);
+    assert!(
+        start.elapsed() < Duration::from_millis(500),
+        "refresh handler blocked on the probe"
+    );
+    assert!(
+        app.wait_for_operation(Duration::from_secs(5)),
+        "version worker must deliver a bounded result"
+    );
+    assert_eq!(app.niri_version(), None);
+    assert!(
+        start.elapsed() < Duration::from_secs(2),
+        "hung probe took {:?}",
+        start.elapsed()
+    );
+    assert!(marker.exists(), "worker must have started the probe");
     let _ = std::fs::remove_dir_all(&directory);
 }
 
@@ -789,7 +869,10 @@ fn custom_module_add_and_delete_round_trip() {
     let confirm = iced::window::Id::unique();
     let _ = app.update(Message::ChildOpened(
         confirm,
-        WindowKind::Confirm(ConfirmKind::DeleteCustomModule(0)),
+        WindowKind::Confirm(ConfirmKind::DeleteCustomModule {
+            index: 0,
+            generation: app.custom_module_generation(),
+        }),
     ));
     let _ = app.update(Message::Confirm(confirm));
     let _ = app.update(Message::Apply(Component::Ashell));
@@ -3030,7 +3113,20 @@ fn apps_view_cache_reuses_until_reload_refresh_or_write() {
 
     let _ = app.update(Message::AppsSearch(String::new()));
     let _ = app.update(Message::Reload(Component::Niri));
+    assert_eq!(app.apps_cache_loads(), 1);
+    assert_eq!(app.apps_index_builds(), 1);
+    app.set_detection(apps_detection());
+    assert_eq!(app.apps_cache_loads(), 1);
+    assert_eq!(app.apps_index_builds(), 1);
+    let snapshot = app
+        .apps_view_snapshot()
+        .expect("unrelated updates keep cache");
+    assert_eq!(snapshot.role_current[0].as_deref(), Some("firefox.desktop"));
+    assert_eq!(snapshot.filtered_mimes, ["application/pdf", "text/html"]);
+
+    let _ = app.update(Message::OpenApps);
     assert_eq!(app.apps_cache_loads(), 2);
+    assert_eq!(app.apps_index_builds(), 2);
     let snapshot = app.apps_view_snapshot().expect("reloaded snapshot");
     assert_eq!(snapshot.role_current[0].as_deref(), Some("zathura.desktop"));
     assert_eq!(
@@ -3049,13 +3145,20 @@ fn apps_view_cache_reuses_until_reload_refresh_or_write() {
     )
     .expect("write refreshed mimeapps");
     app.set_detection(apps_detection());
-    assert_eq!(app.apps_cache_loads(), 3);
+    assert_eq!(app.apps_cache_loads(), 2);
     assert_eq!(
         app.apps_view_snapshot().unwrap().filtered_mimes,
         ["audio/mpeg"]
     );
 
     let _ = app.update(Message::AppsSearch(String::new()));
+    let _ = app.update(Message::OpenApps);
+    assert_eq!(app.apps_cache_loads(), 3);
+    assert_eq!(app.apps_index_builds(), 3);
+    assert_eq!(
+        app.apps_view_snapshot().unwrap().filtered_mimes,
+        ["application/pdf"]
+    );
     std::fs::write(
         &mimeapps,
         b"[Default Applications]\napplication/pdf=zathura.desktop\n",
@@ -3067,6 +3170,8 @@ fn apps_view_cache_reuses_until_reload_refresh_or_write() {
     ));
     assert!(app.apps_error().is_none(), "{:?}", app.apps_error());
     assert_eq!(app.apps_cache_loads(), 4);
+    assert_eq!(app.apps_index_builds(), 3, "write must reuse desktop index");
+    assert_eq!(app.apps_mime_refreshes(), 1);
     let snapshot = app.apps_view_snapshot().expect("written snapshot");
     assert_eq!(snapshot.filtered_mimes, ["application/pdf"]);
     assert_eq!(snapshot.page_current, [Some("firefox.desktop".to_owned())]);
@@ -5887,6 +5992,58 @@ fn deferred_draft_rendering_coalesces_edits_and_flushes_before_apply() {
     assert!(!app.is_dirty(Component::Ashell));
 }
 
+#[test]
+fn debounce_generation_restarts_trailing_timer_and_flushes_deterministically() {
+    let path = temp_config("debounce-generation", b"position = \"Top\"\n");
+    let mut args = args();
+    args.ashell_config = Some(path);
+    let detection = Detection {
+        ashell: Some(PathBuf::from("/bin/ashell")),
+        ashell_validate: Some(PathBuf::from("/bin/ashell-validate")),
+        ..Detection::default()
+    };
+    let mut app = App::for_test_deferred(args, detection);
+    let _ = app.update(Message::SelectComponent(Component::Ashell));
+
+    let _ = app.update(Message::AshellText(
+        AshellField::Position,
+        "Bottom".to_owned(),
+    ));
+    let first = app.draft_render_generation();
+    assert!(app.draft_render_pending(Component::Ashell));
+    let _ = app.update(Message::AshellText(
+        AshellField::Position,
+        "Left".to_owned(),
+    ));
+    let second = app.draft_render_generation();
+    assert!(second > first, "each edit must change the subscription key");
+    let _ = app.update(Message::AshellText(
+        AshellField::Position,
+        "Right".to_owned(),
+    ));
+    let third = app.draft_render_generation();
+    assert!(third > second);
+    assert_eq!(app.draft_render_count(Component::Ashell), 0);
+
+    let _ = app.update(Message::FlushPendingDrafts);
+    assert!(!app.draft_render_pending(Component::Ashell));
+    assert_eq!(app.draft_render_count(Component::Ashell), 1);
+    assert_eq!(app.draft_render_generation(), third);
+    let draft = String::from_utf8(app.draft(Component::Ashell).unwrap().to_vec()).unwrap();
+    assert!(draft.contains("Right"), "{draft}");
+
+    let _ = app.update(Message::AshellText(AshellField::Position, "Top".to_owned()));
+    let fourth = app.draft_render_generation();
+    assert!(fourth > third);
+    assert!(app.draft_render_pending(Component::Ashell));
+    let _ = app.draft(Component::Ashell);
+    assert!(
+        !app.draft_render_pending(Component::Ashell),
+        "accessor flush must bypass the trailing timer"
+    );
+    assert_eq!(app.draft_render_count(Component::Ashell), 2);
+}
+
 #[cfg(unix)]
 #[test]
 fn debounced_rendering_preserves_invalid_input_error_until_recovery() {
@@ -6048,15 +6205,30 @@ fn applying_newer_edits_after_apply_completes_preserves_dirty_draft() {
 
 #[test]
 fn deferred_apps_write_completes_after_update() {
-    let mimeapps = temp_config("apps-deferred", b"");
+    let root = temp_root("apps-deferred-cache");
+    let mimeapps = root.join("mimeapps.list");
+    std::fs::write(&mimeapps, b"").expect("write mimeapps");
+    write_desktop(&root, "firefox.desktop", "Firefox", "text/html;");
     let mut args = args();
     args.mimeapps_config = Some(mimeapps.clone());
-    let detection = Detection {
-        niri: Some(PathBuf::from("/bin/niri")),
-        ..Detection::default()
-    };
-    let mut app = App::for_test_deferred(args, detection);
+    let mut app = App::for_test_deferred(args, apps_detection());
+    app.set_apps_data_roots(Some(root.join("data-home")), Vec::new());
     let _ = app.update(Message::OpenApps);
+    assert_eq!(app.section(), Section::Apps);
+    assert!(app.apps_loading(), "open must queue a discovery worker");
+    assert!(app.apps_view_snapshot().is_none());
+    app.render_content_for_test();
+    assert!(app.has_pending_work());
+    assert!(
+        app.run_next_operation(),
+        "deferred apps discovery job must be queued"
+    );
+    assert!(!app.apps_loading());
+    assert!(!app.has_pending_work());
+    assert_eq!(app.apps_cache_loads(), 1);
+    assert_eq!(app.apps_index_builds(), 1);
+    assert!(app.apps_view_snapshot().is_some());
+
     let _ = app.update(Message::AppsSetRole(0, "firefox.desktop".to_owned()));
     assert_eq!(
         std::fs::read_to_string(&mimeapps).expect("read before worker"),
@@ -6068,9 +6240,65 @@ fn deferred_apps_write_completes_after_update() {
         "deferred apps apply job must be queued"
     );
     assert!(!app.run_next_operation(), "duplicate write must be ignored");
+    assert!(!app.apps_loading());
+    assert!(!app.has_pending_work());
+    assert_eq!(app.apps_cache_loads(), 2);
+    assert_eq!(app.apps_index_builds(), 1);
+    assert_eq!(app.apps_mime_refreshes(), 1);
     let rendered = std::fs::read_to_string(&mimeapps).expect("read after worker");
     assert!(rendered.contains("text/html=firefox.desktop"), "{rendered}");
     assert!(!rendered.contains("other.desktop"), "{rendered}");
+}
+
+#[test]
+fn threaded_apps_open_and_write_run_off_thread_and_reuse_index() {
+    let root = temp_root("apps-threaded-cache");
+    let mimeapps = root.join("mimeapps.list");
+    std::fs::write(&mimeapps, b"").expect("write mimeapps");
+    write_desktop(&root, "firefox.desktop", "Firefox", "text/html;");
+    let mut args = args();
+    args.mimeapps_config = Some(mimeapps.clone());
+    let mut app = App::for_test_threaded(args, apps_detection());
+    app.set_apps_data_roots(Some(root.join("data-home")), Vec::new());
+
+    let _ = app.update(Message::OpenApps);
+    assert!(app.apps_loading());
+    assert!(app.has_pending_work());
+    assert!(app.apps_view_snapshot().is_none());
+    assert!(
+        app.wait_for_operation(Duration::from_secs(5)),
+        "threaded discovery must complete"
+    );
+    assert!(!app.apps_loading());
+    assert_eq!(app.apps_cache_loads(), 1);
+    assert_eq!(app.apps_index_builds(), 1);
+    assert_eq!(
+        app.apps_view_snapshot().unwrap().filtered_mimes,
+        Vec::<String>::new()
+    );
+
+    write_desktop(&root, "late.desktop", "Late", "application/x-late;");
+    let _ = app.update(Message::AppsSetType(
+        "text/html".to_owned(),
+        "firefox.desktop".to_owned(),
+    ));
+    assert!(app.wait_for_operation(Duration::from_secs(5)));
+    assert!(!app.apps_loading());
+    assert!(!app.has_pending_work());
+    assert_eq!(app.apps_index_builds(), 1, "write must reuse desktop index");
+    assert_eq!(app.apps_mime_refreshes(), 1);
+    assert_eq!(app.apps_cache_loads(), 2);
+    let rendered = std::fs::read_to_string(&mimeapps).expect("read mimeapps");
+    assert!(rendered.contains("text/html=firefox.desktop"), "{rendered}");
+    assert_eq!(
+        app.apps_view_snapshot().unwrap().filtered_mimes,
+        ["text/html"]
+    );
+    let _ = app.update(Message::AppsSearch("X-LATE".to_owned()));
+    assert!(
+        app.apps_view_snapshot().unwrap().filtered_mimes.is_empty(),
+        "late desktop entry must not be discovered by a write refresh"
+    );
 }
 
 #[cfg(unix)]
@@ -6327,4 +6555,693 @@ fn toml_form_cache_veila_reuses_cache_and_retains_invalid_draft() {
     assert_eq!(app.form_cache_builds(Component::Veila), 2);
     let draft = String::from_utf8(app.draft(Component::Veila).unwrap().to_vec()).unwrap();
     assert_eq!(draft, String::from_utf8_lossy(source));
+}
+
+#[cfg(unix)]
+fn awww_harness_opts(
+    name: &str,
+    source: &[u8],
+    threaded: bool,
+    image: Option<PathBuf>,
+    validator: Option<PathBuf>,
+) -> (App, PathBuf, PathBuf, PathBuf) {
+    let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let niri = temp_niri(&format!("{name}-niri"), source);
+    let image = image.unwrap_or_else(|| test_image(name));
+    let (awww, marker) = fake_awww(name);
+    let validator = validator
+        .unwrap_or_else(|| workspace.join("tests/desktop-settings-cli/fixtures/fake-bin/niri"));
+    let mut args = args();
+    args.niri_config = Some(niri.clone());
+    let detection = Detection {
+        niri: Some(validator),
+        awww: Some(awww),
+        ..Detection::default()
+    };
+    let mut app = if threaded {
+        App::for_test_threaded(args, detection)
+    } else {
+        App::for_test_deferred(args, detection)
+    };
+    let _ = app.update(Message::SelectComponent(Component::Awww));
+    let _ = app.update(Message::AwwwPath(image.display().to_string()));
+    (app, niri, image, marker)
+}
+
+#[cfg(unix)]
+fn awww_harness(name: &str, source: &[u8], threaded: bool) -> (App, PathBuf, PathBuf, PathBuf) {
+    awww_harness_opts(name, source, threaded, None, None)
+}
+
+#[cfg(unix)]
+fn run_all_deferred(app: &mut App, max: usize) {
+    let mut steps = 0;
+    while app.run_next_operation() {
+        steps += 1;
+        assert!(steps <= max, "unexpected deferred operations: {steps}");
+    }
+}
+
+#[cfg(unix)]
+const AWWW_BASE_NIRI: &[u8] = b"layout {\n    gaps 8\n}\nspawn-at-startup \"awww-daemon\"\nspawn-at-startup \"awww\" \"img\" \"/old.jpg\"\n";
+
+#[cfg(unix)]
+#[test]
+fn slow_fake_awww_times_out_and_clears_pending_runtime() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = temp_root("awww-timeout");
+    let image = root.join("wall.png");
+    std::fs::write(&image, b"png").expect("write image");
+    let slow = root.join("awww");
+    std::fs::write(&slow, b"#!/bin/sh\nsleep 30\n").expect("write slow awww");
+    std::fs::set_permissions(&slow, std::fs::Permissions::from_mode(0o755))
+        .expect("chmod slow awww");
+    let niri = temp_niri("awww-timeout-niri", AWWW_BASE_NIRI);
+    let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let validator = workspace.join("tests/desktop-settings-cli/fixtures/fake-bin/niri");
+    let mut args = args();
+    args.niri_config = Some(niri);
+    let mut app = App::for_test_deferred(
+        args,
+        Detection {
+            niri: Some(validator),
+            awww: Some(slow),
+            ..Detection::default()
+        },
+    );
+    app.set_awww_timeout_for_test(Duration::from_millis(100));
+    let _ = app.update(Message::SelectComponent(Component::Awww));
+    let _ = app.update(Message::AwwwPath(image.display().to_string()));
+    let start = Instant::now();
+
+    let _ = app.update(Message::AwwwApply);
+    let mut steps = 0;
+    while app.run_next_operation() {
+        steps += 1;
+        assert!(steps <= 5, "unexpected deferred operations: {steps}");
+    }
+
+    assert!(steps >= 3, "validation, apply, and runtime must run");
+    assert!(
+        app.pending_phase(Component::Niri).is_none(),
+        "timeout must clear pending runtime"
+    );
+    assert!(!app.has_pending_work());
+    assert!(
+        app.awww_error()
+            .is_some_and(|error| error.contains("timed out")),
+        "{:?}",
+        app.awww_error()
+    );
+    assert!(
+        start.elapsed() < Duration::from_secs(2),
+        "slow awww timeout took {:?}",
+        start.elapsed()
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn awww_apply_stale_validation_reports_error_and_retry_keeps_wallpaper_and_gaps() {
+    let (mut app, niri, image, marker) =
+        awww_harness("awww-apply-stale-validation", AWWW_BASE_NIRI, false);
+    let _ = app.update(Message::AwwwApply);
+    assert_eq!(
+        app.pending_phase(Component::Niri),
+        Some(PendingPhase::Validating)
+    );
+    let _ = app.update(Message::NiriText(NiriField::LayoutGaps, "20".to_owned()));
+    assert!(app.run_next_operation());
+    assert!(app.pending_phase(Component::Niri).is_none());
+    assert!(app.awww_error().is_some());
+    assert!(!app.has_pending_awww());
+    assert!(!marker.exists());
+    assert_eq!(
+        std::fs::read(&niri).expect("niri unchanged"),
+        AWWW_BASE_NIRI
+    );
+
+    let _ = app.update(Message::AwwwApply);
+    run_all_deferred(&mut app, 5);
+    let rendered = std::fs::read_to_string(&niri).expect("niri applied");
+    let canonical = std::fs::canonicalize(&image).expect("canonical image");
+    assert!(
+        rendered.contains(&canonical.display().to_string()),
+        "{rendered}"
+    );
+    assert!(rendered.contains("awww-daemon"), "{rendered}");
+    assert!(rendered.contains("gaps 20"), "{rendered}");
+    assert!(!rendered.contains("/old.jpg"), "{rendered}");
+    assert!(marker.exists());
+    assert!(!app.is_dirty(Component::Niri));
+    assert!(app.awww_notice().is_some());
+}
+
+#[cfg(unix)]
+#[test]
+fn awww_apply_edit_during_apply_keeps_wallpaper_and_newer_gaps() {
+    let (mut app, niri, image, marker) =
+        awww_harness("awww-apply-during-apply", AWWW_BASE_NIRI, true);
+    let _ = app.update(Message::AwwwApply);
+    assert_eq!(
+        app.pending_phase(Component::Niri),
+        Some(PendingPhase::Validating)
+    );
+    assert!(app.wait_for_operation(Duration::from_secs(5)));
+    assert_eq!(
+        app.pending_phase(Component::Niri),
+        Some(PendingPhase::Applying)
+    );
+    let _ = app.update(Message::NiriText(NiriField::LayoutGaps, "20".to_owned()));
+    assert!(app.wait_for_operation(Duration::from_secs(5)));
+    assert_eq!(
+        app.pending_phase(Component::Niri),
+        Some(PendingPhase::Runtime)
+    );
+    assert!(app.is_dirty(Component::Niri));
+    let canonical = std::fs::canonicalize(&image).expect("canonical image");
+    assert!(
+        std::fs::read_to_string(&niri)
+            .expect("applied snapshot")
+            .contains(&canonical.display().to_string())
+    );
+    assert!(app.wait_for_operation(Duration::from_secs(5)));
+    assert!(app.pending_phase(Component::Niri).is_none());
+    assert!(marker.exists());
+
+    let _ = app.update(Message::Apply(Component::Niri));
+    assert!(app.wait_for_operation(Duration::from_secs(5)));
+    assert!(app.wait_for_operation(Duration::from_secs(5)));
+    let rendered = std::fs::read_to_string(&niri).expect("second apply");
+    assert!(
+        rendered.contains(&canonical.display().to_string()),
+        "{rendered}"
+    );
+    assert!(rendered.contains("awww-daemon"), "{rendered}");
+    assert!(rendered.contains("gaps 20"), "{rendered}");
+    assert!(!rendered.contains("/old.jpg"), "{rendered}");
+    assert!(!app.is_dirty(Component::Niri));
+}
+
+#[cfg(unix)]
+#[test]
+fn awww_remove_stale_validation_reports_error_and_retry_removes_entries() {
+    let source = b"layout {\n    gaps 8\n}\nspawn-at-startup \"awww-daemon\"\nspawn-at-startup \"awww\" \"img\" \"/old.jpg\"\nspawn-at-startup \"foot\"\n";
+    let (mut app, niri, _image, marker) = awww_harness("awww-remove-stale", source, false);
+    let _ = app.update(Message::AwwwRemove);
+    assert_eq!(
+        app.pending_phase(Component::Niri),
+        Some(PendingPhase::Validating)
+    );
+    let _ = app.update(Message::NiriText(NiriField::LayoutGaps, "20".to_owned()));
+    assert!(app.run_next_operation());
+    assert!(app.awww_error().is_some());
+    assert!(!app.has_pending_awww());
+    assert!(app.pending_phase(Component::Niri).is_none());
+    assert!(!marker.exists());
+    let unchanged = std::fs::read_to_string(&niri).expect("niri unchanged");
+    assert!(unchanged.contains("awww"), "{unchanged}");
+
+    let _ = app.update(Message::AwwwRemove);
+    run_all_deferred(&mut app, 5);
+    let rendered = std::fs::read_to_string(&niri).expect("removed entries");
+    assert!(!rendered.contains("awww"), "{rendered}");
+    assert!(rendered.contains("foot"), "{rendered}");
+    assert!(rendered.contains("gaps 20"), "{rendered}");
+    assert!(!app.is_dirty(Component::Niri));
+    assert!(app.awww_notice().is_some());
+}
+
+#[cfg(unix)]
+#[test]
+fn awww_remove_edit_during_apply_keeps_removal_and_newer_gaps() {
+    let source = b"layout {\n    gaps 8\n}\nspawn-at-startup \"awww-daemon\"\nspawn-at-startup \"awww\" \"img\" \"/old.jpg\"\nspawn-at-startup \"foot\"\n";
+    let (mut app, niri, _image, marker) = awww_harness("awww-remove-during-apply", source, false);
+    let _ = app.update(Message::AwwwRemove);
+    assert!(app.run_next_operation());
+    assert_eq!(
+        app.pending_phase(Component::Niri),
+        Some(PendingPhase::Applying)
+    );
+    let _ = app.update(Message::NiriText(NiriField::LayoutGaps, "20".to_owned()));
+    assert!(app.run_next_operation());
+    assert!(app.pending_phase(Component::Niri).is_none());
+    assert!(app.is_dirty(Component::Niri));
+    assert!(!marker.exists());
+    let snapshot = std::fs::read_to_string(&niri).expect("removal snapshot");
+    assert!(!snapshot.contains("awww"), "{snapshot}");
+    assert!(snapshot.contains("gaps 8"), "{snapshot}");
+
+    let _ = app.update(Message::Apply(Component::Niri));
+    run_all_deferred(&mut app, 5);
+    let rendered = std::fs::read_to_string(&niri).expect("second apply");
+    assert!(!rendered.contains("awww"), "{rendered}");
+    assert!(rendered.contains("foot"), "{rendered}");
+    assert!(rendered.contains("gaps 20"), "{rendered}");
+    assert!(!app.is_dirty(Component::Niri));
+}
+
+#[cfg(unix)]
+#[test]
+fn awww_confirm_stale_validation_reports_error_and_retry_keeps_wallpaper_and_gaps() {
+    let (mut app, niri, image, marker) = awww_harness("awww-confirm-stale", AWWW_BASE_NIRI, false);
+    let external = b"layout {\n    gaps 9\n}\nspawn-at-startup \"foot\"\n";
+    std::fs::write(&niri, external).expect("external niri change");
+    let _ = app.update(Message::AwwwApply);
+    assert!(app.run_next_operation());
+    assert!(app.run_next_operation());
+    assert!(app.has_pending_awww());
+    assert_eq!(std::fs::read(&niri).expect("external unchanged"), external);
+
+    let _ = app.update(Message::NiriText(NiriField::LayoutGaps, "14".to_owned()));
+    let confirm = confirm_window(&mut app, ConfirmKind::Overwrite(Component::Niri));
+    let _ = app.update(Message::Confirm(confirm));
+    assert_eq!(
+        app.pending_phase(Component::Niri),
+        Some(PendingPhase::Validating)
+    );
+    let _ = app.update(Message::NiriText(NiriField::LayoutGaps, "22".to_owned()));
+    assert!(app.run_next_operation());
+    assert!(app.awww_error().is_some());
+    assert!(!app.has_pending_awww());
+    assert!(app.pending_phase(Component::Niri).is_none());
+    assert!(!marker.exists());
+    assert_eq!(std::fs::read(&niri).expect("external unchanged"), external);
+
+    let _ = app.update(Message::AwwwApply);
+    run_all_deferred(&mut app, 6);
+    let confirm = confirm_window(&mut app, ConfirmKind::Overwrite(Component::Niri));
+    let _ = app.update(Message::Confirm(confirm));
+    run_all_deferred(&mut app, 6);
+    let rendered = std::fs::read_to_string(&niri).expect("overwritten niri");
+    let canonical = std::fs::canonicalize(&image).expect("canonical image");
+    assert!(
+        rendered.contains(&canonical.display().to_string()),
+        "{rendered}"
+    );
+    assert!(rendered.contains("awww-daemon"), "{rendered}");
+    assert!(rendered.contains("gaps 22"), "{rendered}");
+    assert!(!rendered.contains("foot"), "{rendered}");
+    assert!(!app.has_pending_awww());
+    assert!(marker.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn awww_confirm_edit_during_apply_runs_runtime_and_keeps_newer_edits() {
+    let (mut app, niri, image, marker) =
+        awww_harness("awww-confirm-during-apply", AWWW_BASE_NIRI, false);
+    let external = b"layout {\n    gaps 9\n}\nspawn-at-startup \"foot\"\n";
+    std::fs::write(&niri, external).expect("external niri change");
+    let _ = app.update(Message::AwwwApply);
+    assert!(app.run_next_operation());
+    assert!(app.run_next_operation());
+    assert!(app.has_pending_awww());
+
+    let confirm = confirm_window(&mut app, ConfirmKind::Overwrite(Component::Niri));
+    let _ = app.update(Message::Confirm(confirm));
+    assert_eq!(
+        app.pending_phase(Component::Niri),
+        Some(PendingPhase::Applying)
+    );
+    let _ = app.update(Message::NiriText(NiriField::LayoutGaps, "26".to_owned()));
+    assert!(app.run_next_operation());
+    assert_eq!(
+        app.pending_phase(Component::Niri),
+        Some(PendingPhase::Runtime)
+    );
+    assert!(app.is_dirty(Component::Niri));
+    assert!(app.awww_error().is_none());
+    assert!(app.run_next_operation());
+    assert!(marker.exists());
+    assert!(app.pending_phase(Component::Niri).is_none());
+
+    let _ = app.update(Message::Apply(Component::Niri));
+    run_all_deferred(&mut app, 5);
+    let rendered = std::fs::read_to_string(&niri).expect("second apply");
+    let canonical = std::fs::canonicalize(&image).expect("canonical image");
+    assert!(
+        rendered.contains(&canonical.display().to_string()),
+        "{rendered}"
+    );
+    assert!(rendered.contains("awww-daemon"), "{rendered}");
+    assert!(rendered.contains("gaps 26"), "{rendered}");
+    assert!(!app.is_dirty(Component::Niri));
+}
+
+#[cfg(unix)]
+#[test]
+fn awww_recorded_image_still_checks_validation_and_external_change() {
+    let image = test_image("awww-recorded");
+    let canonical = std::fs::canonicalize(&image).expect("canonical image");
+    let source = format!(
+        "layout {{\n    gaps 8\n}}\nspawn-at-startup \"awww-daemon\"\nspawn-at-startup \"awww\" \"img\" \"{}\"\n",
+        canonical.display()
+    );
+    let (script, calls) = counting_validator("awww-recorded-validator");
+    let (mut app, niri, _image, marker) = awww_harness_opts(
+        "awww-recorded",
+        source.as_bytes(),
+        false,
+        Some(image),
+        Some(script),
+    );
+    let external = b"layout {\n    gaps 9\n}\nspawn-at-startup \"foot\"\n";
+    std::fs::write(&niri, external).expect("external niri change");
+    let _ = app.update(Message::AwwwApply);
+    assert_eq!(
+        app.pending_phase(Component::Niri),
+        Some(PendingPhase::Validating)
+    );
+    assert!(app.run_next_operation());
+    assert_eq!(
+        app.pending_phase(Component::Niri),
+        Some(PendingPhase::Applying)
+    );
+    assert_eq!(validation_calls(&calls), 1);
+    assert!(app.run_next_operation());
+    assert!(app.has_pending_awww());
+    assert_eq!(std::fs::read(&niri).expect("external unchanged"), external);
+    assert!(!marker.exists());
+
+    let confirm = confirm_window(&mut app, ConfirmKind::Overwrite(Component::Niri));
+    let _ = app.update(Message::Confirm(confirm));
+    run_all_deferred(&mut app, 5);
+    let rendered = std::fs::read_to_string(&niri).expect("overwritten niri");
+    assert!(
+        rendered.contains(&canonical.display().to_string()),
+        "{rendered}"
+    );
+    assert!(rendered.contains("gaps 8"), "{rendered}");
+    assert!(!rendered.contains("foot"), "{rendered}");
+    assert!(marker.exists());
+    assert_eq!(validation_calls(&calls), 1, "cached validation is reused");
+}
+
+#[cfg(unix)]
+#[test]
+fn awww_detection_refresh_aborts_pending_request_and_clears_state() {
+    let (mut app, niri, _image, marker) =
+        awww_harness("awww-detection-abort", AWWW_BASE_NIRI, false);
+    let _ = app.update(Message::AwwwApply);
+    assert_eq!(
+        app.pending_phase(Component::Niri),
+        Some(PendingPhase::Validating)
+    );
+    app.set_detection(Detection {
+        ashell: Some(PathBuf::from("/bin/ashell")),
+        niri: Some(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../..")
+                .join("tests/desktop-settings-cli/fixtures/fake-bin/niri"),
+        ),
+        awww: Some(fake_awww("awww-detection-abort").0),
+        ..Detection::default()
+    });
+    assert!(app.run_next_operation());
+    assert!(app.awww_error().is_some());
+    assert!(!app.has_pending_awww());
+    assert!(app.pending_phase(Component::Niri).is_none());
+    assert!(!marker.exists());
+    assert_eq!(std::fs::read(&niri).expect("unchanged"), AWWW_BASE_NIRI);
+}
+
+#[cfg(unix)]
+#[test]
+fn close_and_quit_refuse_pending_work_and_allow_after_completion() {
+    let (script, marker) = counting_validator("close-pending");
+    let path = temp_config("close-pending-config", b"position = \"Top\"\n");
+    let mut args = args();
+    args.ashell_config = Some(path.clone());
+    let detection = Detection {
+        ashell: Some(PathBuf::from("/bin/ashell")),
+        ashell_validate: Some(script),
+        ..Detection::default()
+    };
+    let mut app = App::for_test_deferred(args, detection);
+    let _ = app.update(Message::SelectComponent(Component::Ashell));
+    let main = app.main_window().expect("main window");
+    let _ = app.update(Message::ValidateCurrent);
+    assert_eq!(
+        app.pending_phase(Component::Ashell),
+        Some(PendingPhase::Validating)
+    );
+    let _ = app.update(Message::Quit);
+    assert!(app.shutdown_refused());
+    assert!(app.has_pending_work());
+    let _ = app.update(Message::WindowCloseRequested(main));
+    assert!(app.shutdown_refused());
+    assert_eq!(app.main_window(), Some(main));
+    assert!(app.run_next_operation());
+    assert!(!app.has_pending_work());
+    let _ = app.update(Message::Quit);
+    assert!(!app.shutdown_refused());
+
+    let _ = app.update(Message::AshellText(
+        AshellField::Position,
+        "Bottom".to_owned(),
+    ));
+    let _ = app.update(Message::Apply(Component::Ashell));
+    assert!(app.run_next_operation());
+    assert_eq!(
+        app.pending_phase(Component::Ashell),
+        Some(PendingPhase::Applying)
+    );
+    let _ = app.update(Message::WindowCloseRequested(main));
+    assert!(app.shutdown_refused());
+    assert!(app.is_dirty(Component::Ashell));
+    let confirm = confirm_window(&mut app, ConfirmKind::DiscardAndQuit);
+    let _ = app.update(Message::Confirm(confirm));
+    assert!(app.shutdown_refused());
+    assert!(app.is_dirty(Component::Ashell));
+    assert!(app.run_next_operation());
+    assert!(!app.has_pending_work());
+    let _ = app.update(Message::WindowCloseRequested(main));
+    assert!(!app.shutdown_refused());
+    assert_eq!(validation_calls(&marker), 2);
+}
+
+#[cfg(unix)]
+#[test]
+fn raffi_addon_failure_restores_old_draft_only_without_newer_edits() {
+    let source = b"version: 1\ngeneral:\n  theme: dark\naddons:\n  clipboard:\n    enabled: true\n    max_items: 20\n";
+    let path = temp_config("raffi-addon-rollback", source);
+    let mut args = args();
+    args.raffi_config = Some(path.clone());
+    let detection = Detection {
+        raffi: Some(PathBuf::from("/bin/raffi")),
+        ..Detection::default()
+    };
+    let mut app = App::for_test_deferred(args, detection);
+    let _ = app.update(Message::SelectComponent(Component::Raffi));
+    let _ = app.update(Message::RaffiAddon("clipboard".to_owned(), false));
+    assert!(app.run_next_operation());
+    assert_eq!(
+        app.pending_phase(Component::Raffi),
+        Some(PendingPhase::Applying)
+    );
+    std::fs::remove_file(&path).expect("remove config");
+    std::fs::create_dir(&path).expect("replace config with directory");
+    assert!(app.run_next_operation());
+    assert!(app.pending_phase(Component::Raffi).is_none());
+    assert_eq!(app.draft(Component::Raffi).unwrap(), source.as_slice());
+    assert!(!app.is_dirty(Component::Raffi));
+    assert!(app.form_error(Component::Raffi).is_some());
+    let _ = std::fs::remove_dir(&path);
+}
+
+#[test]
+fn raffi_addon_failure_preserves_newer_edits_during_apply() {
+    let source = b"version: 1\ngeneral:\n  theme: dark\naddons:\n  clipboard:\n    enabled: true\n    max_items: 20\n";
+    let path = temp_config("raffi-addon-preserve", source);
+    let mut args = args();
+    args.raffi_config = Some(path.clone());
+    let detection = Detection {
+        raffi: Some(PathBuf::from("/bin/raffi")),
+        ..Detection::default()
+    };
+    let mut app = App::for_test_deferred(args, detection);
+    let _ = app.update(Message::SelectComponent(Component::Raffi));
+    let _ = app.update(Message::RaffiAddon("clipboard".to_owned(), false));
+    assert!(app.run_next_operation());
+    assert_eq!(
+        app.pending_phase(Component::Raffi),
+        Some(PendingPhase::Applying)
+    );
+    let _ = app.update(Message::RaffiText(RaffiField::FontSize, "24".to_owned()));
+    std::fs::remove_file(&path).expect("remove config");
+    std::fs::create_dir(&path).expect("replace config with directory");
+    assert!(app.run_next_operation());
+    assert!(app.pending_phase(Component::Raffi).is_none());
+    let draft = String::from_utf8(app.draft(Component::Raffi).unwrap().to_vec()).unwrap();
+    assert!(draft.contains("enabled: false"), "{draft}");
+    assert!(draft.contains("font_size: 24"), "{draft}");
+    assert!(app.is_dirty(Component::Raffi));
+    assert!(app.form_error(Component::Raffi).is_some());
+    let _ = std::fs::remove_dir(&path);
+}
+
+#[test]
+fn stale_custom_module_delete_confirm_does_not_delete_wrong_entry() {
+    let source = b"[[CustomModule]]\nname = \"alpha\"\ncommand = \"a\"\n\n[[CustomModule]]\nname = \"beta\"\ncommand = \"b\"\n";
+    let path = temp_config("custom-module-stale-confirm", source);
+    let mut app = ashell_app(path.clone());
+    let _ = app.update(Message::SelectComponent(Component::Ashell));
+    let generation = app.custom_module_generation();
+    let stale = confirm_window(
+        &mut app,
+        ConfirmKind::DeleteCustomModule {
+            index: 0,
+            generation,
+        },
+    );
+    let _ = app.update(Message::CustomModuleMove(0, 1));
+    let _ = app.update(Message::Confirm(stale));
+    let draft = String::from_utf8(app.draft(Component::Ashell).unwrap().to_vec()).unwrap();
+    assert!(draft.contains("alpha"), "{draft}");
+    assert!(draft.contains("beta"), "{draft}");
+    assert_eq!(std::fs::read(&path).expect("unchanged"), source);
+
+    let generation = app.custom_module_generation();
+    let fresh = confirm_window(
+        &mut app,
+        ConfirmKind::DeleteCustomModule {
+            index: 0,
+            generation,
+        },
+    );
+    let _ = app.update(Message::Confirm(fresh));
+    let draft = String::from_utf8(app.draft(Component::Ashell).unwrap().to_vec()).unwrap();
+    assert!(!draft.contains("beta"), "{draft}");
+    assert!(draft.contains("alpha"), "{draft}");
+}
+
+#[cfg(unix)]
+#[test]
+fn replacing_validator_same_path_invalidates_cache_and_blocks_apply() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = temp_root("validator-replace");
+    let marker = directory.join("calls");
+    let script = directory.join("ashell-validate");
+    let valid = format!(
+        "#!/bin/sh\nprintf x >> '{}'\necho '{{\"valid\":true,\"errors\":[],\"warnings\":[]}}'\n",
+        marker.display()
+    );
+    std::fs::write(&script, valid).expect("write valid validator");
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))
+        .expect("chmod validator");
+    let (mut app, path) = ashell_cache_app("validator-replace-config", script.clone());
+    let _ = app.update(Message::AshellText(
+        AshellField::Position,
+        "Bottom".to_owned(),
+    ));
+    let _ = app.update(Message::ValidateCurrent);
+    assert_eq!(validation_calls(&marker), 1);
+    assert!(app.validation().is_some_and(|state| state.result.is_ok()));
+
+    let invalid = format!(
+        "#!/bin/sh\nprintf x >> '{}'\necho '{{\"valid\":false,\"errors\":[\"new validator\"],\"warnings\":[]}}'\nexit 1\n",
+        marker.display()
+    );
+    std::fs::write(&script, invalid).expect("replace validator content");
+    let _ = app.update(Message::Apply(Component::Ashell));
+    assert_eq!(
+        validation_calls(&marker),
+        2,
+        "cached report for old validator must be rejected"
+    );
+    assert_eq!(
+        std::fs::read(&path).expect("read unchanged"),
+        b"position = \"Top\"\n"
+    );
+    assert!(app.is_dirty(Component::Ashell));
+    assert!(
+        app.validation()
+            .is_some_and(|state| state.result.as_ref().is_ok_and(|report| !report.is_valid()))
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn validation_cache_reuses_reports_per_component() {
+    let (ashell_script, ashell_calls) = counting_validator("per-component-ashell");
+    let (niri_script, niri_calls) = counting_validator("per-component-niri");
+    let ashell_path = temp_config("per-component-ashell-config", b"position = \"Top\"\n");
+    let niri_path = temp_niri("per-component-niri-config", b"layout {\n    gaps 8\n}\n");
+    let mut args = args();
+    args.ashell_config = Some(ashell_path);
+    args.niri_config = Some(niri_path);
+    let detection = Detection {
+        ashell: Some(PathBuf::from("/bin/ashell")),
+        ashell_validate: Some(ashell_script),
+        niri: Some(niri_script),
+        ..Detection::default()
+    };
+    let mut app = App::for_test(args, detection);
+    let _ = app.update(Message::SelectComponent(Component::Ashell));
+    let _ = app.update(Message::ValidateCurrent);
+    assert_eq!(validation_calls(&ashell_calls), 1);
+    let _ = app.update(Message::SelectComponent(Component::Niri));
+    let _ = app.update(Message::ValidateCurrent);
+    assert_eq!(validation_calls(&niri_calls), 1);
+    let _ = app.update(Message::SelectComponent(Component::Ashell));
+    let _ = app.update(Message::ValidateCurrent);
+    assert_eq!(
+        validation_calls(&ashell_calls),
+        1,
+        "Ashell cache survives Niri validation"
+    );
+    let _ = app.update(Message::SelectComponent(Component::Niri));
+    let _ = app.update(Message::NiriText(NiriField::LayoutGaps, "12".to_owned()));
+    let _ = app.update(Message::ValidateCurrent);
+    assert_eq!(validation_calls(&niri_calls), 2);
+    let _ = app.update(Message::SelectComponent(Component::Ashell));
+    let _ = app.update(Message::ValidateCurrent);
+    assert_eq!(validation_calls(&ashell_calls), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn invalid_form_validation_and_stale_completion_never_display_valid() {
+    let (script, marker) = counting_validator("invalid-form-validate");
+    let mut args = args();
+    args.ashell_config = Some(temp_config("invalid-form-config", b"position = \"Top\"\n"));
+    let detection = Detection {
+        ashell: Some(PathBuf::from("/bin/ashell")),
+        ashell_validate: Some(script),
+        ..Detection::default()
+    };
+    let mut app = App::for_test_deferred(args.clone(), detection.clone());
+    let _ = app.update(Message::SelectComponent(Component::Ashell));
+    let _ = app.update(Message::AshellText(
+        AshellField::SystemIndicators,
+        "[broken".to_owned(),
+    ));
+    assert!(app.form_error(Component::Ashell).is_some());
+    let _ = app.update(Message::ValidateCurrent);
+    assert!(app.validation().is_some_and(|state| state.result.is_err()));
+    assert_eq!(validation_calls(&marker), 0);
+    assert!(app.pending_phase(Component::Ashell).is_none());
+
+    let mut app = App::for_test_deferred(args, detection);
+    let _ = app.update(Message::SelectComponent(Component::Ashell));
+    let _ = app.update(Message::ValidateCurrent);
+    assert_eq!(
+        app.pending_phase(Component::Ashell),
+        Some(PendingPhase::Validating)
+    );
+    let _ = app.update(Message::AshellText(
+        AshellField::SystemIndicators,
+        "[broken".to_owned(),
+    ));
+    assert!(app.form_error(Component::Ashell).is_some());
+    assert!(app.run_next_operation());
+    assert!(app.pending_phase(Component::Ashell).is_none());
+    assert!(
+        app.validation().is_some_and(|state| state.result.is_err()),
+        "stale validator result must not override form error"
+    );
+    assert_eq!(validation_calls(&marker), 1);
 }

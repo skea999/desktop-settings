@@ -11,11 +11,13 @@ use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use crate::fs::apply::ApplyOutcome;
 use crate::fs::guard::{self, MAX_CONFIG_BYTES};
 use crate::fs::private;
 use crate::fs::{atomic, backup};
+use crate::subprocess::{self, Limits, SubprocessError};
 use desktop_settings_model::greetd::GreetdConfig;
 use desktop_settings_model::regreet::RegreetConfig;
 
@@ -328,10 +330,35 @@ pub fn apply_with_pkexec(
     proposed: &[u8],
     overwrite: bool,
 ) -> Result<ApplyOutcome, String> {
+    apply_with_pkexec_with_timeout(
+        component,
+        target,
+        original,
+        proposed,
+        overwrite,
+        PKEXEC_TIMEOUT,
+    )
+}
+
+/// Generous default timeout for one interactive polkit authorization.
+pub const PKEXEC_TIMEOUT: Duration = Duration::from_secs(120);
+const PKEXEC_OUTPUT_LIMIT: usize = 64 * 1024;
+
+/// Parent side: apply a validated draft through pkexec with an explicit timeout.
+#[doc(hidden)]
+pub fn apply_with_pkexec_with_timeout(
+    component: PrivilegedComponent,
+    target: &Path,
+    original: &[u8],
+    proposed: &[u8],
+    overwrite: bool,
+    timeout: Duration,
+) -> Result<ApplyOutcome, String> {
     let helper = helper_path();
     validate_helper(helper)?;
     let upload = create_private_upload(original, proposed)?;
-    let status = Command::new("/usr/bin/pkexec")
+    let mut command = Command::new("/usr/bin/pkexec");
+    command
         .arg(helper)
         .arg("privileged-apply")
         .arg("--component")
@@ -342,12 +369,23 @@ pub fn apply_with_pkexec(
         .arg(upload.original_path())
         .arg("--proposed")
         .arg(upload.proposed_path())
-        .args(overwrite.then_some("--overwrite"))
-        .status()
-        .map_err(|error| format!("cannot run pkexec: {error}"))?;
+        .args(overwrite.then_some("--overwrite"));
+    let captured = subprocess::run(
+        &mut command,
+        Limits {
+            timeout,
+            output_limit: PKEXEC_OUTPUT_LIMIT,
+        },
+    )
+    .map_err(|error| match error {
+        SubprocessError::Timeout { timeout } => format!("pkexec timed out after {timeout:?}"),
+        SubprocessError::Spawn { source, .. } => format!("cannot run pkexec: {source}"),
+        SubprocessError::Io(source) => format!("cannot read pkexec output: {source}"),
+    });
     drop(upload);
-    if !status.success() {
-        return Err(format!("privileged apply failed with {status}"));
+    let captured = captured?;
+    if !captured.status.success() {
+        return Err(format!("privileged apply failed with {}", captured.status));
     }
     Ok(ApplyOutcome {
         target: target.to_path_buf(),
@@ -444,9 +482,60 @@ pub fn privileged_apply_in(
         PrivilegedComponent::Regreet => RegreetConfig::parse(text).map(|_| ()),
     };
     parsed.map_err(|_| "invalid configuration: parse error".to_owned())?;
+    let current = guard::read(&target).map_err(|error| error.to_string())?;
+    if !overwrite && current != original_bytes {
+        return Err("configuration changed on disk; reload and retry".to_owned());
+    }
     backup::create(&target).map_err(|error| error.to_string())?;
-    atomic::write(&target, &proposed_bytes, 0o600).map_err(|error| error.to_string())?;
+    let write_result = if overwrite {
+        atomic::write(&target, &proposed_bytes, 0o600)
+    } else {
+        atomic::write_if_unchanged(&target, &proposed_bytes, 0o600, &original_bytes)
+    };
+    write_result.map_err(|error| match error {
+        atomic::AtomicError::ExternalChange { .. } => {
+            "configuration changed on disk; reload and retry".to_owned()
+        }
+        error => error.to_string(),
+    })?;
     println!("applied {}", target.display());
+    Ok(())
+}
+
+/// Validate the parent directory of a private upload.
+#[doc(hidden)]
+pub fn validate_private_parent(path: &Path, caller_uid: u32) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let parent = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let metadata = std::fs::metadata(parent)
+            .map_err(|error| format!("cannot inspect {}: {error}", parent.display()))?;
+        if !metadata.is_dir() {
+            return Err(format!("{} is not a directory", parent.display()));
+        }
+        if metadata.uid() != caller_uid {
+            return Err(format!(
+                "{} parent directory {} is not owned by the caller",
+                path.display(),
+                parent.display()
+            ));
+        }
+        if metadata.mode() & 0o022 != 0 {
+            return Err(format!(
+                "{} parent directory {} is writable by group or others",
+                path.display(),
+                parent.display()
+            ));
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (path, caller_uid);
+    }
     Ok(())
 }
 
@@ -477,6 +566,15 @@ fn read_private_file(path: &Path, caller_uid: u32) -> Result<Vec<u8>, String> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
+        if metadata.mode() & 0o022 != 0 {
+            return Err(format!("{} is writable by group or others", path.display()));
+        }
+        if metadata.nlink() != 1 {
+            return Err(format!(
+                "{} must not have multiple hard links",
+                path.display()
+            ));
+        }
         if metadata.uid() != caller_uid {
             return Err(format!("{} is not owned by the caller", path.display()));
         }
@@ -485,5 +583,6 @@ fn read_private_file(path: &Path, caller_uid: u32) -> Result<Vec<u8>, String> {
     {
         let _ = caller_uid;
     }
+    validate_private_parent(path, caller_uid)?;
     guard::read_capped_file(path, file).map_err(|error| error.to_string())
 }

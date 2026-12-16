@@ -1,13 +1,13 @@
 {
   "$schema": "https://opencode.ai/config.json",
   "plugins": [
-    "opencode-rules@latest"
+    "opencode-rules@2.0.0"
   ],
   "permissions": [
     {
-      "action": "*",
+      "action": "external_directory",
       "resource": "*",
-      "effect": "allow"
+      "effect": "ask"
     },
     {
       "action": "shell",

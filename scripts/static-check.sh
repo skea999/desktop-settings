@@ -49,6 +49,9 @@ repo_group() {
   need typos && run typos
   run bash scripts/pii-scan.sh --self-test
   run bash scripts/pii-scan.sh
+  step "pre-commit self-test"
+  if ! bash .githooks/pre-commit --self-test; then STATUS=1; fi
+  run sh scripts/advisory-review-check.sh --self-test
   step "upstream-check self-test"
   if ! sh scripts/upstream-check.sh --self-test; then STATUS=1; fi
   if have editorconfig-checker; then
@@ -94,6 +97,10 @@ sast_group() {
 }
 
 deps_group() {
+  # Advisory scans stay report-only per user policy; this lightweight date gate
+  # is blocking so expired reviews cannot pass silently.
+  run sh scripts/advisory-review-check.sh
+
   # Vulnerability reports are non-blocking: the iced/ashell stack pins these
   # dependencies and we must match it. Reports stay in the run directory.
   report cargo deny check advisories
@@ -119,9 +126,12 @@ duplicates_group() {
 }
 
 sbom_group() {
-  if need cargo-cyclonedx; then
+  if need cargo-cyclonedx && need node; then
     step "cargo cyclonedx"
-    SBOM_WORK=$ROOT/$RUN_DIR/sbom/work
+    # Fixed work path plus normalization keeps SBOM refs/timestamps/serials
+    # deterministic for the same commit instead of embedding the run dir.
+    SBOM_WORK="$ROOT/artifacts/sbom-work"
+    rm -rf "$SBOM_WORK"
     mkdir -p "$SBOM_WORK"
     cp Cargo.toml Cargo.lock rust-toolchain.toml "$SBOM_WORK/"
     cp -R src "$SBOM_WORK/src"
@@ -133,14 +143,26 @@ sbom_group() {
     if [ "$rc" -ne 0 ]; then
       STATUS=1
       cat "$RUN_DIR/sbom/cyclonedx.log" >&2
+      rm -rf "$SBOM_WORK"
+      return
     fi
+    sbom_timestamp=$(git show -s --format=%cI HEAD 2>/dev/null || true)
+    [ -n "$sbom_timestamp" ] || sbom_timestamp="1970-01-01T00:00:00Z"
+    sbom_seed=$(git rev-parse HEAD 2>/dev/null || true)
+    [ -n "$sbom_seed" ] || sbom_seed="unknown"
     found=0
     for manifest in "$SBOM_WORK"/src/*/desktop-settings.json; do
       [ -f "$manifest" ] || continue
       crate=$(basename "$(dirname "$manifest")")
-      mv "$manifest" "$RUN_DIR/sbom/${crate}.cdx.json"
+      out="$RUN_DIR/sbom/${crate}.cdx.json"
+      if ! node "$ROOT/scripts/normalize-sbom.js" "$manifest" "$out" \
+        "$SBOM_WORK" "$sbom_timestamp" "$sbom_seed"; then
+        STATUS=1
+        continue
+      fi
       found=1
     done
+    rm -rf "$SBOM_WORK"
     if [ "$found" -eq 0 ]; then
       step "SBOM missing: cargo cyclonedx produced no crate SBOM"
       STATUS=1

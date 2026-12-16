@@ -101,6 +101,38 @@ fn timeout_does_not_wait_for_background_descendants() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn descendant_holding_pipes_after_exit_does_not_hang() {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("validate-descendant-pipes")
+        .join(format!("run-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&directory);
+    fs::create_dir_all(&directory).expect("create descendant script dir");
+    let script = directory.join("ashell-descendant.sh");
+    fs::write(&script, b"#!/bin/sh\nsleep 3 &\nexit 0\n").expect("write descendant script");
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).expect("chmod script");
+    let limits = ValidationLimits {
+        timeout: Duration::from_secs(2),
+        output_limit: 64 * 1024,
+    };
+    let start = Instant::now();
+
+    let report =
+        validate_ashell_with(&script, b"a = 1\n", limits).expect("parent validator succeeds");
+
+    assert!(report.is_valid());
+    assert!(
+        start.elapsed() < Duration::from_secs(1),
+        "bounded reader join took {:?}",
+        start.elapsed()
+    );
+    let _ = fs::remove_dir_all(&directory);
+}
+
 #[test]
 fn output_is_capped_and_flagged() {
     let limits = ValidationLimits {
@@ -113,4 +145,67 @@ fn output_is_capped_and_flagged() {
 
     assert!(report.truncated);
     assert!(report.stdout.len() <= 1024);
+}
+
+#[cfg(unix)]
+#[test]
+fn temp_config_uses_random_names_and_cleans_up() {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    let stale = std::env::temp_dir().join(format!(
+        "desktop-settings-validate-{}-0",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&stale);
+    fs::create_dir_all(&stale).expect("create colliding predictable directory");
+
+    let first = validate_ashell(&fake("ashell-echo.sh"), b"a = 1\n").expect("first validate");
+    let second = validate_ashell(&fake("ashell-echo.sh"), b"b = 2\n").expect("second validate");
+    let first_path = PathBuf::from(&first.stderr);
+    let second_path = PathBuf::from(&second.stderr);
+    assert_ne!(first_path, second_path, "temp paths must be random");
+    assert_ne!(first_path.parent(), Some(stale.as_path()));
+    for path in [&first_path, &second_path] {
+        assert!(
+            !path.exists(),
+            "temp config not cleaned: {}",
+            path.display()
+        );
+        assert!(
+            !path.parent().expect("parent").exists(),
+            "temp dir not cleaned: {}",
+            path.parent().expect("parent").display()
+        );
+    }
+    assert!(stale.exists(), "pre-existing directory must not be touched");
+
+    let directory = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("validate-timeout-cleanup")
+        .join(format!("run-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&directory);
+    fs::create_dir_all(&directory).expect("create timeout script dir");
+    let marker = directory.join("path");
+    let script = directory.join("ashell-slow.sh");
+    let body = format!(
+        "#!/bin/sh\nprintf '%s' \"$1\" > '{}'\nsleep 5\n",
+        marker.display()
+    );
+    fs::write(&script, body).expect("write timeout script");
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).expect("chmod timeout script");
+    let limits = ValidationLimits {
+        timeout: Duration::from_millis(100),
+        output_limit: 1024,
+    };
+    let error =
+        validate_ashell_with(&script, b"a = 1\n", limits).expect_err("validator must time out");
+    assert!(matches!(error, ValidationError::Timeout { .. }));
+    let leaked = PathBuf::from(fs::read_to_string(&marker).expect("read temp path"));
+    assert!(!leaked.exists(), "temp config left after timeout");
+    assert!(
+        !leaked.parent().expect("parent").exists(),
+        "temp dir left after timeout"
+    );
+    let _ = fs::remove_dir_all(&stale);
+    let _ = fs::remove_dir_all(&directory);
 }

@@ -7,5 +7,6 @@ pub mod fs;
 pub mod paths;
 pub mod prefs;
 pub mod privilege;
+pub mod subprocess;
 pub mod validate;
 pub mod wallpaper;

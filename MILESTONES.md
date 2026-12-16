@@ -1,3 +1,26 @@
+## 2026-12-16 — v0.64.0 — round-3 review fixes
+
+- Fixed async Awww form synchronization/pending state across edit-during-
+  validate/apply/remove/confirm; TomlRenderCache baseline binding and
+  validation-before-unchanged-fast-path; helper no-overwrite atomic recheck,
+  upload mode/nlink/parent checks; validator identity cache keys and
+  per-component map; stale Validate form errors; quit/close pending-worker
+  guard; Raffi rollback newer-edit preservation; custom-module delete identity;
+  deterministic random validation temp names.
+- Closed remaining performance tails: blocking validation waiter/descendant
+  bounds, async Apps discovery/MIME split and index reuse, async Niri version
+  probe with timeout, in-place Veila JSON edits with static path tokens,
+  trailing debounce timer, bounded awww/pkexec subprocesses, worker spawn
+  fallback.
+- Compliance/CI/docs: binary/NUL-safe pre-commit and PII scanning with
+  per-token allowlist/redacted output, `.gitignore`/`.dockerignore` coverage,
+  agent tooling excluded from Nix/release sources, pinned opencode rules,
+  refreshed advisory review with blocking expiry check, deterministic tarballs
+  and SBOMs, compact third-party notices, build provenance attestation,
+  state/handoff/changelog policy cleanup. Containerfile copies system musl
+  1.2.6-r7 static libc/crt objects into toolchain self-contained for release
+  static-pie binaries; verify.sh asserts musl 1.2.6 and rejects 1.2.3.
+
 # Milestones
 
 ## 2026-12-16 — v0.63.0 — async GUI and remaining performance pass

@@ -1,5 +1,8 @@
 # Information-scan allowlist.
-# Format: exact/path:line  # reason
+# Secret scanner format: exact/path:line  # reason
+# PII scanner format: exact/path:line <category>:<sha256-token>  # reason
+# PII entries must include the token hash so allowlisting one placeholder
+# does not mask another email/phone token on the same line.
 # Only known documentation examples. Never add a real credential.
 # Remove an entry when the source line moves or upstream rewrites the file.
 
@@ -12,3 +15,26 @@
 .agents/skills/security-and-hardening/references/hardening-patterns.md:124  # upstream example reads an API key from the environment
 .opencode/agents/information-scan.md:37  # documentation lists the private-key marker pattern as text
 .opencode/rules/information-scan.md:17  # policy lists the private-key marker pattern as text
+.agents/skills/dast-scanning/SKILL.md:120 email:973dfe463ec85785f5f95af5ba3906eedb2d931c24e69824a89ea65dba4e813b  # upstream tooling example placeholder
+.agents/skills/helm-charts/SKILL.md:63 email:0b70a9cc1e1768d534d6ed3a3ab42c7190f6adb33a0a5fd023df431681beb4f9  # upstream tooling example placeholder
+.agents/skills/python-packaging/resources/implementation-playbook.md:74 email:53e6cdc30765aade0129f85e5aeb50124b1d3f5bb9a70373be31e4eb328371e0  # upstream tooling example placeholder
+.agents/skills/python-packaging/resources/implementation-playbook.md:173 email:53e6cdc30765aade0129f85e5aeb50124b1d3f5bb9a70373be31e4eb328371e0  # upstream tooling example placeholder
+.agents/skills/python-packaging/resources/implementation-playbook.md:176 email:e8c3e2a92cbd536a94b30897825253b4f7223c8d2bc6c6aab45569d4d1da53ef  # upstream tooling example placeholder
+.agents/skills/python-performance-optimization/resources/implementation-playbook.md:658 email:b4c9a289323b21a01c3e940f150eb9b8c542587f1abfd8f0e1cc1ffc5e475514  # upstream tooling example placeholder
+.agents/skills/python-performance-optimization/resources/implementation-playbook.md:662 email:b4c9a289323b21a01c3e940f150eb9b8c542587f1abfd8f0e1cc1ffc5e475514  # upstream tooling example placeholder
+.agents/skills/python-performance-optimization/resources/implementation-playbook.md:672 email:973dfe463ec85785f5f95af5ba3906eedb2d931c24e69824a89ea65dba4e813b  # upstream tooling example placeholder
+.agents/skills/python-testing-patterns/resources/implementation-playbook.md:217 email:b4c9a289323b21a01c3e940f150eb9b8c542587f1abfd8f0e1cc1ffc5e475514  # upstream tooling example placeholder
+.agents/skills/python-testing-patterns/resources/implementation-playbook.md:218 email:2f33ec27bc387c49658e1515aa100ab2354773e3d348ca1d7049101197b01959  # upstream tooling example placeholder
+.agents/skills/python-testing-patterns/resources/implementation-playbook.md:317 email:8c87b489ce35cf2e2f39f80e282cb2e804932a56a213983eeeb428407d43b52d  # upstream tooling example placeholder
+.agents/skills/python-testing-patterns/resources/implementation-playbook.md:547 email:973dfe463ec85785f5f95af5ba3906eedb2d931c24e69824a89ea65dba4e813b  # upstream tooling example placeholder
+.agents/skills/python-testing-patterns/resources/implementation-playbook.md:774 email:973dfe463ec85785f5f95af5ba3906eedb2d931c24e69824a89ea65dba4e813b  # upstream tooling example placeholder
+.agents/skills/python-testing-patterns/resources/implementation-playbook.md:784 email:b36a83701f1c3191e19722d6f90274bc1b5501fe69ebf33313e440fe4b0fe210  # upstream tooling example placeholder
+.agents/skills/python-testing-patterns/resources/implementation-playbook.md:785 email:2b3b2b9ce842ab8b6a6c614cb1f9604bb8a0d502d1af49c526b72b10894e95b5  # upstream tooling example placeholder
+.agents/skills/python-testing-patterns/resources/implementation-playbook.md:798 email:6a190f20c8658a66abc6343e7680b9f558bc701fe3062f3dd70002b09e1ee4cd  # upstream tooling example placeholder
+.agents/skills/python-testing-patterns/resources/implementation-playbook.md:799 email:6a190f20c8658a66abc6343e7680b9f558bc701fe3062f3dd70002b09e1ee4cd  # upstream tooling example placeholder
+.agents/skills/redis/SKILL.md:110 email:ff8d9819fc0e12bf0d24892e45987e249a28dce836a85cad60e28eaaa8c6d976  # upstream tooling example placeholder
+.agents/skills/redis/SKILL.md:119 email:ff8d9819fc0e12bf0d24892e45987e249a28dce836a85cad60e28eaaa8c6d976  # upstream tooling example placeholder
+.agents/skills/test-driven-development/references/shared/testing-patterns.md:205 email:973dfe463ec85785f5f95af5ba3906eedb2d931c24e69824a89ea65dba4e813b  # upstream tooling example placeholder
+.opencode/skills/dotnet/references/clean-architecture-examples.md:95 email:973dfe463ec85785f5f95af5ba3906eedb2d931c24e69824a89ea65dba4e813b  # upstream tooling example placeholder
+.opencode/skills/java-spring/references/spring-examples.md:121 email:973dfe463ec85785f5f95af5ba3906eedb2d931c24e69824a89ea65dba4e813b  # upstream tooling example placeholder
+.opencode/skills/java-spring/references/spring-examples.md:129 email:973dfe463ec85785f5f95af5ba3906eedb2d931c24e69824a89ea65dba4e813b  # upstream tooling example placeholder

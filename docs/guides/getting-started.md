@@ -1,6 +1,8 @@
 # Getting Started
 
-This repository is in pre-alpha. The application is not implemented yet.
+This repository is alpha; v0.63.0 is released. The application, CLI,
+validation/apply pipeline, packaging, and release automation are implemented;
+Niri/Raffi deferred coverage is documented in `docs/coverage/`.
 
 ## Prerequisites
 
@@ -29,17 +31,14 @@ make build
 make check
 ```
 
-Phase 2 is complete: six-crate workspace, standalone validator, typed models,
-core services, i18n, and `dsctl`. Phase 3 starts the application shell and the
-typed section editors.
+The six-crate workspace, section editors, validation/apply pipeline, CLI, and
+i18n are implemented; remaining Niri/Raffi items are tracked in
+`docs/coverage/`.
 
 Read `docs/PROJECT.md` and `docs/TASKS.md` before changing code.
 
 ## Session memory
 
-```bash
-.agents/skills/session-memory/scripts/memory.sh context
-.agents/skills/session-memory/scripts/memory.sh recall "desktop-settings" --limit 10
-```
-
-Session state is in `state/session-state.json`.
+Session memory scripts are optional local agent tooling and are excluded from
+release sources; they are not required to build or use the application. The
+tracked session state is in `state/session-state.json`.

@@ -7,13 +7,8 @@ use crate::toml::{TomlRenderCache, apply_checked_cached};
 
 /// Render values into the Veila document, changing only differing keys.
 pub fn apply(config: &VeilaConfig, values: &VeilaValues) -> Result<String, Error> {
-    if values == &config.values {
-        return Ok(config.source.clone());
-    }
-    validate(values)?;
-    let rendered = crate::toml::render(&config.document, &config.values, values)?;
-    validate_rendered(&rendered)?;
-    Ok(rendered)
+    let mut cache = TomlRenderCache::new();
+    apply_checked_cached(config, &mut cache, values, validate, validate_rendered)
 }
 
 /// Render values using a cached serialized baseline document.

@@ -20,6 +20,10 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -99,8 +103,9 @@ jobs:
             "$CI_IMAGE" \
             sh -c 'mkdir -p "$HOME" && git config --global --add safe.directory /work && sh scripts/release-package.sh "$VERSION"'
           if [ ! -f "artifacts/dist/desktop-settings-${version}-x86_64-linux.tar.gz" ] ||
-            [ ! -f "artifacts/dist/desktop-settings-${version}-source.tar.gz" ]; then
-            echo "release: missing binary or source tarball" >&2
+            [ ! -f "artifacts/dist/desktop-settings-${version}-source.tar.gz" ] ||
+            [ ! -f "artifacts/dist/desktop-settings-${version}-third-party-notices.md" ]; then
+            echo "release: missing binary, source, or third-party notices asset" >&2
             exit 1
           fi
           run_dir=$(find artifacts/container-dev -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort | tail -1)
@@ -119,6 +124,12 @@ jobs:
             echo "release: no CycloneDX SBOM files found" >&2
             exit 1
           fi
+
+      - name: Attest release artifacts
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: artifacts/dist/**
 
       - name: Upload release assets
         if: startsWith(github.ref, 'refs/tags/')
@@ -168,7 +179,7 @@ jobs:
             printf '\n### Source and SBOM\n\n'
             printf 'Source archive: [desktop-settings-%s-source.tar.gz](https://github.com/%s/releases/download/%s/desktop-settings-%s-source.tar.gz) ([sha256](https://github.com/%s/releases/download/%s/desktop-settings-%s-source.tar.gz.sha256))\n\n' \
               "$version" "$REPO" "$TAG" "$version" "$REPO" "$TAG" "$version"
-            printf 'The binary tarball includes README.md, LICENSE, NOTICE, and UPSTREAM.toml. CycloneDX SBOMs are attached.\n'
+            printf 'The binary tarball includes README.md, LICENSE, NOTICE, UPSTREAM.toml, and THIRD-PARTY-NOTICES.md. CycloneDX SBOMs and third-party notices are attached. Release artifacts carry GitHub build provenance attestations; verify with: gh attestation verify <file> --repo %s\n' "$REPO"
           } > dist/release-body-full.md
           gh release edit "$TAG" --repo "$REPO" \
             --notes-file dist/release-body-full.md

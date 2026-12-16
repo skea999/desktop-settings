@@ -2,6 +2,9 @@
 
 Run these from the project root. Harness targets **OpenCode v2 only** — no Claude Code, no Continue.
 
+Local tooling paths described below (`.agents/`, `.opencode/`, `opencode.json`)
+are development-only and excluded from release and Nix sources; see NOTICE.
+
 Node version matters: the `skills` CLI needs Node ≥ 22.20, `agents-opencode` ≥ 4.3.5 needs Node 24.
 System node is 18 → **always wrap npx calls**: `nix-shell -p nodejs_24 --run "npx -y <pkg> ..."`
 (under node 18, `npx agents-opencode` silently resolves the old V1-era pack 2.1.1).
@@ -110,7 +113,7 @@ Removed from this procedure on purpose.
 
 ## Project plugins (opencode.json)
 
-- `opencode-rules@latest` — v2-native, auto-updates on OpenCode startup
+- `opencode-rules@2.0.0` — pinned v2-native release (avoid `@latest`)
 - `agents-opencode` — loaded from `.opencode/plugins/agents-opencode.ts` (pack), updated above
 
 ## Global rules / AGENTS.md

@@ -76,3 +76,27 @@ fn set_passes_double_dash_and_the_canonical_path() {
         fs::canonicalize(&image).expect("canonical")
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn set_timeout_kills_slow_fake_awww_promptly() {
+    use std::time::{Duration, Instant};
+
+    let directory = temp::case_dir("wallpaper", "timeout");
+    let image = directory.join("wall.png");
+    fs::write(&image, b"png").expect("write image");
+    let fake = directory.join("fake-awww");
+    fs::write(&fake, b"#!/bin/sh\nsleep 30\n").expect("write fake awww");
+    executable(&fake);
+    let start = Instant::now();
+
+    let error = wallpaper::set_with_timeout(&fake, &image, Duration::from_millis(100))
+        .expect_err("slow awww must time out");
+
+    assert!(error.contains("timed out"), "{error}");
+    assert!(
+        start.elapsed() < Duration::from_secs(2),
+        "awww timeout took {:?}",
+        start.elapsed()
+    );
+}

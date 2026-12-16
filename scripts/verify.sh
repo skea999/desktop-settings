@@ -33,6 +33,16 @@ printf '\n==> binary smoke\n'
 "$ROOT/artifacts/target/release/dsctl" --version
 "$ROOT/artifacts/target/release/ashell-validate" --version
 file "$BIN"
+SELF_CONTAINED="$RUSTUP_HOME/toolchains/1.89.0-x86_64-unknown-linux-musl/lib/rustlib/x86_64-unknown-linux-musl/lib/self-contained"
+if ! cmp -s /usr/lib/libc.a "$SELF_CONTAINED/libc.a"; then
+  echo "verify: rust musl sysroot libc.a is not the system musl 1.2.6 archive" >&2
+  exit 1
+fi
+if ! strings "$SELF_CONTAINED/libc.a" | grep -q 'musl/src/musl-1\.2\.6' ||
+  strings "$SELF_CONTAINED/libc.a" | grep -q 'musl/src/musl-1\.2\.3'; then
+  echo "verify: rust musl sysroot does not contain system musl 1.2.6" >&2
+  exit 1
+fi
 if ldd "$BIN" 2>&1 | grep -q 'not found'; then
   echo "verify: missing shared library" >&2
   ldd "$BIN" >&2
