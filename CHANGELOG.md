@@ -2,6 +2,15 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.61.1] — 2026-12-16
+
+### Fixed
+
+- Privileged-helper setuid/setgid tests tolerate Nix sandbox `EPERM` when
+  setting special mode bits, so Nix flake checks pass while the rejection
+  logic remains covered where mode changes are permitted and via helper
+  validation.
+
 ## [0.61.0] — 2026-12-16
 
 ### Added

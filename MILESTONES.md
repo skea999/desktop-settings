@@ -1,5 +1,10 @@
 # Milestones
 
+## 2026-12-16 — v0.61.1
+
+- Privileged-helper setuid/setgid tests no longer panic when the sandbox
+  rejects special mode bits; Nix flake check remains green.
+
 ## 2026-12-16 — v0.61.0 — review-2 security, correctness, and compliance fixes
 
 - Privileged helper copy restricts execution to exact `privileged-apply`

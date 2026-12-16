@@ -26,7 +26,9 @@ fn root(name: &str) -> PathBuf {
 fn helper_fixture(name: &str, mode: u32) -> PathBuf {
     let path = root(name).join("desktop-settings-privileged");
     fs::write(&path, b"#!/bin/sh\nexit 0\n").expect("write helper fixture");
-    fs::set_permissions(&path, fs::Permissions::from_mode(mode)).expect("set helper mode");
+    // Some sandboxes reject setuid/setgid bits with EPERM; callers that need
+    // those bits check the resulting mode and skip when unavailable.
+    let _ = fs::set_permissions(&path, fs::Permissions::from_mode(mode));
     path
 }
 
