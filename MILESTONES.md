@@ -1,3 +1,7 @@
+## 2026-12-17 — v0.64.2
+
+- Alejandra-formatted flake.nix inline tooling list; Nix lint clean.
+
 ## 2026-12-17 — v0.64.1
 
 - Subprocess helper retries transient ETXTBSY after just-written executable

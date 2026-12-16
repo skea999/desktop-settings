@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.64.2] — 2026-12-17
+
+### Fixed
+
+- Format `flake.nix` according to Alejandra (`toolingDirs` inline list
+  spacing), fixing the Nix lint workflow stage.
+
 ## [0.64.1] — 2026-12-17
 
 ### Fixed

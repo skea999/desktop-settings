@@ -22,7 +22,7 @@
           name = baseNameOf (toString path);
           rel = lib.removePrefix (toString ./. + "/") (toString path);
           parts = lib.splitString "/" rel;
-          toolingDirs = [ ".agents" ".agent-memory" ".opencode" ];
+          toolingDirs = [".agents" ".agent-memory" ".opencode"];
           toolingFiles = [
             ".opencode-agents-version"
             "opencode.json"
@@ -43,7 +43,7 @@
       };
       desktop-settings = pkgs.rustPlatform.buildRustPackage {
         pname = "desktop-settings";
-        version = "0.64.1";
+        version = "0.64.2";
         inherit src;
 
         cargoLock.lockFile = ./Cargo.lock;
