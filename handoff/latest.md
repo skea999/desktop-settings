@@ -1,54 +1,31 @@
 # Handoff
 
 **Active state:** `state/session-state.json`
-**Release:** `v0.59.1`
+**Release:** `v0.60.0`
 **Changelog:** `CHANGELOG.md`
 
 ## Current position
 
-Unreleased Niri recent-windows binds, layout override, and
-compliance/CI/release changes are staged for review:
+Current release is `v0.60.0`. All declared integration groups are implemented
+and released for Ashell, Niri (managed subset plus gradients, springs, layout
+overrides, recent-windows binds), greetd, ReGreet, Veila (RGB arrays, closed
+enums), Stasis, Raffi (real YAML parser, 4-space indentation), awww, and XDG
+defaults.
 
-- Niri 25.11 `recent-windows { binds { ... } }` is modelled with
-  `Option<Vec<NiriRecentWindowBind>>` (absent vs explicit empty block),
-  lossless per-bind apply preserving comments/properties, key/scope/filter/
-  action validation, CLI `item niri recent-windows-binds` CRUD, GUI list
-  editor with English/Italian catalogs, and model/CLI/GUI/real-validator tests.
-  Unsupported standard bind properties and unknown forms stay unmanaged or are
-  rejected clearly.
-- Niri 25.11 per-output and per-workspace `layout {}` overrides are modelled by
-  shared `NiriLayoutPart` read/apply/validation, exposed through per-item JSON
-  and nested `outputs.<name>.layout.*` / `workspaces.<name>.layout.*` scalar
-  paths, surfaced in GUI controls with English/Italian catalogs, and covered by
-  model, CLI, GUI, i18n, and real `niri validate -c` tests. Workspace overrides
-  reject `insert-hint` and `empty-workspace-above-first`; untouched overrides,
-  unknown nodes, and comments stay preserved.
-- Release binary tarballs include `NOTICE` and `UPSTREAM.toml`; release
-  workflows publish a `git archive` source tarball with sha256 and CycloneDX
-  SBOMs, and the release body links the source archive. Nix installs README,
-  LICENSE, NOTICE, and UPSTREAM.toml under `share/doc/desktop-settings/`.
-- Release workflow validates tag/version, CHANGELOG entry, clean tag, and
-  scopes contents write to the publish job; `upstream.yml` scopes issues write
-  to its check job. Release packaging runs in the hardened container and
-  asserts staged files, tarball entries, and binary `--version` output.
-- Makefile and CI/release/upstream containers use read-only source mounts,
-  read-only rootfs with tmpfs `/tmp` where feasible, dropped capabilities, and
-  no-new-privileges; `make fmt` formats through an artifacts copy.
-- Duplicate-crate gate pins exact `crate version` rows and fails on drift,
-  unknown crates, or stale rows, with a self-test. Deny config prunes unused
-  licenses, denies unused allowances, covers both musl release targets, and
-  records advisory review dates.
-- PII scanner supports `--staged`, uses NUL-safe git file loops and staged blob
-  scans, keeps temp files under `artifacts/`, and documents its email/phone
-  only scope. Pre-commit loops are NUL-safe; `.gitignore` covers more key
-  files; `.info-scan-allow` records benign documentation examples.
-- Derived `ashell-validate` parser and ported upstream tests carry SPDX and
-  upstream attribution; NOTICE describes derived parser code and tests.
-- Docs reflect v0.59.1, accurate upstream pin/manual-review checks, Veila
-  complete declared-group coverage, and the remaining root container user.
-
-Earlier releases up to `v0.53.0` and the v0.59.1 fixes are recorded in
-`CHANGELOG.md`; all backlogged integrations are implemented and released.
+- All 8 independent review agents completed; blockers/high/medium findings
+  fixed through `v0.59.1` (privilege helper hardening, validator process-group
+  timeouts, bounded reads, symlink-loop protection, backup pruning, awww path
+  safety, locale precedence, RUNE/YAML/CRLF safety, real YAML validation,
+  Niri lossless/clear/move/keybind fixes, GUI error retention, compliance,
+  packaging, PII scans, duplicate-version gate, docs consistency).
+- `ci/Containerfile` runs as non-root `builder` (UID/GID 1000); Rust toolchain
+  is under `/opt/rustup` and `/opt/cargo`. Makefile and CI/release containers
+  pass the host non-root UID/GID and run with read-only rootfs/mounts, dropped
+  capabilities, tmpfs `/tmp`, and no-new-privileges.
+- `v0.59.1` Release, Nix, and CI workflows are green with binary tarball,
+  source tarball + sha256, and CycloneDX SBOM assets.
+- `docs/TASKS.md` records the performance review backlog and historical PII
+  rewrite decision; `docs/coverage/` records upstream coverage/deferrals.
 
 ## Key decisions
 
@@ -64,8 +41,6 @@ Earlier releases up to `v0.53.0` and the v0.59.1 fixes are recorded in
 
 ## Next work
 
-- Non-root user for `ci/Containerfile` (documented open gap; run-time
-  hardening is in place).
 - Raffi launchers are explicitly deferred backlog.
 - Complete remaining Niri partial items in `docs/coverage/niri.md`
   (split scroll-factor forms, unknown rule predicates).

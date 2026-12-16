@@ -59,6 +59,7 @@ jobs:
       - name: Verify and build in the container
         run: |
           docker run --rm --network=host \
+            --user "$(id -u):$(id -g)" \
             --cap-drop=ALL \
             --security-opt=no-new-privileges \
             --read-only \
@@ -68,7 +69,7 @@ jobs:
             -w /work \
             -e CI=true \
             -e HOME=/work/artifacts/home \
-            -e RUSTUP_HOME=/root/.rustup \
+            -e RUSTUP_HOME=/opt/rustup \
             -e CARGO_HOME=/work/artifacts/cargo-home \
             "$CI_IMAGE" \
             sh -c 'mkdir -p "$HOME" && git config --global --add safe.directory /work && sh scripts/verify.sh'
@@ -81,6 +82,7 @@ jobs:
           set -eu
           version="${TAG#v}"
           docker run --rm --network=host \
+            --user "$(id -u):$(id -g)" \
             --cap-drop=ALL \
             --security-opt=no-new-privileges \
             --read-only \
@@ -92,7 +94,7 @@ jobs:
             -e DIST_DIR=artifacts/dist \
             -e TARGET=artifacts/target/release \
             -e HOME=/work/artifacts/home \
-            -e RUSTUP_HOME=/root/.rustup \
+            -e RUSTUP_HOME=/opt/rustup \
             -e CARGO_HOME=/work/artifacts/cargo-home \
             "$CI_IMAGE" \
             sh -c 'mkdir -p "$HOME" && git config --global --add safe.directory /work && sh scripts/release-package.sh "$VERSION"'

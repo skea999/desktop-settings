@@ -1,7 +1,7 @@
 # desktop-settings — Product Specification
 
-**Status:** implemented; v0.59.1 released
-**Version:** 0.59.1
+**Status:** implemented; v0.60.0 released
+**Version:** 0.60.0
 **Date:** 2026-12-15
 **Intent:** [`docs/intent/desktop-settings.md`](intent/desktop-settings.md)
 **Plan:** [`docs/TASKS.md`](TASKS.md)
@@ -446,7 +446,10 @@ Additional application tests:
 - Alpine 3.24 container, pinned Rust 1.89, `@edge` repository pinned to a tag
   only for tools missing from the base release.
 - `ci/Containerfile` is the single build, test, static-analysis, and packaging
-  image.
+  image. It installs the Rust toolchain under `/opt/rustup` and `/opt/cargo`
+  and runs as non-root `builder` (UID/GID 1000); Makefile and GitHub workflows
+  also pass the host non-root UID/GID so mounted `artifacts/` files stay
+  host-owned.
 - Nix flake exposes `packages.<system>.default` and `checks` for
   `x86_64-linux` and `aarch64-linux`.
 - Tagged releases publish a binary tarball containing `desktop-settings`,

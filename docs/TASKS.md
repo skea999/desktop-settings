@@ -318,10 +318,6 @@ Deferred: no new review deferrals; existing open gaps remain listed below.
   checked structurally only. Upstream exposes no validation command. Do not
   add a runtime validator until upstream provides one or a safe contract
   exists. Reset to defaults stays disabled for every component except Ashell.
-- **CI/dev container image user.** `ci/Containerfile` still runs as root. The
-  Makefile and workflows harden `docker run` with a read-only rootfs, tmpfs
-  `/tmp`, dropped capabilities, no-new-privileges, and read-only source mounts;
-  a non-root image user remains to be added without breaking the toolchain.
 - **Performance review backlog.** Cache Apps effective defaults, discovered
   entries, and search indexes instead of rereading files per render; make draft
   rendering incremental/debounced to avoid full TOML/KDL/YAML/RUNE reparse and

@@ -4,9 +4,13 @@
 # and produces the release binary. The host is never used for builds or tests.
 #
 #   docker build -t desktop-settings-ci:1 -f ci/Containerfile .
-#   docker run --rm --network=host -v "$PWD:/work" -w /work \
-#     -e CARGO_HOME=/work/artifacts/cargo-home desktop-settings-ci:1 \
-#     sh scripts/verify.sh
+#   docker run --rm --network=host --user "$(id -u):$(id -g)" \
+#     --cap-drop=ALL --security-opt=no-new-privileges --read-only \
+#     --tmpfs /tmp:rw,nosuid,nodev,mode=1777 \
+#     -v "$PWD:/work:ro" -v "$PWD/artifacts:/work/artifacts:rw" \
+#     -w /work -e HOME=/work/artifacts/home \
+#     -e RUSTUP_HOME=/opt/rustup -e CARGO_HOME=/work/artifacts/cargo-home \
+#     desktop-settings-ci:1 sh scripts/verify.sh
 FROM alpine:3.24
 
 RUN apk add --no-cache \
@@ -31,12 +35,24 @@ RUN apk add --no-cache \
     gitleaks@edge cargo-geiger@edge cargo-machete@edge \
     && rm -rf /var/cache/apk/*
 
-# Pinned toolchain, matching rust-toolchain.toml.
-RUN rustup-init -y --no-modify-path --profile minimal \
-    --default-toolchain 1.89.0 -c clippy -c rustfmt
+# Pinned toolchain, matching rust-toolchain.toml. Install under /opt so the
+# runtime image can drop root while keeping the toolchain readable/executable.
+ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo
+RUN mkdir -p /opt/rustup /opt/cargo \
+    && rustup-init -y --no-modify-path --profile minimal \
+      --default-toolchain 1.89.0 -c clippy -c rustfmt \
+    && chmod -R a+rX /opt/rustup /opt/cargo
 
-ENV PATH="/root/.cargo/bin:${PATH}"
+RUN addgroup -g 1000 builder \
+    && adduser -D -u 1000 -G builder -h /home/builder -s /bin/sh builder \
+    && mkdir -p /home/builder/.cargo \
+    && chown -R builder:builder /home/builder
+
+ENV HOME=/home/builder CARGO_HOME=/home/builder/.cargo
+ENV PATH="/opt/cargo/bin:${PATH}"
 ENV CARGO_TARGET_DIR=/work/artifacts/target
 
 RUN npm install -g jscpd@4.3.0 markdownlint-cli2@0.24.0 \
     && npm cache clean --force
+
+USER builder

@@ -3,7 +3,11 @@
 SHELL := /bin/sh
 CONTAINER ?= desktop-settings-ci:1
 CARGO_HOME ?= /work/artifacts/cargo-home
-DOCKER_RUN = docker run --rm --network=host --cap-drop=ALL --security-opt=no-new-privileges --read-only --tmpfs /tmp:rw,nosuid,nodev,mode=1777 -v "$(CURDIR):/work:ro" -v "$(CURDIR)/artifacts:/work/artifacts:rw" -w /work -e HOME=/work/artifacts/home -e RUSTUP_HOME=/root/.rustup -e CARGO_HOME=$(CARGO_HOME)
+ROOTLESS := $(shell docker info 2>/dev/null | grep -q 'rootless: true' && echo 1)
+ifeq ($(ROOTLESS),1)
+DOCKER_USERNS = --userns=keep-id
+endif
+DOCKER_RUN = docker run --rm --network=host $(DOCKER_USERNS) --user "$$(id -u):$$(id -g)" --cap-drop=ALL --security-opt=no-new-privileges --read-only --tmpfs /tmp:rw,nosuid,nodev,mode=1777 -v "$(CURDIR):/work:ro" -v "$(CURDIR)/artifacts:/work/artifacts:rw" -w /work -e HOME=/work/artifacts/home -e RUSTUP_HOME=/opt/rustup -e CARGO_HOME=$(CARGO_HOME)
 
 help:
 	@printf '%s\n' \

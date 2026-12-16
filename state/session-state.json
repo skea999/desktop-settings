@@ -1,17 +1,17 @@
 {
   "goal": "desktop-settings: a daemon-free Rust/iced GUI that edits ashell and Niri configuration with lossless writes, blocking validation, and explicit Apply.",
-  "status": "release-0.59.1",
+  "status": "release-0.60.0",
   "repository": "https://github.com/skea999/desktop-settings",
   "active_goals": [
     "Phases 1-11 complete; Phase 9 upstream follow-up backlogged.",
-    "v0.59.0 released with GUI error retention, awww/addon hardening, and Niri 25.11 coverage; Niri per-output/workspace layout overrides released.",
+    "v0.60.0 released with GUI error retention, awww/addon hardening, and Niri 25.11 coverage; Niri per-output/workspace layout overrides released.",
     "All declared integration groups implemented for ashell, Niri managed subset, greetd, ReGreet, Veila, Stasis, Raffi, awww, and XDG defaults."
   ],
   "decisions": [
     "Repository: public github.com/skea999/desktop-settings, current folder is project root.",
     "License: GPL-3.0-or-later; ashell-derived parser and ported tests in ashell-validate/tests keep upstream attribution and SPDX headers.",
     "Stack: Rust 2024, MSRV 1.89, iced 0.14, multi-window daemon, features wgpu + tiny-skia + wayland + tokio; iced fallback renderer is automatic.",
-    "Build: Alpine 3.24 CI image, Rust 1.89.0, Niri 25.11-r2, pinned edge tools. Release binary currently static-pie musl.",
+    "Build: Alpine 3.24 CI image, Rust 1.89.0, Niri 25.11-r2, pinned edge tools, non-root builder UID/GID 1000. Release binary currently static-pie musl.",
     "Gate: full Ursine sequence in the Alpine image; container runs harden source:ro, artifacts:rw, read-only rootfs with tmpfs /tmp where feasible, cap-drop ALL, no-new-privileges; make fmt formats via artifacts copy.",
     "Advisory ignores: RUSTSEC-2026-0253 (lru via cryoglyph), RUSTSEC-2026-0192 (ttf-parser via cosmic-text/winit), and target-only RUSTSEC-2024-0436 (paste via metal). Advisory checks stay report-only; review date 2026-12-15, review by 2027-06-15.",
     "Deny license/bans/sources graph covers x86_64 and aarch64 musl; unused allowed licenses are denied; allowlist pruned to licenses in use.",
@@ -37,7 +37,8 @@
     "CLI parity: every GUI capability has a headless dsctl equivalent; add both in the same change (DS-077).",
     "CLI parity is per item: every GUI list editor exposes dsctl add/update/delete/move commands. Whole-document apply --data is bulk/recovery only, never sufficient for list parity (ADR 0005).",
     "Niri layout overrides reuse NiriLayoutPart model/validation/applier for outputs and named workspaces; workspace overrides reject insert-hint and empty-workspace-above-first; CLI exposes item JSON and nested outputs.<name>.layout / workspaces.<name>.layout scalar paths; GUI renders all layout-part fields with clear-override actions.",
-    "Niri recent-windows binds use Option<Vec<NiriRecentWindowBind>> so absence preserves upstream defaults and Some(empty) models an explicit binds {} block; CLI per-item kind recent-windows-binds and GUI list editor cover key/action/scope/filter/allow-inhibiting/title; unsupported standard bind props and unknown bind forms stay unmanaged or are rejected clearly."
+    "Niri recent-windows binds use Option<Vec<NiriRecentWindowBind>> so absence preserves upstream defaults and Some(empty) models an explicit binds {} block; CLI per-item kind recent-windows-binds and GUI list editor cover key/action/scope/filter/allow-inhibiting/title; unsupported standard bind props and unknown bind forms stay unmanaged or are rejected clearly.",
+    "CI image installs Rust under /opt/rustup and /opt/cargo and runs as non-root builder; Makefile and workflows pass host UID/GID and RUSTUP_HOME=/opt/rustup with read-only rootfs/mounts, cap-drop ALL, no-new-privileges."
   ],
   "risks": [
     "AshellValues model can drift from the ashell-validate parser; every Apply runs the binary, drift surfaces as visible rejection, and pins are checksum-verified for manual review.",
@@ -52,7 +53,7 @@
     "The upstream ashell validate command does not exist yet."
   ],
   "next_actions": [
-    "Remaining: performance backlog, Containerfile non-root image rebuild, historical PII rewrite confirmation, Raffi launchers deferred."
+    "Remaining: performance review backlog, historical PII rewrite confirmation, Raffi launchers deferred."
   ],
   "upstream": {
     "ashell": {

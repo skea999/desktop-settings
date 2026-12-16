@@ -2,6 +2,18 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.60.0] — 2026-12-16
+
+### Changed
+
+- `ci/Containerfile` no longer runs as root: the Rust toolchain installs
+  under `/opt/rustup` and `/opt/cargo`, a non-root `builder` user
+  (UID/GID 1000) owns the runtime, and the image defaults to `USER builder`.
+- Makefile and GitHub CI/release containers pass the host non-root UID/GID
+  and set `RUSTUP_HOME=/opt/rustup`; mounted `artifacts/` stay host-owned and
+  existing read-only-rootfs, tmpfs, capability-drop, and no-new-privileges
+  hardening is unchanged.
+
 ## [0.59.1] — 2026-12-16
 
 ### Fixed
