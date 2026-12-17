@@ -42,6 +42,54 @@ NOTICE_ASSET="$DIST/desktop-settings-${VERSION}-third-party-notices.md"
 grep -q '^| Crate | Version | License | Copyright | Repository |$' "$NOTICE_ASSET" ||
   fail "third-party notices header missing"
 grep -q '^| ' "$NOTICE_ASSET" || fail "third-party notices rows missing"
+grep -q '^## Standard license fallbacks$' "$NOTICE_ASSET" ||
+  fail "third-party notices fallback section missing"
+grep -q '^## License texts$' "$NOTICE_ASSET" ||
+  fail "third-party notices license texts section missing"
+grep -q '^| block | 0.1.6 | MIT | MIT |$' "$NOTICE_ASSET" ||
+  fail "third-party notices standard fallback row missing"
+grep -q '^| iced_core | 0.14.0 | MIT |' "$NOTICE_ASSET" ||
+  fail "third-party notices crate row missing"
+grep -qF -- "- \`kdl 6.5.0\`: \`NOTICE\`" "$NOTICE_ASSET" ||
+  fail "third-party notices missing representative crate NOTICE file"
+grep -qF 'Permission is hereby granted, free of charge' "$NOTICE_ASSET" ||
+  fail "third-party notices missing MIT license text"
+grep -qF 'Version 2.0, January 2004' "$NOTICE_ASSET" ||
+  fail "third-party notices missing Apache-2.0 license text"
+grep -qF 'Redistribution and use in source and binary forms' "$NOTICE_ASSET" ||
+  fail "third-party notices missing BSD license text"
+grep -qF "built-in SPDX standard text for \`MIT\`" "$NOTICE_ASSET" ||
+  fail "third-party notices missing standard SPDX fallback attribution"
+
+notice_field() {
+  awk -v label="$1" '
+    index($0, "- " label ": ") == 1 {
+      value = substr($0, length("- " label ": ") + 1)
+      if (value ~ /^[0-9]+$/) print value
+    }
+  ' "$NOTICE_ASSET"
+}
+notice_packages=$(notice_field 'Third-party packages')
+notice_files=$(notice_field 'Packages with shipped license files')
+notice_fallbacks=$(notice_field 'Packages using standard SPDX fallback text')
+notice_texts=$(notice_field 'Unique license texts')
+notice_bytes=$(notice_field 'Total license text bytes')
+for value in "$notice_packages" "$notice_files" "$notice_fallbacks" \
+  "$notice_texts" "$notice_bytes"; do
+  case "$value" in
+  '' | *[!0-9]*) fail "third-party notices summary field missing or invalid" ;;
+  esac
+done
+[ "$notice_packages" -gt 0 ] || fail "third-party notices package count is zero"
+[ $((notice_files + notice_fallbacks)) -eq "$notice_packages" ] ||
+  fail "third-party notices audit counts do not add up"
+[ "$notice_fallbacks" -gt 0 ] ||
+  fail "third-party notices fallback audit count is zero"
+[ "$notice_bytes" -gt 100000 ] ||
+  fail "third-party notices license text payload looks metadata-only"
+notice_headings=$(grep -cF "### License text \`sha256:" "$NOTICE_ASSET" || true)
+[ "$notice_headings" -eq "$notice_texts" ] ||
+  fail "third-party notices license text entry count mismatch"
 
 (cd "$DIST" && sha256sum -c "$PACKAGE.tar.gz.sha256" >/dev/null) ||
   fail "binary tarball checksum mismatch"
@@ -71,9 +119,16 @@ expect_mode "$PKG/LICENSE" 644
 expect_mode "$PKG/NOTICE" 644
 expect_mode "$PKG/UPSTREAM.toml" 644
 expect_mode "$PKG/THIRD-PARTY-NOTICES.md" 644
+expect_mode "$PKG/etc/desktop-settings/config.yaml" 640
+grep -q "^features:" "$PKG/etc/desktop-settings/config.yaml" ||
+  fail "packaged system config missing features map"
+grep -q "legacy_awww: false" "$PKG/etc/desktop-settings/config.yaml" ||
+  fail "packaged system config missing legacy_awww default"
 
 cmp -s "$PKG/bin/dsctl" "$PKG/libexec/desktop-settings-privileged" ||
   fail "privileged helper copy differs from dsctl"
+cmp -s "$PKG/THIRD-PARTY-NOTICES.md" "$NOTICE_ASSET" ||
+  fail "bundled third-party notices differ from release asset"
 
 for binary in desktop-settings dsctl ashell-validate veila-validate stasis-validate; do
   output=$("$PKG/bin/$binary" --version)

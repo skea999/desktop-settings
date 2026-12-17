@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use super::apps;
 use super::color::{contrast_on, mix, rgb_decimal, without_alpha};
 use super::cosmic;
+use super::libreoffice;
 use super::write::{
     merge_filesystems, merge_ini, mkdir_under_home, read_under_home, write_under_home,
 };
@@ -78,6 +79,7 @@ fn write_target(
         ThemingTarget::Kde => kde(home, show_minimize, snap),
         ThemingTarget::Flatpak => flatpak(home),
         ThemingTarget::Cosmic => cosmic::write(home, snap),
+        ThemingTarget::Libreoffice => libreoffice::write(home, snap),
         ThemingTarget::Environment => environment(home, snap, qt5_ready, qt6_ready),
         ThemingTarget::Portal => Ok(Applied::Kept(
             "settings portal derives color/font from the GTK/Qt/KDE layers".to_string(),
@@ -177,20 +179,13 @@ fn gtk_settings(
     let css_path = dir.join("gtk.css");
     let gtk4 = dir_name == "gtk-4.0";
     let existing_css = read_under_home(home, &css_path)?;
-    let mut note = if !existing_css.trim().is_empty() && !existing_css.contains(CSS_MARKER) {
+    let note = if !existing_css.trim().is_empty() && !existing_css.contains(CSS_MARKER) {
         "settings.ini written; custom gtk.css preserved (no marker)".to_string()
     } else {
         let css_body = gtk_css(snap, gtk4);
         write_under_home(home, &css_path, css_body.as_bytes())?;
         "settings.ini + gtk.css written".to_string()
     };
-    if dir_name == "gtk-3.0"
-        && home
-            .join(".config/libreoffice/4/user/registrymodifications.xcu")
-            .is_file()
-    {
-        note.push_str("; LibreOffice registrymodifications.xcu preserved (no safe merge)");
-    }
     Ok(Applied::Wrote(note))
 }
 

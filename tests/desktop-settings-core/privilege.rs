@@ -49,6 +49,14 @@ fn mode(path: &Path) -> u32 {
     fs::metadata(path).expect("metadata").permissions().mode() & 0o777
 }
 
+fn backup_count(directory: &Path) -> usize {
+    fs::read_dir(directory)
+        .expect("read backup directory")
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_name().to_string_lossy().contains("backup"))
+        .count()
+}
+
 fn greetd_document(command: &str) -> String {
     format!(
         "[terminal]\nvt = 1\n\n[default_session]\ncommand = \"{command}\"\nuser = \"greeter\"\n"
@@ -97,11 +105,7 @@ fn privileged_apply_verifies_validates_and_writes() {
     .expect("privileged apply");
 
     assert_eq!(fs::read_to_string(&fixture.target).unwrap(), proposed_text);
-    let backups = fs::read_dir(&fixture.root)
-        .unwrap()
-        .filter_map(Result::ok)
-        .filter(|entry| entry.file_name().to_string_lossy().contains("backup"))
-        .count();
+    let backups = backup_count(&fixture.root);
     assert!(backups >= 1, "backup missing");
 
     // External changes are refused.
@@ -567,6 +571,10 @@ fn polkit_policy_targets_installed_helper() {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/org.desktop-settings.policy");
     let policy = fs::read_to_string(&policy_path).expect("read polkit policy");
     assert!(policy.contains("org.desktop-settings.privileged-apply"));
+    assert!(
+        policy.contains("system configuration"),
+        "policy describes system feature configuration"
+    );
     assert!(policy.contains(&format!(
         "<annotate key=\"org.freedesktop.policykit.exec.path\">{}</annotate>",
         helper_path().display()
@@ -757,6 +765,7 @@ fn helper_rejects_semantically_invalid_greetd_and_regreet_drafts() {
         let target = directory.join(match component {
             PrivilegedComponent::Greetd => "config.toml",
             PrivilegedComponent::Regreet => "regreet.toml",
+            PrivilegedComponent::Settings => "config.yaml",
         });
         let original = directory.join("original.tmp");
         let proposed = directory.join("proposed.tmp");
@@ -775,4 +784,145 @@ fn helper_rejects_semantically_invalid_greetd_and_regreet_drafts() {
         .expect_err("invalid semantic draft must fail");
         assert_eq!(error, "invalid configuration: parse error", "{name}");
     }
+}
+
+#[test]
+fn helper_settings_component_name_and_args_are_allowed() {
+    assert_eq!(
+        PrivilegedComponent::parse("settings"),
+        Some(PrivilegedComponent::Settings)
+    );
+    assert_eq!(PrivilegedComponent::Settings.name(), "settings");
+    let valid = [
+        "privileged-apply",
+        "--component",
+        "settings",
+        "--target",
+        "/etc/desktop-settings/config.yaml",
+        "--original",
+        "/tmp/original",
+        "--proposed",
+        "/tmp/proposed",
+    ];
+    helper_args_allowed(valid).expect("settings helper args are allowed");
+}
+
+#[test]
+fn settings_privileged_apply_creates_0640_preserves_mode_and_validates() {
+    let directory = root("settings-apply");
+    let target = directory.join("config.yaml");
+    let original = directory.join("original.tmp");
+    let proposed = directory.join("proposed.tmp");
+    fs::write(&original, b"").expect("write empty original");
+    let first = b"features:\n  legacy_awww: true\n";
+    fs::write(&proposed, first).expect("write first proposal");
+    let uid = owner(&original);
+
+    privileged_apply_in(
+        &directory,
+        PrivilegedComponent::Settings,
+        &target,
+        &original,
+        &proposed,
+        false,
+        uid,
+    )
+    .expect("create system config");
+    assert_eq!(mode(&target), 0o640);
+    assert_eq!(fs::read(&target).unwrap(), first);
+
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).expect("set existing mode");
+    let second = b"features:\n  legacy_awww: true\n  niri: false\n";
+    fs::write(&original, first).expect("write previous original");
+    fs::write(&proposed, second).expect("write second proposal");
+    privileged_apply_in(
+        &directory,
+        PrivilegedComponent::Settings,
+        &target,
+        &original,
+        &proposed,
+        false,
+        uid,
+    )
+    .expect("update system config");
+    assert_eq!(mode(&target), 0o600, "existing mode preserved");
+    assert_eq!(fs::read(&target).unwrap(), second);
+    let backups = backup_count(&directory);
+    assert!(backups >= 1, "backup missing");
+
+    // External changes are refused.
+    fs::write(&target, b"features:\n  legacy_awww: false\n").expect("external change");
+    let error = privileged_apply_in(
+        &directory,
+        PrivilegedComponent::Settings,
+        &target,
+        &original,
+        &proposed,
+        false,
+        uid,
+    )
+    .expect_err("external change rejected");
+    assert!(error.contains("changed on disk"), "{error}");
+
+    // Invalid YAML is refused even with overwrite.
+    fs::write(&target, second).expect("restore target");
+    let invalid = directory.join("invalid.tmp");
+    fs::write(&invalid, b"features:\n  ashell: nope\n").expect("write invalid");
+    let error = privileged_apply_in(
+        &directory,
+        PrivilegedComponent::Settings,
+        &target,
+        &original,
+        &invalid,
+        true,
+        uid,
+    )
+    .expect_err("invalid YAML rejected");
+    assert_eq!(error, "invalid configuration: parse error");
+    assert_eq!(fs::read(&target).unwrap(), second);
+
+    // Targets outside /etc/desktop-settings (or the test root) are refused.
+    let outside = directory.join("other.yaml");
+    fs::write(&outside, first).expect("write outside target");
+    let error = privileged_apply_in(
+        &directory,
+        PrivilegedComponent::Settings,
+        &outside,
+        &original,
+        &proposed,
+        true,
+        uid,
+    )
+    .expect_err("outside target rejected");
+    assert!(error.contains("refusing"), "{error}");
+}
+
+#[test]
+fn settings_privileged_apply_rejects_symlink_target() {
+    let directory = root("settings-symlink");
+    let target = directory.join("config.yaml");
+    let real = directory.join("real.yaml");
+    let original = directory.join("original.tmp");
+    let proposed = directory.join("proposed.tmp");
+    fs::write(&real, b"features:\n  niri: true\n").expect("write real target");
+    fs::write(&original, b"").expect("write original");
+    fs::write(&proposed, b"features:\n  niri: false\n").expect("write proposal");
+    symlink(&real, &target).expect("create target symlink");
+
+    let error = privileged_apply_in(
+        &directory,
+        PrivilegedComponent::Settings,
+        &target,
+        &original,
+        &proposed,
+        true,
+        owner(&original),
+    )
+    .expect_err("symlink target rejected");
+    assert!(error.contains("must not be a symlink"), "{error}");
+    assert_eq!(
+        fs::read(&real).unwrap(),
+        b"features:\n  niri: true\n",
+        "symlink target stays untouched"
+    );
 }

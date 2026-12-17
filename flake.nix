@@ -94,7 +94,7 @@
       };
       desktop-settings = pkgs.rustPlatform.buildRustPackage {
         pname = "desktop-settings";
-        version = "0.66.0";
+        version = "0.67.0";
         inherit src;
 
         cargoLock.lockFile = ./Cargo.lock;
@@ -117,7 +117,7 @@
 
         installPhase = ''
           runHook preInstall
-          mkdir -p $out/bin $out/libexec $out/share/applications \
+          mkdir -p $out/bin $out/libexec $out/etc/desktop-settings $out/share/applications \
             $out/share/icons/hicolor/scalable/apps \
             $out/share/polkit-1/actions \
             $out/share/doc/desktop-settings
@@ -139,6 +139,8 @@
             $out/share/icons/hicolor/scalable/apps/desktop-settings.svg
           install -m644 assets/org.desktop-settings.policy \
             $out/share/polkit-1/actions/
+          install -m644 assets/desktop-settings-config.yaml \
+            $out/etc/desktop-settings/config.yaml
           install -m644 README.md LICENSE NOTICE UPSTREAM.toml \
             "$TMPDIR/THIRD-PARTY-NOTICES.md" \
             $out/share/doc/desktop-settings/

@@ -23,6 +23,7 @@ mod apps;
 mod ashell;
 mod color;
 mod cosmic;
+mod libreoffice;
 mod write;
 
 /// Stable source name for the Ashell palette.
@@ -69,11 +70,12 @@ pub enum ThemingTarget {
     Cava,
     Electron,
     Galculator,
+    Libreoffice,
 }
 
 impl ThemingTarget {
     /// Every target, in display order.
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 21] = [
         Self::Gtk3,
         Self::Gtk4,
         Self::Gtk2,
@@ -94,6 +96,7 @@ impl ThemingTarget {
         Self::Cava,
         Self::Electron,
         Self::Galculator,
+        Self::Libreoffice,
     ];
 
     /// Stable wire/audit name.
@@ -119,6 +122,7 @@ impl ThemingTarget {
             Self::Cava => "cava",
             Self::Electron => "electron",
             Self::Galculator => "galculator",
+            Self::Libreoffice => "libreoffice",
         }
     }
 }
@@ -442,6 +446,31 @@ pub fn target_statuses_with(home: &Path, exists: &dyn Fn(&str) -> bool) -> Vec<T
         } else {
             TargetStatus::unavailable(ThemingTarget::Galculator, "galculator not installed")
         },
+        {
+            let native = has(libreoffice::PROFILE_DIRS[0]);
+            let flatpak = has(libreoffice::PROFILE_DIRS[1]);
+            if native && flatpak {
+                TargetStatus::available(
+                    ThemingTarget::Libreoffice,
+                    "~/.config/libreoffice/4/user + Flatpak registrymodifications.xcu",
+                )
+            } else if native {
+                TargetStatus::available(
+                    ThemingTarget::Libreoffice,
+                    "~/.config/libreoffice/4/user/registrymodifications.xcu",
+                )
+            } else if flatpak {
+                TargetStatus::available(
+                    ThemingTarget::Libreoffice,
+                    "~/.var/app/org.libreoffice.LibreOffice/.config/libreoffice/4/user/registrymodifications.xcu",
+                )
+            } else {
+                TargetStatus::unavailable(
+                    ThemingTarget::Libreoffice,
+                    "no LibreOffice profile (~/.config/libreoffice/4/user)",
+                )
+            }
+        },
     ];
     statuses.sort_by_key(|status| {
         ThemingTarget::ALL
@@ -628,6 +657,13 @@ pub fn escape_lua_string_for_test(value: &str) -> String {
 #[must_use]
 pub fn escape_ron_string_for_test(value: &str) -> String {
     cosmic::escape_ron(value)
+}
+
+/// XML text/attribute escaping, exposed for tests.
+#[doc(hidden)]
+#[must_use]
+pub fn escape_xml_for_test(value: &str) -> String {
+    libreoffice::escape_xml(value)
 }
 
 /// Resolve and validate the current user's home directory.

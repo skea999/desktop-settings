@@ -454,9 +454,10 @@ Deferred: no new review deferrals; existing open gaps remain listed below.
 ## FeralOS delivery package 3 (completed)
 
 - [x] Keep legacy awww/Niri startup-entry integration intact but disabled by
-  default as if `awww` were absent; detection, legacy GUI visibility, and
-  `dsctl awww` are gated behind the documented
-  `DESKTOP_SETTINGS_LEGACY_AWWW=1` opt-in, with clear refusal when disabled.
+  default; detection, legacy GUI visibility, and `dsctl awww` are gated behind
+  `features.legacy_awww: true` in `/etc/desktop-settings/config.yaml`
+  (default false; the previous `DESKTOP_SETTINGS_LEGACY_AWWW` environment
+  variable was removed), with clear refusal when disabled.
 - [x] Add the default FeralOS awww-session component/section detected from
   `awww` on `PATH` without requiring Niri or legacy markers. GUI image
   path/picker, confirmation, pending/error/notice state, and worker execution
@@ -475,6 +476,41 @@ Deferred: no new review deferrals; existing open gaps remain listed below.
   preserved/deferred LibreOffice merge; update CLI theming tests to expect
   COSMIC and Wezterm written.
 
+## System feature configuration (completed)
+
+- [x] Add `desktop-settings-core::system_config` for fixed root-owned
+  `/etc/desktop-settings/config.yaml`: YAML `features:` booleans for ashell,
+  niri, greetd, regreet, veila, stasis, raffi, awww_session, legacy_awww,
+  theming, and applications (all true by default except legacy_awww false),
+  safe missing defaults, strict real-path regular/no-symlink/size/mode/owner
+  checks, clear parse errors, comment/unknown-key/ordering-preserving
+  line edits, canonical rendering, and direct atomic/backup apply with pkexec
+  fallback when the parent is not writable.
+- [x] Remove `DESKTOP_SETTINGS_LEGACY_AWWW` and env gating; Detection loads
+  feature flags and falls back to defaults with a surfaced error; disabled
+  features make components unavailable, hide GUI sections, and make CLI
+  commands refuse with clear messages while raw detection keeps binary paths.
+  Add optional `--settings-config PATH` overrides (GUI Args, CLI global,
+  `PathOverrides`/`ConfigPaths`) without an environment variable.
+- [x] Extend `PrivilegedComponent` with `settings` targeting fixed
+  `/etc/desktop-settings/config.yaml` under allowed root
+  `/etc/desktop-settings`: helper allowlist, YAML validation, missing-original
+  creation, external-change checks, `0640` new files, preserved existing modes,
+  backups/atomic replace, symlink/non-regular refusal, and updated polkit policy
+  text.
+- [x] Add always-visible GUI Settings section listing all known features with
+  labels/descriptions (en-US/it-IT), config path, load error, Reload, Save
+  confirmation, worker pending/error/notice states, and post-save detection/
+  sidebar/theming refresh without restart (falling back to Overview when the
+  active section becomes disabled; accessible with every feature disabled).
+- [x] Add CLI parity `dsctl settings show [--json]`, `dsctl settings set
+  <feature> <true|false>`, global `--settings-config PATH`, unknown-feature/bool
+  validation, per-feature gating across component/theming/apps/awww commands,
+  and updated legacy awww fixtures/config tests.
+- [x] Add `assets/desktop-settings-config.yaml` commented default asset,
+  `docs/system-settings.md`, and update README/PROJECT/TODO/CHANGELOG/coverage
+  docs. Packaging wiring of the asset remains for the release/APKBUILD pass.
+
 ## FeralOS validator extraction (completed)
 
 - [x] Add standalone `src/veila-validate` and `src/stasis-validate` crates and
@@ -491,8 +527,15 @@ Deferred: no new review deferrals; existing open gaps remain listed below.
 - [x] Install the new validator binaries in release tarballs, smoke tests,
   `verify.sh`, and the Nix flake; add `docs/validators.md` with
   not-extracted validator decisions.
-- [ ] Bump and upload the FeralOS `desktop-settings` APKBUILD for the next
-  release (existing reference pin remains older; release tag not bumped here).
+- [x] System feature YAML `/etc/desktop-settings/config.yaml` with Settings
+  page/CLI/privileged writes, default asset packaged in tarball/Nix/APKBUILD,
+  and `DESKTOP_SETTINGS_LEGACY_AWWW` removed.
+- [x] LibreOffice theming destination implemented via marker-owned
+  `registrymodifications.xcu` ColorScheme XML (native + Flatpak profiles).
+- [x] Full third-party license-text bundle generated with SHA-256 dedup,
+  crate-source license files, and SPDX fallbacks; packaged in release/Nix/smoke.
+- [x] FeralOS `desktop-settings` APKBUILD updated for the new release and
+  installed artifacts including the system feature YAML.
 
 ## Known gaps (open)
 
@@ -522,11 +565,6 @@ Deferred: no new review deferrals; existing open gaps remain listed below.
   guarantees. Fluent bundle caching, single-pass path detection, and bounded
   CI Cargo download caching are complete above. Track with benchmarks before
   changing behavior.
-- **Third-party license texts.** Generated `THIRD-PARTY-NOTICES.md` records
-  crate versions, license expressions, author/copyright metadata, and
-  repositories from the locked Cargo metadata, but full third-party license
-  texts are not vendored or bundled. This is a documented pre-release gap; do
-  not treat the compact metadata bundle as complete license-text compliance.
 - **Historical PII rewrite.** Old git blobs still contain a personal email and
   local path; current tree is clean. Rewriting all refs/tags and force-pushing
   requires explicit maintainer confirmation.

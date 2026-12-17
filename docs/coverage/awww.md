@@ -1,14 +1,17 @@
 # awww coverage
 
 Upstream: current awww. Status: **action-only** (FeralOS awww session by
-default; legacy Niri startup-entry integration is explicit opt-in).
+default; legacy Niri startup-entry integration is config-gated).
 
-awww has no configuration file. There are two independent flows.
+awww has no configuration file. There are two independent flows, each controlled
+by a boolean in `/etc/desktop-settings/config.yaml` (see
+[system-settings.md](../system-settings.md)).
 
 ## FeralOS awww session (default)
 
+- Feature flag: `features.awww_session` (default `true`).
 - Detection: `awww` executable on `PATH`; it does not require Niri or any
-  legacy startup marker, and it is independent of the legacy opt-in.
+  legacy startup marker, and it is independent of the legacy feature flag.
 - GUI section: `FeralOS awww` sidebar section with image path input, guided
   image picker (reset directory/entries from the current path or home, clears
   stale errors, and renders errors through the `awww-session-error` key),
@@ -32,14 +35,19 @@ awww has no configuration file. There are two independent flows.
 - Image paths are canonicalized to regular absolute files; directories,
   missing files, and leading-hyphen filenames are handled safely with `--`.
 
-## Legacy awww/Niri integration (opt-in)
+## Legacy awww/Niri integration (config-gated)
 
-The legacy flow is preserved intact but disabled by default as if `awww` were
-absent. Set `DESKTOP_SETTINGS_LEGACY_AWWW=1` to enable detection, the legacy
-GUI section, and `dsctl awww`.
+The legacy flow is preserved intact but disabled by default: enable
+`features.legacy_awww: true` in `/etc/desktop-settings/config.yaml` from the
+Settings page or with `dsctl settings set legacy_awww true` (the previous
+`DESKTOP_SETTINGS_LEGACY_AWWW` environment variable was removed). Without the
+flag, legacy availability is false as if `awww` were absent for legacy
+UI/CLI, while raw detection still reports the `awww` binary on `PATH`.
 
-- Legacy detection requires `awww` on `PATH` with the opt-in enabled; the GUI
-  section is also hidden unless `niri` is available.
+- Legacy availability requires `awww` on `PATH` plus
+  `features.legacy_awww: true`; the GUI section is also hidden unless `niri` is
+  available. `dsctl detect` reports the binary path and `awww available:
+  disabled` when the flag is false.
 - The legacy GUI flow provides a picker and direct path entry, validates and
   persists the Niri startup entry before running `awww img`, and reports
   external-change confirmations, validation failures before runtime, and
@@ -50,16 +58,20 @@ GUI section, and `dsctl awww`.
   entries add `awww-daemon` plus the image entry; removal deletes every
   matching wallpaper and daemon entry.
 - CLI: `dsctl awww --image PATH [--config PATH] [--overwrite]` and
-  `dsctl awww --remove`; without `DESKTOP_SETTINGS_LEGACY_AWWW=1` the command
-  refuses with a clear opt-in message and touches nothing.
+  `dsctl awww --remove`; while `features.legacy_awww` is false (or overridden
+  by `--settings-config PATH`) the command refuses with a clear message naming
+  the config path and `legacy_awww` and touches nothing.
 
 ## Tests
 
-Core detection matrix, wallpaper marker, GUI confirmation/pending/error and
-marker behavior, CLI success/error/JSON/refusal paths, Niri startup rewriting,
-and i18n parity are covered by fixtures using a fake `awww` binary that logs
-`img --` invocations and can fail on demand. FeralOS awww-session tests verify
-Niri config stays untouched.
+Core detection matrix, system-config parsing/edits/safety/apply, privileged
+settings helper validation/creation/mode checks, GUI Settings page
+toggle/confirm/worker/reload/error/all-disabled flows, legacy feature gating,
+wallpaper marker, GUI confirmation/pending/error and marker behavior, CLI
+settings `show`/`set`/override and success/error/JSON/refusal paths, Niri
+startup rewriting, and i18n parity are covered by fixtures using a fake `awww`
+binary that logs `img --` invocations and can fail on demand. FeralOS
+awww-session tests verify Niri config stays untouched.
 
 Missing: image thumbnails and transition controls. Both are optional UX, not
 configuration coverage.

@@ -45,6 +45,27 @@ fn defaults_follow_the_config_home() {
     assert_eq!(paths.veila, Path::new("/xdg/veila/config.toml"));
     assert_eq!(paths.stasis, Path::new("/xdg/stasis/stasis.rune"));
     assert_eq!(paths.raffi, Path::new("/xdg/raffi/raffi.yaml"));
+    assert_eq!(
+        paths.settings_config,
+        PathBuf::from("/etc/desktop-settings/config.yaml")
+    );
+}
+
+#[test]
+fn settings_config_override_replaces_only_system_path() {
+    let overrides = PathOverrides {
+        settings_config: Some(PathBuf::from("/custom/config.yaml")),
+        ..PathOverrides::default()
+    };
+    let paths = ConfigPaths::from_dirs(
+        Some(Path::new("/xdg")),
+        Some(Path::new("/home/u")),
+        &overrides,
+    )
+    .expect("resolve settings override");
+
+    assert_eq!(paths.settings_config, PathBuf::from("/custom/config.yaml"));
+    assert_eq!(paths.ashell, Path::new("/xdg").join(ASHELL_CONFIG));
 }
 
 #[test]
@@ -57,6 +78,7 @@ fn overrides_replace_only_their_component() {
         veila: None,
         stasis: None,
         raffi: None,
+        settings_config: None,
     };
     let paths = ConfigPaths::from_dirs(
         Some(Path::new("/xdg")),

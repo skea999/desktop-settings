@@ -1,0 +1,292 @@
+//! System feature configuration parsing, lossless edits, and direct apply.
+
+use std::fs;
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+use std::path::{Path, PathBuf};
+
+use desktop_settings_core::system_config::{
+    Feature, SYSTEM_CONFIG_PATH, SystemConfig, SystemConfigApplyError, SystemConfigError,
+    apply_system_config, load_file, load_file_strict, update_feature, update_features,
+};
+
+fn fixture_dir(name: &str) -> PathBuf {
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("system-config")
+        .join(format!("{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).expect("create fixture dir");
+    root
+}
+
+fn mode(path: &Path) -> u32 {
+    fs::metadata(path).expect("metadata").permissions().mode() & 0o777
+}
+
+#[test]
+fn missing_file_uses_safe_defaults() {
+    let root = fixture_dir("missing");
+    let path = root.join("config.yaml");
+
+    let loaded = load_file(&path).expect("missing config loads defaults");
+    assert_eq!(loaded.path, path);
+    assert!(loaded.source.is_empty());
+    assert_eq!(loaded.config, SystemConfig::defaults());
+    for feature in Feature::ALL {
+        assert_eq!(
+            loaded.config.enabled(feature),
+            feature != Feature::LegacyAwww,
+            "default for {}",
+            feature.key()
+        );
+    }
+    assert!(!loaded.config.enabled(Feature::LegacyAwww));
+    assert!(loaded.config.enabled(Feature::AwwwSession));
+    assert!(loaded.config.enabled(Feature::Theming));
+    assert!(loaded.config.enabled(Feature::Applications));
+    assert_eq!(SYSTEM_CONFIG_PATH, "/etc/desktop-settings/config.yaml");
+
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn parse_known_features_and_preserve_unknown() {
+    let source = "# top comment\ncustom:\n  nested: [1, 2]\nfeatures:\n  ashell: false\n  legacy_awww: true\n  future_feature: true\n  niri: true # keep\nother: value\n";
+    let config = SystemConfig::parse(source).expect("parse config");
+
+    assert!(!config.enabled(Feature::Ashell));
+    assert!(config.enabled(Feature::Niri));
+    assert!(config.enabled(Feature::LegacyAwww));
+    assert!(config.enabled(Feature::Stasis));
+    assert_eq!(config.features().len(), Feature::ALL.len());
+}
+
+#[test]
+fn parse_rejects_bad_yaml_types_and_roots() {
+    let invalid_yaml = SystemConfig::parse("features: [unterminated\n").expect_err("bad YAML");
+    assert!(invalid_yaml.to_string().contains("invalid YAML"));
+
+    let root_scalar = SystemConfig::parse("just a string\n").expect_err("root scalar");
+    assert!(root_scalar.to_string().contains("root must be a mapping"));
+
+    let features_list = SystemConfig::parse("features:\n  - ashell\n").expect_err("features list");
+    assert!(
+        features_list
+            .to_string()
+            .contains("features` must be a mapping")
+    );
+
+    let non_bool = SystemConfig::parse("features:\n  ashell: maybe\n").expect_err("non-bool");
+    assert!(non_bool.to_string().contains("ashell"));
+    assert!(non_bool.to_string().contains("true or false"));
+
+    let multi = SystemConfig::parse("features:\n  ashell: true\n---\nfeatures:\n  niri: false\n")
+        .expect_err("multiple docs");
+    assert!(multi.to_string().contains("multiple YAML documents"));
+
+    let empty = SystemConfig::parse("# comment only\n").expect("empty config");
+    assert_eq!(empty, SystemConfig::defaults());
+
+    let no_features = SystemConfig::parse("custom:\n  value: 1\n").expect("no features");
+    assert_eq!(no_features, SystemConfig::defaults());
+}
+
+#[test]
+fn update_feature_preserves_comments_unknown_keys_and_order() {
+    let source = "# headline\ncustom:\n  nested:\n    keep: true\nextra: value\nfeatures:\n  # feature docs\n  ashell: true # inline comment\n  niri: true\n  future_feature: mystery\n  legacy_awww: false\ntrailer: 42\n";
+    let rendered = update_feature(source, Feature::Ashell, false).expect("update ashell");
+    assert!(rendered.starts_with("# headline\ncustom:\n  nested:\n    keep: true\nextra: value\nfeatures:\n  # feature docs\n  ashell: false # inline comment\n  niri: true\n  future_feature: mystery\n  legacy_awww: false\ntrailer: 42\n"), "{rendered}");
+
+    let rendered = update_feature(&rendered, Feature::LegacyAwww, true).expect("update legacy");
+    assert!(rendered.contains("  legacy_awww: true\n"), "{rendered}");
+    assert!(rendered.contains("future_feature: mystery"));
+    assert!(rendered.contains("trailer: 42"));
+
+    let config = SystemConfig::parse(&rendered).expect("parse updated");
+    assert!(!config.enabled(Feature::Ashell));
+    assert!(config.enabled(Feature::LegacyAwww));
+}
+
+#[test]
+fn update_feature_appends_missing_key_with_existing_indent() {
+    let source = "features:\n    ashell: true\n    niri: true\n\n# trailing comment\nother: 1\n";
+    let rendered = update_feature(source, Feature::LegacyAwww, true).expect("append feature");
+    assert!(
+        rendered.contains("    ashell: true\n    niri: true\n    legacy_awww: true\n"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("# trailing comment\nother: 1\n"),
+        "{rendered}"
+    );
+    let config = SystemConfig::parse(&rendered).expect("parse");
+    assert!(config.enabled(Feature::LegacyAwww));
+
+    let empty_rendered = update_feature("", Feature::LegacyAwww, true).expect("empty source");
+    assert!(empty_rendered.contains("features:\n  legacy_awww: true\n"));
+    assert_eq!(SystemConfig::parse(&empty_rendered).unwrap(), {
+        let mut config = SystemConfig::defaults();
+        config.set(Feature::LegacyAwww, true);
+        config
+    });
+
+    let other = update_feature("custom: true\n", Feature::Niri, false).expect("append features");
+    assert!(other.starts_with("custom: true\nfeatures:\n  niri: false\n"));
+
+    let flow =
+        update_feature("features: { ashell: true }\n", Feature::Niri, false).expect("flow map");
+    assert!(flow.contains("niri: false"), "{flow}");
+    let flow_empty =
+        update_feature("features: {}\n", Feature::LegacyAwww, true).expect("empty flow map");
+    assert!(flow_empty.contains("legacy_awww: true"), "{flow_empty}");
+}
+
+#[test]
+fn update_features_applies_only_changed_flags() {
+    let source = "# keep\nfeatures:\n  ashell: true\n  niri: true\n";
+    let mut target = SystemConfig::parse(source).unwrap();
+    target.set(Feature::Ashell, false);
+    target.set(Feature::LegacyAwww, true);
+    let rendered = update_features(source, &target).expect("update multiple");
+    let config = SystemConfig::parse(&rendered).expect("parse");
+    assert!(!config.enabled(Feature::Ashell));
+    assert!(config.enabled(Feature::LegacyAwww));
+    assert!(rendered.contains("# keep\nfeatures:\n  ashell: false\n  niri: true\n"));
+    assert_eq!(
+        update_features(source, &SystemConfig::parse(source).unwrap()).unwrap(),
+        source
+    );
+}
+
+#[test]
+fn load_file_enforces_file_safety_checks() {
+    let root = fixture_dir("safety");
+    let target = root.join("config.yaml");
+    fs::write(&target, "features:\n  legacy_awww: true\n").expect("write target");
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o640)).expect("chmod target");
+    let loaded = load_file(&target).expect("load safe override");
+    assert!(loaded.config.enabled(Feature::LegacyAwww));
+
+    let link = root.join("link.yaml");
+    symlink(&target, &link).expect("create symlink");
+    let error = load_file(&link).expect_err("symlink rejected");
+    assert!(
+        matches!(error, SystemConfigError::Symlink { .. }),
+        "{error}"
+    );
+
+    let directory = root.join("dir.yaml");
+    fs::create_dir(&directory).expect("create dir");
+    let error = load_file(&directory).expect_err("directory rejected");
+    assert!(
+        matches!(error, SystemConfigError::NotRegular { .. }),
+        "{error}"
+    );
+
+    let writable = root.join("writable.yaml");
+    fs::write(&writable, "features: {}\n").expect("write writable");
+    fs::set_permissions(&writable, fs::Permissions::from_mode(0o666)).expect("chmod writable");
+    let error = load_file(&writable).expect_err("writable rejected");
+    assert!(
+        matches!(error, SystemConfigError::Writable { .. }),
+        "{error}"
+    );
+
+    let oversized = root.join("large.yaml");
+    let file = fs::File::create(&oversized).expect("create large");
+    file.set_len(desktop_settings_core::fs::guard::MAX_CONFIG_BYTES + 1)
+        .expect("extend large");
+    let error = load_file(&oversized).expect_err("oversized rejected");
+    assert!(
+        matches!(error, SystemConfigError::TooLarge { .. }),
+        "{error}"
+    );
+
+    let bad_utf8 = root.join("bad-utf8.yaml");
+    fs::write(&bad_utf8, [0xff, 0xfe]).expect("write bad utf8");
+    fs::set_permissions(&bad_utf8, fs::Permissions::from_mode(0o640)).expect("chmod bad utf8");
+    let error = load_file(&bad_utf8).expect_err("bad utf8 rejected");
+    assert!(
+        matches!(error, SystemConfigError::NotUtf8 { .. }),
+        "{error}"
+    );
+
+    let parsed_error = {
+        let invalid = root.join("invalid.yaml");
+        fs::write(&invalid, "features:\n  ashell: nope\n").expect("write invalid");
+        fs::set_permissions(&invalid, fs::Permissions::from_mode(0o640)).expect("chmod invalid");
+        load_file(&invalid).expect_err("invalid yaml")
+    };
+    assert!(parsed_error.to_string().contains("ashell"));
+    assert!(parsed_error.to_string().contains(&target_contains(&root)));
+
+    if fs::metadata(&target).unwrap().uid() != 0 {
+        let error = load_file_strict(&target).expect_err("non-root owner rejected");
+        assert!(matches!(error, SystemConfigError::Owner { .. }), "{error}");
+    }
+
+    let _ = fs::remove_dir_all(root);
+}
+
+fn target_contains(root: &Path) -> String {
+    root.display().to_string()
+}
+
+#[test]
+fn default_asset_parses_and_matches_defaults() {
+    let asset =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/desktop-settings-config.yaml");
+    let source = fs::read_to_string(asset).expect("read default asset");
+    let config = SystemConfig::parse(&source).expect("parse default asset");
+    assert_eq!(config, SystemConfig::defaults());
+    assert_eq!(config.render(), SystemConfig::defaults().render());
+    assert!(source.contains("#"));
+}
+
+#[test]
+fn direct_apply_creates_with_0640_backs_up_and_preserves_mode() {
+    let root = fixture_dir("apply");
+    let path = root.join("config.yaml");
+    let proposed = b"features:\n  legacy_awww: true\n";
+
+    let outcome = apply_system_config(&path, b"", proposed, false).expect("create system config");
+    assert_eq!(fs::read(&path).unwrap(), proposed);
+    assert_eq!(mode(&path), 0o640);
+    assert!(outcome.backup.is_none(), "new file has no backup");
+    assert_eq!(outcome.written, proposed.len());
+
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).expect("chmod existing");
+    let updated = b"features:\n  legacy_awww: true\n  niri: false\n";
+    let outcome =
+        apply_system_config(&path, proposed, updated, false).expect("update system config");
+    assert_eq!(fs::read(&path).unwrap(), updated);
+    assert_eq!(mode(&path), 0o600, "existing mode preserved");
+    let backup = outcome.backup.expect("existing update backs up");
+    assert_eq!(fs::read(backup).unwrap(), proposed);
+
+    let error = apply_system_config(&path, b"stale", updated, false).expect_err("external change");
+    assert!(matches!(error, SystemConfigApplyError::ExternalChange));
+    assert_eq!(fs::read(&path).unwrap(), updated);
+
+    let invalid = b"features:\n  ashell: 1\n";
+    let error = apply_system_config(&path, updated, invalid, false).expect_err("invalid draft");
+    assert!(matches!(
+        error,
+        SystemConfigApplyError::Config(SystemConfigError::Parse(_))
+    ));
+    assert_eq!(fs::read(&path).unwrap(), updated);
+
+    let link = root.join("link.yaml");
+    symlink(&path, &link).expect("create symlink");
+    let error = apply_system_config(&link, updated, updated, false).expect_err("symlink target");
+    assert!(matches!(
+        error,
+        SystemConfigApplyError::Config(SystemConfigError::Symlink { .. })
+    ));
+    assert_eq!(
+        fs::read(&path).unwrap(),
+        updated,
+        "symlink target must stay untouched"
+    );
+
+    let _ = fs::remove_dir_all(root);
+}

@@ -59,6 +59,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 toml.workspace = true
 toml_edit.workspace = true
+yaml-rust2.workspace = true
 
 [lints]
 workspace = true
@@ -74,3 +75,7 @@ path = "../../tests/desktop-settings-core/wallpaper.rs"
 [[test]]
 name = "theming"
 path = "../../tests/desktop-settings-core/theming.rs"
+
+[[test]]
+name = "system_config"
+path = "../../tests/desktop-settings-core/system_config.rs"

@@ -8,6 +8,7 @@ pub mod paths;
 pub mod prefs;
 pub mod privilege;
 pub mod subprocess;
+pub mod system_config;
 pub mod theming;
 pub mod validate;
 pub mod wallpaper;

@@ -1,6 +1,7 @@
 #!/bin/sh
-# Generate a compact, deterministic third-party dependency notice bundle from
-# Cargo.lock metadata. Full license texts are not vendored.
+# Generate a deterministic third-party dependency notice bundle from locked
+# Cargo metadata plus each crate's extracted license/copyright files (or .crate
+# archive fallback when the registry source directory is absent).
 # Usage: scripts/third-party-notices.sh <output.md>
 set -eu
 

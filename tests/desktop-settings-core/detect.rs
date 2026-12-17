@@ -1,11 +1,19 @@
 //! Detection matrix with fake executable directories.
 
 use std::env;
+use std::ffi::OsStr;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use desktop_settings_core::detect::{Component, Detection, find_executable};
+use desktop_settings_core::system_config::{Feature, SystemConfig};
+
+fn detect_with_legacy(path: &OsStr, legacy_awww: bool) -> Detection {
+    let mut config = SystemConfig::defaults();
+    config.set(Feature::LegacyAwww, legacy_awww);
+    Detection::from_path_var_and_config(path, config)
+}
 
 fn fixture_dir(name: &str) -> PathBuf {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -32,7 +40,7 @@ fn write_executable(path: &Path) {
 #[test]
 fn missing_binaries_are_not_detected() {
     let dir = fixture_dir("missing");
-    let detection = Detection::from_path_var_with_legacy(dir.as_os_str(), false);
+    let detection = detect_with_legacy(dir.as_os_str(), false);
 
     assert!(!detection.is_available(Component::Ashell));
     assert!(!detection.is_available(Component::Niri));
@@ -62,7 +70,7 @@ fn executable_binaries_are_detected() {
     write_executable(&dir.join("raffi"));
     write_executable(&dir.join("awww"));
 
-    let detection = Detection::from_path_var_with_legacy(dir.as_os_str(), false);
+    let detection = detect_with_legacy(dir.as_os_str(), false);
 
     assert_eq!(
         detection.binary(Component::Ashell),
@@ -113,8 +121,8 @@ fn executable_binaries_are_detected() {
     assert!(detection.is_available(Component::Raffi));
     assert_eq!(
         detection.binary(Component::Awww),
-        None,
-        "legacy awww is hidden unless opted in"
+        Some(dir.join("awww").as_path()),
+        "raw awww binary is still detected"
     );
     assert!(!detection.is_available(Component::Awww));
     assert_eq!(
@@ -122,9 +130,9 @@ fn executable_binaries_are_detected() {
         Some(dir.join("awww").as_path())
     );
     assert!(detection.is_available(Component::AwwwSession));
-    assert_eq!(detection.awww, None);
+    assert_eq!(detection.awww, Some(dir.join("awww")));
 
-    let opted_in = Detection::from_path_var_with_legacy(dir.as_os_str(), true);
+    let opted_in = detect_with_legacy(dir.as_os_str(), true);
     assert_eq!(
         opted_in.binary(Component::Awww),
         Some(dir.join("awww").as_path())
@@ -144,7 +152,7 @@ fn ashell_requires_both_binaries() {
     let dir = fixture_dir("ashell-only");
     write_executable(&dir.join("ashell"));
 
-    let detection = Detection::from_path_var_with_legacy(dir.as_os_str(), false);
+    let detection = detect_with_legacy(dir.as_os_str(), false);
 
     assert!(!detection.is_available(Component::Ashell));
     assert!(detection.binary(Component::Ashell).is_some());
@@ -161,13 +169,13 @@ fn veila_and_stasis_require_their_validators() {
     ] {
         let dir = fixture_dir(&format!("{binary}-only"));
         write_executable(&dir.join(binary));
-        let detection = Detection::from_path_var_with_legacy(dir.as_os_str(), false);
+        let detection = detect_with_legacy(dir.as_os_str(), false);
         assert!(!detection.is_available(component));
         assert!(detection.binary(component).is_some());
         assert!(detection.validator(component).is_none());
 
         write_executable(&dir.join(validator));
-        let detection = Detection::from_path_var_with_legacy(dir.as_os_str(), false);
+        let detection = detect_with_legacy(dir.as_os_str(), false);
         assert!(detection.is_available(component));
         assert!(detection.validator(component).is_some());
         fs::remove_dir_all(dir).expect("clean fixture");
@@ -210,7 +218,10 @@ fn path_resolution_preserves_precedence_and_per_binary_matches() {
         detection.binary(Component::Veila),
         Some(second.join("veila").as_path())
     );
-    assert_eq!(detection.binary(Component::Awww), None);
+    assert_eq!(
+        detection.binary(Component::Awww),
+        Some(second.join("awww").as_path())
+    );
     assert_eq!(
         detection.binary(Component::AwwwSession),
         Some(second.join("awww").as_path())
@@ -225,7 +236,7 @@ fn path_resolution_preserves_precedence_and_per_binary_matches() {
     assert!(!detection.is_available(Component::Regreet));
     assert!(!detection.is_available(Component::Stasis));
 
-    let opted_in = Detection::from_path_var_with_legacy(&path, true);
+    let opted_in = detect_with_legacy(&path, true);
     assert_eq!(
         opted_in.binary(Component::Awww),
         Some(second.join("awww").as_path())
@@ -255,7 +266,7 @@ fn path_resolution_preserves_precedence_and_per_binary_matches() {
         find_executable("stasis-validate", &path)
     );
     assert_eq!(detection.raffi, find_executable("raffi", &path));
-    assert_eq!(detection.awww, None);
+    assert_eq!(detection.awww, find_executable("awww", &path));
     assert_eq!(detection.awww_session, find_executable("awww", &path));
     assert_eq!(opted_in.awww, find_executable("awww", &path));
 
@@ -266,13 +277,60 @@ fn path_resolution_preserves_precedence_and_per_binary_matches() {
 fn awww_session_is_detected_without_niri_or_opt_in() {
     let dir = fixture_dir("awww-session-only");
     write_executable(&dir.join("awww"));
-    let detection = Detection::from_path_var_with_legacy(dir.as_os_str(), false);
+    let detection = detect_with_legacy(dir.as_os_str(), false);
 
     assert!(detection.is_available(Component::AwwwSession));
     assert!(detection.niri.is_none());
     assert!(!detection.is_available(Component::Niri));
     assert!(!detection.is_available(Component::Awww));
-    assert_eq!(detection.awww, None);
+    assert_eq!(
+        detection.awww,
+        Some(dir.join("awww")),
+        "raw legacy binary is reported while availability stays gated"
+    );
+
+    fs::remove_dir_all(dir).expect("clean fixture");
+}
+
+#[test]
+fn feature_flags_disable_available_components_and_load_from_settings_path() {
+    let dir = fixture_dir("feature-gating");
+    write_executable(&dir.join("ashell"));
+    write_executable(&dir.join("ashell-validate"));
+    write_executable(&dir.join("niri"));
+    write_executable(&dir.join("awww"));
+    let settings = dir.join("settings.yaml");
+    fs::write(
+        &settings,
+        "features:\n  ashell: false\n  niri: false\n  legacy_awww: true\n",
+    )
+    .expect("write settings");
+    let detection = Detection::from_path_var_with_settings(dir.as_os_str(), &settings);
+
+    assert!(detection.system_config_error().is_none());
+    assert_eq!(detection.system_config_path(), settings.as_path());
+    assert!(detection.binary(Component::Ashell).is_some());
+    assert!(!detection.feature_enabled(Feature::Ashell));
+    assert!(!detection.is_available(Component::Ashell));
+    assert!(!detection.feature_enabled(Feature::Niri));
+    assert!(!detection.is_available(Component::Niri));
+    assert!(detection.feature_enabled(Feature::LegacyAwww));
+    assert!(detection.is_available(Component::Awww));
+    assert!(detection.feature_enabled(Feature::AwwwSession));
+    assert!(detection.is_available(Component::AwwwSession));
+
+    let invalid = dir.join("invalid.yaml");
+    fs::write(&invalid, "features:\n  ashell: not-bool\n").expect("write invalid settings");
+    let fallback = Detection::from_path_var_with_settings(dir.as_os_str(), &invalid);
+    assert!(fallback.system_config_error().is_some());
+    assert_eq!(fallback.system_config, SystemConfig::defaults());
+    assert!(fallback.is_available(Component::Ashell));
+    assert!(!fallback.is_available(Component::Awww));
+
+    let missing = dir.join("absent.yaml");
+    let defaults = Detection::from_path_var_with_settings(dir.as_os_str(), &missing);
+    assert!(defaults.system_config_error().is_none());
+    assert_eq!(defaults.system_config, SystemConfig::defaults());
 
     fs::remove_dir_all(dir).expect("clean fixture");
 }

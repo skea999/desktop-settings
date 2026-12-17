@@ -3,6 +3,8 @@
 use std::env;
 use std::path::{Component, Path, PathBuf};
 
+use crate::system_config::SYSTEM_CONFIG_PATH;
+
 /// Relative path of the ashell config under the XDG config directory.
 pub const ASHELL_CONFIG: &str = "ashell/config.toml";
 
@@ -31,6 +33,7 @@ pub struct PathOverrides {
     pub regreet: Option<PathBuf>,
     pub veila: Option<PathBuf>,
     pub raffi: Option<PathBuf>,
+    pub settings_config: Option<PathBuf>,
 }
 
 /// Resolved config and preferences paths.
@@ -45,6 +48,7 @@ pub struct ConfigPaths {
     pub raffi: PathBuf,
     pub mimeapps: PathBuf,
     pub preferences: PathBuf,
+    pub settings_config: PathBuf,
 }
 
 impl ConfigPaths {
@@ -95,6 +99,10 @@ impl ConfigPaths {
                 .unwrap_or_else(|| config_home.join(RAFFI_CONFIG)),
             mimeapps: config_home.join("mimeapps.list"),
             preferences: config_home.join(PREFERENCES_FILE),
+            settings_config: overrides
+                .settings_config
+                .clone()
+                .unwrap_or_else(|| PathBuf::from(SYSTEM_CONFIG_PATH)),
         })
     }
 }

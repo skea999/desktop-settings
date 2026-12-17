@@ -1,3 +1,14 @@
+## 2026-12-17 — v0.67.0 — YAML feature settings, LibreOffice, full licenses
+
+- Root-owned `/etc/desktop-settings/config.yaml` feature flags replace the
+  `DESKTOP_SETTINGS_LEGACY_AWWW` env variable; always-visible Settings page +
+  CLI show/set + privileged helper target; default YAML asset packaged across
+  tarball/Nix/FeralOS APKBUILD.
+- LibreOffice theming destination added (21 targets) via marker-owned
+  registrymodifications.xcu ColorScheme XML for native and Flatpak profiles.
+- Full third-party license bundle with dedup/SPDX fallbacks integrated into
+  release tarball, asset, smoke test, docs, and Nix package.
+
 ## 2026-12-17 — Unreleased — round-4 review/security hardening
 
 - Hardened Stasis validator (depth limits, linear duplicate detection, no

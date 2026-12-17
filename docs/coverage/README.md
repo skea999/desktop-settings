@@ -21,6 +21,7 @@ The goal is to move every `partial` row to `complete`, one release at a time.
 | awww | current | action-only (FeralOS awww session default; legacy Niri entry opt-in) | [awww.md](awww.md) |
 | XDG defaults | mimeapps spec | complete | [applications.md](applications.md) |
 | theming | ashell `[appearance]` palette | complete (LibreOffice safe merge deferred; existing registry preserved) | [theming.md](theming.md) |
+| System feature config | `/etc/desktop-settings/config.yaml` | complete (Settings GUI + `dsctl settings` + privileged helper) | [system-settings.md](../system-settings.md) |
 
 Dependency duplicate audit: [dependency-duplicates.md](dependency-duplicates.md).
 

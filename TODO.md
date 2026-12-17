@@ -35,7 +35,8 @@ needs automated tests and a passing hardened container gate.
 
 - [x] Keep legacy awww/Niri startup-entry integration in code and tests.
 - [x] Disable legacy awww by default: hidden/unavailable as if `awww` is absent,
-  behind an explicit documented opt-in (`DESKTOP_SETTINGS_LEGACY_AWWW=1`).
+  gated by `features.legacy_awww: true` in the system YAML configuration
+  (`/etc/desktop-settings/config.yaml`).
 - [x] Add new FeralOS awww section for `awww-session`:
   - [x] detect `awww` on `PATH` with no Niri requirement and independent of the
     legacy opt-in;
@@ -116,6 +117,32 @@ needs automated tests and a passing hardened container gate.
 - [ ] Final release gate/tag/APKBUILD finalization (remaining below; reference
   `references/feralos-aports/APKBUILD` intentionally untouched here).
 
+## 7c. System feature configuration and Settings page (completed)
+
+- [x] Add `/etc/desktop-settings/config.yaml` core module with `features:`
+  booleans (all true except `legacy_awww: false`), safe missing defaults,
+  hardened real-path loads, clear errors, comment/unknown-key-preserving edits,
+  atomic backup replace, and pkexec fallback when `/etc` is not writable.
+- [x] Replace `DESKTOP_SETTINGS_LEGACY_AWWW` env opt-in and remove env
+  references; add `--settings-config PATH` overrides; gate GUI sections and CLI
+  commands (`show`, `validate`, `set`, `item`, `apply`, `reset`, `theming`,
+  `apps`, `awww`, `awww-session`) by feature flags while keeping raw detection
+  paths and disabled availability output.
+- [x] Add privileged `settings` component targeting fixed
+  `/etc/desktop-settings/config.yaml` (YAML validation, missing-original
+  creation, `0640` new files, preserved existing modes, backup/atomic,
+  symlink/non-regular refusal, updated polkit policy).
+- [x] Add always-visible GUI Settings page with feature labels/descriptions,
+  path/load error, Reload, Save confirmation/worker pending/error/notice,
+  post-save refresh without restart, and safe fallback when active section is
+  disabled; en-US/it-IT parity.
+- [x] Add CLI parity `dsctl settings show [--json]` and `dsctl settings set
+  <feature> <true|false>` plus validation and gating tests.
+- [x] Add commented default asset `assets/desktop-settings-config.yaml`,
+  `docs/system-settings.md`, and update README/PROJECT/TASKS/coverage docs.
+- [ ] Wire `assets/desktop-settings-config.yaml` into release/APKBUILD/Nix
+  packaging in the packaging pass (orchestrator-owned; not edited here).
+
 ## 8. Verification, release, and FeralOS package finalization
 
 - [ ] Run full hardened container gate, release build, docs-check, PII/secret,
@@ -128,3 +155,13 @@ needs automated tests and a passing hardened container gate.
   files/checksums in container where tooling permits.
 - [ ] Report completed scope, residual deferred items, and any upstream-only
   blockers.
+
+## Post-plan FeralOS follow-up
+
+- [x] Replace `DESKTOP_SETTINGS_LEGACY_AWWW` with root-owned
+  `/etc/desktop-settings/config.yaml` feature flags, shipped default asset,
+  Settings page, CLI parity, and privileged helper target.
+- [x] Implement LibreOffice theming destination (native + Flatpak XCU).
+- [x] Bundle full third-party license/copyright texts with deterministic
+  deduplication and SPDX fallbacks in release/Nix/smoke.
+- [ ] Release v0.67.0, verify workflows, refresh FeralOS APKBUILD sha512.

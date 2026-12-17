@@ -2,7 +2,58 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
-## [Unreleased]
+## [0.67.0] — 2026-12-17
+
+### Added
+
+- Full third-party license-text bundle in `THIRD-PARTY-NOTICES.md`:
+  328 crate license files plus 59 standard SPDX fallback texts, 190 unique
+  texts (~682 KiB), deterministic, included in binary tarball, release asset,
+  and Nix package; release smoke verifies representative texts and fallback
+  attribution.
+- LibreOffice theming target (`libreoffice`, 21st destination): marker-owned
+  XML block in native and Flatpak `registrymodifications.xcu` defining and
+  selecting the `desktop-settings-ashell` ColorScheme with real XCU items,
+  foreign XML/comments preserved, idempotent/atomic/backup-safe tests.
+- System feature configuration in root-owned
+  `/etc/desktop-settings/config.yaml` (`features:` booleans for ashell, niri,
+  greetd, regreet, veila, stasis, raffi, awww_session, legacy_awww, theming,
+  applications; all default true except `legacy_awww` false). Missing files use
+  safe defaults; real-path loads enforce regular/non-symlink/1 MiB/no-group-
+  world-writable/root-owned semantics, explicit overrides keep the non-owner
+  checks, invalid YAML returns a clear error with defaults fallback surfaced in
+  Settings, and line-preserving updates keep comments, ordering, unknown
+  features, and nested/top-level customizations. Direct atomic/backup apply is
+  used for writable paths and the pkexec helper for `/etc`; the privileged
+  helper accepts `--component settings` targeting
+  `/etc/desktop-settings/config.yaml`, validates YAML, allows missing-original
+  creation, writes new files `0640`, preserves existing modes, and rejects
+  symlink/non-regular targets. The polkit policy text covers system feature
+  configuration; `assets/desktop-settings-config.yaml` is the commented default
+  packaging asset wired into tarball, Nix, and FeralOS APKBUILD. See
+  `docs/system-settings.md`.
+- Always-visible GUI Settings section listing all known features with
+  labels/descriptions (en-US/it-IT), system config path, load error display,
+  Reload, Save behind the confirmation window with worker pending/error/notice
+  states, and post-save detection/sidebar/theming refresh without restart
+  (switching to Overview if the active section becomes disabled; accessible
+  even when all features are disabled).
+- CLI parity: `dsctl settings show [--json]` and
+  `dsctl settings set <feature> <true|false>`, plus global `--settings-config
+  PATH` overrides (also on the GUI and `PathOverrides`/`ConfigPaths`, never an
+  environment variable) with unknown-feature/bool validation.
+
+### Changed
+
+- Removed the `DESKTOP_SETTINGS_LEGACY_AWWW` environment variable and
+  `legacy_awww_enabled`; legacy awww/Niri is enabled only by
+  `features.legacy_awww: true`. All component and section features are gated
+  by the YAML flags: disabled features hide GUI sections, make components
+  unavailable, and make CLI commands (`show`, `validate`, `set`, `item`,
+  `apply`, `reset`, `theming`, `apps`, `awww`, `awww-session`) refuse with
+  clear messages while raw detection still reports binaries and `detect` shows
+  disabled availability. Existing legacy tests use settings-config fixtures.
+  Coverage docs, README, PROJECT, TASKS, and TODO updated.
 
 ### Fixed
 
@@ -36,8 +87,8 @@ All notable changes to this project are documented in this file (Keep a Changelo
 - Nix flake source filtering mirrors `.gitignore` secret/temp patterns,
   installs generated `THIRD-PARTY-NOTICES.md` in `share/doc/desktop-settings`,
   and metadata records both GPL-3.0-or-later and GPL-3.0-only components; the
-  generated notice table now includes license/copyright metadata with the
-  remaining full-license-text gap documented honestly.
+  generated notice bundle now embeds full license/copyright texts with
+  SHA-256 deduplication and SPDX fallbacks, verified by release smoke tests.
 
 ## [0.66.0] — 2026-12-17
 

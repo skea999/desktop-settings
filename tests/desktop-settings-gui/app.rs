@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use desktop_settings_core::detect::{Component, Detection};
+use desktop_settings_core::system_config::{Feature, SystemConfig};
 use desktop_settings_gui::app::{
     AshellField, ButtonField, ConfirmKind, CustomModuleField, GreetdField, NiriAnimationField,
     NiriAnimationKind, NiriEnvField, NiriField, NiriLayerRuleField, NiriLayoutField,
@@ -34,11 +35,18 @@ fn args() -> Args {
         raffi_config: None,
         mimeapps_config: None,
         lang: None,
+        settings_config: None,
     }
 }
 
 fn app_with(detection: Detection) -> App {
     App::for_test(args(), detection)
+}
+
+fn detect_with_legacy(path: &std::ffi::OsStr, legacy_awww: bool) -> Detection {
+    let mut config = SystemConfig::defaults();
+    config.set(Feature::LegacyAwww, legacy_awww);
+    Detection::from_path_var_and_config(path, config)
 }
 
 fn ashell_detected() -> Detection {
@@ -55,6 +63,7 @@ fn ashell_detected() -> Detection {
         raffi: None,
         awww: None,
         awww_session: None,
+        ..Detection::default()
     }
 }
 
@@ -91,6 +100,7 @@ fn ashell_without_validator_is_hidden() {
         raffi: None,
         awww: None,
         awww_session: None,
+        ..Detection::default()
     });
 
     let _ = app.update(Message::SelectComponent(Component::Ashell));
@@ -172,6 +182,7 @@ fn cli_defaults_have_no_overrides() {
 
     assert!(parsed.ashell_config.is_none());
     assert!(parsed.niri_config.is_none());
+    assert!(parsed.settings_config.is_none());
     assert!(parsed.lang.is_none());
 }
 
@@ -185,6 +196,8 @@ fn cli_accepts_explicit_paths_and_language() {
         "/tmp/ashell.toml",
         "--niri-config",
         "/tmp/niri.kdl",
+        "--settings-config",
+        "/tmp/settings.yaml",
         "--lang",
         "it-IT",
     ])
@@ -197,6 +210,10 @@ fn cli_accepts_explicit_paths_and_language() {
     assert_eq!(
         parsed.niri_config.as_deref(),
         Some(std::path::Path::new("/tmp/niri.kdl"))
+    );
+    assert_eq!(
+        parsed.settings_config.as_deref(),
+        Some(std::path::Path::new("/tmp/settings.yaml"))
     );
     assert_eq!(parsed.lang.as_deref(), Some("it-IT"));
 }
@@ -213,6 +230,7 @@ fn explicit_language_selects_the_catalog() {
         raffi_config: None,
         mimeapps_config: None,
         lang: Some("it-IT".to_owned()),
+        settings_config: None,
     };
 
     let app = App::for_test(args, Detection::default());
@@ -385,6 +403,7 @@ fn validation_uses_the_detected_validator() {
             raffi_config: None,
             mimeapps_config: None,
             lang: None,
+            settings_config: None,
         },
         Detection {
             ashell: Some(PathBuf::from("/bin/ashell")),
@@ -399,6 +418,7 @@ fn validation_uses_the_detected_validator() {
             raffi: None,
             awww: None,
             awww_session: None,
+            ..Detection::default()
         },
     );
     let _ = app.update(Message::SelectComponent(Component::Ashell));
@@ -666,6 +686,7 @@ fn niri_app(path: PathBuf) -> App {
             raffi_config: None,
             mimeapps_config: None,
             lang: None,
+            settings_config: None,
         },
         Detection {
             ashell: None,
@@ -684,6 +705,7 @@ fn niri_app(path: PathBuf) -> App {
             raffi: None,
             awww: None,
             awww_session: None,
+            ..Detection::default()
         },
     )
 }
@@ -1135,6 +1157,7 @@ fn greetd_fields_reach_the_file() {
             raffi_config: None,
             mimeapps_config: None,
             lang: None,
+            settings_config: None,
         },
         Detection {
             ashell: None,
@@ -1149,6 +1172,7 @@ fn greetd_fields_reach_the_file() {
             raffi: None,
             awww: None,
             awww_session: None,
+            ..Detection::default()
         },
     );
     let _ = app.update(Message::SelectComponent(Component::Greetd));
@@ -1188,6 +1212,7 @@ fn regreet_fields_and_env_reach_the_file() {
             raffi_config: None,
             mimeapps_config: None,
             lang: None,
+            settings_config: None,
         },
         Detection {
             ashell: None,
@@ -1202,6 +1227,7 @@ fn regreet_fields_and_env_reach_the_file() {
             raffi: None,
             awww: None,
             awww_session: None,
+            ..Detection::default()
         },
     );
     let _ = app.update(Message::SelectComponent(Component::Regreet));
@@ -1244,6 +1270,7 @@ fn veila_fields_reach_the_file() {
             raffi_config: None,
             mimeapps_config: None,
             lang: None,
+            settings_config: None,
         },
         Detection {
             ashell: None,
@@ -1258,6 +1285,7 @@ fn veila_fields_reach_the_file() {
             raffi: None,
             awww: None,
             awww_session: None,
+            ..Detection::default()
         },
     );
     let _ = app.update(Message::SelectComponent(Component::Veila));
@@ -2435,6 +2463,7 @@ fn stasis_fields_reach_the_file() {
             raffi_config: None,
             mimeapps_config: None,
             lang: None,
+            settings_config: None,
         },
         Detection {
             ashell: None,
@@ -2449,6 +2478,7 @@ fn stasis_fields_reach_the_file() {
             raffi: None,
             awww: None,
             awww_session: None,
+            ..Detection::default()
         },
     );
     let _ = app.update(Message::SelectComponent(Component::Stasis));
@@ -2482,6 +2512,7 @@ fn stasis_lists_actions_and_chassis_reach_the_file() {
             raffi_config: None,
             mimeapps_config: None,
             lang: None,
+            settings_config: None,
         },
         Detection {
             ashell: None,
@@ -2496,6 +2527,7 @@ fn stasis_lists_actions_and_chassis_reach_the_file() {
             raffi: None,
             awww: None,
             awww_session: None,
+            ..Detection::default()
         },
     );
     let _ = app.update(Message::SelectComponent(Component::Stasis));
@@ -2652,6 +2684,7 @@ fn stasis_profile_editor_updates_fields_lists_actions_and_preserves_comments() {
             raffi_config: None,
             mimeapps_config: None,
             lang: None,
+            settings_config: None,
         },
         Detection {
             ashell: None,
@@ -2666,6 +2699,7 @@ fn stasis_profile_editor_updates_fields_lists_actions_and_preserves_comments() {
             raffi: None,
             awww: None,
             awww_session: None,
+            ..Detection::default()
         },
     );
     let _ = app.update(Message::SelectComponent(Component::Stasis));
@@ -2832,6 +2866,7 @@ fn stasis_profile_table_adds_renames_and_deletes() {
             raffi_config: None,
             mimeapps_config: None,
             lang: None,
+            settings_config: None,
         },
         Detection {
             ashell: None,
@@ -2846,6 +2881,7 @@ fn stasis_profile_table_adds_renames_and_deletes() {
             raffi: None,
             awww: None,
             awww_session: None,
+            ..Detection::default()
         },
     );
     let _ = app.update(Message::SelectComponent(Component::Stasis));
@@ -2922,6 +2958,7 @@ fn raffi_fields_reach_the_file() {
             raffi_config: Some(path.clone()),
             mimeapps_config: None,
             lang: None,
+            settings_config: None,
         },
         Detection {
             ashell: None,
@@ -2936,6 +2973,7 @@ fn raffi_fields_reach_the_file() {
             raffi: Some(PathBuf::from("/bin/raffi")),
             awww: None,
             awww_session: None,
+            ..Detection::default()
         },
     );
     let _ = app.update(Message::SelectComponent(Component::Raffi));
@@ -2974,6 +3012,7 @@ fn awww_selection_updates_the_niri_startup_entry() {
             raffi_config: None,
             mimeapps_config: None,
             lang: None,
+            settings_config: None,
         },
         Detection {
             ashell: None,
@@ -2988,6 +3027,7 @@ fn awww_selection_updates_the_niri_startup_entry() {
             raffi: None,
             awww: Some(workspace.join("tests/desktop-settings-cli/fixtures/fake-bin/awww")),
             awww_session: None,
+            ..Detection::default().with_feature(Feature::LegacyAwww, true)
         },
     );
     let _ = app.update(Message::SelectComponent(Component::Awww));
@@ -3023,6 +3063,7 @@ fn awww_requires_niri_and_removes_startup_entries() {
             raffi_config: None,
             mimeapps_config: None,
             lang: None,
+            settings_config: None,
         },
         Detection {
             ashell: None,
@@ -3037,6 +3078,7 @@ fn awww_requires_niri_and_removes_startup_entries() {
             raffi: None,
             awww: Some(fake.join("awww")),
             awww_session: None,
+            ..Detection::default().with_feature(Feature::LegacyAwww, true)
         },
     );
     let _ = app.update(Message::SelectComponent(Component::Awww));
@@ -3066,7 +3108,7 @@ fn awww_without_niri_is_hidden() {
 fn awww_session_section_is_default_and_legacy_is_opt_in_only() {
     let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let fake_bin = workspace.join("tests/desktop-settings-cli/fixtures/fake-bin");
-    let detection = Detection::from_path_var_with_legacy(fake_bin.as_os_str(), false);
+    let detection = detect_with_legacy(fake_bin.as_os_str(), false);
     assert!(detection.is_available(Component::AwwwSession));
     assert!(!detection.is_available(Component::Awww));
 
@@ -3077,7 +3119,7 @@ fn awww_session_section_is_default_and_legacy_is_opt_in_only() {
     assert_eq!(app.section(), Section::AwwwSession);
     app.render_content_for_test();
 
-    let opted_in = Detection::from_path_var_with_legacy(fake_bin.as_os_str(), true);
+    let opted_in = detect_with_legacy(fake_bin.as_os_str(), true);
     let mut app = App::for_test(args(), opted_in);
     let _ = app.update(Message::SelectComponent(Component::Awww));
     assert_eq!(app.section(), Section::Awww);
@@ -3413,6 +3455,7 @@ fn applications_role_and_type_writes_reach_the_file() {
             raffi_config: None,
             mimeapps_config: Some(mimeapps.clone()),
             lang: None,
+            settings_config: None,
         },
         Detection {
             niri: Some(PathBuf::from("/bin/niri")),
@@ -3459,6 +3502,7 @@ fn applications_write_rejects_an_oversized_mimeapps_file() {
             raffi_config: None,
             mimeapps_config: Some(mimeapps.clone()),
             lang: None,
+            settings_config: None,
         },
         Detection {
             niri: Some(PathBuf::from("/bin/niri")),
@@ -3665,6 +3709,7 @@ fn raffi_addon_toggle_reaches_the_file() {
             raffi_config: Some(path.clone()),
             mimeapps_config: None,
             lang: None,
+            settings_config: None,
         },
         Detection {
             raffi: Some(PathBuf::from("/bin/raffi")),
@@ -3693,6 +3738,7 @@ fn raffi_new_general_fields_reach_the_file() {
             raffi_config: Some(path.clone()),
             mimeapps_config: None,
             lang: None,
+            settings_config: None,
         },
         Detection {
             raffi: Some(PathBuf::from("/bin/raffi")),
@@ -3729,6 +3775,7 @@ fn raffi_nested_general_fields_reach_the_file() {
             raffi_config: Some(path.clone()),
             mimeapps_config: None,
             lang: None,
+            settings_config: None,
         },
         Detection {
             raffi: Some(PathBuf::from("/bin/raffi")),
@@ -3765,6 +3812,7 @@ fn raffi_list_fields_reach_the_file() {
             raffi_config: Some(path.clone()),
             mimeapps_config: None,
             lang: None,
+            settings_config: None,
         },
         Detection {
             raffi: Some(PathBuf::from("/bin/raffi")),
@@ -3810,6 +3858,7 @@ fn raffi_web_search_edits_reach_the_file() {
             raffi_config: Some(path.clone()),
             mimeapps_config: None,
             lang: None,
+            settings_config: None,
         },
         Detection {
             raffi: Some(PathBuf::from("/bin/raffi")),
@@ -3932,6 +3981,7 @@ fn niri_workspace_edits_reach_the_file() {
             raffi_config: None,
             mimeapps_config: None,
             lang: None,
+            settings_config: None,
         },
         Detection {
             niri: Some(
@@ -3969,6 +4019,7 @@ fn niri_window_rule_edits_reach_the_file() {
             raffi_config: None,
             mimeapps_config: None,
             lang: None,
+            settings_config: None,
         },
         Detection {
             niri: Some(
@@ -4013,6 +4064,7 @@ fn niri_layer_rule_edits_reach_the_file() {
             raffi_config: None,
             mimeapps_config: None,
             lang: None,
+            settings_config: None,
         },
         Detection {
             niri: Some(
@@ -4194,6 +4246,7 @@ fn niri_all_gui_groups_reach_the_file() {
             raffi_config: None,
             mimeapps_config: None,
             lang: None,
+            settings_config: None,
         },
         Detection {
             niri: Some(
@@ -5768,7 +5821,7 @@ fn awww_invalid_niri_draft_blocks_runtime_and_shows_error() {
         Detection {
             niri: Some(workspace.join("tests/desktop-settings-cli/fixtures/fake-bin/niri")),
             awww: Some(awww),
-            ..Detection::default()
+            ..Detection::default().with_feature(Feature::LegacyAwww, true)
         },
     );
     let _ = app.update(Message::SelectComponent(Component::Awww));
@@ -5799,7 +5852,7 @@ fn awww_external_change_opens_confirmation_before_runtime() {
         Detection {
             niri: Some(workspace.join("tests/desktop-settings-cli/fixtures/fake-bin/niri")),
             awww: Some(awww),
-            ..Detection::default()
+            ..Detection::default().with_feature(Feature::LegacyAwww, true)
         },
     );
     let _ = app.update(Message::SelectComponent(Component::Awww));
@@ -7092,7 +7145,7 @@ fn awww_harness_opts(
     let detection = Detection {
         niri: Some(validator),
         awww: Some(awww),
-        ..Detection::default()
+        ..Detection::default().with_feature(Feature::LegacyAwww, true)
     };
     let mut app = if threaded {
         App::for_test_threaded(args, detection)
@@ -7143,7 +7196,7 @@ fn slow_fake_awww_times_out_and_clears_pending_runtime() {
         Detection {
             niri: Some(validator),
             awww: Some(slow),
-            ..Detection::default()
+            ..Detection::default().with_feature(Feature::LegacyAwww, true)
         },
     );
     app.set_awww_timeout_for_test(Duration::from_millis(100));
@@ -7473,7 +7526,7 @@ fn awww_detection_refresh_aborts_pending_request_and_clears_state() {
                 .join("tests/desktop-settings-cli/fixtures/fake-bin/niri"),
         ),
         awww: Some(fake_awww("awww-detection-abort").0),
-        ..Detection::default()
+        ..Detection::default().with_feature(Feature::LegacyAwww, true)
     });
     assert!(app.run_next_operation());
     assert!(app.awww_error().is_some());
@@ -7827,7 +7880,7 @@ fn theming_snapshot_palette_and_global_theme() {
     assert_eq!(snapshot.fonts.ui, "Noto Sans");
     let status = app.theming_status().expect("theming status");
     assert!(status.available);
-    assert_eq!(status.targets.len(), 20);
+    assert_eq!(status.targets.len(), 21);
     assert!(app.theming_show_minimize());
 
     let theme = app.current_theme();
@@ -8101,4 +8154,200 @@ fn theming_deferred_apply_runs_only_when_driven() {
     assert!(!app.has_pending_work());
     assert!(settings_ini.is_file());
     assert!(app.theming_report().is_some());
+}
+
+#[cfg(unix)]
+fn temp_settings(name: &str, source: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = temp_root(&format!("settings-{name}"));
+    let path = root.join("config.yaml");
+    if !source.is_empty() {
+        std::fs::write(&path, source).expect("write settings fixture");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640))
+            .expect("chmod settings fixture");
+    }
+    path
+}
+
+#[cfg(unix)]
+fn settings_detection(path: &Path) -> Detection {
+    let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let config = desktop_settings_core::system_config::load_file(path)
+        .map(|loaded| loaded.config)
+        .unwrap_or_default();
+    Detection {
+        ashell: Some(PathBuf::from("/bin/ashell")),
+        ashell_validate: Some(PathBuf::from("/bin/ashell-validate")),
+        niri: Some(workspace.join("tests/desktop-settings-cli/fixtures/fake-bin/niri")),
+        awww: Some(workspace.join("tests/desktop-settings-cli/fixtures/fake-bin/awww")),
+        ..Detection::default()
+    }
+    .with_system_config(config)
+}
+
+#[cfg(unix)]
+#[test]
+fn settings_page_is_accessible_when_all_features_are_disabled_and_shows_load_errors() {
+    let source = "features:\n  ashell: false\n  niri: false\n  greetd: false\n  regreet: false\n  veila: false\n  stasis: false\n  raffi: false\n  awww_session: false\n  legacy_awww: false\n  theming: false\n  applications: false\n";
+    let path = temp_settings("all-disabled", source);
+    let mut app_args = args();
+    app_args.settings_config = Some(path.clone());
+    let mut app = App::for_test(app_args, settings_detection(&path));
+    let _ = app.update(Message::OpenSettings);
+    assert_eq!(app.section(), Section::Settings);
+    assert_eq!(app.settings_path(), path.as_path());
+    assert_eq!(app.settings_config(), &SystemConfig::parse(source).unwrap());
+    assert!(app.settings_load_error().is_none());
+    for feature in Feature::ALL {
+        assert!(!app.settings_config().enabled(feature));
+        assert!(!app.settings_draft().enabled(feature));
+    }
+    assert!(!app.settings_pending());
+    app.render_content_for_test();
+
+    let invalid = temp_settings("load-error", "features:\n  ashell: maybe\n");
+    let mut broken_args = args();
+    broken_args.settings_config = Some(invalid);
+    let mut broken = App::for_test(broken_args, Detection::default());
+    let _ = broken.update(Message::OpenSettings);
+    assert_eq!(broken.section(), Section::Settings);
+    assert!(
+        broken
+            .settings_load_error()
+            .is_some_and(|error| error.contains("ashell")),
+        "{:?}",
+        broken.settings_load_error()
+    );
+    let _ = broken.update(Message::SettingsBool(Feature::Niri, false));
+    assert!(
+        broken.settings_draft().enabled(Feature::Niri),
+        "load errors block edits"
+    );
+    let _ = broken.update(Message::SettingsApply);
+    assert!(!broken.settings_pending());
+    broken.render_content_for_test();
+}
+
+#[cfg(unix)]
+#[test]
+fn settings_save_confirms_runs_worker_preserves_comments_and_refreshes_features() {
+    let source = "# custom header\nunknown:\n  keep: 1\nfeatures:\n  ashell: false # keep inline\n  niri: true\n  legacy_awww: false\n  theming: true\n  applications: true\n";
+    let path = temp_settings("save", source);
+    let mut args = args();
+    args.settings_config = Some(path.clone());
+    let mut app = App::for_test_deferred(args, settings_detection(&path));
+    let _ = app.update(Message::OpenSettings);
+    assert_eq!(app.section(), Section::Settings);
+    assert!(!app.settings_config().enabled(Feature::Ashell));
+    let _ = app.update(Message::SelectComponent(Component::Ashell));
+    assert_eq!(app.section(), Section::Settings);
+    let _ = app.update(Message::OpenSettings);
+
+    let _ = app.update(Message::SettingsBool(Feature::Ashell, true));
+    assert!(app.settings_draft().enabled(Feature::Ashell));
+    assert!(!app.settings_config().enabled(Feature::Ashell));
+    app.render_content_for_test();
+    let _ = app.update(Message::SettingsApply);
+    let confirm = confirm_window(&mut app, ConfirmKind::ApplySettings);
+    let _ = app.update(Message::Confirm(confirm));
+    assert!(app.settings_pending());
+    assert!(app.has_pending_work());
+    let _ = app.update(Message::SettingsBool(Feature::Niri, false));
+    assert!(
+        app.settings_draft().enabled(Feature::Niri),
+        "edits blocked while pending"
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
+    run_all_deferred(&mut app, 10);
+    assert!(!app.settings_pending());
+    assert!(!app.has_pending_work());
+    assert!(app.settings_notice().is_some());
+    assert!(app.settings_error().is_none());
+    assert!(app.settings_config().enabled(Feature::Ashell));
+    let rendered = std::fs::read_to_string(&path).unwrap();
+    assert!(rendered.contains("# custom header\n"), "{rendered}");
+    assert!(rendered.contains("unknown:\n  keep: 1\n"), "{rendered}");
+    assert!(
+        rendered.contains("ashell: true # keep inline\n"),
+        "{rendered}"
+    );
+
+    let _ = app.update(Message::SelectComponent(Component::Ashell));
+    assert_eq!(app.section(), Section::Ashell);
+    let _ = app.update(Message::OpenTheming);
+    assert_eq!(app.section(), Section::Theming);
+    let _ = app.update(Message::SettingsBool(Feature::Theming, false));
+    let _ = app.update(Message::SettingsApply);
+    let confirm = confirm_window(&mut app, ConfirmKind::ApplySettings);
+    let _ = app.update(Message::Confirm(confirm));
+    assert!(app.settings_pending());
+    run_all_deferred(&mut app, 10);
+    assert!(!app.settings_pending());
+    assert!(!app.settings_config().enabled(Feature::Theming));
+    assert_eq!(
+        app.section(),
+        Section::Overview,
+        "disabled active section falls back"
+    );
+    let _ = app.update(Message::OpenTheming);
+    assert_eq!(app.section(), Section::Overview);
+}
+
+#[cfg(unix)]
+#[test]
+fn settings_reload_and_external_change_errors_surface_and_recover() {
+    let source = "features:\n  legacy_awww: false\n";
+    let path = temp_settings("reload", source);
+    let mut args = args();
+    args.settings_config = Some(path.clone());
+    let mut app = App::for_test_deferred(args, settings_detection(&path));
+    let _ = app.update(Message::OpenSettings);
+    let _ = app.update(Message::SettingsBool(Feature::LegacyAwww, true));
+    let _ = app.update(Message::SettingsApply);
+    let confirm = confirm_window(&mut app, ConfirmKind::ApplySettings);
+    let _ = app.update(Message::Confirm(confirm));
+    assert!(app.settings_pending());
+    let external = "features:\n  legacy_awww: false\n  niri: false\n";
+    std::fs::write(&path, external).expect("write external change");
+    std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o640))
+        .expect("chmod external");
+    assert!(app.run_next_operation());
+    assert!(!app.settings_pending());
+    assert!(app.settings_notice().is_none());
+    assert!(
+        app.settings_error()
+            .is_some_and(|error| error.contains("changed on disk")),
+        "{:?}",
+        app.settings_error()
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), external);
+
+    let _ = app.update(Message::SettingsReload);
+    assert!(app.settings_error().is_none());
+    assert!(app.settings_load_error().is_none());
+    assert!(!app.settings_config().enabled(Feature::Niri));
+    assert_eq!(app.settings_draft(), app.settings_config());
+
+    std::fs::write(&path, "features:\n  niri: nope\n").expect("write invalid reload");
+    std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o640))
+        .expect("chmod invalid");
+    let _ = app.update(Message::SettingsReload);
+    assert!(
+        app.settings_load_error()
+            .is_some_and(|error| error.contains("niri")),
+        "{:?}",
+        app.settings_load_error()
+    );
+    let _ = app.update(Message::OpenSettings);
+    assert_eq!(app.section(), Section::Settings);
+    app.render_content_for_test();
+
+    std::fs::write(&path, "features:\n  niri: true\n").expect("write fixed reload");
+    std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o640))
+        .expect("chmod fixed");
+    let _ = app.update(Message::SettingsReload);
+    assert!(app.settings_load_error().is_none());
+    assert!(app.settings_config().enabled(Feature::Niri));
+    assert_eq!(app.settings_draft(), app.settings_config());
 }

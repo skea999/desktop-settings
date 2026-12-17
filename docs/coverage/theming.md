@@ -4,8 +4,8 @@ Upstream palette source: Ashell tag `0.12.1` `[appearance]`. Theming core adapte
 (`src/ursine-core/src/modules/theming/`, ISC; see NOTICE and UPSTREAM.toml).
 Status: **complete** (core, GUI, and CLI phase 2). COSMIC is written directly
 as RON config under `~/.config/cosmic` without adding git crates; Wezterm writes
-a generated config only when no user config exists. Existing LibreOffice
-`registrymodifications.xcu` is preserved with no safe merge (deferred).
+a generated config only when no user config exists. LibreOffice color schemes are written
+via marker-owned `registrymodifications.xcu` XML for native and Flatpak profiles.
 
 ## Snapshot source
 
@@ -53,7 +53,7 @@ read-only sources are never modified.
 
 | Target | Written artifact | Availability |
 |---|---|---|
-| GTK3 | `~/.config/gtk-3.0/settings.ini` (`gtk-theme-name` with adw-gtk3-dark when installed, `gtk-application-prefer-dark-theme`, font, decoration layout) + generated `gtk.css` (palette, GTK3 legacy aliases, `.titlebutton` restyle); custom `gtk.css` without marker preserved; existing LibreOffice `registrymodifications.xcu` preserved untouched with a no-safe-merge note | always |
+| GTK3 | `~/.config/gtk-3.0/settings.ini` (`gtk-theme-name` with adw-gtk3-dark when installed, `gtk-application-prefer-dark-theme`, font, decoration layout) + generated `gtk.css` (palette, GTK3 legacy aliases, `.titlebutton` restyle); custom `gtk.css` without marker preserved; existing LibreOffice registry untouched by GTK3; LibreOffice has its own target row | always |
 | GTK4 | `~/.config/gtk-4.0/settings.ini` (`gtk-application-prefer-dark-theme`, font, decoration layout) + generated `gtk.css` (`windowcontrols` restyle); custom `gtk.css` without marker preserved | always |
 | GTK2 | `~/.gtkrc-2.0` color scheme; custom file without marker preserved | always |
 | Qt5/Qt6 | `~/.config/qt5ct/colors/desktop-settings-ashell.conf` and `qt6ct` equivalent + `color_scheme` merged into `qt*ct.conf`; OBS Studio `.ovt` variant + `user.ini` merge under `~/.config/obs-studio` when present (attached to Qt6) | config dir or `/usr/bin`, `/usr/local/bin` tool present; OBS config dir for OBS |
@@ -72,13 +72,10 @@ read-only sources are never modified.
 | Electron | `--gtk-version=4` appended once to `electron-flags.conf`, including Flatpak Logseq `~/.var/app/com.logseq.Logseq/config/electron-flags.conf` | flags file, Logseq dir, or binary present |
 | Galculator | five `display_*_color` keys merged into `[general]` of `galculator.conf`, other keys preserved | binary or config present |
 | COSMIC | direct RON writer under `~/.config/cosmic/com.system76.CosmicTheme.{Dark,Light}/v2/<field>` and `com.system76.CosmicTheme.Mode/v1/{is_dark,auto_switch}`; hand-written libcosmic RON schema with `ColorRepr` `#rrggbbaa` values, no git dependencies, symlink-escape rejection | always |
+| LibreOffice | marker-owned XML block in native/Flatpak `registrymodifications.xcu` defining/selecting `desktop-settings-ashell` ColorScheme (real LO XCU items/colors, decimal RGB), preserving foreign XML/comments; skips when no profile dir exists | native or Flatpak LibreOffice profile dir |
 
 ## Deferred targets and reasons
 
-- **LibreOffice**: the existing user registry
-  `~/.config/libreoffice/4/user/registrymodifications.xcu` is preserved
-  byte-for-byte and reported as a no-safe-merge note during GTK3 apply. A safe
-  structured merge remains deferred; no writer touches it.
 - **GUI and CLI**: implemented in phase 2 over the typed core API (see below).
 
 ## Three-button baseline
@@ -114,9 +111,12 @@ the GUI and exit `2` when either binary is missing:
 ## GUI
 
 The Theming section is shown when the Ashell component is detected (`ashell`
-plus `ashell-validate`), matching the component rule, and reads the Ashell
-config path from `ConfigPaths` (including `--ashell-config`). It reads the
-persisted file only; unsaved Ashell drafts are never used until Apply writes
+plus `ashell-validate`) and the `features.theming` flag is enabled (default
+true; toggle it from the Settings page or `dsctl settings set theming false`).
+The `dsctl theming` commands refuse with a clear message when the flag is
+disabled and otherwise require the Ashell component like the GUI. It reads the
+Ashell config path from `ConfigPaths` (including `--ashell-config`). It reads
+the persisted file only; unsaved Ashell drafts are never used until Apply writes
 them.
 
 - Inactive/missing config is shown clearly; invalid colors/parse errors and
@@ -147,8 +147,8 @@ them.
 palettes, invalid colors/labels/weights/scales/radius, dark and light
 detection, target availability in temp homes, marker preservation, all applied
 writers (including COSMIC RON, Wezterm safe config, Thunderbird profiles,
-Konsole/KDE, OBS, GTK prefer-dark, Flatpak Electron/Logseq, and preserved
-LibreOffice registry), idempotency, backup rotation, mode preservation,
+Konsole/KDE, OBS, GTK prefer-dark, Flatpak Electron/Logseq, and LibreOffice
+XCU injection/idempotency/escaping), idempotency, backup rotation, mode preservation,
 symlink/`..` escape rejection, malicious-snapshot boundary rejection and
 normalization, Lua/RON escaping helpers, comment-preserving `user.js` merge,
 per-target written/skipped/failed reports, minimize toggle read-back,

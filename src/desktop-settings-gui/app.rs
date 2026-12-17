@@ -16,6 +16,7 @@ use desktop_settings_core::paths::{ConfigPaths, PathOverrides};
 use desktop_settings_core::prefs::Preferences;
 use desktop_settings_core::privilege::{self, PrivilegedComponent};
 use desktop_settings_core::subprocess::{self, Limits};
+use desktop_settings_core::system_config::{self, Feature, SYSTEM_CONFIG_PATH, SystemConfig};
 use desktop_settings_core::theming::{
     self, ApplyOutcome as ThemingOutcome, ThemeApplyReport, ThemeSnapshot, ThemingStatus,
     ThemingTarget,
@@ -104,6 +105,52 @@ impl Default for ThemingState {
     }
 }
 
+#[derive(Debug, Clone)]
+struct SettingsState {
+    path: PathBuf,
+    source: String,
+    original: Vec<u8>,
+    config: SystemConfig,
+    draft: SystemConfig,
+    load_error: Option<String>,
+    pending: Option<u64>,
+    notice: Option<String>,
+    error: Option<String>,
+}
+
+impl SettingsState {
+    fn load(path: &Path) -> Self {
+        match system_config::load_file(path) {
+            Ok(loaded) => Self {
+                path: path.to_path_buf(),
+                original: loaded.source.clone().into_bytes(),
+                source: loaded.source,
+                draft: loaded.config.clone(),
+                config: loaded.config,
+                load_error: None,
+                pending: None,
+                notice: None,
+                error: None,
+            },
+            Err(error) => Self {
+                path: path.to_path_buf(),
+                source: String::new(),
+                original: Vec::new(),
+                config: SystemConfig::defaults(),
+                draft: SystemConfig::defaults(),
+                load_error: Some(error.to_string()),
+                pending: None,
+                notice: None,
+                error: None,
+            },
+        }
+    }
+
+    fn dirty(&self) -> bool {
+        self.load_error.is_none() && self.draft != self.config
+    }
+}
+
 pub struct App {
     args: Args,
     detection: Detection,
@@ -111,6 +158,7 @@ pub struct App {
     windows: BTreeMap<window::Id, WindowKind>,
     main_window: Option<window::Id>,
     paths: Result<ConfigPaths, desktop_settings_core::paths::PathError>,
+    settings: SettingsState,
     home: Option<PathBuf>,
     theming: ThemingState,
     theme: Theme,
@@ -2516,6 +2564,7 @@ pub enum ConfirmKind {
     DeleteCustomModule { index: usize, generation: u64 },
     ApplyTheming,
     ApplyAwwwSession,
+    ApplySettings,
     DiscardAndQuit,
 }
 
@@ -2533,6 +2582,7 @@ pub enum Section {
     AwwwSession,
     Apps,
     Theming,
+    Settings,
 }
 
 #[derive(Debug, Clone)]
@@ -2646,6 +2696,14 @@ pub enum Message {
     },
     OpenApps,
     OpenTheming,
+    OpenSettings,
+    SettingsBool(Feature, bool),
+    SettingsReload,
+    SettingsApply,
+    SettingsApplyFinished {
+        id: u64,
+        result: Result<ApplyOutcome, String>,
+    },
     ReloadTheming,
     ThemingShowMinimize(bool),
     ApplyTheming,
@@ -2751,7 +2809,9 @@ impl App {
             &args,
             paths.as_ref().ok().map(|paths| paths.preferences.as_path()),
         );
-        let detection = Detection::detect();
+        let settings_path = settings_path_for(&args, &paths);
+        let detection = Detection::detect_with_settings(&settings_path);
+        let settings = initial_settings_state(&args, &detection, &settings_path);
         let home = theming::user_home().ok();
         let mut app = Self {
             args,
@@ -2760,6 +2820,7 @@ impl App {
             windows,
             main_window: Some(id),
             paths,
+            settings,
             home,
             theming: ThemingState::default(),
             theme: Theme::Dark,
@@ -2872,6 +2933,8 @@ impl App {
             .as_deref()
             .and_then(Locale::from_tag)
             .unwrap_or(Locale::EnUs);
+        let settings_path = settings_path_for(&args, &paths);
+        let settings = initial_settings_state(&args, &detection, &settings_path);
         let main_window = window::Id::unique();
         let mut windows = BTreeMap::new();
         windows.insert(main_window, WindowKind::Main);
@@ -2882,6 +2945,7 @@ impl App {
             windows,
             main_window: Some(main_window),
             paths,
+            settings,
             home: None,
             theming: ThemingState::default(),
             theme: Theme::Dark,
@@ -2991,7 +3055,10 @@ impl App {
                     window::close(id)
                 }
             },
-            Message::RefreshDetection => self.replace_detection(Detection::detect()),
+            Message::RefreshDetection => {
+                let path = self.settings.path.clone();
+                self.replace_detection(Detection::detect_with_settings(&path))
+            }
             Message::ShowOverview => {
                 self.section = Section::Overview;
                 Task::none()
@@ -3072,6 +3139,23 @@ impl App {
                 Task::none()
             }
             Message::OpenTheming => self.open_theming(),
+            Message::OpenSettings => {
+                self.section = Section::Settings;
+                Task::none()
+            }
+            Message::SettingsBool(feature, enabled) => {
+                if self.settings.pending.is_none() && self.settings.load_error.is_none() {
+                    self.settings.draft.set(feature, enabled);
+                    self.settings.notice = None;
+                    self.settings.error = None;
+                }
+                Task::none()
+            }
+            Message::SettingsReload => self.reload_settings(),
+            Message::SettingsApply => self.request_settings_apply(),
+            Message::SettingsApplyFinished { id, result } => {
+                self.handle_settings_apply_finished(id, result)
+            }
             Message::ReloadTheming => {
                 if self.theming.pending_apply.is_none() {
                     self.reload_theming();
@@ -3310,7 +3394,7 @@ impl App {
                 self.handle_awww_session_runtime_finished(id, result)
             }
             Message::OpenApps => {
-                if self.component_available(Component::Niri) {
+                if self.apps_available() {
                     let task = self.open_apps();
                     self.section = Section::Apps;
                     return task;
@@ -3607,6 +3691,9 @@ impl App {
         self.validation_cache.clear();
         self.pending_awww = None;
         self.awww_session_pending = None;
+        if self.settings.pending.is_none() && !self.settings.dirty() {
+            self.refresh_settings_state();
+        }
         if !self.section_available() {
             self.section = Section::Overview;
         }
@@ -3749,6 +3836,55 @@ impl App {
         self.section
     }
 
+    /// System feature config path used by the Settings page.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn settings_path(&self) -> &Path {
+        &self.settings.path
+    }
+
+    /// Persisted system feature flags, exposed for tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn settings_config(&self) -> &SystemConfig {
+        &self.settings.config
+    }
+
+    /// Draft system feature flags, exposed for tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn settings_draft(&self) -> &SystemConfig {
+        &self.settings.draft
+    }
+
+    /// System configuration load error, exposed for tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn settings_load_error(&self) -> Option<&str> {
+        self.settings.load_error.as_deref()
+    }
+
+    /// Settings apply error, exposed for tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn settings_error(&self) -> Option<&str> {
+        self.settings.error.as_deref()
+    }
+
+    /// Settings apply notice, exposed for tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn settings_notice(&self) -> Option<&str> {
+        self.settings.notice.as_deref()
+    }
+
+    /// Whether a system settings apply worker is pending.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn settings_pending(&self) -> bool {
+        self.settings.pending.is_some()
+    }
+
     /// Override the home directory used by the GUI theming and wallpaper
     /// marker helpers in tests.
     #[doc(hidden)]
@@ -3852,6 +3988,7 @@ impl App {
             || self.apps_write_pending.is_some()
             || self.apps_load_pending.is_some()
             || self.theming.pending_apply.is_some()
+            || self.settings.pending.is_some()
     }
 
     /// Whether the last close or quit request was refused because work is pending.
@@ -4181,12 +4318,20 @@ impl App {
                 let task = self.begin_awww_session_runtime(id, awww, image);
                 Task::batch([close, task])
             }
+            ConfirmKind::ApplySettings => {
+                if self.settings.pending.is_some() || !self.settings.dirty() {
+                    return close;
+                }
+                let task = self.start_settings_apply();
+                Task::batch([close, task])
+            }
             ConfirmKind::DiscardAndQuit => {
                 if self.has_pending_work() {
                     self.shutdown_refused = true;
                     return close;
                 }
                 self.editors.clear();
+                self.settings.draft = self.settings.config.clone();
                 Task::batch([close, iced::exit()])
             }
         }
@@ -4252,7 +4397,7 @@ impl App {
     }
 
     fn open_theming(&mut self) -> Task<Message> {
-        if !self.component_available(Component::Ashell) {
+        if !self.theming_available() {
             return Task::none();
         }
         self.section = Section::Theming;
@@ -4264,6 +4409,106 @@ impl App {
         self.refresh_theming_data();
         self.theming.report = None;
         self.theming.notice = None;
+    }
+
+    fn refresh_settings_state(&mut self) {
+        let loaded = SettingsState::load(&self.settings.path);
+        self.settings.source = loaded.source;
+        self.settings.original = loaded.original;
+        self.settings.config = loaded.config;
+        self.settings.draft = loaded.draft;
+        self.settings.load_error = loaded.load_error;
+    }
+
+    fn reload_settings(&mut self) -> Task<Message> {
+        if self.settings.pending.is_some() {
+            return Task::none();
+        }
+        self.refresh_settings_state();
+        self.settings.notice = None;
+        self.settings.error = None;
+        self.refresh_theming_data();
+        let path = self.settings.path.clone();
+        let detection = self.detection.clone().reload_settings(&path);
+        self.replace_detection(detection)
+    }
+
+    fn request_settings_apply(&mut self) -> Task<Message> {
+        if self.settings.pending.is_some()
+            || self.settings.load_error.is_some()
+            || !self.settings.dirty()
+        {
+            return Task::none();
+        }
+        self.open_confirm(ConfirmKind::ApplySettings)
+    }
+
+    fn start_settings_apply(&mut self) -> Task<Message> {
+        if self.settings.pending.is_some() {
+            return Task::none();
+        }
+        let proposed =
+            match system_config::update_features(&self.settings.source, &self.settings.draft) {
+                Ok(proposed) => proposed,
+                Err(error) => {
+                    let message = self.settings_apply_failed(&error.to_string());
+                    self.settings.error = Some(message);
+                    self.settings.notice = None;
+                    return Task::none();
+                }
+            };
+        let id = self.allocate_operation_id();
+        self.settings.pending = Some(id);
+        self.settings.notice = None;
+        self.settings.error = None;
+        let path = self.settings.path.clone();
+        let original = self.settings.original.clone();
+        let proposed_bytes = proposed.into_bytes();
+        let fallback = Message::SettingsApplyFinished {
+            id,
+            result: Err("system settings worker failed".to_owned()),
+        };
+        self.spawn_job(
+            move || {
+                let result =
+                    system_config::apply_system_config(&path, &original, &proposed_bytes, false)
+                        .map_err(|error| error.to_string());
+                Message::SettingsApplyFinished { id, result }
+            },
+            fallback,
+        )
+    }
+
+    fn handle_settings_apply_finished(
+        &mut self,
+        id: u64,
+        result: Result<ApplyOutcome, String>,
+    ) -> Task<Message> {
+        if self.settings.pending != Some(id) {
+            return Task::none();
+        }
+        self.settings.pending = None;
+        match result {
+            Ok(_) => {
+                self.settings.notice = Some(self.tr("settings-applied", &[]));
+                self.settings.error = None;
+                self.refresh_settings_state();
+                self.refresh_theming_data();
+                let path = self.settings.path.clone();
+                let detection = self.detection.clone().reload_settings(&path);
+                self.replace_detection(detection)
+            }
+            Err(error) => {
+                let message = self.settings_apply_failed(&error);
+                self.settings.notice = None;
+                self.settings.error = Some(message);
+                Task::none()
+            }
+        }
+    }
+
+    fn settings_apply_failed(&self, error: &str) -> String {
+        self.tr("settings-apply-failed", &[("error", error)])
     }
 
     fn refresh_theming_data(&mut self) {
@@ -9749,7 +9994,9 @@ impl App {
     }
 
     fn any_dirty(&self) -> bool {
-        self.editors.values().any(|editor| editor.dirty) || !self.draft_render_pending.is_empty()
+        self.editors.values().any(|editor| editor.dirty)
+            || !self.draft_render_pending.is_empty()
+            || self.settings.dirty()
     }
 
     fn set_language(&mut self, tag: &str) {
@@ -9844,7 +10091,7 @@ impl App {
             }
         }
 
-        if self.component_available(Component::Ashell) {
+        if self.theming_available() {
             items = items.push(
                 button(text(self.tr("nav-theming", &[])))
                     .style(theme::sidebar_button)
@@ -9853,7 +10100,7 @@ impl App {
             );
         }
 
-        if self.component_available(Component::Niri) {
+        if self.apps_available() {
             items = items.push(
                 button(text(self.tr("section-apps-title", &[])))
                     .style(theme::sidebar_button)
@@ -9862,6 +10109,12 @@ impl App {
             );
         }
 
+        items = items.push(
+            button(text(self.tr("nav-settings", &[])))
+                .style(theme::sidebar_button)
+                .width(Fill)
+                .on_press(Message::OpenSettings),
+        );
         items = items.push(
             button(text(self.tr("nav-refresh", &[])))
                 .style(theme::sidebar_button)
@@ -9908,6 +10161,7 @@ impl App {
             Section::AwwwSession => self.view_awww_session(),
             Section::Apps => self.view_apps(),
             Section::Theming => self.view_theming(),
+            Section::Settings => self.view_settings(),
         };
 
         scrollable(container(body).padding(24).width(Fill))
@@ -10153,6 +10407,54 @@ impl App {
             }
         }
 
+        items.into()
+    }
+
+    fn view_settings(&self) -> Element<'_, Message> {
+        let pending = self.settings.pending.is_some();
+        let path = self.settings.path.display().to_string();
+        let can_save = !pending && self.settings.load_error.is_none() && self.settings.dirty();
+        let mut items = column![
+            text(self.tr("settings-title", &[])).size(32),
+            text(self.tr("settings-subtitle", &[])),
+            text(self.tr("settings-path", &[("path", path.as_str())])),
+            row![
+                button(text(self.tr("settings-reload", &[])))
+                    .style(theme::sidebar_button)
+                    .on_press_maybe((!pending).then_some(Message::SettingsReload)),
+                button(text(self.tr("settings-save", &[])))
+                    .style(theme::primary_button)
+                    .on_press_maybe(can_save.then_some(Message::SettingsApply)),
+            ]
+            .spacing(8),
+        ]
+        .spacing(10);
+        if let Some(error) = &self.settings.load_error {
+            items = items.push(text(
+                self.tr("settings-config-error", &[("error", error.as_str())]),
+            ));
+        }
+        if let Some(error) = &self.settings.error {
+            items = items.push(text(error.clone()));
+        }
+        if pending {
+            items = items.push(text(self.tr("settings-pending", &[])));
+        }
+        if let Some(notice) = &self.settings.notice {
+            items = items.push(text(notice.clone()));
+        }
+        for feature in Feature::ALL {
+            let checked = self.settings.draft.enabled(feature);
+            let editable = !pending && self.settings.load_error.is_none();
+            let toggle = checkbox(checked).label(self.tr(feature_label_key(feature), &[]));
+            let toggle = if editable {
+                toggle.on_toggle(move |value| Message::SettingsBool(feature, value))
+            } else {
+                toggle
+            };
+            items = items.push(toggle);
+            items = items.push(text(self.tr(feature_description_key(feature), &[])));
+        }
         items.into()
     }
 
@@ -19604,6 +19906,10 @@ impl App {
                 self.tr("confirm-awww-session", &[]),
                 self.tr("confirm-awww-session-action", &[]),
             ),
+            ConfirmKind::ApplySettings => (
+                self.tr("confirm-settings", &[]),
+                self.tr("confirm-settings-action", &[]),
+            ),
             ConfirmKind::DiscardAndQuit => (
                 self.tr("confirm-discard", &[]),
                 self.tr("confirm-discard-action", &[]),
@@ -19644,6 +19950,16 @@ impl App {
         self.detection.is_available(component)
     }
 
+    fn theming_available(&self) -> bool {
+        self.detection.feature_enabled(Feature::Theming)
+            && self.component_available(Component::Ashell)
+    }
+
+    fn apps_available(&self) -> bool {
+        self.detection.feature_enabled(Feature::Applications)
+            && self.component_available(Component::Niri)
+    }
+
     fn component_name(&self, component: Component) -> String {
         self.tr(
             match component {
@@ -19673,8 +19989,9 @@ impl App {
             Section::Raffi => self.detection.is_available(Component::Raffi),
             Section::Awww => self.component_available(Component::Awww),
             Section::AwwwSession => self.component_available(Component::AwwwSession),
-            Section::Apps => self.component_available(Component::Niri),
-            Section::Theming => self.component_available(Component::Ashell),
+            Section::Apps => self.apps_available(),
+            Section::Theming => self.theming_available(),
+            Section::Settings => true,
         }
     }
 
@@ -19918,6 +20235,7 @@ fn theming_target_key(target: ThemingTarget) -> &'static str {
         ThemingTarget::Cava => "theming-target-cava",
         ThemingTarget::Electron => "theming-target-electron",
         ThemingTarget::Galculator => "theming-target-galculator",
+        ThemingTarget::Libreoffice => "theming-target-libreoffice",
     }
 }
 
@@ -19934,7 +20252,7 @@ impl Section {
             Self::Raffi => Some(Component::Raffi),
             Self::Awww => Some(Component::Awww),
             Self::AwwwSession => Some(Component::AwwwSession),
-            Self::Apps | Self::Theming => None,
+            Self::Apps | Self::Theming | Self::Settings => None,
         }
     }
 }
@@ -21160,6 +21478,71 @@ fn parse_keyboard_layout_labels(
     Ok((!labels.is_empty()).then_some(labels))
 }
 
+fn settings_path_for(
+    args: &Args,
+    paths: &Result<ConfigPaths, desktop_settings_core::paths::PathError>,
+) -> PathBuf {
+    paths
+        .as_ref()
+        .ok()
+        .map(|paths| paths.settings_config.clone())
+        .or_else(|| args.settings_config.clone())
+        .unwrap_or_else(|| PathBuf::from(SYSTEM_CONFIG_PATH))
+}
+
+fn initial_settings_state(args: &Args, detection: &Detection, path: &Path) -> SettingsState {
+    let loaded = SettingsState::load(path);
+    if args.settings_config.is_none()
+        && detection.system_config != loaded.config
+        && detection.system_config != SystemConfig::defaults()
+    {
+        return SettingsState {
+            path: detection.system_config_path().to_path_buf(),
+            source: String::new(),
+            original: Vec::new(),
+            config: detection.system_config.clone(),
+            draft: detection.system_config.clone(),
+            load_error: detection.system_config_error().map(str::to_owned),
+            pending: None,
+            notice: None,
+            error: None,
+        };
+    }
+    loaded
+}
+
+fn feature_label_key(feature: Feature) -> &'static str {
+    match feature {
+        Feature::Ashell => "settings-feature-ashell-label",
+        Feature::Niri => "settings-feature-niri-label",
+        Feature::Greetd => "settings-feature-greetd-label",
+        Feature::Regreet => "settings-feature-regreet-label",
+        Feature::Veila => "settings-feature-veila-label",
+        Feature::Stasis => "settings-feature-stasis-label",
+        Feature::Raffi => "settings-feature-raffi-label",
+        Feature::AwwwSession => "settings-feature-awww-session-label",
+        Feature::LegacyAwww => "settings-feature-legacy-awww-label",
+        Feature::Theming => "settings-feature-theming-label",
+        Feature::Applications => "settings-feature-applications-label",
+    }
+}
+
+fn feature_description_key(feature: Feature) -> &'static str {
+    match feature {
+        Feature::Ashell => "settings-feature-ashell-desc",
+        Feature::Niri => "settings-feature-niri-desc",
+        Feature::Greetd => "settings-feature-greetd-desc",
+        Feature::Regreet => "settings-feature-regreet-desc",
+        Feature::Veila => "settings-feature-veila-desc",
+        Feature::Stasis => "settings-feature-stasis-desc",
+        Feature::Raffi => "settings-feature-raffi-desc",
+        Feature::AwwwSession => "settings-feature-awww-session-desc",
+        Feature::LegacyAwww => "settings-feature-legacy-awww-desc",
+        Feature::Theming => "settings-feature-theming-desc",
+        Feature::Applications => "settings-feature-applications-desc",
+    }
+}
+
 fn overrides(args: &Args) -> PathOverrides {
     PathOverrides {
         ashell: args.ashell_config.clone(),
@@ -21169,6 +21552,7 @@ fn overrides(args: &Args) -> PathOverrides {
         veila: args.veila_config.clone(),
         stasis: args.stasis_config.clone(),
         raffi: args.raffi_config.clone(),
+        settings_config: args.settings_config.clone(),
     }
 }
 

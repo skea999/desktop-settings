@@ -101,11 +101,14 @@ checkout their licensing is defined by their own packages and lockfiles.
 
 ## Third-party notices
 
-Release artifacts and Nix packages include a compact generated
-`THIRD-PARTY-NOTICES.md` built from the locked Cargo metadata. It records crate
-names, versions, license expressions, author/copyright metadata, and
-repositories. Full third-party license texts are not vendored in this
-repository; they are available from each upstream package distribution,
-licenses are enforced by `cargo deny check licenses`, and dependency metadata
-is recorded in the generated CycloneDX SBOM files. This remains a documented
-pre-release gap rather than a claim of complete license-text compliance.
+Release artifacts, the Nix package, and `THIRD-PARTY-NOTICES.md` ship the full
+generated third-party notice bundle built from the locked Cargo metadata. It
+contains every dependency's name, version, license expression, author/copyright
+metadata, repository, SHA-256-deduplicated license/copyright/notice texts
+collected from the locked crate sources (or their registry archives), and
+standard SPDX fallback texts for crates that do not ship a standalone license
+file (without inventing copyright holders). The bundle is deterministic and is
+installed as a release asset, a binary-tarball member, and
+`share/doc/desktop-settings/THIRD-PARTY-NOTICES.md` in Nix; license expressions
+are enforced by `cargo deny check licenses` and metadata is recorded in the
+CycloneDX SBOM files.

@@ -6,9 +6,7 @@ use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Environment variable that opts into the legacy awww/Niri startup-entry
-/// integration. The legacy section and CLI stay disabled by default.
-pub const LEGACY_AWWW_ENV: &str = "DESKTOP_SETTINGS_LEGACY_AWWW";
+use crate::system_config::{self, Feature, SYSTEM_CONFIG_PATH, SystemConfig};
 
 /// A configurable component.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -65,16 +63,26 @@ impl Component {
             Self::AwwwSession => "FeralOS awww",
         }
     }
+
+    /// System feature flag gating this component.
+    #[must_use]
+    pub const fn feature(self) -> Feature {
+        match self {
+            Self::Ashell => Feature::Ashell,
+            Self::Niri => Feature::Niri,
+            Self::Greetd => Feature::Greetd,
+            Self::Regreet => Feature::Regreet,
+            Self::Veila => Feature::Veila,
+            Self::Stasis => Feature::Stasis,
+            Self::Raffi => Feature::Raffi,
+            Self::Awww => Feature::LegacyAwww,
+            Self::AwwwSession => Feature::AwwwSession,
+        }
+    }
 }
 
-/// True only when the legacy awww/Niri integration is explicitly opted in.
-#[must_use]
-pub fn legacy_awww_enabled() -> bool {
-    env::var_os(LEGACY_AWWW_ENV).is_some_and(|value| value.to_str() == Some("1"))
-}
-
-/// Resolved binaries for this process.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// Resolved binaries and feature flags for this process.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Detection {
     pub ashell: Option<PathBuf>,
     pub ashell_validate: Option<PathBuf>,
@@ -86,29 +94,91 @@ pub struct Detection {
     pub stasis: Option<PathBuf>,
     pub stasis_validate: Option<PathBuf>,
     pub raffi: Option<PathBuf>,
-    /// Legacy awww binary. Populated only when [`legacy_awww_enabled`] is
-    /// true, so legacy UI/CLI treats awww as absent by default.
+    /// Legacy awww binary, reported when found on `PATH`; availability is
+    /// gated separately by `features.legacy_awww`.
     pub awww: Option<PathBuf>,
     /// FeralOS awww-session binary, detected independently of the legacy
-    /// integration opt-in.
+    /// integration flag.
     pub awww_session: Option<PathBuf>,
+    /// Feature flags loaded from the system configuration (or safe defaults).
+    pub system_config: SystemConfig,
+    /// System configuration path used for this detection.
+    pub system_config_path: PathBuf,
+    /// Load or parse error; detection falls back to safe defaults.
+    pub system_config_error: Option<String>,
+}
+
+impl Default for Detection {
+    fn default() -> Self {
+        Self {
+            ashell: None,
+            ashell_validate: None,
+            niri: None,
+            greetd: None,
+            regreet: None,
+            veila: None,
+            veila_validate: None,
+            stasis: None,
+            stasis_validate: None,
+            raffi: None,
+            awww: None,
+            awww_session: None,
+            system_config: SystemConfig::defaults(),
+            system_config_path: PathBuf::from(SYSTEM_CONFIG_PATH),
+            system_config_error: None,
+        }
+    }
 }
 
 impl Detection {
     #[must_use]
     pub fn detect() -> Self {
+        Self::detect_with_settings(Path::new(SYSTEM_CONFIG_PATH))
+    }
+
+    /// Detect binaries and load feature flags from an explicit settings path.
+    #[must_use]
+    pub fn detect_with_settings(settings_path: &Path) -> Self {
         let path = env::var_os("PATH").unwrap_or_default();
-        Self::from_path_var(path.as_os_str())
+        Self::from_path_var_with_settings(path.as_os_str(), settings_path)
     }
 
     #[must_use]
     pub fn from_path_var(path: &OsStr) -> Self {
-        Self::from_path_var_with_legacy(path, legacy_awww_enabled())
+        Self::from_path_var_with_settings(path, Path::new(SYSTEM_CONFIG_PATH))
     }
 
-    /// Detection with an explicit legacy opt-in, for deterministic tests.
+    /// Detection with an explicit settings configuration path.
     #[must_use]
-    pub fn from_path_var_with_legacy(path: &OsStr, legacy_awww: bool) -> Self {
+    pub fn from_path_var_with_settings(path: &OsStr, settings_path: &Path) -> Self {
+        match system_config::load_file(settings_path) {
+            Ok(loaded) => Self::from_path_var_and_state(
+                path,
+                loaded.config,
+                settings_path.to_path_buf(),
+                None,
+            ),
+            Err(error) => Self::from_path_var_and_state(
+                path,
+                SystemConfig::defaults(),
+                settings_path.to_path_buf(),
+                Some(error.to_string()),
+            ),
+        }
+    }
+
+    /// Detection with an explicit in-memory feature configuration.
+    #[must_use]
+    pub fn from_path_var_and_config(path: &OsStr, config: SystemConfig) -> Self {
+        Self::from_path_var_and_state(path, config, PathBuf::from(SYSTEM_CONFIG_PATH), None)
+    }
+
+    fn from_path_var_and_state(
+        path: &OsStr,
+        config: SystemConfig,
+        settings_path: PathBuf,
+        settings_error: Option<String>,
+    ) -> Self {
         let [
             ashell,
             ashell_validate,
@@ -149,14 +219,78 @@ impl Detection {
             stasis,
             stasis_validate,
             raffi,
-            awww: legacy_awww.then_some(awww).flatten(),
+            awww,
             awww_session,
+            system_config: config,
+            system_config_path: settings_path,
+            system_config_error: settings_error,
         }
     }
 
-    /// A component is available only when every binary it needs is present.
+    /// Replace the in-memory feature configuration for tests or tools.
+    #[must_use]
+    pub fn with_system_config(mut self, config: SystemConfig) -> Self {
+        self.system_config = config;
+        self
+    }
+
+    /// Toggle one feature in the in-memory configuration.
+    #[must_use]
+    pub fn with_feature(mut self, feature: Feature, enabled: bool) -> Self {
+        self.system_config.set(feature, enabled);
+        self
+    }
+
+    /// Reload feature flags from a settings path while keeping the detected
+    /// binaries. Used after saving the system configuration.
+    #[must_use]
+    pub fn reload_settings(mut self, settings_path: &Path) -> Self {
+        match system_config::load_file(settings_path) {
+            Ok(loaded) => {
+                self.system_config = loaded.config;
+                self.system_config_path = loaded.path;
+                self.system_config_error = None;
+            }
+            Err(error) => {
+                self.system_config = SystemConfig::defaults();
+                self.system_config_path = settings_path.to_path_buf();
+                self.system_config_error = Some(error.to_string());
+            }
+        }
+        self
+    }
+
+    /// Whether a feature flag is enabled.
+    #[must_use]
+    pub fn feature_enabled(&self, feature: Feature) -> bool {
+        self.system_config.enabled(feature)
+    }
+
+    /// Feature flags loaded for this detection.
+    #[must_use]
+    pub fn system_config(&self) -> &SystemConfig {
+        &self.system_config
+    }
+
+    /// System configuration path used for feature flags.
+    #[must_use]
+    pub fn system_config_path(&self) -> &Path {
+        &self.system_config_path
+    }
+
+    /// System configuration load error, when defaults were used as fallback.
+    #[must_use]
+    pub fn system_config_error(&self) -> Option<&str> {
+        self.system_config_error.as_deref()
+    }
+
+    /// A component is available only when its feature flag is enabled and
+    /// every binary it needs is present.
     #[must_use]
     pub fn is_available(&self, component: Component) -> bool {
+        if !self.feature_enabled(component.feature()) {
+            return false;
+        }
         match component {
             Component::Ashell => self.ashell.is_some() && self.ashell_validate.is_some(),
             Component::Niri => self.niri.is_some(),

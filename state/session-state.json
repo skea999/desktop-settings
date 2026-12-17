@@ -1,11 +1,11 @@
 {
   "goal": "desktop-settings: a daemon-free Rust/iced GUI that edits ashell, Niri, Veila, Stasis, and FeralOS desktop configuration with lossless writes, blocking validation, and explicit Apply.",
-  "status": "release-0.66.0",
+  "status": "release-0.67.0",
   "repository": "https://github.com/skea999/desktop-settings",
   "active_goals": [
     "Phases 1-12 complete; Phase 9 upstream follow-up backlogged.",
-    "v0.66.0: FeralOS desktop alignment \u2014 Ashell 0.12.1 tag pin, FeralOS awww session + legacy opt-in, Niri include validation, full theming destinations including COSMIC, mandatory Veila/Stasis validators.",
-    "Todo.md items 1-7 complete; final release + FeralOS desktop-settings APKBUILD pending."
+    "v0.67.0: YAML system feature configuration + Settings page, LibreOffice theming, full third-party license texts.",
+    "All planned FeralOS alignment work complete."
   ],
   "decisions": [
     "Repository: public github.com/skea999/desktop-settings, current folder is project root.",
@@ -32,19 +32,18 @@
     "i18n: English and Italian Fluent catalogs, ready for more languages.",
     "Gate: full Ursine blocking gate in the Alpine container (plus tag-only Nix flake/package workflow outside the gate and not a release-publish dependency). Duplicate-crate gate pins exact crate version rows and self-tests drift/unknown/stale cases.",
     "Upstream monitoring: scripts/upstream-check.sh verifies pinned source checksums and reports latest release tags; weekly workflow opens/updates one issue on failure. Field diffing is manual; upstream-update.sh prints manual steps.",
-    "Release: tag guard checks Cargo.toml version, CHANGELOG entry, and clean tag; binary tarball uses sorted members, fixed mtime/gzip metadata, numeric root ownership, fixed 0755/0644 modes with member assertions, and includes NOTICE/UPSTREAM.toml/THIRD-PARTY-NOTICES.md; compact third-party notice list is generated from locked Cargo metadata; source tarball has fixed modes, excludes agent tooling, opencode.json, and references via .gitattributes, and is published with sha256 and normalized CycloneDX SBOMs; release artifacts get GitHub build provenance attestations; package smoke runs in the gate and checks determinism/exclusions; contents write scoped to publish job; Nix check remains an independent non-gating tag workflow.",
     "PII scanner covers email and phone only in tracked files and staged blobs, including .agents/.opencode, scans binary/NUL content with grep -a, reports only file:line:category, and requires per-token PII allowlist hashes; temp files live under artifacts/; hook loops are NUL-safe and scan staged index blobs even if the worktree file was deleted.",
     "Agent/Nix/NOTICE: flake source filter and source release archive exclude .agents/, .agent-memory/, .opencode/, .opencode-agents-version, skills-lock.json, opencode.json, and references/; opencode-rules pinned to 2.0.0; global wildcard permission removed so base .env ask policy applies and external_directory asks.",
     ".dockerignore excludes .git/artifacts/references/env files/keys/local agent tooling; .gitignore covers profiling/session/credential/opencode package outputs while keeping .env.example and docs/coverage tracked.",
     "Test layout: crate roots keep compiled code only. All tests and fixtures live in the workspace tests/ tree, wired per crate with explicit [[test]] entries (Ursine pattern). No #[cfg(test)] modules in crate roots.",
     "CLI parity: every GUI capability has a headless dsctl equivalent; add both in the same change (DS-077).",
     "CLI parity is per item: every GUI list editor exposes dsctl add/update/delete/move commands. Whole-document apply --data is bulk/recovery only, never sufficient for list parity (ADR 0005).",
-    "Uniform theming (phase 2): core theming snapshot/status/apply wrappers accept PathOverrides and validate a non-root absolute HOME; GUI uses ConfigPaths --ashell-config override, confirm-gated worker Apply, disk-only reads, en-US/it-IT keys, and maps snapshot colors to iced Theme::custom with Theme::Dark fallback; dsctl theming status/show/apply adds --json, --show-minimize/--no-minimize, exit 2 parse/config errors and exit 1 target failures; COSMIC now writes direct RON under ~/.config/cosmic without git crates, Wezterm writes a safe marked config only when no user config exists, Thunderbird/Konsole/OBS/GTK prefer-dark/Flatpak Electron are covered, LibreOffice registry stays preserved with no safe merge (deferred); Ursine ISC attribution retained in NOTICE/UPSTREAM.toml.",
-    "awww dual behavior: legacy awww/Niri detection, GUI section, and dsctl awww stay intact but default-off behind DESKTOP_SETTINGS_LEGACY_AWWW=1 (clear refusal when disabled). Default FeralOS awww-session component detects awww on PATH with no Niri/legacy requirement; GUI image picker/path, confirmation, pending/error/notice, worker awww img -- canonical only, never edits Niri config, best-effort empty ~/.config/wayle/.wallpaper-seeded marker; CLI parity dsctl awww-session --image PATH [--json].",
     "Niri layout overrides reuse NiriLayoutPart model/validation/applier for outputs and named workspaces; workspace overrides reject insert-hint and empty-workspace-above-first; CLI exposes item JSON and nested outputs.<name>.layout / workspaces.<name>.layout scalar paths; GUI renders all layout-part fields with clear-override actions.",
     "Niri recent-windows binds use Option<Vec<NiriRecentWindowBind>> so absence preserves upstream defaults and Some(empty) models an explicit binds {} block; CLI per-item kind recent-windows-binds and GUI list editor cover key/action/scope/filter/allow-inhibiting/title; unsupported standard bind props and unknown bind forms stay unmanaged or are rejected clearly.",
     "CI image installs Rust under /opt/rustup and /opt/cargo and runs as non-root builder; Makefile and GitHub CI/release/upstream workflows pass host UID/GID and RUSTUP_HOME=/opt/rustup with read-only rootfs/mounts, cap-drop ALL, no-new-privileges; upstream.yml builds the CI image instead of runtime apk add.",
-    "Mandatory Veila/Stasis validators: new standalone crates src/veila-validate (Veila 0.6.0 schema, theme/include layering, colors/enums/idle, --base-dir for drafts) and src/stasis-validate (FeralOS Stasis 1.6.3 schema plus 1.7.0 lid/game forward keys, strict RUNE parser, no rune-cfg dependency). Detection records both validators; visibility and validate/set/item/apply require them; core runs bounded subprocesses with private temp files; release/Nix/APKBUILD install all five binaries; docs/validators.md records extracted and deferred validators; stasis-validate crate/binary is GPL-3.0-only (separate aggregate)."
+    "Mandatory Veila/Stasis validators: new standalone crates src/veila-validate (Veila 0.6.0 schema, theme/include layering, colors/enums/idle, --base-dir for drafts) and src/stasis-validate (FeralOS Stasis 1.6.3 schema plus 1.7.0 lid/game forward keys, strict RUNE parser, no rune-cfg dependency). Detection records both validators; visibility and validate/set/item/apply require them; core runs bounded subprocesses with private temp files; release/Nix/APKBUILD install all five binaries; docs/validators.md records extracted and deferred validators; stasis-validate crate/binary is GPL-3.0-only (separate aggregate).",
+    "System feature YAML /etc/desktop-settings/config.yaml root-owned 0640 defaults all true except legacy_awww false; Settings page/CLI and pkexec helper write it; frozen env variable removed; default asset packaged in tarball/Nix/FeralOS.",
+    "Theming 21 destinations including COSMIC direct RON and LibreOffice XCU ColorScheme writer; full third-party license texts generated with dedup/SPDX fallbacks and included in release/Nix/smoke."
   ],
   "risks": [
     "AshellValues model can drift from the ashell-validate parser; every Apply runs the binary, drift surfaces as visible rejection, and pins are checksum-verified for manual review.",
@@ -60,8 +59,7 @@
     "Veila validator tracks reference 0.6.0 while FeralOS veila package still pins 0.4.4; Stasis validator aligns with FeralOS 1.6.3 plus reference 1.7.0 lid/game keys and is GPL-3.0-only (separate binary aggregate). Recheck pins on package bumps."
   ],
   "next_actions": [
-    "Round-4 review/security hardening fixes applied; hardened fmt/check/tests/clippy/typos/PII/duplicates/docs/editorconfig/shellcheck/shfmt/taplo checks passed. Full release gate/tag, Nix eval/build verification, and FeralOS desktop-settings APKBUILD finalization remain pending.",
-    "Run full gate + review, tag v0.66.0, verify workflows, fetch tarball sha512 and finalize references/feralos-aports desktop-settings APKBUILD/checksums; commit local aports changes (do not push)."
+    "Run full gate/tag v0.67.0, verify workflows, refresh FeralOS desktop-settings APKBUILD sha512/pkgver; commit local references/feralos-aports changes."
   ],
   "upstream": {
     "ashell": {
@@ -98,5 +96,5 @@
     }
   },
   "plan_file": "TODO.md",
-  "plan_status": "in-progress-final-release"
+  "plan_status": "complete"
 }

@@ -5,7 +5,7 @@ A native settings application for **ashell**, **Niri**, **greetd**,
 wallpaper session, written in Rust with iced. It edits configuration files
 directly. No daemon, no IPC, no background service.
 
-**Status:** alpha; v0.66.0 released. The Ashell editor, Niri managed subset,
+**Status:** alpha; v0.67.0 released. The Ashell editor, Niri managed subset,
 greetd, ReGreet, Veila, Stasis, and Raffi config-subset editors, plus the awww
 wallpaper picker, uniform theming from the Ashell palette (GUI + CLI), global
 GUI theme, validation/apply pipeline, CLI, i18n, packaging, and release
@@ -33,9 +33,20 @@ coverage documented in `docs/coverage/`.
   requiring Niri: image path input/picker, confirmation, and worker execution
   of only `awww img -- <canonical path>`; after success it ensures the empty
   `~/.config/wayle/.wallpaper-seeded` seed-guard marker and surfaces marker
-  failures. It never edits Niri config or startup entries. The legacy awww/Niri `spawn-at-startup` picker
-  remains available only with `DESKTOP_SETTINGS_LEGACY_AWWW=1`; otherwise the
-  legacy section is hidden and `dsctl awww` refuses with an opt-in message.
+  failures. It never edits Niri config or startup entries. Feature availability
+  is controlled by `/etc/desktop-settings/config.yaml` (`features.awww_session`
+  defaults to true). The legacy awww/Niri `spawn-at-startup` picker
+  remains available only with `features.legacy_awww: true`; otherwise the
+  legacy section is hidden and `dsctl awww` refuses with a clear message.
+- System feature configuration in `/etc/desktop-settings/config.yaml`
+  (`features:` booleans, all true by default except `legacy_awww: false`).
+  Unknown keys/comments/ordering are preserved; the file is root-owned, loaded
+  with regular-file/no-symlink/size/mode checks, and edited through the
+  Settings page or `dsctl settings set` via the privileged helper when `/etc`
+  is not writable. The Settings page lists every feature with labels and
+  descriptions, shows load errors, reloads, and applies without restart while
+  remaining accessible when all features are disabled. See
+  `docs/system-settings.md`.
 - Uniform theming adapted from Ursine (ISC): reads the read-only Ashell
   `[appearance]` palette and applies it to GTK3/4/2, Qt5/6, KDE/Konsole,
   Flatpak, COSMIC (direct RON config), environment.d, Firefox/Thunderbird,
@@ -51,18 +62,21 @@ coverage documented in `docs/coverage/`.
 - Sections are hidden when their required binaries are absent: `ashell` plus
   `ashell-validate`, `veila` plus `veila-validate`, `stasis` plus
   `stasis-validate`, `niri`, `greetd`, `regreet`, `raffi`, or `awww` (FeralOS
-  session, no Niri requirement). The legacy awww section requires `awww`,
-  `niri`, and `DESKTOP_SETTINGS_LEGACY_AWWW=1`.
+  session, no Niri requirement). Feature flags also hide disabled sections and
+  make CLI operations refuse; the legacy awww section requires `awww`, `niri`,
+  and `features.legacy_awww: true`.
 - Lossless edits: comments, ordering, includes, and unknown keys are preserved.
 - Blocking validation before every write.
 - Explicit Apply per component, timestamped backup, atomic replace.
 - Main window plus child windows for confirmations and long lists.
 - English and Italian interface, ready for more translations.
 - Headless `dsctl` with `detect`, `show`, `validate`, `set`, `apply`, `reset`,
-  `preferences`, `about`, per-item `item`, `awww-session --image`, opt-in
-  legacy `awww`, and `theming status|show|apply` commands; every GUI capability
-  has a CLI equivalent. `dsctl theming apply` prints per-target results and
-  exits `1` on target failures or `2` on palette/parse/config errors.
+  `preferences`, `about`, per-item `item`, `awww-session --image`, `settings
+  show|set`, config-gated legacy `awww`, and `theming status|show|apply`
+  commands; every GUI capability has a CLI equivalent. `--settings-config PATH`
+  overrides the system feature file globally. `dsctl theming apply` prints
+  per-target results and exits `1` on target failures or `2` on palette/parse/
+  config errors.
 
 ## Stack
 
@@ -87,6 +101,7 @@ coverage documented in `docs/coverage/`.
 - [Product specification](docs/PROJECT.md)
 - [Implementation plan](docs/TASKS.md)
 - [Decisions](docs/adr/)
+- [System feature configuration](docs/system-settings.md)
 - [Validators](docs/validators.md)
 - [Domain vocabulary](CONTEXT.md)
 - [Roadmap](ROADMAP.md)
@@ -112,15 +127,17 @@ nix develop
 
 The release workflow publishes a binary tarball with `desktop-settings`,
 `dsctl`, `ashell-validate`, `veila-validate`, `stasis-validate`, the privileged
-helper copy, the polkit policy, the
+helper copy, the polkit policy, `/etc/desktop-settings/config.yaml` (default
+feature YAML), the
 desktop entry, the icon, README, LICENSE, NOTICE, UPSTREAM.toml, and
 THIRD-PARTY-NOTICES.md, plus its sha256 file. Tarball members use numeric root
-ownership (UID/GID 0), fixed modes (binaries/helper `0755`; policy, desktop
-entry, icon, and docs `0644`), sorted member order, and fixed timestamps/gzip
+ownership (UID/GID 0), fixed modes (binaries/helper `0755`; system feature config `0640`; policy,
+desktop entry, icon, and docs `0644`), sorted member order, and fixed timestamps/gzip
 metadata so repeated packaging is byte-identical. A separate
-`desktop-settings-<version>-third-party-notices.md` asset carries the compact
-dependency notice table with license expressions and crate copyright metadata;
-full third-party license texts are not bundled (documented pre-release gap).
+`desktop-settings-<version>-third-party-notices.md` asset carries the full
+dependency notice bundle: crate metadata plus SHA-256-deduplicated license and
+copyright texts from locked crate sources, with deterministic SPDX fallbacks
+for crates lacking standalone files.
 It also publishes a source tarball
 `desktop-settings-<version>-source.tar.gz` with sha256 and normalized
 CycloneDX SBOM files; the source archive uses fixed `0644`/`0755` modes and
@@ -160,6 +177,7 @@ sudo install -o root -g root -m 0755 bin/veila-validate /usr/bin/veila-validate
 sudo install -o root -g root -m 0755 bin/stasis-validate /usr/bin/stasis-validate
 sudo install -o root -g root -m 0755 libexec/desktop-settings-privileged /usr/libexec/desktop-settings-privileged
 sudo install -o root -g root -m 0644 share/polkit-1/actions/org.desktop-settings.policy /usr/share/polkit-1/actions/
+sudo install -o root -g root -m 0640 etc/desktop-settings/config.yaml /etc/desktop-settings/config.yaml
 sudo install -o root -g root -m 0644 share/applications/desktop-settings.desktop /usr/share/applications/
 sudo install -o root -g root -m 0644 share/icons/hicolor/scalable/apps/desktop-settings.svg /usr/share/icons/hicolor/scalable/apps/
 sudo stat -c '%U:%G %a %n' /usr/libexec/desktop-settings-privileged /usr/share/polkit-1/actions/org.desktop-settings.policy

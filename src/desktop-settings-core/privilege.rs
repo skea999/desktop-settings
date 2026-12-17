@@ -75,7 +75,7 @@ where
     {
         return Err(fail());
     }
-    if args[2] != "greetd" && args[2] != "regreet" {
+    if args[2] != "greetd" && args[2] != "regreet" && args[2] != "settings" {
         return Err(fail());
     }
     for index in [4, 6, 8] {
@@ -206,6 +206,7 @@ pub fn validate_helper_owner(path: &Path, uid: u32) -> Result<(), String> {
 pub enum PrivilegedComponent {
     Greetd,
     Regreet,
+    Settings,
 }
 
 impl PrivilegedComponent {
@@ -215,6 +216,7 @@ impl PrivilegedComponent {
         match self {
             Self::Greetd => "greetd",
             Self::Regreet => "regreet",
+            Self::Settings => "settings",
         }
     }
 
@@ -224,19 +226,24 @@ impl PrivilegedComponent {
         match value {
             "greetd" => Some(Self::Greetd),
             "regreet" => Some(Self::Regreet),
+            "settings" => Some(Self::Settings),
             _ => None,
         }
     }
 }
 
-fn allowed_root() -> PathBuf {
-    PathBuf::from("/etc/greetd")
+fn allowed_root(component: PrivilegedComponent) -> PathBuf {
+    match component {
+        PrivilegedComponent::Settings => PathBuf::from("/etc/desktop-settings"),
+        PrivilegedComponent::Greetd | PrivilegedComponent::Regreet => PathBuf::from("/etc/greetd"),
+    }
 }
 
 fn allowed_target(root: &Path, component: PrivilegedComponent) -> PathBuf {
     root.join(match component {
         PrivilegedComponent::Greetd => "config.toml",
         PrivilegedComponent::Regreet => "regreet.toml",
+        PrivilegedComponent::Settings => "config.yaml",
     })
 }
 
@@ -440,7 +447,7 @@ pub fn privileged_apply(
     )?;
     let caller_uid = pkexec_caller_uid()?;
     privileged_apply_in(
-        &allowed_root(),
+        &allowed_root(component),
         component,
         target,
         original,
@@ -462,6 +469,30 @@ pub fn privileged_apply_in(
     caller_uid: u32,
 ) -> Result<(), String> {
     let expected_target = allowed_target(root, component);
+    if component == PrivilegedComponent::Settings {
+        match std::fs::symlink_metadata(&expected_target) {
+            Ok(metadata) if metadata.file_type().is_symlink() => {
+                return Err(format!(
+                    "system config {} must not be a symlink",
+                    expected_target.display()
+                ));
+            }
+            Ok(metadata) if !metadata.file_type().is_file() => {
+                return Err(format!(
+                    "system config {} must be a regular file",
+                    expected_target.display()
+                ));
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(format!(
+                    "cannot inspect system config {}: {error}",
+                    expected_target.display()
+                ));
+            }
+        }
+    }
     let target = guard::resolve_target(target).map_err(|error| error.to_string())?;
     if target != expected_target {
         return Err(format!(
@@ -478,19 +509,26 @@ pub fn privileged_apply_in(
     let text = String::from_utf8(proposed_bytes.clone())
         .map_err(|_| "invalid configuration: not UTF-8".to_owned())?;
     let parsed = match component {
-        PrivilegedComponent::Greetd => GreetdConfig::parse(text).map(|_| ()),
-        PrivilegedComponent::Regreet => RegreetConfig::parse(text).map(|_| ()),
+        PrivilegedComponent::Greetd => GreetdConfig::parse(text).map(|_| ()).map_err(|_| ()),
+        PrivilegedComponent::Regreet => RegreetConfig::parse(text).map(|_| ()).map_err(|_| ()),
+        PrivilegedComponent::Settings => crate::system_config::SystemConfig::parse(&text)
+            .map(|_| ())
+            .map_err(|_| ()),
     };
-    parsed.map_err(|_| "invalid configuration: parse error".to_owned())?;
+    parsed.map_err(|()| "invalid configuration: parse error".to_owned())?;
     let current = guard::read(&target).map_err(|error| error.to_string())?;
     if !overwrite && current != original_bytes {
         return Err("configuration changed on disk; reload and retry".to_owned());
     }
     backup::create(&target).map_err(|error| error.to_string())?;
+    let default_mode = match component {
+        PrivilegedComponent::Settings => 0o640,
+        PrivilegedComponent::Greetd | PrivilegedComponent::Regreet => 0o600,
+    };
     let write_result = if overwrite {
-        atomic::write(&target, &proposed_bytes, 0o600)
+        atomic::write(&target, &proposed_bytes, default_mode)
     } else {
-        atomic::write_if_unchanged(&target, &proposed_bytes, 0o600, &original_bytes)
+        atomic::write_if_unchanged(&target, &proposed_bytes, default_mode, &original_bytes)
     };
     write_result.map_err(|error| match error {
         atomic::AtomicError::ExternalChange { .. } => {

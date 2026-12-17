@@ -1,7 +1,7 @@
 //! Black-box tests for `dsctl`.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 fn workspace() -> PathBuf {
@@ -42,20 +42,39 @@ fn run_with_home(args: &[&str], home: &std::path::Path) -> Output {
         .expect("run dsctl")
 }
 
+fn legacy_settings_file() -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::OnceLock;
+
+    static PATH: OnceLock<PathBuf> = OnceLock::new();
+    PATH.get_or_init(|| {
+        let directory = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-settings");
+        fs::create_dir_all(&directory).expect("create cli settings dir");
+        let path = directory.join(format!("legacy-{}.yaml", std::process::id()));
+        fs::write(&path, "features:\n  legacy_awww: true\n").expect("write legacy settings");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o640))
+            .expect("chmod legacy settings");
+        path
+    })
+    .clone()
+}
+
 fn run_legacy(args: &[&str]) -> Output {
     let home = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-home");
     fs::create_dir_all(&home).expect("create home");
-    let mut command = Command::new(env!("CARGO_BIN_EXE_dsctl"));
-    command
+    let settings = legacy_settings_file();
+    Command::new(env!("CARGO_BIN_EXE_dsctl"))
+        .arg("--settings-config")
+        .arg(&settings)
         .args(args)
         .env("PATH", fake_bin())
         .env("HOME", &home)
         .env("XDG_CONFIG_HOME", &home)
-        .env("DESKTOP_SETTINGS_LEGACY_AWWW", "1")
         .env_remove("LC_ALL")
         .env("LC_MESSAGES", "en-US")
-        .env("LANG", "en-US");
-    command.output().expect("run dsctl")
+        .env("LANG", "en-US")
+        .output()
+        .expect("run dsctl")
 }
 
 fn prefs_home(name: &str) -> PathBuf {
@@ -2055,7 +2074,6 @@ fn awww_session_sets_wallpaper_logs_marker_and_keeps_niri_config() {
         .env("HOME", &home)
         .env("XDG_CONFIG_HOME", &home)
         .env("AWWW_LOG", &log)
-        .env_remove("DESKTOP_SETTINGS_LEGACY_AWWW")
         .env_remove("LC_ALL")
         .env("LC_MESSAGES", "en-US")
         .env("LANG", "en-US")
@@ -2093,7 +2111,6 @@ fn awww_session_sets_wallpaper_logs_marker_and_keeps_niri_config() {
         .env("HOME", &json_home)
         .env("XDG_CONFIG_HOME", &json_home)
         .env("AWWW_LOG", &json_log)
-        .env_remove("DESKTOP_SETTINGS_LEGACY_AWWW")
         .env_remove("LC_ALL")
         .env("LC_MESSAGES", "en-US")
         .env("LANG", "en-US")
@@ -2132,7 +2149,6 @@ fn awww_session_surfaces_marker_failure_and_rejects_degenerate_home() {
         .env("HOME", &home)
         .env("XDG_CONFIG_HOME", &home)
         .env("AWWW_LOG", &log)
-        .env_remove("DESKTOP_SETTINGS_LEGACY_AWWW")
         .env_remove("LC_ALL")
         .env("LC_MESSAGES", "en-US")
         .env("LANG", "en-US")
@@ -2159,7 +2175,6 @@ fn awww_session_surfaces_marker_failure_and_rejects_degenerate_home() {
         .env("HOME", "/./")
         .env("XDG_CONFIG_HOME", &degenerate)
         .env("AWWW_LOG", &log2)
-        .env_remove("DESKTOP_SETTINGS_LEGACY_AWWW")
         .output()
         .expect("run dsctl awww-session degenerate home");
     assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
@@ -2182,7 +2197,6 @@ fn awww_session_rejects_missing_invalid_and_runtime_error() {
             .env("PATH", &bin)
             .env("HOME", &home)
             .env("XDG_CONFIG_HOME", &home)
-            .env_remove("DESKTOP_SETTINGS_LEGACY_AWWW")
             .env_remove("LC_ALL")
             .env("LC_MESSAGES", "en-US")
             .env("LANG", "en-US");
@@ -2250,7 +2264,6 @@ fn awww_session_rejects_missing_invalid_and_runtime_error() {
         .env("PATH", &empty_bin)
         .env("HOME", &home)
         .env("XDG_CONFIG_HOME", &home)
-        .env_remove("DESKTOP_SETTINGS_LEGACY_AWWW")
         .env_remove("LC_ALL")
         .env("LC_MESSAGES", "en-US")
         .env("LANG", "en-US")
@@ -2289,7 +2302,6 @@ fn legacy_awww_refuses_without_opt_in() {
             .env("HOME", &home)
             .env("XDG_CONFIG_HOME", &home)
             .env("AWWW_LOG", &log)
-            .env_remove("DESKTOP_SETTINGS_LEGACY_AWWW")
             .env_remove("LC_ALL")
             .env("LC_MESSAGES", "en-US")
             .env("LANG", "en-US")
@@ -2297,17 +2309,18 @@ fn legacy_awww_refuses_without_opt_in() {
             .expect("run legacy awww");
         assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
         let message = stderr(&output);
+        assert!(message.contains("legacy_awww"), "{message}");
+        assert!(message.contains("disabled"), "{message}");
         assert!(
-            message.contains("DESKTOP_SETTINGS_LEGACY_AWWW"),
+            message.contains("/etc/desktop-settings/config.yaml"),
             "{message}"
         );
-        assert!(message.contains("disabled"), "{message}");
     }
     assert_eq!(
         fs::read_to_string(&niri).expect("read niri"),
         "spawn-at-startup \"awww\" \"img\" \"/old.jpg\"\n"
     );
-    assert!(!log.exists(), "legacy awww must not run without opt-in");
+    assert!(!log.exists(), "legacy awww must not run while disabled");
 }
 
 #[test]
@@ -2319,7 +2332,7 @@ fn awww_session_help_lists_image_and_json() {
     assert!(text.contains("--json"), "{text}");
     let legacy = run(&["awww", "--help"]);
     assert!(legacy.status.success(), "{}", stderr(&legacy));
-    assert!(stdout(&legacy).contains("DESKTOP_SETTINGS_LEGACY_AWWW"));
+    assert!(stdout(&legacy).contains("legacy_awww"));
 }
 
 #[test]
@@ -2338,6 +2351,8 @@ fn awww_set_changes_the_wallpaper_and_startup_entry() {
     fs::create_dir_all(&home).expect("create home");
 
     let output = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+        .arg("--settings-config")
+        .arg(legacy_settings_file())
         .args([
             "awww",
             "--image",
@@ -2347,7 +2362,6 @@ fn awww_set_changes_the_wallpaper_and_startup_entry() {
         ])
         .env("PATH", fake_bin())
         .env("HOME", &home)
-        .env("DESKTOP_SETTINGS_LEGACY_AWWW", "1")
         .env("XDG_CONFIG_HOME", &home)
         .env("AWWW_LOG", &log)
         .env("LC_MESSAGES", "en-US")
@@ -2386,6 +2400,8 @@ fn awww_canonicalizes_a_leading_hyphen_filename() {
 
     let output = Command::new(env!("CARGO_BIN_EXE_dsctl"))
         .current_dir(&image_dir)
+        .arg("--settings-config")
+        .arg(legacy_settings_file())
         .args([
             "awww",
             "--image=-wall.png",
@@ -2394,7 +2410,6 @@ fn awww_canonicalizes_a_leading_hyphen_filename() {
         ])
         .env("PATH", fake_bin())
         .env("HOME", image_dir.join("home"))
-        .env("DESKTOP_SETTINGS_LEGACY_AWWW", "1")
         .env("XDG_CONFIG_HOME", image_dir.join("home"))
         .env("AWWW_LOG", &log)
         .env_remove("LC_ALL")
@@ -2460,6 +2475,8 @@ fn awww_updates_runtime_when_image_is_already_in_niri_config() {
     let home = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-home");
     fs::create_dir_all(&home).expect("create home");
     let output = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+        .arg("--settings-config")
+        .arg(legacy_settings_file())
         .args([
             "awww",
             "--image",
@@ -2469,7 +2486,6 @@ fn awww_updates_runtime_when_image_is_already_in_niri_config() {
         ])
         .env("PATH", fake_bin())
         .env("HOME", &home)
-        .env("DESKTOP_SETTINGS_LEGACY_AWWW", "1")
         .env("XDG_CONFIG_HOME", &home)
         .env("AWWW_LOG", &log)
         .env("LC_MESSAGES", "en-US")
@@ -2494,6 +2510,8 @@ fn awww_runtime_failure_reports_saved_configuration() {
     let home = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-home");
     fs::create_dir_all(&home).expect("create home");
     let output = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+        .arg("--settings-config")
+        .arg(legacy_settings_file())
         .args([
             "awww",
             "--image",
@@ -2503,7 +2521,6 @@ fn awww_runtime_failure_reports_saved_configuration() {
         ])
         .env("PATH", fake_bin())
         .env("HOME", &home)
-        .env("DESKTOP_SETTINGS_LEGACY_AWWW", "1")
         .env("XDG_CONFIG_HOME", &home)
         .env("AWWW_LOG", &log)
         .env("AWWW_FAIL", "1")
@@ -2529,6 +2546,8 @@ fn awww_validation_failure_aborts_before_runtime() {
     let home = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-home");
     fs::create_dir_all(&home).expect("create home");
     let output = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+        .arg("--settings-config")
+        .arg(legacy_settings_file())
         .args([
             "awww",
             "--image",
@@ -2538,7 +2557,6 @@ fn awww_validation_failure_aborts_before_runtime() {
         ])
         .env("PATH", fake_bin())
         .env("HOME", &home)
-        .env("DESKTOP_SETTINGS_LEGACY_AWWW", "1")
         .env("XDG_CONFIG_HOME", &home)
         .env("AWWW_LOG", &log)
         .env("LC_MESSAGES", "en-US")
@@ -2582,6 +2600,8 @@ fn awww_external_change_aborts_before_runtime() {
     fs::create_dir_all(&home).expect("create home");
     let path = format!("{}:{}", bin.display(), fake_bin().display());
     let output = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+        .arg("--settings-config")
+        .arg(legacy_settings_file())
         .args([
             "awww",
             "--image",
@@ -2591,7 +2611,6 @@ fn awww_external_change_aborts_before_runtime() {
         ])
         .env("PATH", path)
         .env("HOME", &home)
-        .env("DESKTOP_SETTINGS_LEGACY_AWWW", "1")
         .env("XDG_CONFIG_HOME", &home)
         .env("AWWW_LOG", &log)
         .env("LC_MESSAGES", "en-US")
@@ -7557,7 +7576,7 @@ fn theming_status_json_reports_availability_targets_and_toggle() {
     assert_eq!(value["source"], "ashell");
     assert_eq!(value["show_minimize"], true);
     let targets = value["targets"].as_array().expect("targets array");
-    assert_eq!(targets.len(), 20);
+    assert_eq!(targets.len(), 21);
     let gtk3 = targets
         .iter()
         .find(|target| target["target"] == "gtk3")
@@ -7649,7 +7668,7 @@ fn theming_apply_writes_targets_under_home_and_reports_results() {
     assert!(output.status.success(), "{}", stderr(&output));
     let value = json_output(&output);
     let results = value["results"].as_array().expect("results array");
-    assert_eq!(results.len(), 20);
+    assert_eq!(results.len(), 21);
     let outcome = |name: &str| {
         results
             .iter()
@@ -8388,4 +8407,216 @@ fn real_stasis_validator_drives_validate_and_apply() {
             .expect("read applied stasis")
             .contains("debounce_seconds 10")
     );
+}
+
+fn settings_fixture(name: &str, source: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("cli-settings")
+        .join(format!("{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&directory);
+    fs::create_dir_all(&directory).expect("create settings fixture dir");
+    let path = directory.join("config.yaml");
+    if !source.is_empty() {
+        fs::write(&path, source).expect("write settings fixture");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o640))
+            .expect("chmod settings fixture");
+    }
+    path
+}
+
+fn run_settings(settings: &Path, args: &[&str]) -> Output {
+    let home = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-home");
+    fs::create_dir_all(&home).expect("create home");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_dsctl"));
+    command
+        .arg("--settings-config")
+        .arg(settings)
+        .args(args)
+        .env("PATH", fake_bin())
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", &home)
+        .env_remove("LC_ALL")
+        .env("LC_MESSAGES", "en-US")
+        .env("LANG", "en-US");
+    command.output().expect("run dsctl with settings")
+}
+
+#[test]
+fn settings_show_and_set_preserve_unknown_content_and_create_0640() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let missing = settings_fixture("defaults-missing", "");
+    let show = run_settings(&missing, &["settings", "show", "--json"]);
+    assert!(show.status.success(), "{}", stderr(&show));
+    let value: serde_json::Value = serde_json::from_slice(&show.stdout).expect("settings JSON");
+    assert_eq!(value["path"], missing.display().to_string());
+    let features = value["features"].as_object().expect("features object");
+    assert_eq!(features.len(), 11);
+    assert_eq!(features["ashell"], true);
+    assert_eq!(features["awww_session"], true);
+    assert_eq!(features["legacy_awww"], false);
+    assert_eq!(features["theming"], true);
+    assert_eq!(features["applications"], true);
+
+    let created = run_settings(&missing, &["settings", "set", "legacy_awww", "true"]);
+    assert!(created.status.success(), "{}", stderr(&created));
+    assert_eq!(
+        fs::metadata(&missing).unwrap().permissions().mode() & 0o777,
+        0o640
+    );
+    assert!(
+        fs::read_to_string(&missing)
+            .expect("read created config")
+            .contains("legacy_awww: true")
+    );
+
+    let source = "# keep headline\ncustom:\n  nested: 1\nfeatures:\n  ashell: true # keep\n  niri: true\n  unknown_feature: yes\n";
+    let path = settings_fixture("preserve", source);
+    let set = run_settings(&path, &["settings", "set", "niri", "false"]);
+    assert!(set.status.success(), "{}", stderr(&set));
+    let rendered = fs::read_to_string(&path).expect("read settings");
+    assert!(rendered.contains("# keep headline\n"), "{rendered}");
+    assert!(rendered.contains("custom:\n  nested: 1\n"), "{rendered}");
+    assert!(rendered.contains("ashell: true # keep\n"), "{rendered}");
+    assert!(rendered.contains("niri: false\n"), "{rendered}");
+    assert!(rendered.contains("unknown_feature: yes\n"), "{rendered}");
+
+    let plain = run_settings(&path, &["settings", "show"]);
+    assert!(plain.status.success(), "{}", stderr(&plain));
+    let text = stdout(&plain);
+    assert!(
+        text.contains(&format!("path: {}", path.display())),
+        "{text}"
+    );
+    assert!(text.contains("niri: false"), "{text}");
+    assert!(text.contains("legacy_awww: false"), "{text}");
+
+    let before = fs::read(&path).expect("read before invalid");
+    let unknown = run_settings(&path, &["settings", "set", "bogus", "true"]);
+    assert_eq!(unknown.status.code(), Some(2));
+    assert!(
+        stderr(&unknown).contains("unknown feature"),
+        "{}",
+        stderr(&unknown)
+    );
+    let bad_bool = run_settings(&path, &["settings", "set", "niri", "maybe"]);
+    assert_eq!(bad_bool.status.code(), Some(2));
+    assert!(
+        stderr(&bad_bool).contains("true or false"),
+        "{}",
+        stderr(&bad_bool)
+    );
+    assert_eq!(fs::read(&path).expect("read after invalid"), before);
+}
+
+#[test]
+fn settings_invalid_yaml_reports_error_and_refuses_writes() {
+    let path = settings_fixture("invalid", "features:\n  ashell: nope\n");
+    let before = fs::read(&path).expect("read invalid");
+    let show = run_settings(&path, &["settings", "show"]);
+    assert_eq!(show.status.code(), Some(2));
+    let message = stderr(&show);
+    assert!(message.contains("invalid system config"), "{message}");
+    assert!(message.contains("ashell"), "{message}");
+    let set = run_settings(&path, &["settings", "set", "ashell", "false"]);
+    assert_eq!(set.status.code(), Some(2));
+    assert!(stderr(&set).contains("invalid system config"));
+    assert_eq!(fs::read(&path).expect("read unchanged"), before);
+
+    let detect = run_settings(&path, &["detect"]);
+    assert!(detect.status.success(), "{}", stderr(&detect));
+    assert!(
+        stderr(&detect).contains("invalid system config"),
+        "{}",
+        stderr(&detect)
+    );
+}
+
+#[test]
+fn settings_feature_flags_gate_cli_operations_and_detect_availability() {
+    let settings = settings_fixture(
+        "gating",
+        "features:\n  ashell: false\n  niri: false\n  theming: false\n  applications: false\n  awww_session: false\n  legacy_awww: false\n",
+    );
+    let ashell_config = temp_config("settings-ashell", b"position = \"Top\"\n");
+    let output = run_settings(&settings, &["detect"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let text = stdout(&output);
+    assert!(text.contains("ashell:"), "{text}");
+    assert!(text.contains("ashell available: disabled"), "{text}");
+    assert!(text.contains("niri available: disabled"), "{text}");
+    assert!(text.contains("awww-session available: disabled"), "{text}");
+
+    for args in [
+        vec![
+            "show",
+            "ashell",
+            "--config",
+            ashell_config.to_str().unwrap(),
+        ],
+        vec![
+            "validate",
+            "ashell",
+            "--config",
+            ashell_config.to_str().unwrap(),
+        ],
+        vec![
+            "set",
+            "ashell",
+            "--path",
+            "position",
+            "--value",
+            "\"Bottom\"",
+            "--config",
+            ashell_config.to_str().unwrap(),
+        ],
+        vec![
+            "apply",
+            "ashell",
+            "--data",
+            "{\"position\":\"Bottom\"}",
+            "--config",
+            ashell_config.to_str().unwrap(),
+        ],
+        vec![
+            "reset",
+            "ashell",
+            "--config",
+            ashell_config.to_str().unwrap(),
+        ],
+        vec!["theming", "status"],
+        vec!["apps", "list"],
+        vec!["awww-session", "--image", "/missing.png"],
+    ] {
+        let refused = run_settings(&settings, &args);
+        assert_eq!(
+            refused.status.code(),
+            Some(2),
+            "{args:?}: {}",
+            stderr(&refused)
+        );
+        let message = stderr(&refused);
+        assert!(message.contains("disabled"), "{args:?}: {message}");
+    }
+    assert_eq!(
+        fs::read(&ashell_config).expect("read ashell config"),
+        b"position = \"Top\"\n"
+    );
+
+    let enable = run_settings(&settings, &["settings", "set", "ashell", "true"]);
+    assert!(enable.status.success(), "{}", stderr(&enable));
+    let show = run_settings(
+        &settings,
+        &[
+            "show",
+            "ashell",
+            "--config",
+            ashell_config.to_str().unwrap(),
+        ],
+    );
+    assert!(show.status.success(), "{}", stderr(&show));
+    let detect = run_settings(&settings, &["detect"]);
+    assert!(stdout(&detect).contains("ashell available: available"));
 }

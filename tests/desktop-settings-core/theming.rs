@@ -90,6 +90,7 @@ fn prepare_full_home(name: &str) -> (PathBuf, PathBuf) {
         ".config/cava",
         ".config/galculator",
         ".config/xdg-desktop-portal",
+        ".config/libreoffice/4/user",
         ".mozilla/firefox/abc.default",
     ] {
         fs::create_dir_all(home.join(dir)).expect("create target dir");
@@ -293,6 +294,7 @@ fn target_availability_in_temp_home() {
         ".config/cava",
         ".config/galculator",
         ".config/xdg-desktop-portal",
+        ".config/libreoffice/4/user",
     ] {
         fs::create_dir_all(home.join(dir)).expect("enable target dir");
     }
@@ -312,6 +314,7 @@ fn target_availability_in_temp_home() {
     assert!(names.contains(&"cosmic"));
     assert!(names.contains(&"flatpak"));
     assert!(names.contains(&"portal"));
+    assert!(names.contains(&"libreoffice"));
 
     let real = theming::status_in(&home, &config);
     assert!(real.available);
@@ -358,7 +361,7 @@ fn apply_writes_all_available_targets_idempotently() {
         .filter(|item| item.outcome == ApplyOutcome::Written)
         .map(|item| item.target.as_str())
         .collect();
-    assert_eq!(written.len(), 19, "{report:?}");
+    assert_eq!(written.len(), 20, "{report:?}");
     for target in [
         ThemingTarget::Gtk3,
         ThemingTarget::Gtk4,
@@ -379,6 +382,7 @@ fn apply_writes_all_available_targets_idempotently() {
         ThemingTarget::Cava,
         ThemingTarget::Electron,
         ThemingTarget::Galculator,
+        ThemingTarget::Libreoffice,
     ] {
         assert_eq!(
             result(&report, target).outcome,
@@ -516,6 +520,11 @@ fn apply_writes_all_available_targets_idempotently() {
     assert!(galculator.contains("display_bkg_color=\"#050607\""));
     assert!(galculator.contains("display_result_color=\"#f0f0f0\""));
     assert!(galculator.contains("button_width=40"));
+    let libreoffice =
+        read_to_string(&home.join(".config/libreoffice/4/user/registrymodifications.xcu"));
+    assert!(libreoffice.contains("desktop-settings-theme begin"));
+    assert!(libreoffice.contains(r#"<node oor:name="desktop-settings-ashell" oor:op="replace">"#));
+    assert!(libreoffice.contains("<value>329223</value>"));
 
     let after_first = collect_files(&home);
     assert_eq!(
@@ -864,7 +873,7 @@ fn typed_snapshot_serializes_with_stable_shapes() {
             format!("\"{}\"", target.as_str())
         );
     }
-    assert_eq!(seen.len(), 20);
+    assert_eq!(seen.len(), 21);
 }
 
 const COSMIC_FIELDS: [&str; 39] = [
@@ -908,6 +917,100 @@ const COSMIC_FIELDS: [&str; 39] = [
     "warning_button",
     "window_hint",
 ];
+
+fn li_decimal(hex: &str) -> u32 {
+    u32::from_str_radix(hex.trim_start_matches('#'), 16).expect("hex color")
+}
+
+fn backup_count(dir: &Path) -> usize {
+    fs::read_dir(dir)
+        .expect("read dir")
+        .flatten()
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .contains(".desktop-settings-backup-")
+        })
+        .count()
+}
+
+fn assert_well_formed_xml(xml: &str) {
+    assert!(!xml.contains('\0'), "NUL in XML");
+    let mut stack: Vec<String> = Vec::new();
+    let bytes = xml.as_bytes();
+    let mut index = 0usize;
+    while index < bytes.len() {
+        if bytes[index] != b'<' {
+            index += 1;
+            continue;
+        }
+        let rest = &xml[index..];
+        if let Some(comment) = rest.strip_prefix("<!--") {
+            let relative = comment.find("-->").expect("XML comment close");
+            let body = &comment[..relative];
+            assert!(!body.contains("--"), "invalid XML comment: {body}");
+            index += 4 + relative + 3;
+            continue;
+        }
+        if let Some(cdata) = rest.strip_prefix("<![CDATA[") {
+            let relative = cdata.find("]]>").expect("CDATA close");
+            index += 9 + relative + 3;
+            continue;
+        }
+        if let Some(instruction) = rest.strip_prefix("<?") {
+            let relative = instruction
+                .find("?>")
+                .expect("processing instruction close");
+            index += 2 + relative + 2;
+            continue;
+        }
+        if rest.starts_with("<!") {
+            let relative = rest.find('>').expect("declaration close");
+            index += relative + 1;
+            continue;
+        }
+        if rest.starts_with("</") {
+            let relative = rest.find('>').expect("closing tag end");
+            let name = rest[2..relative].trim();
+            assert_eq!(
+                stack.pop().as_deref(),
+                Some(name),
+                "mismatched XML closing tag {name}"
+            );
+            index += relative + 1;
+            continue;
+        }
+        let mut quote: Option<char> = None;
+        let mut end = None;
+        for (offset, ch) in rest[1..].char_indices() {
+            match ch {
+                '"' | '\'' if quote.is_none() => quote = Some(ch),
+                current if quote == Some(current) => quote = None,
+                '>' if quote.is_none() => {
+                    end = Some(offset + 2);
+                    break;
+                }
+                _ => {}
+            }
+        }
+        let end = end.expect("XML start tag end");
+        let inside = &rest[1..end - 1];
+        let trimmed = inside.trim_end();
+        let self_closing = trimmed.ends_with('/');
+        let body = if self_closing {
+            trimmed[..trimmed.len() - 1].trim_end()
+        } else {
+            trimmed
+        };
+        let name = body.split_whitespace().next().expect("XML tag name");
+        if !self_closing {
+            stack.push(name.to_string());
+        }
+        index += end;
+    }
+    assert!(stack.is_empty(), "unclosed XML elements: {stack:?}");
+}
 
 fn dir_names(path: &Path) -> Vec<String> {
     let mut names: Vec<String> = fs::read_dir(path)
@@ -1515,31 +1618,335 @@ fn obs_theme_variant_and_user_ini_merge() {
 }
 
 #[test]
-fn libreoffice_registry_is_preserved_and_reported() {
-    let home = case("libreoffice");
+fn libreoffice_missing_profile_is_skipped() {
+    let home = case("libreoffice-missing");
     let config = config_in(&home, SIMPLE);
-    let xcu = home.join(".config/libreoffice/4/user/registrymodifications.xcu");
+    let status = theming::status_in_with(&home, &config, &|_| false);
+    let row = status
+        .targets
+        .iter()
+        .find(|target| target.target == ThemingTarget::Libreoffice)
+        .expect("LibreOffice status row");
+    assert!(!row.available);
+    assert!(
+        row.detail
+            .as_deref()
+            .unwrap_or("")
+            .contains("no LibreOffice profile"),
+        "{row:?}"
+    );
+    let report = theming::apply_in_with(&home, &config, true, &|_| false).expect("apply");
+    let libreoffice = result(&report, ThemingTarget::Libreoffice);
+    assert_eq!(libreoffice.outcome, ApplyOutcome::Skipped);
+    assert!(
+        libreoffice
+            .detail
+            .as_deref()
+            .unwrap_or("")
+            .contains("no LibreOffice profile"),
+        "{libreoffice:?}"
+    );
+    assert!(!home.join(".config/libreoffice").exists());
+}
+
+#[test]
+fn libreoffice_creates_minimal_xcu_and_reports_target() {
+    let home = case("libreoffice-create");
+    let config = config_in(&home, SIMPLE);
+    let user_dir = home.join(".config/libreoffice/4/user");
+    fs::create_dir_all(&user_dir).expect("create LibreOffice profile");
+    let status = theming::status_in_with(&home, &config, &|_| false);
+    let row = status
+        .targets
+        .iter()
+        .find(|target| target.target == ThemingTarget::Libreoffice)
+        .expect("LibreOffice status row");
+    assert!(row.available);
+    assert!(
+        row.detail
+            .as_deref()
+            .unwrap_or("")
+            .contains("registrymodifications.xcu"),
+        "{row:?}"
+    );
+    let report = theming::apply_in_with(&home, &config, true, &|_| false).expect("apply");
+    let libreoffice = result(&report, ThemingTarget::Libreoffice);
+    assert_eq!(
+        libreoffice.outcome,
+        ApplyOutcome::Written,
+        "{libreoffice:?}"
+    );
+    let detail = libreoffice.detail.as_deref().unwrap_or("");
+    assert!(detail.contains("LibreOffice"), "{detail}");
+    assert!(detail.contains("desktop-settings-ashell"), "{detail}");
+    let xcu = user_dir.join("registrymodifications.xcu");
+    let content = read_to_string(&xcu);
+    assert!(content.starts_with("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"));
+    assert!(content.contains("xmlns:oor=\"http://openoffice.org/2001/registry\""));
+    assert!(content.contains("xmlns:xs=\"http://www.w3.org/2001/XMLSchema\""));
+    assert!(content.contains("xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\""));
+    assert!(content.contains("<!-- desktop-settings-theme begin -->"));
+    assert!(content.contains("<!-- desktop-settings-theme end -->"));
+    assert!(content.contains(
+        "<item oor:path=\"/org.openoffice.Office.UI/ColorScheme\"><prop oor:name=\"CurrentColorScheme\" oor:op=\"fuse\"><value>desktop-settings-ashell</value></prop></item>"
+    ));
+    assert!(content.contains(
+        "<item oor:path=\"/org.openoffice.Office.UI/ColorScheme/ColorSchemes\"><node oor:name=\"desktop-settings-ashell\" oor:op=\"replace\">"
+    ));
+    assert!(content.contains(&format!(
+        "<node oor:name=\"AppBackground\"><prop oor:name=\"Color\" oor:op=\"fuse\"><value>{}</value></prop></node>",
+        li_decimal("#050607")
+    )));
+    assert!(content.contains(&format!(
+        "<node oor:name=\"DocColor\"><prop oor:name=\"Color\" oor:op=\"fuse\"><value>{}</value></prop></node>",
+        li_decimal("#131415")
+    )));
+    assert!(content.contains(&format!(
+        "<node oor:name=\"FontColor\"><prop oor:name=\"Color\" oor:op=\"fuse\"><value>{}</value></prop></node>",
+        li_decimal("#f0f0f0")
+    )));
+    assert_well_formed_xml(&content);
+    let second = theming::apply_in_with(&home, &config, true, &|_| false).expect("re-apply");
+    assert_eq!(
+        result(&second, ThemingTarget::Libreoffice).outcome,
+        ApplyOutcome::Written
+    );
+    assert_eq!(read_to_string(&xcu), content, "second apply changed XCU");
+}
+
+#[test]
+fn libreoffice_merges_into_existing_xcu_and_is_idempotent() {
+    let home = case("libreoffice-merge");
+    let config = config_in(&home, SIMPLE);
+    let user_dir = home.join(".config/libreoffice/4/user");
+    fs::create_dir_all(&user_dir).expect("create LibreOffice profile");
+    let xcu = user_dir.join("registrymodifications.xcu");
     let original = concat!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
         "<oor:items xmlns:oor=\"http://openoffice.org/2001/registry\" ",
-        "xmlns:xs=\"http://www.w3.org/2001/XMLSchema\">\n",
+        "xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" ",
+        "xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">\n",
+        "<!-- keep this user comment -->\n",
         "<item oor:path=\"/org.openoffice.Office.UI/ColorScheme\">",
-        "<prop oor:name=\"Current\" oor:op=\"fuse\"><value>mine</value></prop>",
-        "</item>\n</oor:items>\n"
+        "<prop oor:name=\"CurrentColorScheme\" oor:op=\"fuse\"><value>mine</value></prop>",
+        "</item>\n",
+        "<item oor:path=\"/org.openoffice.Office.UI/ColorScheme/ColorSchemes\">",
+        "<node oor:name=\"my-user-scheme\" oor:op=\"replace\">",
+        "<node oor:name=\"DocColor\"><prop oor:name=\"Color\" oor:op=\"fuse\">",
+        "<value>123</value></prop></node></node></item>\n",
+        "<item oor:path=\"/org.openoffice.Office.Common/Misc\">",
+        "<prop oor:name=\"SymbolStyle\" oor:op=\"fuse\"><value>keep</value></prop>",
+        "</item>\n",
+        "</oor:items>\n"
     );
     write(&xcu, original);
     let report = theming::apply_in_with(&home, &config, true, &|_| false).expect("apply");
-    let gtk3 = result(&report, ThemingTarget::Gtk3);
-    assert_eq!(gtk3.outcome, ApplyOutcome::Written);
-    let detail = gtk3.detail.as_deref().unwrap_or("");
-    assert!(detail.contains("LibreOffice"), "{detail}");
-    assert!(detail.contains("preserved"), "{detail}");
-    assert_eq!(read_to_string(&xcu), original);
+    let libreoffice = result(&report, ThemingTarget::Libreoffice);
     assert_eq!(
-        dir_names(&home.join(".config/libreoffice/4/user")),
-        vec!["registrymodifications.xcu"],
-        "LibreOffice user dir gained backup or temp files"
+        libreoffice.outcome,
+        ApplyOutcome::Written,
+        "{libreoffice:?}"
     );
+    let merged = read_to_string(&xcu);
+    assert!(merged.contains("<!-- keep this user comment -->"));
+    assert!(merged.contains("<value>mine</value>"));
+    assert!(merged.contains("my-user-scheme"));
+    assert!(merged.contains("<value>123</value>"));
+    assert!(merged.contains("<value>keep</value>"));
+    assert!(merged.contains("<value>desktop-settings-ashell</value>"));
+    assert_eq!(merged.matches("desktop-settings-theme begin").count(), 1);
+    assert_eq!(merged.matches("desktop-settings-theme end").count(), 1);
+    assert_eq!(
+        merged
+            .matches(r#"<node oor:name="desktop-settings-ashell" oor:op="replace">"#)
+            .count(),
+        1
+    );
+    assert_well_formed_xml(&merged);
+    let backups = backup_count(&user_dir);
+    assert_eq!(backups, 1, "first change must create one backup");
+    let backup = user_dir
+        .read_dir()
+        .expect("read user dir")
+        .flatten()
+        .find(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .contains(".desktop-settings-backup-")
+        })
+        .expect("backup file");
+    assert_eq!(read_to_string(&backup.path()), original);
+
+    let second = theming::apply_in_with(&home, &config, true, &|_| false).expect("re-apply");
+    assert_eq!(
+        result(&second, ThemingTarget::Libreoffice).outcome,
+        ApplyOutcome::Written
+    );
+    assert_eq!(read_to_string(&xcu), merged, "second apply changed XCU");
+    assert_eq!(backup_count(&user_dir), 1, "idempotent apply made backup");
+
+    let changed = SIMPLE.replace("#112233", "#445566");
+    write(&config, &changed);
+    let third = theming::apply_in_with(&home, &config, true, &|_| false).expect("changed apply");
+    assert_eq!(
+        result(&third, ThemingTarget::Libreoffice).outcome,
+        ApplyOutcome::Written
+    );
+    let updated = read_to_string(&xcu);
+    assert!(updated.contains(&format!("<value>{}</value>", li_decimal("#445566"))));
+    assert!(updated.contains("my-user-scheme"));
+    assert!(updated.contains("<!-- keep this user comment -->"));
+    assert_well_formed_xml(&updated);
+    assert_eq!(backup_count(&user_dir), 2, "changed apply rotated backup");
+}
+
+#[test]
+fn libreoffice_colors_are_normalized_and_xml_escaped() {
+    assert_eq!(
+        theming::escape_xml_for_test("a&b<c>\"'"),
+        "a&amp;b&lt;c&gt;&quot;&apos;"
+    );
+    let home = case("libreoffice-escaped");
+    fs::create_dir_all(home.join(".config/libreoffice/4/user")).expect("create profile");
+    let mut snapshot = theming::snapshot_from_str(SIMPLE).expect("snapshot");
+    snapshot.name = "ashell&<x>".to_string();
+    snapshot.colors.background = "#AABBCC".to_string();
+    snapshot.colors.primary = "#112233DD".to_string();
+    let report = theming::apply_snapshot_with(&home, &snapshot, true, &|_| false).expect("apply");
+    let libreoffice = result(&report, ThemingTarget::Libreoffice);
+    assert_eq!(
+        libreoffice.outcome,
+        ApplyOutcome::Written,
+        "{libreoffice:?}"
+    );
+    let xcu = read_to_string(&home.join(".config/libreoffice/4/user/registrymodifications.xcu"));
+    assert!(xcu.contains("desktop-settings-ashell&amp;&lt;x&gt;"));
+    assert!(!xcu.contains("desktop-settings-ashell&<x>"));
+    assert!(xcu.contains(&format!(
+        "<node oor:name=\"AppBackground\"><prop oor:name=\"Color\" oor:op=\"fuse\"><value>{}</value></prop></node>",
+        li_decimal("#aabbcc")
+    )));
+    assert!(xcu.contains(&format!(
+        "<node oor:name=\"AccentColor\"><prop oor:name=\"Color\" oor:op=\"fuse\"><value>{}</value></prop></node>",
+        li_decimal("#112233")
+    )));
+    assert!(!xcu.contains("#aabbcc"));
+    assert!(!xcu.contains("#112233dd"));
+    assert_well_formed_xml(&xcu);
+}
+
+#[test]
+fn libreoffice_flatpak_profile_path_is_supported() {
+    let home = case("libreoffice-flatpak");
+    let config = config_in(&home, SIMPLE);
+    let flatpak_user = home.join(".var/app/org.libreoffice.LibreOffice/.config/libreoffice/4/user");
+    fs::create_dir_all(&flatpak_user).expect("create Flatpak profile");
+    let status = theming::status_in_with(&home, &config, &|_| false);
+    let row = status
+        .targets
+        .iter()
+        .find(|target| target.target == ThemingTarget::Libreoffice)
+        .expect("LibreOffice status row");
+    assert!(row.available);
+    assert!(
+        row.detail
+            .as_deref()
+            .unwrap_or("")
+            .contains(".var/app/org.libreoffice.LibreOffice"),
+        "{row:?}"
+    );
+    let report = theming::apply_in_with(&home, &config, true, &|_| false).expect("apply");
+    let libreoffice = result(&report, ThemingTarget::Libreoffice);
+    assert_eq!(
+        libreoffice.outcome,
+        ApplyOutcome::Written,
+        "{libreoffice:?}"
+    );
+    assert!(
+        libreoffice
+            .detail
+            .as_deref()
+            .unwrap_or("")
+            .contains("Flatpak")
+    );
+    let flatpak_xcu = read_to_string(&flatpak_user.join("registrymodifications.xcu"));
+    assert_well_formed_xml(&flatpak_xcu);
+    assert!(flatpak_xcu.contains("<value>desktop-settings-ashell</value>"));
+    assert!(!home.join(".config/libreoffice").exists());
+
+    let native_user = home.join(".config/libreoffice/4/user");
+    fs::create_dir_all(&native_user).expect("create native profile");
+    let both = theming::apply_in_with(&home, &config, true, &|_| false).expect("apply both");
+    let both_result = result(&both, ThemingTarget::Libreoffice);
+    assert_eq!(
+        both_result.outcome,
+        ApplyOutcome::Written,
+        "{both_result:?}"
+    );
+    assert!(both_result.detail.as_deref().unwrap_or("").contains("2"));
+    assert_well_formed_xml(&read_to_string(
+        &native_user.join("registrymodifications.xcu"),
+    ));
+    assert_well_formed_xml(&read_to_string(
+        &flatpak_user.join("registrymodifications.xcu"),
+    ));
+}
+
+#[cfg(unix)]
+#[test]
+fn libreoffice_symlink_escape_is_rejected() {
+    use std::os::unix::fs::symlink;
+
+    let root = case("libreoffice-symlink");
+    let home = root.join("home");
+    let outside = root.join("outside/libreoffice/4/user");
+    fs::create_dir_all(&home).expect("create home");
+    fs::create_dir_all(&outside).expect("create outside profile");
+    let config = config_in(&home, SIMPLE);
+    symlink(
+        root.join("outside/libreoffice"),
+        home.join(".config/libreoffice"),
+    )
+    .expect("symlink LibreOffice profile");
+    let report = theming::apply_in_with(&home, &config, true, &|_| false).expect("apply");
+    let libreoffice = result(&report, ThemingTarget::Libreoffice);
+    assert_eq!(libreoffice.outcome, ApplyOutcome::Failed, "{libreoffice:?}");
+    assert!(
+        libreoffice
+            .detail
+            .as_deref()
+            .unwrap_or("")
+            .contains("symlinked theming path"),
+        "{libreoffice:?}"
+    );
+    assert!(!outside.join("registrymodifications.xcu").exists());
+}
+
+#[test]
+fn libreoffice_malformed_registry_fails_without_writing() {
+    for (name, content) in [
+        (
+            "libreoffice-missing-close",
+            "<?xml version=\"1.0\"?>\n<oor:items xmlns:oor=\"http://openoffice.org/2001/registry\">\n<item/>\n",
+        ),
+        (
+            "libreoffice-unterminated-marker",
+            "<?xml version=\"1.0\"?>\n<oor:items xmlns:oor=\"http://openoffice.org/2001/registry\">\n<!-- desktop-settings-theme begin -->\n</oor:items>\n",
+        ),
+    ] {
+        let home = case(name);
+        let config = config_in(&home, SIMPLE);
+        let user_dir = home.join(".config/libreoffice/4/user");
+        fs::create_dir_all(&user_dir).expect("create profile");
+        let xcu = user_dir.join("registrymodifications.xcu");
+        write(&xcu, content);
+        let report = theming::apply_in_with(&home, &config, true, &|_| false).expect("apply");
+        let libreoffice = result(&report, ThemingTarget::Libreoffice);
+        assert_eq!(libreoffice.outcome, ApplyOutcome::Failed, "{libreoffice:?}");
+        assert_eq!(read_to_string(&xcu), content);
+        assert_eq!(backup_count(&user_dir), 0);
+    }
 }
 
 #[test]

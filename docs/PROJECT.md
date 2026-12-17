@@ -1,7 +1,7 @@
 # desktop-settings — Product Specification
 
-**Status:** implemented; v0.66.0 released
-**Version:** 0.66.0
+**Status:** implemented; v0.67.0 released
+**Version:** 0.67.0
 **Date:** 2026-12-16
 **Intent:** [`docs/intent/desktop-settings.md`](intent/desktop-settings.md)
 **Plan:** [`docs/TASKS.md`](TASKS.md)
@@ -298,13 +298,16 @@ validation, press Apply. Files remain human-editable TOML, KDL, RUNE, and YAML.
   `dsctl item … update --data` keeps partial per-item merging; repeatable
   `--clear <KEY>` removes top-level item keys (used for Niri recent-window
   `hotkey_overlay_title` absent/null/string parity).
-- **DS-084** Legacy `dsctl awww --image` is opt-in (`DESKTOP_SETTINGS_LEGACY_AWWW=1`):
-  it validates and persists the Niri startup entry before running `awww img`.
-  Validation or external-change failures abort before the runtime update;
-  runtime updates still run when the config already records the image, and
-  runtime failures after persistence report the partial state clearly. Without
-  the opt-in, legacy detection, GUI section, and `dsctl awww` behave as if
-  `awww` were absent and `dsctl awww` refuses with a clear opt-in message.
+- **DS-084** Legacy `dsctl awww --image` is config-gated (`features.legacy_awww:
+  true` in `/etc/desktop-settings/config.yaml`, default false; the previous
+  `DESKTOP_SETTINGS_LEGACY_AWWW` environment variable is removed): it validates
+  and persists the Niri startup entry before running `awww img`. Validation or
+  external-change failures abort before the runtime update; runtime updates
+  still run when the config already records the image, and runtime failures
+  after persistence report the partial state clearly. Without the feature,
+  legacy availability is false, the GUI section is hidden, and `dsctl awww`
+  refuses with a clear message naming the config path while raw binary detection
+  still reports the executable.
 - **DS-094** Veila validation runs the standalone `veila-validate` binary
   (schema `0.6.0`) on a private temporary copy with the original config
   directory passed as the base for relative includes and user themes. Unknown
@@ -329,7 +332,8 @@ validation, press Apply. Files remain human-editable TOML, KDL, RUNE, and YAML.
   `O_NONBLOCK|O_CLOEXEC` plus `fstat` regular/size checks. `dsctl
   show|validate|set|item|apply` and GUI Validate/Apply use the subprocess
   validator; missing validators/components fail closed.
-- **DS-093** FeralOS awww session is the default awww flow: detection is
+- **DS-093** FeralOS awww session is the default awww flow guarded by
+  `features.awww_session` (default true): detection is
   `awww` on `PATH` without requiring Niri or legacy markers; the GUI section
   provides image input/picker (resetting directory/entries and stale errors on
   open), confirmation, pending/error/notice states, and a worker that runs only
@@ -344,8 +348,14 @@ validation, press Apply. Files remain human-editable TOML, KDL, RUNE, and YAML.
 - **DS-079** Privileged helper uploads use a private `0700` directory with
   `0600` files, opened with `O_NOFOLLOW` and checked by `fstat` for regular
   file, owner, and 1 MiB cap. The helper requires a valid `PKEXEC_UID` and
-  returns generic parse errors without config contents. New privileged files
-  use `0600`.
+  returns generic parse errors without config contents. New privileged greeter
+  files use `0600`; the settings component (`--component settings`, fixed
+  `/etc/desktop-settings/config.yaml`, allowed root `/etc/desktop-settings`)
+  validates YAML with the system config parser, allows creation from an empty
+  original with external-change checks, uses `0640` for new files, preserves
+  existing modes, and rejects symlink/non-regular targets, backups, and
+  atomically replaces with the shared helpers. The polkit policy text covers
+  greeter and system feature configuration.
 - **DS-080** Validators run in their own process group. A timeout terminates
   the group and returns without waiting for blocked output readers.
 - **DS-081** Bounded regular-file reads apply to configs, preferences, desktop
@@ -353,6 +363,26 @@ validation, press Apply. Files remain human-editable TOML, KDL, RUNE, and YAML.
   paths, directory symlinks, cycles, and entries over 1 MiB.
 - **DS-082** `awww` image paths are canonicalized to regular absolute files and
   passed after `--`.
+- **DS-096** System feature flags live in root-owned
+  `/etc/desktop-settings/config.yaml` as YAML `features:` booleans for `ashell`,
+  `niri`, `greetd`, `regreet`, `veila`, `stasis`, `raffi`, `awww_session`,
+  `legacy_awww`, `theming`, and `applications` (all default true except
+  `legacy_awww` false). Parsing uses `yaml-rust2`; unknown keys/nested custom
+  configuration/comments/ordering are preserved by line-preserving updates.
+  Missing files use defaults. Real-path loads reject symlinks, non-regular
+  files, >1 MiB files, group/world-writable modes, and non-root ownership;
+  explicit override paths keep the non-owner checks. Invalid YAML returns a
+  clear error while detection falls back to defaults and the Settings page
+  surfaces the error. Disabled features hide GUI sections, make components
+  unavailable, and refuse CLI operations with clear messages; `detect` keeps
+  raw binary paths and reports disabled availability. The always-visible
+  Settings GUI page toggles features (labels/descriptions in en-US and it-IT)
+  with path/load error display, Reload, confirmation, worker pending/error/
+  notice states, and post-save refresh without restart; `dsctl settings
+  show|set` and global `--settings-config PATH` provide CLI parity. Writes use
+  the direct atomic/backup path for writable overrides and pkexec helper for
+  root-owned `/etc`, with `assets/desktop-settings-config.yaml` as the default
+  packaging asset. See `docs/system-settings.md`.
 
 ## 7. Architecture
 
@@ -365,8 +395,8 @@ See [ADR 0004](adr/0004-validator-and-model-workspace.md).
 | Crate | Kind | Ships | Contains |
 |-------|------|-------|----------|
 | `desktop-settings-gui` | lib + thin bin `desktop-settings` | GUI binary | iced UI, app state, Ashell-derived global theme |
-| `desktop-settings-cli` | lib + thin bin `dsctl` | headless CLI | detect, show, validate, set, apply, reset, preferences, about, per-item item, awww-session, opt-in awww, theming status/show/apply |
-| `desktop-settings-core` | library only | nothing | detection, paths, prefs, validation orchestration, backup/atomic/apply pipeline, uniform theming snapshot/targets/writers |
+| `desktop-settings-cli` | lib + thin bin `dsctl` | headless CLI | detect, show, validate, set, apply, reset, preferences, about, per-item item, awww-session, config-gated awww, settings show/set, theming status/show/apply |
+| `desktop-settings-core` | library only | nothing | detection, paths, prefs, system feature config, validation orchestration, backup/atomic/apply pipeline, uniform theming snapshot/targets/writers |
 | `desktop-settings-model` | library only | nothing | hand-written typed models + lossless readers/appliers |
 | `desktop-settings-i18n` | library only | nothing | Fluent catalogs + loader |
 | `ashell-validate` | lib + thin bin `ashell-validate` | validator CLI | ashell-derived schema + validation (PR candidate) |
@@ -620,16 +650,17 @@ Additional application tests:
 - Tagged releases publish a binary tarball containing `desktop-settings`,
   `dsctl`, `ashell-validate`, `veila-validate`, `stasis-validate`, the
   `libexec/desktop-settings-privileged` helper copy, the polkit action policy,
-  the desktop entry, the icon, README, LICENSE,
-  NOTICE, UPSTREAM.toml, THIRD-PARTY-NOTICES.md, and a sha256 file. Tarball
-  members use numeric root ownership (UID/GID 0), fixed `0755`/`0644` modes,
-  sorted order, and fixed mtime/gzip metadata so repeated packaging is
-  byte-identical. A separate compact third-party notice asset is also
-  published with license expressions and crate copyright metadata; full
-  license texts are not vendored and this documented pre-release gap remains
-  (licenses are enforced by cargo-deny and recorded in the SBOMs). The Nix
-  package installs the generated `THIRD-PARTY-NOTICES.md` in
-  `share/doc/desktop-settings` and applies the release archive plus
+  `/etc/desktop-settings/config.yaml` (default feature YAML), the desktop entry,
+  the icon, README, LICENSE, NOTICE, UPSTREAM.toml,
+  THIRD-PARTY-NOTICES.md, and a sha256 file. Tarball members use numeric root
+  ownership (UID/GID 0), fixed `0755`/`0644` modes plus `0640` for the system
+  feature config, sorted order, and fixed mtime/gzip metadata so repeated
+  packaging is byte-identical. The separate third-party notice asset carries
+  the full deterministic license bundle: crate metadata, SHA-256-deduplicated
+  license/copyright texts from locked sources, and SPDX fallback texts without
+  invented copyright (licenses are enforced by cargo-deny and recorded in the
+  SBOMs). The Nix package installs the generated `THIRD-PARTY-NOTICES.md` in
+  `share/doc/desktop-settings` and the default feature YAML under `etc` and applies the release archive plus
   gitignore/secret/temp filters to its source; installing the helper at
   `/usr/libexec` and policy at `/usr/share/polkit-1/actions` remains an
   administrator/package-manager step. They also publish a source tarball

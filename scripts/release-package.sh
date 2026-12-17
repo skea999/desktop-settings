@@ -28,10 +28,11 @@ for binary in desktop-settings dsctl ashell-validate veila-validate stasis-valid
 done
 
 rm -rf "$STAGE"
-mkdir -p "$STAGE/bin" "$STAGE/libexec" "$STAGE/share/applications" \
+mkdir -p "$STAGE/bin" "$STAGE/libexec" "$STAGE/etc/desktop-settings" \
+  "$STAGE/share/applications" \
   "$STAGE/share/icons/hicolor/scalable/apps" \
   "$STAGE/share/polkit-1/actions"
-chmod 755 "$STAGE" "$STAGE/bin" "$STAGE/libexec" "$STAGE/share" \
+chmod 755 "$STAGE" "$STAGE/bin" "$STAGE/libexec" "$STAGE/etc" "$STAGE/etc/desktop-settings" "$STAGE/share" \
   "$STAGE/share/applications" "$STAGE/share/icons" \
   "$STAGE/share/icons/hicolor" "$STAGE/share/icons/hicolor/scalable" \
   "$STAGE/share/icons/hicolor/scalable/apps" "$STAGE/share/polkit-1" \
@@ -47,9 +48,15 @@ install -m644 assets/desktop-settings.svg \
   "$STAGE/share/icons/hicolor/scalable/apps/desktop-settings.svg"
 install -m644 assets/org.desktop-settings.policy \
   "$STAGE/share/polkit-1/actions/"
+install -m640 assets/desktop-settings-config.yaml \
+  "$STAGE/etc/desktop-settings/config.yaml"
 install -m644 README.md LICENSE NOTICE UPSTREAM.toml "$STAGE/"
 if ! sh scripts/third-party-notices.sh "$STAGE/THIRD-PARTY-NOTICES.md"; then
   fail "third-party notice generation failed"
+fi
+if ! grep -q '^## License texts$' "$STAGE/THIRD-PARTY-NOTICES.md" ||
+  ! grep -qF "### License text \`sha256:" "$STAGE/THIRD-PARTY-NOTICES.md"; then
+  fail "third-party notices missing full license texts"
 fi
 chmod 644 "$STAGE/THIRD-PARTY-NOTICES.md"
 cp "$STAGE/THIRD-PARTY-NOTICES.md" \
@@ -63,6 +70,7 @@ for required in \
   share/applications/desktop-settings.desktop \
   share/icons/hicolor/scalable/apps/desktop-settings.svg \
   share/polkit-1/actions/org.desktop-settings.policy \
+  etc/desktop-settings/config.yaml \
   README.md LICENSE NOTICE UPSTREAM.toml THIRD-PARTY-NOTICES.md; do
   [ -f "$STAGE/$required" ] || fail "staged file missing: $required"
 done
@@ -85,6 +93,7 @@ tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner \
 for entry in \
   "$PACKAGE/NOTICE" "$PACKAGE/UPSTREAM.toml" \
   "$PACKAGE/THIRD-PARTY-NOTICES.md" \
+  "$PACKAGE/etc/desktop-settings/config.yaml" \
   "$PACKAGE/bin/desktop-settings" "$PACKAGE/bin/dsctl" \
   "$PACKAGE/bin/ashell-validate" "$PACKAGE/bin/veila-validate" \
   "$PACKAGE/bin/stasis-validate"; do
@@ -108,6 +117,8 @@ awk -v pkg="$PACKAGE" '
         path == pkg "/bin/stasis-validate" ||
         path == pkg "/libexec/desktop-settings-privileged")
       return "-rwxr-xr-x"
+    if (path == pkg "/etc/desktop-settings/config.yaml")
+      return "-rw-r-----"
     if (path == pkg "/share/polkit-1/actions/org.desktop-settings.policy" ||
         path == pkg "/share/applications/desktop-settings.desktop" ||
         path == pkg "/share/icons/hicolor/scalable/apps/desktop-settings.svg" ||
@@ -132,7 +143,8 @@ awk -v pkg="$PACKAGE" '
     required[10] = pkg "/NOTICE"
     required[11] = pkg "/THIRD-PARTY-NOTICES.md"
     required[12] = pkg "/UPSTREAM.toml"
-    required_count = 12
+    required[13] = pkg "/etc/desktop-settings/config.yaml"
+    required_count = 13
   }
   {
     mode = $1
@@ -142,7 +154,7 @@ awk -v pkg="$PACKAGE" '
       bad("binary tarball member is not UID/GID 0: " owner " " path)
     if (mode == "drwxr-xr-x")
       next
-    if (mode != "-rw-r--r--" && mode != "-rwxr-xr-x") {
+    if (mode != "-rw-r--r--" && mode != "-rwxr-xr-x" && mode != "-rw-r-----") {
       bad("unexpected binary tarball mode " mode " " path)
       next
     }
