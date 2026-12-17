@@ -55,11 +55,6 @@ truncate_title_after_length = 120
 [keyboard_layout]
 labels = { "English (US)" = "EN", "Italian" = "IT" }
 
-[keyboard_locks]
-caps_lock = "ActiveOnly"
-num_lock = "Hidden"
-scroll_lock = "AlwaysVisible"
-
 [system_info]
 indicators = [
   "Cpu",
@@ -96,7 +91,7 @@ format = "Fraction"
 mounts = [ "/", "/home" ]
 
 [media_player]
-indicator_format = "CoverAndText"
+indicator_format = "IconAndText"
 indicator_fields = [ "Artist", "Title", "Album" ]
 max_text_length = 80
 indicator_visualizer = "Background"
@@ -154,7 +149,6 @@ audio_indicator_format = "IconAndPercentage"
 microphone_indicator_format = "Percentage"
 network_indicator_format = "IconAndName"
 network_backend = "disabled"
-wifi_password_agent = false
 bluetooth_indicator_format = "Name"
 brightness_indicator_format = "Icon"
 audio_sinks_more_cmd = "pavucontrol -t 3"

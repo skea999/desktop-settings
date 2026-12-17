@@ -12,9 +12,9 @@ without a daemon, without IPC, and without wrapping either project in a service.
 The app is written in Rust with iced and follows the Elm architecture used by
 ashell.
 
-- Ashell: every field of the pinned ashell post-tag snapshot
-  `0.12.1-171-g650887e` (base tag `0.12.1`; upstream manifest version
-  `0.12.1`) `config.toml` is editable through a hand-written typed model.
+- Ashell: every field of pinned ashell tag `0.12.1` (upstream manifest
+  version `0.12.1`) `config.toml` is editable through a hand-written typed
+  model.
 - Niri: the managed subset already exposed by Ursine is editable through a
   hand-written typed model.
 - Each component section is hidden unless that component's binary exists on

@@ -8,8 +8,7 @@ Niri/Raffi deferred coverage is documented in `docs/coverage/`.
 
 - Docker or Podman
 - Git
-- Niri `25.11-r2` and ashell `0.12.1-171-g650887e` (base tag `0.12.1`) for a
-  manual smoke test
+- Niri `25.11-r2` and ashell `0.12.1` for a manual smoke test
 
 The host is not used for builds, tests, lint, or scans. All of those run in the
 Alpine container defined in `ci/Containerfile`.
@@ -31,8 +30,9 @@ make build
 make check
 ```
 
-The six-crate workspace, section editors, validation/apply pipeline, CLI, and
-i18n are implemented; remaining Niri/Raffi items are tracked in
+The eight-crate workspace, section editors, validation/apply pipeline, CLI,
+and i18n are implemented; extracted validators are documented in
+`docs/validators.md`, and remaining Niri/Raffi items are tracked in
 `docs/coverage/`.
 
 Read `docs/PROJECT.md` and `docs/TASKS.md` before changing code.

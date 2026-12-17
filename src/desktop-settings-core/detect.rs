@@ -6,6 +6,10 @@ use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+/// Environment variable that opts into the legacy awww/Niri startup-entry
+/// integration. The legacy section and CLI stay disabled by default.
+pub const LEGACY_AWWW_ENV: &str = "DESKTOP_SETTINGS_LEGACY_AWWW";
+
 /// A configurable component.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Component {
@@ -17,10 +21,11 @@ pub enum Component {
     Stasis,
     Raffi,
     Awww,
+    AwwwSession,
 }
 
 impl Component {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Ashell,
         Self::Niri,
         Self::Greetd,
@@ -29,6 +34,7 @@ impl Component {
         Self::Stasis,
         Self::Raffi,
         Self::Awww,
+        Self::AwwwSession,
     ];
 
     #[must_use]
@@ -41,7 +47,7 @@ impl Component {
             Self::Veila => "veila",
             Self::Stasis => "stasis",
             Self::Raffi => "raffi",
-            Self::Awww => "awww",
+            Self::Awww | Self::AwwwSession => "awww",
         }
     }
 
@@ -56,8 +62,15 @@ impl Component {
             Self::Stasis => "Stasis",
             Self::Raffi => "Raffi",
             Self::Awww => "awww",
+            Self::AwwwSession => "FeralOS awww",
         }
     }
+}
+
+/// True only when the legacy awww/Niri integration is explicitly opted in.
+#[must_use]
+pub fn legacy_awww_enabled() -> bool {
+    env::var_os(LEGACY_AWWW_ENV).is_some_and(|value| value.to_str() == Some("1"))
 }
 
 /// Resolved binaries for this process.
@@ -69,9 +82,16 @@ pub struct Detection {
     pub greetd: Option<PathBuf>,
     pub regreet: Option<PathBuf>,
     pub veila: Option<PathBuf>,
+    pub veila_validate: Option<PathBuf>,
     pub stasis: Option<PathBuf>,
+    pub stasis_validate: Option<PathBuf>,
     pub raffi: Option<PathBuf>,
+    /// Legacy awww binary. Populated only when [`legacy_awww_enabled`] is
+    /// true, so legacy UI/CLI treats awww as absent by default.
     pub awww: Option<PathBuf>,
+    /// FeralOS awww-session binary, detected independently of the legacy
+    /// integration opt-in.
+    pub awww_session: Option<PathBuf>,
 }
 
 impl Detection {
@@ -83,6 +103,12 @@ impl Detection {
 
     #[must_use]
     pub fn from_path_var(path: &OsStr) -> Self {
+        Self::from_path_var_with_legacy(path, legacy_awww_enabled())
+    }
+
+    /// Detection with an explicit legacy opt-in, for deterministic tests.
+    #[must_use]
+    pub fn from_path_var_with_legacy(path: &OsStr, legacy_awww: bool) -> Self {
         let [
             ashell,
             ashell_validate,
@@ -90,7 +116,9 @@ impl Detection {
             greetd,
             regreet,
             veila,
+            veila_validate,
             stasis,
+            stasis_validate,
             raffi,
             awww,
         ] = find_executables(
@@ -101,12 +129,15 @@ impl Detection {
                 Component::Greetd.binary(),
                 Component::Regreet.binary(),
                 Component::Veila.binary(),
+                "veila-validate",
                 Component::Stasis.binary(),
+                "stasis-validate",
                 Component::Raffi.binary(),
-                Component::Awww.binary(),
+                "awww",
             ],
             path,
         );
+        let awww_session = awww.clone();
         Self {
             ashell,
             ashell_validate,
@@ -114,9 +145,12 @@ impl Detection {
             greetd,
             regreet,
             veila,
+            veila_validate,
             stasis,
+            stasis_validate,
             raffi,
-            awww,
+            awww: legacy_awww.then_some(awww).flatten(),
+            awww_session,
         }
     }
 
@@ -128,10 +162,11 @@ impl Detection {
             Component::Niri => self.niri.is_some(),
             Component::Greetd => self.greetd.is_some(),
             Component::Regreet => self.regreet.is_some(),
-            Component::Veila => self.veila.is_some(),
-            Component::Stasis => self.stasis.is_some(),
+            Component::Veila => self.veila.is_some() && self.veila_validate.is_some(),
+            Component::Stasis => self.stasis.is_some() && self.stasis_validate.is_some(),
             Component::Raffi => self.raffi.is_some(),
             Component::Awww => self.awww.is_some(),
+            Component::AwwwSession => self.awww_session.is_some(),
         }
     }
 
@@ -146,6 +181,7 @@ impl Detection {
             Component::Stasis => self.stasis.as_deref(),
             Component::Raffi => self.raffi.as_deref(),
             Component::Awww => self.awww.as_deref(),
+            Component::AwwwSession => self.awww_session.as_deref(),
         }
     }
 
@@ -153,6 +189,8 @@ impl Detection {
     pub fn validator(&self, component: Component) -> Option<&Path> {
         match component {
             Component::Ashell => self.ashell_validate.as_deref(),
+            Component::Veila => self.veila_validate.as_deref(),
+            Component::Stasis => self.stasis_validate.as_deref(),
             _ => self.binary(component),
         }
     }

@@ -1,11 +1,11 @@
 # Theming coverage
 
-Upstream palette source: Ashell post-tag snapshot `0.12.1-171-g650887e`
-`[appearance]`. Theming core adapted from Ursine
+Upstream palette source: Ashell tag `0.12.1` `[appearance]`. Theming core adapted from Ursine
 (`src/ursine-core/src/modules/theming/`, ISC; see NOTICE and UPSTREAM.toml).
-Status: **complete** (core, GUI, and CLI phase 2). COSMIC is intentionally
-unavailable and Wezterm is intentionally report-only; both were ported from
-Ursine with those documented limits rather than silent writes.
+Status: **complete** (core, GUI, and CLI phase 2). COSMIC is written directly
+as RON config under `~/.config/cosmic` without adding git crates; Wezterm writes
+a generated config only when no user config exists. Existing LibreOffice
+`registrymodifications.xcu` is preserved with no safe merge (deferred).
 
 ## Snapshot source
 
@@ -18,9 +18,10 @@ and never writes it. Supported `[appearance]` fields:
   (normalized as `foreground`), `workspace_colors`,
   `special_workspace_colors`; Complete appearance colors validate
   `base`/`strong`/`weak`/`text`;
-- fonts: `font_name` (control characters, `=` and surrounding whitespace
-  rejected; absent means leave configured fonts alone), `font_weight` enum to
-  numeric CSS weight (100–900), `scale_factor` (finite, `0 < scale <= 2`);
+- fonts: `font_name` (control characters, `=`, quotes, and surrounding
+  whitespace rejected; absent means leave configured fonts alone),
+  `font_weight` enum to numeric CSS weight (100–900), `scale_factor` (finite,
+  `0 < scale <= 2`);
 - radius: `appearance.bar.radius` and `appearance.modules.*.radius` tokens
   (`none=0`, `sm=4`, `md=8`, `lg=16`, `xl=32`; CSS shorthand arrays accepted);
   the first positive value becomes `corner_radius`.
@@ -42,43 +43,42 @@ weights/scales/radius tokens, and unsafe labels fail snapshot creation.
 All writes are under the resolved home directory, atomic and idempotent, with
 the core backup rotation (five siblings), `desktop-settings` markers where
 content is merged, parent path containment checks, and symlink rejection on
-every parent component. The Ashell config and all read-only sources are never
-modified.
+every parent component. HOME must be absolute with only normal components and
+must not be or canonicalize to `/`. The public apply boundary validates and
+normalizes snapshot colors (`#rrggbb`/`#rrggbbaa`), labels (no controls, `=`,
+or quotes), cursor/icon fields, weight/scale, and radius bounds; writers also
+escape Wezterm Lua single-quoted strings, reject newline/`=` in INI/env
+values, and escape RON controls/quotes/backslashes. The Ashell config and all
+read-only sources are never modified.
 
 | Target | Written artifact | Availability |
 |---|---|---|
-| GTK3 | `~/.config/gtk-3.0/settings.ini` (`gtk-theme-name`, font, decoration layout) + generated `gtk.css` (palette, GTK3 legacy aliases, `.titlebutton` restyle); custom `gtk.css` without marker preserved | always |
-| GTK4 | `~/.config/gtk-4.0/settings.ini` + generated `gtk.css` (`windowcontrols` restyle); custom `gtk.css` without marker preserved | always |
+| GTK3 | `~/.config/gtk-3.0/settings.ini` (`gtk-theme-name` with adw-gtk3-dark when installed, `gtk-application-prefer-dark-theme`, font, decoration layout) + generated `gtk.css` (palette, GTK3 legacy aliases, `.titlebutton` restyle); custom `gtk.css` without marker preserved; existing LibreOffice `registrymodifications.xcu` preserved untouched with a no-safe-merge note | always |
+| GTK4 | `~/.config/gtk-4.0/settings.ini` (`gtk-application-prefer-dark-theme`, font, decoration layout) + generated `gtk.css` (`windowcontrols` restyle); custom `gtk.css` without marker preserved | always |
 | GTK2 | `~/.gtkrc-2.0` color scheme; custom file without marker preserved | always |
-| Qt5/Qt6 | `~/.config/qt5ct/colors/desktop-settings-ashell.conf` and `qt6ct` equivalent + `color_scheme` merged into `qt*ct.conf` | config dir or `/usr/bin`, `/usr/local/bin` tool present |
-| KDE | `~/.local/share/color-schemes/desktop-settings-ashell.colors` + merged `kdeglobals` (`ColorScheme`, `[WM] ButtonsOnLeft=`, `ButtonsOnRight=IAX/AX`, font) | `kwriteconfig5/6`, `kdeglobals`, or color-schemes dir present |
+| Qt5/Qt6 | `~/.config/qt5ct/colors/desktop-settings-ashell.conf` and `qt6ct` equivalent + `color_scheme` merged into `qt*ct.conf`; OBS Studio `.ovt` variant + `user.ini` merge under `~/.config/obs-studio` when present (attached to Qt6) | config dir or `/usr/bin`, `/usr/local/bin` tool present; OBS config dir for OBS |
+| KDE | `~/.local/share/color-schemes/desktop-settings-ashell.colors` + merged `kdeglobals` (`ColorScheme`, `[WM] ButtonsOnLeft=`, `ButtonsOnRight=IAX/AX`, font) + Konsole scheme/profile under `~/.local/share/konsole` and `DefaultProfile` merged into `~/.config/konsolerc` | `kwriteconfig5/6`, `kdeglobals`, color-schemes, Konsole, or `konsolerc` present |
 | Flatpak | `~/.local/share/flatpak/overrides/global` `[Context] filesystems=` read-only mounts for gtk-3.0/gtk-4.0/qt5ct/qt6ct | `/usr/bin/flatpak` |
 | Environment | `~/.config/environment.d/95-desktop-settings-theme.conf` (`QT_QPA_PLATFORMTHEME=qt6ct`/`qt5ct` when that tool is available) | always |
 | Portal | no direct file; reported skipped because the portal derives color/font from GTK/Qt/KDE | portal config or `/usr/share/xdg-desktop-portal` |
-| Firefox | every profile in host/flatpak `profiles.ini`: `chrome/userChrome.css` (marker-owned; custom preserved) + merged `user.js` prefs | `profiles.ini` present |
+| Firefox | every Firefox and Thunderbird profile in host/flatpak `profiles.ini`: `chrome/userChrome.css` (marker-owned; custom preserved) + merged `user.js` prefs; escaped/outside profiles rejected | `profiles.ini` present |
 | VSCodium/Code | merged JSONC `User/settings.json` `workbench.colorCustomizations` + terminal palette, other keys preserved | `.config/VSCodium` or `.config/Code` |
 | Alacritty | `desktop-settings-ashell.toml` + `general.import` entry in `alacritty.toml` | config dir or binary present |
 | Kitty | `desktop-settings-theme.conf` + exact uncommented `include` in `kitty.conf` | config dir or binary present |
 | Ghostty | marker-delimited block in `~/.config/ghostty/config` | config dir or binary present |
 | Foot | marker-owned `[colors]` section in `foot.ini`; custom section without marker preserved | config dir or binary present |
-| Wezterm | intentionally skipped: `wezterm.lua` has no safe merge point; reported skipped with detail | config dir or binary present |
+| Wezterm | marker-owned `~/.config/wezterm/wezterm.lua` with the Ashell palette and full ANSI palette (no `color_scheme`), created/updated only when no user config exists; existing `WEZTERM_CONFIG_FILE`, XDG, `~/.config/wezterm`, host, or `~/.wezterm.lua` config preserved | config dir, `~/.wezterm.lua`, or binary present |
 | Cava | marker-owned `[color]` section in `~/.config/cava/config`; custom section preserved | config dir present |
-| Electron | `--gtk-version=4` appended once to `electron-flags.conf` | flags file or binary present |
+| Electron | `--gtk-version=4` appended once to `electron-flags.conf`, including Flatpak Logseq `~/.var/app/com.logseq.Logseq/config/electron-flags.conf` | flags file, Logseq dir, or binary present |
 | Galculator | five `display_*_color` keys merged into `[general]` of `galculator.conf`, other keys preserved | binary or config present |
-| COSMIC | intentionally unavailable/skipped | see below |
+| COSMIC | direct RON writer under `~/.config/cosmic/com.system76.CosmicTheme.{Dark,Light}/v2/<field>` and `com.system76.CosmicTheme.Mode/v1/{is_dark,auto_switch}`; hand-written libcosmic RON schema with `ColorRepr` `#rrggbbaa` values, no git dependencies, symlink-escape rejection | always |
 
 ## Deferred targets and reasons
 
-- **COSMIC**: Ursine writes `com.system76.CosmicTheme.Dark`/`.Light` and
-  `com.system76.CosmicTheme.Mode` with `cosmic-config` and `cosmic-theme`,
-  which are pinned as git dependencies. This workspace's `deny.toml` allows no
-  git sources (`allow-git = []`), and writing the per-field RON config tree by
-  hand would duplicate the full libcosmic theme schema and risk corrupting user
-  themes. The target therefore reports unavailable/skipped with a detail naming
-  `cosmic-config`, `cosmic-theme`, and `deny.toml`, and writes nothing.
-- **Wezterm**: ported behavior is report-only (`no safe merge point; colors
-  left to the user`), matching the Ursine spec. It is available when
-  `~/.config/wezterm` or `wezterm` exists but is always reported skipped.
+- **LibreOffice**: the existing user registry
+  `~/.config/libreoffice/4/user/registrymodifications.xcu` is preserved
+  byte-for-byte and reported as a no-safe-merge note during GTK3 apply. A safe
+  structured merge remains deferred; no writer touches it.
 - **GUI and CLI**: implemented in phase 2 over the typed core API (see below).
 
 ## Three-button baseline
@@ -91,7 +91,9 @@ the state reads back from the written `settings.ini` files.
 ## CLI
 
 `dsctl theming` exposes the typed core API with an optional Ashell config
-override (`--config`) and the existing `ConfigPaths` resolution:
+override (`--config`) and the existing `ConfigPaths` resolution. All three
+subcommands require the Ashell component (`ashell` plus `ashell-validate`) like
+the GUI and exit `2` when either binary is missing:
 
 - `dsctl theming status [--config PATH] [--json]` reports availability,
   source, minimize toggle state, and every target row. A missing config is
@@ -144,15 +146,21 @@ them.
 `tests/desktop-settings-core/fixtures/`) covers Simple/Complete/default
 palettes, invalid colors/labels/weights/scales/radius, dark and light
 detection, target availability in temp homes, marker preservation, all applied
-writers, idempotency, backup rotation, mode preservation, symlink/`..` escape
-rejection, per-target written/skipped/failed reports, minimize toggle
-read-back, read-only Ashell config, and serialization shapes.
+writers (including COSMIC RON, Wezterm safe config, Thunderbird profiles,
+Konsole/KDE, OBS, GTK prefer-dark, Flatpak Electron/Logseq, and preserved
+LibreOffice registry), idempotency, backup rotation, mode preservation,
+symlink/`..` escape rejection, malicious-snapshot boundary rejection and
+normalization, Lua/RON escaping helpers, comment-preserving `user.js` merge,
+per-target written/skipped/failed reports, minimize toggle read-back,
+read-only Ashell config, and serialization shapes.
 
 `tests/desktop-settings-cli/cli.rs` covers status/show JSON fields, default
 and override config paths, apply writes under a temp HOME, target report
-outcomes, minimize toggle effects and `--no-minimize`, invalid colors/missing
-config exit `2`, failed target exit `1` with no outside-home writes, root HOME
-rejection, unchanged Ashell config, and CLI/GUI command parity.
+outcomes (including COSMIC and Wezterm written), minimize toggle effects and
+`--no-minimize`, invalid colors/missing config exit `2`, failed target exit
+`1` with no outside-home writes, root HOME rejection, `WEZTERM_CONFIG_FILE`
+preservation, missing component/validator fail-closed behavior for
+`show`/`theming`, unchanged Ashell config, and CLI/GUI command parity.
 
 `tests/desktop-settings-gui/app.rs` covers section visibility/inactive state,
 palette rendering and custom global theme, confirmation gating, apply success

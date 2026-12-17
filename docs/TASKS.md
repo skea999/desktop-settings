@@ -52,8 +52,10 @@ mount with only `artifacts/` writable.
 
 ## Phase 2 — Validator, models, and configuration core
 
-Architecture: [ADR 0004](adr/0004-validator-and-model-workspace.md). Six
-crates, three binaries. Ashell-derived code lives only in `ashell-validate`.
+Architecture: [ADR 0004](adr/0004-validator-and-model-workspace.md). Eight
+crates, five binaries. Ashell-derived code lives only in `ashell-validate`,
+Veila-derived code only in `veila-validate`, and Stasis-derived code only in
+`stasis-validate` (GPL-3.0-only).
 
 - [x] **T2.0** Convert to a six-crate Cargo workspace:
   `src/ashell-validate`, `src/desktop-settings-model`,
@@ -65,9 +67,9 @@ crates, three binaries. Ashell-derived code lives only in `ashell-validate`.
   entries; crate roots keep compiled code only. Keep every gate green
   after the move; no behavior change.
 - [x] **T2.1** Create `ashell-validate`: derive the parser from the pinned
-  ashell post-tag snapshot `0.12.1-171-g650887e` (base tag `0.12.1`;
-  upstream manifest version `0.12.1`) `src/config.rs`, strip iced/watcher/UI
-  coupling, keep the layout close to upstream for the future PR.
+  ashell tag `0.12.1` (upstream manifest version `0.12.1`) `src/config.rs`,
+  strip iced/watcher/UI coupling, keep the layout close to upstream for the
+  future PR.
 - [x] **T2.2** Add the `ashell-validate` CLI: `<path> [--json]`, exit
   `0/1/2`, error and warning report, `--version`.
 - [x] **T2.3** Add validator fixtures and tests under
@@ -84,8 +86,7 @@ crates, three binaries. Ashell-derived code lives only in `ashell-validate`.
   `tests/desktop-settings-model/`: managed sections, comments, includes,
   invalid KDL, round-trip cases.
 - [x] **T2.7** Add the Ashell typed model (`AshellValues`) covering every field
-  in the pinned snapshot `0.12.1-171-g650887e`, with the TOML lossless reader
-  and applier.
+  in pinned tag `0.12.1`, with the TOML lossless reader and applier.
 - [x] **T2.8** Add core subprocess validation orchestration: private temp
   files, 10s timeout, 64 KiB output cap, exit mapping, fake-binary tests.
 - [x] **T2.9** Add core apply pipeline: timestamped backup rotation, atomic
@@ -105,11 +106,22 @@ crates, three binaries. Ashell-derived code lives only in `ashell-validate`.
 - [x] **T2.14** Update `upstream-check.sh`, `upstream-update.sh`,
   `UPSTREAM.toml`, handoff, session state, and ADR/spec/plan for the
   validator-owned reference (docs follow code).
+- [x] **T2.15** Add standalone `veila-validate` (Veila `0.6.0` schema,
+  theme/include layering, colors, enums, idle bounds, bounded path reads) with
+  CLI `--json`/`--base-dir`, tests, fixtures, attribution, and update pins.
+- [x] **T2.16** Add standalone `stasis-validate` (FeralOS `1.6.3` schema,
+  forward-compatible `1.7.0` lid/game keys, strict RUNE parser without adding
+  `rune-cfg` dependency graph) with CLI `--json`, FeralOS/upstream/lid-grace
+  fixtures, attribution, and GPL-3.0-only license handling.
+- [x] **T2.17** Make Veila and Stasis validators mandatory in detection,
+  core subprocess validation, CLI `validate|set|item|apply`, GUI
+  Validate/Apply/section visibility, packaging, Nix flake, and tests; document
+  extracted vs not-extracted validators in `docs/validators.md`.
 
-**Verification:** `sh scripts/verify.sh` passes with six crates; validator
-accepts the full fixture and rejects every invalid fixture; lossless
-round-trips are byte-identical outside touched values; `dsctl detect`,
-`dsctl show`, and `dsctl validate` work headless.
+**Verification:** `sh scripts/verify.sh` passes with eight crates; validators
+accept their full/FeralOS/upstream fixtures and reject every invalid fixture;
+lossless round-trips are byte-identical outside touched values; `dsctl detect`,
+`dsctl show`, and `dsctl validate` work headless with mandatory validators.
 
 ## Phase 3 — Application shell
 
@@ -160,7 +172,7 @@ binaries; child windows open and close; language changes reload strings.
   `reset`, `preferences`, and `about` commands, plus tests. Do not ship GUI-only
   actions.
 
-**Verification:** every field in the pinned ashell snapshot schema has a UI
+**Verification:** every field in the pinned ashell tag schema has a UI
 mapping or an explicit reason to be read-only; full config round-trips.
 
 ## Phase 5 — Niri editor
@@ -178,9 +190,16 @@ mapping or an explicit reason to be read-only; full config round-trips.
 - [x] **T5.9** Niri version warning and validation error window.
 - [x] **T5.10** Add per-item `dsctl item` commands for Niri outputs,
   environment, spawn entries, and bindings.
+- [x] **T5.11** Validate Niri drafts against the original config directory:
+  private `0700/0600` temp copy with top-level relative `include` paths
+  absolutized, absolute/nested includes resolved by Niri, original and included
+  files untouched, CLI/GUI validation and apply paths wired, and core/CLI/GUI
+  plus FeralOS skel/base fixture tests.
 
 **Verification:** every Ursine managed field is editable; `niri validate`
-accepts saved output; comments and includes survive.
+accepts saved output; comments and includes survive; drafts with relative,
+nested, absolute, quoted, and FeralOS includes validate or reject invalid
+included content without touching original files.
 
 ## Phase 6 — Apply and recovery
 
@@ -354,8 +373,8 @@ Unreleased review blockers addressed:
 - [x] Review 2.0 compliance/packaging/CI hardening: root-owned release
   archives with member ownership/mode assertions and package smoke test,
   source archive tooling exclusions via `.gitattributes` and NOTICE/README,
-  newline-preserving upstream checksum verification with self-test, post-tag
-  ashell snapshot metadata, hardened non-root upstream workflow, owner-only
+  newline-preserving upstream checksum verification with self-test, ashell
+  tag `0.12.1` metadata, hardened non-root upstream workflow, owner-only
   artifact directories, musl 1.2.6-r7 and `owned_ttf_parser` 0.25.3 with
   `ab_glyph` 0.2.33 updates, and docs/state/CHANGELOG consistency with
   expanded `docs-check`.
@@ -421,24 +440,80 @@ Unreleased review blockers addressed:
   generation-pinned custom-module deletion. Covered by model, core, and GUI
   tests.
 
+- [x] Round-4 security/review hardening: Stasis depth/duplicate/env-leak and
+  non-blocking main open; Veila include caps/confinement/dedupe/no-follow/
+  no-value-echo; root HOME and `0700`/`0600` no-follow wallpaper marker;
+  fail-closed CLI `show`/`theming` availability gates; theming snapshot
+  boundary validation plus Lua/INI/RON escaping; Wezterm env/comment/Konsole
+  coverage; awww-session picker reset/error key; Nix source filters and
+  third-party notice metadata with full license-text gap documented. Covered
+  by core/CLI/GUI/validator tests.
+
 Deferred: no new review deferrals; existing open gaps remain listed below.
+
+## FeralOS delivery package 3 (completed)
+
+- [x] Keep legacy awww/Niri startup-entry integration intact but disabled by
+  default as if `awww` were absent; detection, legacy GUI visibility, and
+  `dsctl awww` are gated behind the documented
+  `DESKTOP_SETTINGS_LEGACY_AWWW=1` opt-in, with clear refusal when disabled.
+- [x] Add the default FeralOS awww-session component/section detected from
+  `awww` on `PATH` without requiring Niri or legacy markers. GUI image
+  path/picker, confirmation, pending/error/notice state, and worker execution
+  of only `awww img -- <canonical image>`; successful set ensures the parent
+  and empty `~/.config/wayle/.wallpaper-seeded` seed guard marker with hardened
+  permissions and surfaced marker/HOME errors; Niri config/spawn entries are
+  never edited.
+- [x] Add CLI parity `dsctl awww-session --image PATH [--json]` with path
+  validation, `awww img` execution, marker creation, and exit codes; legacy
+  `dsctl awww` remains opt-in.
+- [x] Cover default/opt-in detection, fake-awww GUI/CLI/core flows, invalid
+  path and runtime errors, confirmation/pending/cancel, marker creation,
+  untouched Niri config, and en-US/it-IT i18n parity; update `docs/coverage/awww.md`.
+- [x] Refresh theming coverage for COSMIC direct RON writer, Wezterm safe
+  writer, Thunderbird, Konsole, OBS, GTK prefer-dark, Flatpak Electron, and
+  preserved/deferred LibreOffice merge; update CLI theming tests to expect
+  COSMIC and Wezterm written.
+
+## FeralOS validator extraction (completed)
+
+- [x] Add standalone `src/veila-validate` and `src/stasis-validate` crates and
+  binaries modeled on `ashell-validate`; record Veila `0.6.0`, Stasis
+  `1.6.3` (FeralOS pin) plus reference `1.7.0` forward keys, source paths,
+  commits, sha256 hashes, licenses, and notices in `UPSTREAM.toml` and
+  `NOTICE`.
+- [x] Detect `veila-validate` and `stasis-validate`; require them for Veila and
+  Stasis section visibility; route core/CLI/GUI validation through bounded
+  subprocesses with private temp files, timeouts, and process-group cleanup.
+- [x] Add fake-bin validators, missing-validator failures, real-validator
+  integration tests, Veila/Stasis fixture coverage, hidden-section GUI tests,
+  and update coverage docs.
+- [x] Install the new validator binaries in release tarballs, smoke tests,
+  `verify.sh`, and the Nix flake; add `docs/validators.md` with
+  not-extracted validator decisions.
+- [ ] Bump and upload the FeralOS `desktop-settings` APKBUILD for the next
+  release (existing reference pin remains older; release tag not bumped here).
 
 ## Known gaps (open)
 
 - Niri deferred items: scroll-factor split property forms and unknown rule
   match predicates remain preserved-only (see `docs/coverage/niri.md`).
 - Veila's declared config groups have GUI and per-item CLI coverage including
-  RGB array colors and closed enum validation (`docs/coverage/veila.md`), but
-  theme/include files remain read-only and runtime/sentinel validation remains
-  deferred until upstream provides a validator. Stasis profile blocks have GUI
-  and CLI parity. Raffi launchers remain explicitly deferred.
-- **Runtime validation for greetd, ReGreet, and Veila.** Upstream exposes no
+  RGB array colors and closed enum validation (`docs/coverage/veila.md`), and
+  `veila-validate` is mandatory; theme/include files remain read-only. Stasis
+  profile blocks have GUI and CLI parity and `stasis-validate` is mandatory;
+  authoritative schema pin remains FeralOS `1.6.3` while reference `1.7.0`
+  lid/game keys are accepted forward-compatibly. Raffi launchers remain
+  explicitly deferred.
+- **Runtime validation for greetd, ReGreet, and Raffi.** Upstream exposes no
   validation commands. greetd and ReGreet enforce strict local semantic
   validation (required greetd sections/fields, terminal vt, commands/strings,
-  ReGreet enums/durations/ranges) while preserving unknown keys; Veila keeps
-  structural and closed-enum validation. Do not add a runtime validator until
-  upstream provides one or a safe contract exists. Reset to defaults stays
-  disabled for every component except Ashell.
+  ReGreet enums/durations/ranges) while preserving unknown keys; Raffi keeps
+  local strict model validation. Veila, Stasis, and Ashell use their extracted
+  standalone validators; Niri uses the external `niri validate -c`. Do not add
+  more runtime validators until upstream provides one or a safe contract exists;
+  see `docs/validators.md`. Reset to defaults stays disabled for every component
+  except Ashell.
 - **Performance review backlog (remaining).** Draft rendering is
   coalesced/debounced with per-form TOML baseline document caching, and
   validation/apply work runs off the UI thread (completed above). Remaining:
@@ -447,6 +522,11 @@ Deferred: no new review deferrals; existing open gaps remain listed below.
   guarantees. Fluent bundle caching, single-pass path detection, and bounded
   CI Cargo download caching are complete above. Track with benchmarks before
   changing behavior.
+- **Third-party license texts.** Generated `THIRD-PARTY-NOTICES.md` records
+  crate versions, license expressions, author/copyright metadata, and
+  repositories from the locked Cargo metadata, but full third-party license
+  texts are not vendored or bundled. This is a documented pre-release gap; do
+  not treat the compact metadata bundle as complete license-text compliance.
 - **Historical PII rewrite.** Old git blobs still contain a personal email and
   local path; current tree is clean. Rewriting all refs/tags and force-pushing
   requires explicit maintainer confirmation.

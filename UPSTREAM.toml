@@ -1,15 +1,64 @@
 [ashell]
 repository = "https://github.com/MalpenZibo/ashell"
-# Pinned commit is a post-tag snapshot: 171 commits after tag 0.12.1. The
-# upstream manifest at this commit still reports version 0.12.1.
 tag = "0.12.1"
-snapshot = "0.12.1-171-g650887e"
 version = "0.12.1"
-commit = "650887e71225320d6602e089dc1d228602e1aee9"
+commit = "b5302b1fa813e83036728fdfa782498041a8d545"
 source = "src/config.rs"
-sha256 = "925b119227c1a0db44cf49a6547b53c44997ee44fbdd1e9a3b254c0b8973a2e7"
+sha256 = "2409b7935b55858f1f3eea009ee229ef365080c36ca567c64575e8e1d125d773"
 parser = "src/ashell-validate/config.rs"
 
+[veila]
+repository = "https://github.com/naurissteins/Veila"
+version = "0.6.0"
+commit = "bce390b5073dd5891b884ae4b7d69cc48523af71"
+source = "crates/common/src/config/validation + crates/common/src/config"
+license = "GPL-3.0-or-later"
+validator = "src/veila-validate"
+policy = "schema, layered theme/include validation, and color/enum/idle rules adapted from Veila 0.6.0 reference HEAD; standalone crate with no GUI/core dependency"
+source_files = [
+  { path = "crates/common/src/config/validation/schema.rs", sha256 = "3c1187ae8a696aa983251cc2d2369e935d90f284b04ba4ca952a3bfa491e5ea2" },
+  { path = "crates/common/src/config/validation/schema/visuals.rs", sha256 = "d8f251e1ef0fc4ab9e4e609dc1c36436eb4c1e732f038abae5e0b06d409f99e2" },
+  { path = "crates/common/src/config/color.rs", sha256 = "fb35bbea0bba6de23e6195c739c2ad973644530834290ae52c9bce2ce8ddf769" },
+  { path = "crates/common/src/config/idle.rs", sha256 = "1357802ed5dd16bd2396c241b50fd4d6969b09d27a4589d0f11ea17f3db1551c" },
+  { path = "crates/common/src/config/include.rs", sha256 = "e06bfedae376bd1f0da738dc6f750bb2ec64567c633489a7025cec19af014f7e" },
+  { path = "crates/common/src/config/mod.rs", sha256 = "2d09f214b52f13368cf3048d5532e459f8de6d68daf2f0cbcd276d023dddca77" },
+  { path = "crates/common/src/config/validation/mod.rs", sha256 = "f00e6e472cceedaaa3a97e3c215f606c7035b22b9695273706baad2045bd3d8d" },
+  { path = "crates/common/src/config/background.rs", sha256 = "92fe1a8849e5afc77aa6f1afb3c0f8e3f46140693339446cdd2ad4506d58bfb9" },
+  { path = "crates/common/src/config/lock.rs", sha256 = "272afdf5d2e8d739d14b698abbe3dfae080e3144160ec7301516dcc7d183e9f2" },
+  { path = "crates/common/src/config/fingerprint.rs", sha256 = "ea14193fdc872eb9f5cf1b2b856d319df332c6328bc09e90f27901d093f5fde5" },
+  { path = "crates/common/src/config/battery.rs", sha256 = "fe647d83f3bfc0d5b6ab0205c7154560c690559ef91bd836414d582c38f8bdc5" },
+  { path = "crates/common/src/config/now_playing.rs", sha256 = "8e02fdf8faeb6e10e58e88c7abda5910552833b8b29c0c96a587c76dea5a82c4" },
+  { path = "crates/common/src/config/weather.rs", sha256 = "3c0884b3de6889d295364d29ebbdf47e6b4bcef4a9f597f6b9818e9f7f23b3a6" },
+]
+[stasis]
+repository = "https://github.com/saltnpepper97/stasis"
+version = "1.6.3"
+tag = "v1.6.3"
+commit = "aa1dde4d058fc7476c7d4d266af7bfc422110355"
+feralos_pin = "1.6.3"
+reference_head_version = "1.7.0"
+reference_head_commit = "859cad7440a3c6d3590570e1517929d37787604e"
+source = "src/config/mod.rs + src/core/config.rs"
+license = "GPL-3.0-only"
+validator = "src/stasis-validate"
+validator_license = "GPL-3.0-only"
+policy = "schema aligned with FeralOS Stasis 1.6.3, plus reference 1.7.0 lid/game keys so upstream lid-grace-period.rune validates; RUNE syntax implemented locally (rune-cfg 0.5.0 for 1.6.3, 0.8.0 for 1.7.0 reference) to avoid adding the rune-cfg dependency graph"
+rune_cfg_repository = "https://github.com/saltnpepper97/rune-cfg"
+rune_cfg_version_1_6_3 = "0.5.0"
+rune_cfg_version_1_7_0 = "0.8.0"
+rune_cfg_license = "GPL-3.0-or-later"
+source_files = [
+  { version = "1.6.3", path = "src/config/mod.rs", sha256 = "a6ffd2aad38bbb2d9059c4d005e09a26363ca65d82d9b95076dee27c3ae288c2" },
+  { version = "1.6.3", path = "src/core/config.rs", sha256 = "a62d92ee8494fb7e7560fd7da55108c35a00ccd1b38222d48cd66b9823dcb35e" },
+  { version = "1.6.3", path = "examples/stasis.rune", sha256 = "a1e42f36f1520cd337491b0d8fb07f119e3070f3ac94f3c2094769f6c47f2cc3" },
+  { version = "1.7.0", path = "src/config/mod.rs", sha256 = "6dfec611780650d6bc7aeb0536c6a00114c68dc51a5a796b5c1081b763347e5d" },
+  { version = "1.7.0", path = "src/core/config.rs", sha256 = "25f51b961a6bbab042417797f570e665b593e18ee6d0ce735a9e41f0dd4b8b56" },
+  { version = "1.7.0", path = "examples/lid-grace-period.rune", sha256 = "9bbbf6b4fdffed5323cd11de192fbfaf2b01cac8a4a68d439367a4c9c25dc76e" },
+]
+[stasis_feralos_fixture]
+repository = "https://github.com/FeralOS/feralos-aports"
+path = "src/stasis/stasis.rune"
+sha256 = "a598c50f30bbb71ae89df3781a57d90b99573b3fd40043b2cd32af96b17706a7"
 [ursine]
 repository = "https://github.com/skea999/ursine"
 version = "0.51.0-dev"
@@ -21,7 +70,7 @@ source = "src/ursine-core/src/modules/theming"
 spec = "docs/specs/SPEC-theming.md"
 spec_sha256 = "05ea1d2bb39ae197fae051e2d41d5ca38ae6b404fdac0838f9cf38772cb4f46e"
 adapted = "src/desktop-settings-core/theming"
-policy = "theming backend adapted from Ursine; palette source replaced with Ashell [appearance]; current-user home writes; GUI/CLI exposed over the typed core API; cosmic-config target skipped (git-only crates disallowed by deny.toml)"
+policy = "theming backend adapted from Ursine; palette source replaced with Ashell [appearance]; current-user home writes; GUI/CLI exposed over the typed core API; COSMIC target implemented via direct per-field RON writer without git-only crates"
 source_files = [
   { path = "src/ursine-core/src/modules/theming/apply.rs", sha256 = "35e769c20ab752d36e66a36d0f2bf851676212b9ffbcca5e5262c0df0fe6df49" },
   { path = "src/ursine-core/src/modules/theming/apps.rs", sha256 = "0e6122919601cc025648a00ed1d4eeaba28d4caf4146ca82887b4fb316081149" },

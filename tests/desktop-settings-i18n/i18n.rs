@@ -397,6 +397,24 @@ fn theming_keys_exist_in_both_locales() {
 }
 
 #[test]
+fn awww_session_keys_exist_in_both_locales() {
+    let keys = [
+        "section-awww-session-title",
+        "awww-session-subtitle",
+        "awww-session-image",
+        "awww-session-browse",
+        "awww-session-apply",
+        "awww-session-missing-image",
+        "awww-session-not-found",
+        "awww-session-applied",
+        "awww-session-error",
+        "confirm-awww-session",
+        "confirm-awww-session-action",
+    ];
+    assert_keys_in_both_locales(&keys);
+}
+
+#[test]
 fn niri_recent_window_bind_keys_exist_in_both_locales() {
     let keys = [
         "niri-recent-binds",

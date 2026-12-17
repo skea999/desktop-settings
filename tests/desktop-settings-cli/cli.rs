@@ -42,6 +42,22 @@ fn run_with_home(args: &[&str], home: &std::path::Path) -> Output {
         .expect("run dsctl")
 }
 
+fn run_legacy(args: &[&str]) -> Output {
+    let home = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-home");
+    fs::create_dir_all(&home).expect("create home");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_dsctl"));
+    command
+        .args(args)
+        .env("PATH", fake_bin())
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", &home)
+        .env("DESKTOP_SETTINGS_LEGACY_AWWW", "1")
+        .env_remove("LC_ALL")
+        .env("LC_MESSAGES", "en-US")
+        .env("LANG", "en-US");
+    command.output().expect("run dsctl")
+}
+
 fn prefs_home(name: &str) -> PathBuf {
     let home = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join(name)
@@ -104,6 +120,18 @@ fn temp_config(name: &str, contents: &[u8]) -> PathBuf {
     path
 }
 
+fn write_niri_sibling(path: &std::path::Path, name: &str, contents: &[u8]) {
+    let target = path.parent().expect("config parent").join(name);
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent).expect("create include dir");
+    }
+    fs::write(target, contents).expect("write include file");
+}
+
+fn kdl_quote(value: &str) -> String {
+    format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
 fn stderr(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
 }
@@ -125,6 +153,10 @@ fn detect_reports_available_binaries() {
     assert!(text.contains("ashell-validate:"));
     assert!(text.contains("ashell available: available"));
     assert!(text.contains("niri available: available"));
+    assert!(text.contains("veila-validate:"));
+    assert!(text.contains("veila available: available"));
+    assert!(text.contains("stasis-validate:"));
+    assert!(text.contains("stasis available: available"));
 }
 
 #[test]
@@ -196,6 +228,97 @@ fn validate_niri_uses_the_detected_binary() {
     let output = run(&["validate", "niri", "--config", config.to_str().unwrap()]);
 
     assert!(output.status.success(), "{}", stderr(&output));
+}
+
+#[test]
+fn validate_niri_resolves_relative_nested_absolute_and_quoted_includes() {
+    let directory = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("cli-config")
+        .join(format!("niri-includes-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&directory);
+    fs::create_dir_all(directory.join("nested")).expect("create nested include dir");
+    fs::create_dir_all(directory.join("sp ace")).expect("create spaced include dir");
+    let config = directory.join("config.kdl");
+    let absolute = directory.join("absolute base.kdl");
+    fs::write(&absolute, b"prefer-no-csd\n").expect("write absolute include");
+    write_niri_sibling(&config, "extra.kdl", b"prefer-no-csd\n");
+    write_niri_sibling(&config, "nested/outer.kdl", b"include \"inner.kdl\"\n");
+    write_niri_sibling(
+        &config,
+        "nested/inner.kdl",
+        b"environment {\n    FERALOS_TEST \"ok\"\n}\n",
+    );
+    write_niri_sibling(
+        &config,
+        "sp ace/extra \"quoted\".kdl",
+        b"cursor {\n    xcursor-size 24\n}\n",
+    );
+    let source = format!(
+        "// keep include comments\ninclude \"extra.kdl\"\ninclude \"nested/outer.kdl\"\ninclude {}\ninclude \"sp ace/extra \\\"quoted\\\".kdl\"\nlayout {{\n    gaps 8\n}}\n",
+        kdl_quote(absolute.to_str().expect("absolute utf-8 path"))
+    );
+    fs::write(&config, &source).expect("write include config");
+
+    let validate = run(&["validate", "niri", "--config", config.to_str().unwrap()]);
+    assert!(validate.status.success(), "{}", stderr(&validate));
+    assert_eq!(fs::read_to_string(&config).expect("read config"), source);
+
+    let draft_validate = run(&[
+        "validate",
+        "niri",
+        "--data",
+        "include \"extra.kdl\"\nlayout {\n    gaps 9\n}\n",
+        "--config",
+        config.to_str().unwrap(),
+    ]);
+    assert!(
+        draft_validate.status.success(),
+        "{}",
+        stderr(&draft_validate)
+    );
+
+    let apply = run(&[
+        "apply",
+        "niri",
+        "--data",
+        "{\"layout_gaps\":20}",
+        "--config",
+        config.to_str().unwrap(),
+    ]);
+    assert!(apply.status.success(), "{}", stderr(&apply));
+    let rendered = fs::read_to_string(&config).expect("read applied config");
+    assert!(rendered.contains("include \"extra.kdl\""), "{rendered}");
+    assert!(rendered.contains("gaps 20"), "{rendered}");
+    assert_eq!(
+        fs::read_to_string(directory.join("extra.kdl")).expect("read include"),
+        "prefer-no-csd\n"
+    );
+
+    fs::write(directory.join("extra.kdl"), b"draw-behind-window\n").expect("corrupt include");
+    let rejected = run(&["validate", "niri", "--config", config.to_str().unwrap()]);
+    assert_eq!(rejected.status.code(), Some(1), "{}", stderr(&rejected));
+    let unchanged = fs::read_to_string(&config).expect("read rejected config");
+    let rejected_set = run(&[
+        "set",
+        "niri",
+        "--path",
+        "layout.gaps",
+        "--value",
+        "30",
+        "--config",
+        config.to_str().unwrap(),
+    ]);
+    assert_eq!(
+        rejected_set.status.code(),
+        Some(1),
+        "{}",
+        stderr(&rejected_set)
+    );
+    assert_eq!(
+        fs::read_to_string(&config).expect("read config after rejected set"),
+        unchanged
+    );
+    let _ = fs::remove_dir_all(&directory);
 }
 
 #[test]
@@ -288,7 +411,9 @@ fn about_reports_schema_and_target() {
 
     assert!(output.status.success());
     let text = stdout(&output);
-    assert!(text.contains("ashell schema: 0.12.1-171-g650887e"));
+    assert!(text.contains("ashell schema: 0.12.1"));
+    assert!(text.contains("veila schema: 0.6.0"));
+    assert!(text.contains("stasis schema: 1.6.3"));
     assert!(text.contains("niri target: 25.11-r2"));
 }
 #[test]
@@ -535,6 +660,7 @@ fn partial_niri_apply_preserves_lists() {
     let source =
         fs::read(fixture("desktop-settings-model/fixtures/niri-full.kdl")).expect("read fixture");
     let path = temp_config("partial-niri", &source);
+    write_niri_sibling(&path, "extra.kdl", b"prefer-no-csd\n");
 
     let output = apply_niri_gaps(&path);
 
@@ -1876,6 +2002,326 @@ fn apps_show_falls_back_to_system_associations() {
     assert!(stdout(&output).contains("text/html=system.desktop"));
 }
 
+fn awww_only_bin(name: &str) -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("awww-session-bin")
+        .join(format!("{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("create awww-only bin");
+    let target = dir.join("awww");
+    fs::copy(fake_bin().join("awww"), &target).expect("copy fake awww");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o755)).expect("chmod fake awww");
+    }
+    dir
+}
+
+fn awww_session_home(name: &str) -> PathBuf {
+    let home = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("awww-session-home")
+        .join(format!("{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&home);
+    fs::create_dir_all(&home).expect("create awww-session home");
+    home
+}
+
+fn awww_session_image(name: &str) -> (PathBuf, PathBuf) {
+    let directory = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("awww-session-images")
+        .join(format!("{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&directory);
+    fs::create_dir_all(&directory).expect("create awww-session image dir");
+    let image = directory.join("wall.png");
+    fs::write(&image, b"png").expect("write awww-session image");
+    let log = directory.join("awww.log");
+    (image, log)
+}
+
+#[test]
+fn awww_session_sets_wallpaper_logs_marker_and_keeps_niri_config() {
+    let home = awww_session_home("set");
+    let (image, log) = awww_session_image("set");
+    let bin = awww_only_bin("set");
+    let niri = home.join(".config/niri/config.kdl");
+    fs::create_dir_all(niri.parent().unwrap()).expect("create niri dir");
+    fs::write(&niri, "spawn-at-startup \"awww\" \"img\" \"/keep.jpg\"\n")
+        .expect("write niri sentinel");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+        .args(["awww-session", "--image", image.to_str().unwrap()])
+        .env("PATH", &bin)
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", &home)
+        .env("AWWW_LOG", &log)
+        .env_remove("DESKTOP_SETTINGS_LEGACY_AWWW")
+        .env_remove("LC_ALL")
+        .env("LC_MESSAGES", "en-US")
+        .env("LANG", "en-US")
+        .output()
+        .expect("run dsctl awww-session");
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(
+        stdout(&output).contains("wallpaper set"),
+        "{}",
+        stdout(&output)
+    );
+
+    let canonical = fs::canonicalize(&image).expect("canonical image");
+    let logged = fs::read_to_string(&log).expect("read awww log");
+    let lines: Vec<&str> = logged.lines().collect();
+    assert_eq!(lines, vec!["img", "--", canonical.to_str().unwrap()]);
+    let marker = home.join(".config/wayle/.wallpaper-seeded");
+    assert!(marker.is_file(), "seed guard marker missing");
+    assert_eq!(fs::read(&marker).expect("read marker"), b"");
+    assert_eq!(
+        fs::read_to_string(&niri).expect("read niri sentinel"),
+        "spawn-at-startup \"awww\" \"img\" \"/keep.jpg\"\n"
+    );
+
+    let json_home = awww_session_home("json");
+    let (json_image, json_log) = awww_session_image("json");
+    let json = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+        .args([
+            "awww-session",
+            "--image",
+            json_image.to_str().unwrap(),
+            "--json",
+        ])
+        .env("PATH", &bin)
+        .env("HOME", &json_home)
+        .env("XDG_CONFIG_HOME", &json_home)
+        .env("AWWW_LOG", &json_log)
+        .env_remove("DESKTOP_SETTINGS_LEGACY_AWWW")
+        .env_remove("LC_ALL")
+        .env("LC_MESSAGES", "en-US")
+        .env("LANG", "en-US")
+        .output()
+        .expect("run dsctl awww-session --json");
+    assert!(json.status.success(), "{}", stderr(&json));
+    let value: serde_json::Value =
+        serde_json::from_slice(&json.stdout).expect("parse awww-session JSON");
+    let canonical = fs::canonicalize(&json_image).expect("canonical json image");
+    assert_eq!(value["image"], canonical.display().to_string());
+    assert_eq!(
+        value["marker"],
+        json_home
+            .join(".config/wayle/.wallpaper-seeded")
+            .display()
+            .to_string()
+    );
+    assert!(json_log.is_file(), "json run must invoke awww");
+}
+
+#[cfg(unix)]
+#[test]
+fn awww_session_surfaces_marker_failure_and_rejects_degenerate_home() {
+    use std::os::unix::fs::symlink;
+
+    let home = awww_session_home("marker-symlink");
+    let (image, log) = awww_session_image("marker-symlink");
+    let bin = awww_only_bin("marker-symlink");
+    fs::create_dir_all(home.join(".config")).expect("create config dir");
+    let outside = home.join("outside");
+    fs::create_dir_all(&outside).expect("create outside dir");
+    symlink(&outside, home.join(".config/wayle")).expect("create wayle symlink");
+    let output = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+        .args(["awww-session", "--image", image.to_str().unwrap()])
+        .env("PATH", &bin)
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", &home)
+        .env("AWWW_LOG", &log)
+        .env_remove("DESKTOP_SETTINGS_LEGACY_AWWW")
+        .env_remove("LC_ALL")
+        .env("LC_MESSAGES", "en-US")
+        .env("LANG", "en-US")
+        .output()
+        .expect("run dsctl awww-session");
+    assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("marker could not be created"),
+        "{}",
+        stderr(&output)
+    );
+    assert!(stderr(&output).contains("symlinked"), "{}", stderr(&output));
+    assert!(log.is_file(), "wallpaper command should have run");
+    assert!(
+        !outside.join(".wallpaper-seeded").exists(),
+        "marker escaped home"
+    );
+
+    let degenerate = awww_session_home("degenerate-home");
+    let (image2, log2) = awww_session_image("degenerate-home");
+    let output = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+        .args(["awww-session", "--image", image2.to_str().unwrap()])
+        .env("PATH", &bin)
+        .env("HOME", "/./")
+        .env("XDG_CONFIG_HOME", &degenerate)
+        .env("AWWW_LOG", &log2)
+        .env_remove("DESKTOP_SETTINGS_LEGACY_AWWW")
+        .output()
+        .expect("run dsctl awww-session degenerate home");
+    assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("non-normal") || stderr(&output).contains("home"),
+        "{}",
+        stderr(&output)
+    );
+    assert!(!log2.exists(), "awww must not run with an invalid HOME");
+}
+
+#[test]
+fn awww_session_rejects_missing_invalid_and_runtime_error() {
+    let home = awww_session_home("errors");
+    let bin = awww_only_bin("errors");
+    let base = |args: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_dsctl"));
+        command
+            .args(args)
+            .env("PATH", &bin)
+            .env("HOME", &home)
+            .env("XDG_CONFIG_HOME", &home)
+            .env_remove("DESKTOP_SETTINGS_LEGACY_AWWW")
+            .env_remove("LC_ALL")
+            .env("LC_MESSAGES", "en-US")
+            .env("LANG", "en-US");
+        command
+    };
+
+    let missing_arg = base(&["awww-session"]).output().expect("run without image");
+    assert_eq!(
+        missing_arg.status.code(),
+        Some(2),
+        "{}",
+        stderr(&missing_arg)
+    );
+
+    let missing = base(&["awww-session", "--image", "does-not-exist.png"])
+        .output()
+        .expect("run missing image");
+    assert_eq!(missing.status.code(), Some(2), "{}", stderr(&missing));
+    assert!(
+        stderr(&missing).contains("cannot resolve image"),
+        "{}",
+        stderr(&missing)
+    );
+    let marker = home.join(".config/wayle/.wallpaper-seeded");
+    assert!(!marker.exists(), "marker must not be created on failure");
+
+    let (image, log) = awww_session_image("errors");
+    let folder = image.parent().unwrap().join("folder");
+    fs::create_dir_all(&folder).expect("create folder");
+    let directory = base(&["awww-session", "--image", folder.to_str().unwrap()])
+        .output()
+        .expect("run directory image");
+    assert_eq!(directory.status.code(), Some(2), "{}", stderr(&directory));
+    assert!(
+        stderr(&directory).contains("not a regular file"),
+        "{}",
+        stderr(&directory)
+    );
+    assert!(!log.exists());
+
+    let failed = base(&["awww-session", "--image", image.to_str().unwrap()])
+        .env("AWWW_LOG", &log)
+        .env("AWWW_FAIL", "1")
+        .output()
+        .expect("run failing awww");
+    assert_eq!(failed.status.code(), Some(2), "{}", stderr(&failed));
+    assert!(
+        stderr(&failed).contains("fake awww runtime failure"),
+        "{}",
+        stderr(&failed)
+    );
+    assert!(log.is_file(), "runtime failure still invoked fake awww");
+    assert!(
+        !marker.exists(),
+        "marker must not be created after awww error"
+    );
+
+    let empty_bin = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("awww-session-empty-bin")
+        .join(format!("missing-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&empty_bin);
+    fs::create_dir_all(&empty_bin).expect("create empty bin");
+    let absent = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+        .args(["awww-session", "--image", image.to_str().unwrap()])
+        .env("PATH", &empty_bin)
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", &home)
+        .env_remove("DESKTOP_SETTINGS_LEGACY_AWWW")
+        .env_remove("LC_ALL")
+        .env("LC_MESSAGES", "en-US")
+        .env("LANG", "en-US")
+        .output()
+        .expect("run without awww");
+    assert_eq!(absent.status.code(), Some(2), "{}", stderr(&absent));
+    assert!(
+        stderr(&absent).contains("awww not found on PATH"),
+        "{}",
+        stderr(&absent)
+    );
+    assert!(!marker.exists());
+}
+
+#[test]
+fn legacy_awww_refuses_without_opt_in() {
+    let niri = temp_config(
+        "awww-legacy-refusal",
+        b"spawn-at-startup \"awww\" \"img\" \"/old.jpg\"\n",
+    );
+    let (image, log) = awww_session_image("legacy-refusal");
+    let home = awww_session_home("legacy-refusal");
+    for args in [
+        vec![
+            "awww",
+            "--image",
+            image.to_str().unwrap(),
+            "--config",
+            niri.to_str().unwrap(),
+        ],
+        vec!["awww", "--remove", "--config", niri.to_str().unwrap()],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+            .args(&args)
+            .env("PATH", fake_bin())
+            .env("HOME", &home)
+            .env("XDG_CONFIG_HOME", &home)
+            .env("AWWW_LOG", &log)
+            .env_remove("DESKTOP_SETTINGS_LEGACY_AWWW")
+            .env_remove("LC_ALL")
+            .env("LC_MESSAGES", "en-US")
+            .env("LANG", "en-US")
+            .output()
+            .expect("run legacy awww");
+        assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+        let message = stderr(&output);
+        assert!(
+            message.contains("DESKTOP_SETTINGS_LEGACY_AWWW"),
+            "{message}"
+        );
+        assert!(message.contains("disabled"), "{message}");
+    }
+    assert_eq!(
+        fs::read_to_string(&niri).expect("read niri"),
+        "spawn-at-startup \"awww\" \"img\" \"/old.jpg\"\n"
+    );
+    assert!(!log.exists(), "legacy awww must not run without opt-in");
+}
+
+#[test]
+fn awww_session_help_lists_image_and_json() {
+    let help = run(&["awww-session", "--help"]);
+    assert!(help.status.success(), "{}", stderr(&help));
+    let text = stdout(&help);
+    assert!(text.contains("--image"), "{text}");
+    assert!(text.contains("--json"), "{text}");
+    let legacy = run(&["awww", "--help"]);
+    assert!(legacy.status.success(), "{}", stderr(&legacy));
+    assert!(stdout(&legacy).contains("DESKTOP_SETTINGS_LEGACY_AWWW"));
+}
+
 #[test]
 fn awww_set_changes_the_wallpaper_and_startup_entry() {
     let niri = temp_config(
@@ -1901,6 +2347,7 @@ fn awww_set_changes_the_wallpaper_and_startup_entry() {
         ])
         .env("PATH", fake_bin())
         .env("HOME", &home)
+        .env("DESKTOP_SETTINGS_LEGACY_AWWW", "1")
         .env("XDG_CONFIG_HOME", &home)
         .env("AWWW_LOG", &log)
         .env("LC_MESSAGES", "en-US")
@@ -1916,7 +2363,7 @@ fn awww_set_changes_the_wallpaper_and_startup_entry() {
     let lines: Vec<&str> = logged.lines().collect();
     assert_eq!(lines, vec!["img", "--", canonical.to_str().unwrap()]);
 
-    let removed = run(&["awww", "--remove", "--config", niri.to_str().unwrap()]);
+    let removed = run_legacy(&["awww", "--remove", "--config", niri.to_str().unwrap()]);
     assert!(removed.status.success(), "{}", stderr(&removed));
     let rendered = fs::read_to_string(&niri).expect("read niri");
     assert!(!rendered.contains("awww"), "{rendered}");
@@ -1947,6 +2394,7 @@ fn awww_canonicalizes_a_leading_hyphen_filename() {
         ])
         .env("PATH", fake_bin())
         .env("HOME", image_dir.join("home"))
+        .env("DESKTOP_SETTINGS_LEGACY_AWWW", "1")
         .env("XDG_CONFIG_HOME", image_dir.join("home"))
         .env("AWWW_LOG", &log)
         .env_remove("LC_ALL")
@@ -1972,7 +2420,7 @@ fn awww_rejects_a_non_regular_image() {
         .join(std::process::id().to_string());
     fs::create_dir_all(&folder).expect("create folder");
 
-    let output = run(&[
+    let output = run_legacy(&[
         "awww",
         "--image",
         folder.to_str().unwrap(),
@@ -2021,6 +2469,7 @@ fn awww_updates_runtime_when_image_is_already_in_niri_config() {
         ])
         .env("PATH", fake_bin())
         .env("HOME", &home)
+        .env("DESKTOP_SETTINGS_LEGACY_AWWW", "1")
         .env("XDG_CONFIG_HOME", &home)
         .env("AWWW_LOG", &log)
         .env("LC_MESSAGES", "en-US")
@@ -2054,6 +2503,7 @@ fn awww_runtime_failure_reports_saved_configuration() {
         ])
         .env("PATH", fake_bin())
         .env("HOME", &home)
+        .env("DESKTOP_SETTINGS_LEGACY_AWWW", "1")
         .env("XDG_CONFIG_HOME", &home)
         .env("AWWW_LOG", &log)
         .env("AWWW_FAIL", "1")
@@ -2088,6 +2538,7 @@ fn awww_validation_failure_aborts_before_runtime() {
         ])
         .env("PATH", fake_bin())
         .env("HOME", &home)
+        .env("DESKTOP_SETTINGS_LEGACY_AWWW", "1")
         .env("XDG_CONFIG_HOME", &home)
         .env("AWWW_LOG", &log)
         .env("LC_MESSAGES", "en-US")
@@ -2140,6 +2591,7 @@ fn awww_external_change_aborts_before_runtime() {
         ])
         .env("PATH", path)
         .env("HOME", &home)
+        .env("DESKTOP_SETTINGS_LEGACY_AWWW", "1")
         .env("XDG_CONFIG_HOME", &home)
         .env("AWWW_LOG", &log)
         .env("LC_MESSAGES", "en-US")
@@ -2161,7 +2613,7 @@ fn awww_external_change_aborts_before_runtime() {
 fn awww_malformed_startup_entry_keeps_img_and_appends_path() {
     let (image, _log) = awww_image("malformed-entry");
     let niri = temp_config("awww-malformed", b"spawn-at-startup \"awww\" \"img\"\n");
-    let output = run(&[
+    let output = run_legacy(&[
         "awww",
         "--image",
         image.to_str().unwrap(),
@@ -5109,7 +5561,7 @@ fn veila_colors_and_closed_enums_validate_in_cli() {
 
     let invalid_color_path = temp_config(
         "veila-invalid-color-read",
-        b"[background]\ncolor = \"#12345\"\n",
+        b"[background]\ncolor = \"#12345\" # INVALID\n",
     );
     let invalid_color = run(&[
         "validate",
@@ -5123,7 +5575,7 @@ fn veila_colors_and_closed_enums_validate_in_cli() {
     );
     let invalid_enum_path = temp_config(
         "veila-invalid-enum-read",
-        b"[background]\nmode = \"bogus\"\n",
+        b"[background]\nmode = \"bogus\" # INVALID\n",
     );
     let invalid_enum = run(&[
         "validate",
@@ -5955,6 +6407,7 @@ fn niri_bind_typed_args_survive_json_and_other_bind_edits() {
 
     let source = b"include \"extra.kdl\"\nbinds {\n    Mod+W {\n        focus-workspace 2\n    }\n    Mod+F {\n        toggle-window-floating false\n    }\n    Mod+Q {\n        close-window\n    }\n}\n";
     let path = temp_config("niri-typed-binds", source);
+    write_niri_sibling(&path, "extra.kdl", b"");
     for (key, data) in [
         (
             "Mod+W",
@@ -6073,6 +6526,7 @@ fn niri_edge_gesture_cli_sets_all_four_fields() {
         "niri-edge-all",
         b"include \"edge.kdl\"\nlayout {\n    gaps 8\n}\n",
     );
+    write_niri_sibling(&path, "edge.kdl", b"");
     for (key, value) in [
         ("gestures.dnd-edge-view-scroll.trigger-width", "31"),
         ("gestures.dnd-edge-view-scroll.trigger-height", "32"),
@@ -6543,6 +6997,7 @@ recent-windows {
 }
 "##;
     let path = temp_config("niri-recent-binds", source.as_bytes());
+    write_niri_sibling(&path, "extra.kdl", b"");
     let added = run_item(
         "niri",
         "recent-windows-binds",
@@ -7071,6 +7526,7 @@ fn run_theming(args: &[&str], home: &std::path::Path) -> Output {
         .env("PATH", fake_bin())
         .env("HOME", home)
         .env("XDG_CONFIG_HOME", home.join(".config"))
+        .env_remove("WEZTERM_CONFIG_FILE")
         .env_remove("LC_ALL")
         .env("LC_MESSAGES", "en-US")
         .env("LANG", "en-US")
@@ -7111,7 +7567,12 @@ fn theming_status_json_reports_availability_targets_and_toggle() {
         .iter()
         .find(|target| target["target"] == "cosmic")
         .expect("cosmic target");
-    assert_eq!(cosmic["available"], false);
+    assert_eq!(cosmic["available"], true);
+    let wezterm = targets
+        .iter()
+        .find(|target| target["target"] == "wezterm")
+        .expect("wezterm target");
+    assert_eq!(wezterm["available"], true);
 
     let default_output = run_theming(&["theming", "status", "--json"], &home);
     assert!(
@@ -7204,8 +7665,13 @@ fn theming_apply_writes_targets_under_home_and_reports_results() {
     assert_eq!(outcome("kde"), "written");
     assert_eq!(outcome("environment"), "written");
     assert_eq!(outcome("vscodium"), "written");
-    assert_eq!(outcome("cosmic"), "skipped");
-    assert_eq!(outcome("wezterm"), "skipped");
+    assert_eq!(outcome("cosmic"), "written");
+    assert_eq!(outcome("wezterm"), "written");
+    let written = results
+        .iter()
+        .filter(|result| result["outcome"] == "written")
+        .count();
+    assert_eq!(written, 18, "{value}");
 
     for file in [
         ".config/gtk-3.0/settings.ini",
@@ -7218,6 +7684,9 @@ fn theming_apply_writes_targets_under_home_and_reports_results() {
         ".local/share/color-schemes/desktop-settings-ashell.colors",
         ".config/environment.d/95-desktop-settings-theme.conf",
         ".config/VSCodium/User/settings.json",
+        ".config/cosmic/com.system76.CosmicTheme.Dark/v2/background",
+        ".config/cosmic/com.system76.CosmicTheme.Mode/v1/is_dark",
+        ".config/wezterm/wezterm.lua",
     ] {
         assert!(home.join(file).is_file(), "missing {file}");
     }
@@ -7232,7 +7701,8 @@ fn theming_apply_writes_targets_under_home_and_reports_results() {
     assert!(human.status.success(), "{}", stderr(&human));
     let text = stdout(&human);
     assert!(text.contains("gtk3: written"), "{text}");
-    assert!(text.contains("cosmic: skipped"), "{text}");
+    assert!(text.contains("cosmic: written"), "{text}");
+    assert!(text.contains("wezterm: written"), "{text}");
 }
 
 #[test]
@@ -7421,6 +7891,172 @@ fn theming_target_failure_exits_one_and_never_writes_outside_home() {
 }
 
 #[test]
+fn theming_wezterm_config_file_env_is_preserved() {
+    let (home, config) = theming_case("wezterm-env");
+    let custom = home.join("my-wezterm.lua");
+    fs::write(&custom, "return {}\n").expect("write custom wezterm config");
+    let output = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+        .args([
+            "theming",
+            "apply",
+            "--json",
+            "--config",
+            config.to_str().unwrap(),
+        ])
+        .env("PATH", fake_bin())
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", home.join(".config"))
+        .env("WEZTERM_CONFIG_FILE", &custom)
+        .env_remove("LC_ALL")
+        .env("LC_MESSAGES", "en-US")
+        .env("LANG", "en-US")
+        .output()
+        .expect("run dsctl theming with WEZTERM_CONFIG_FILE");
+    assert!(output.status.success(), "{}", stderr(&output));
+    let value = json_output(&output);
+    let wezterm = value["results"]
+        .as_array()
+        .expect("results")
+        .iter()
+        .find(|result| result["target"] == "wezterm")
+        .expect("wezterm result");
+    assert_eq!(wezterm["outcome"], "skipped", "{wezterm}");
+    assert!(
+        wezterm["detail"]
+            .as_str()
+            .unwrap_or("")
+            .contains(custom.to_str().unwrap()),
+        "{wezterm}"
+    );
+    assert!(!home.join(".config/wezterm/wezterm.lua").exists());
+    assert_eq!(
+        fs::read_to_string(&custom).expect("read custom wezterm config"),
+        "return {}\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn show_and_theming_fail_closed_without_component_or_validator() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (home, config) = theming_case("fail-closed");
+    let root = home.parent().expect("theming root");
+    let partial = root.join("partial-bin");
+    let _ = fs::remove_dir_all(&partial);
+    fs::create_dir_all(&partial).expect("create partial bin");
+    let ashell = partial.join("ashell");
+    fs::copy(fake_bin().join("ashell"), &ashell).expect("copy fake ashell");
+    fs::set_permissions(&ashell, fs::Permissions::from_mode(0o755)).expect("chmod ashell");
+
+    for args in [
+        vec!["theming", "status", "--config", config.to_str().unwrap()],
+        vec!["theming", "show", "--config", config.to_str().unwrap()],
+        vec!["theming", "apply", "--config", config.to_str().unwrap()],
+        vec!["show", "ashell", "--config", config.to_str().unwrap()],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+            .args(&args)
+            .env("PATH", &partial)
+            .env("HOME", &home)
+            .env("XDG_CONFIG_HOME", home.join(".config"))
+            .env_remove("LC_ALL")
+            .env("LC_MESSAGES", "en-US")
+            .env("LANG", "en-US")
+            .output()
+            .expect("run dsctl fail-closed");
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "{}: {}",
+            args.join(" "),
+            stderr(&output)
+        );
+        assert!(
+            stderr(&output).contains("ashell-validate not found on PATH"),
+            "{}: {}",
+            args.join(" "),
+            stderr(&output)
+        );
+    }
+
+    let missing_niri = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+        .args([
+            "show",
+            "niri",
+            "--config",
+            fixture("desktop-settings-model/fixtures/feralos-niri-config.kdl")
+                .to_str()
+                .unwrap(),
+        ])
+        .env("PATH", empty_bin())
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", home.join(".config"))
+        .output()
+        .expect("run dsctl show niri");
+    assert_eq!(missing_niri.status.code(), Some(2));
+    assert!(
+        stderr(&missing_niri).contains("niri not found on PATH"),
+        "{}",
+        stderr(&missing_niri)
+    );
+
+    let partial_veila = root.join("partial-veila");
+    let _ = fs::remove_dir_all(&partial_veila);
+    fs::create_dir_all(&partial_veila).expect("create partial veila bin");
+    let veila = partial_veila.join("veila");
+    fs::copy(fake_bin().join("veila"), &veila).expect("copy fake veila");
+    fs::set_permissions(&veila, fs::Permissions::from_mode(0o755)).expect("chmod veila");
+    let show_veila = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+        .args([
+            "show",
+            "veila",
+            "--config",
+            fixture("veila-validate/fixtures/valid-minimal.toml")
+                .to_str()
+                .unwrap(),
+        ])
+        .env("PATH", &partial_veila)
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", home.join(".config"))
+        .output()
+        .expect("run dsctl show veila");
+    assert_eq!(show_veila.status.code(), Some(2));
+    assert!(
+        stderr(&show_veila).contains("veila-validate not found on PATH"),
+        "{}",
+        stderr(&show_veila)
+    );
+
+    let partial_stasis = root.join("partial-stasis");
+    let _ = fs::remove_dir_all(&partial_stasis);
+    fs::create_dir_all(&partial_stasis).expect("create partial stasis bin");
+    let stasis = partial_stasis.join("stasis");
+    fs::copy(fake_bin().join("stasis"), &stasis).expect("copy fake stasis");
+    fs::set_permissions(&stasis, fs::Permissions::from_mode(0o755)).expect("chmod stasis");
+    let show_stasis = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+        .args([
+            "show",
+            "stasis",
+            "--config",
+            fixture("stasis-validate/fixtures/valid-minimal.rune")
+                .to_str()
+                .unwrap(),
+        ])
+        .env("PATH", &partial_stasis)
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", home.join(".config"))
+        .output()
+        .expect("run dsctl show stasis");
+    assert_eq!(show_stasis.status.code(), Some(2));
+    assert!(
+        stderr(&show_stasis).contains("stasis-validate not found on PATH"),
+        "{}",
+        stderr(&show_stasis)
+    );
+}
+
+#[test]
 fn theming_commands_expose_cli_gui_parity_and_reject_root_home() {
     let help = run(&["theming", "--help"]);
     assert!(help.status.success(), "{}", stderr(&help));
@@ -7564,4 +8200,192 @@ fn stasis_rejects_injected_reserved_duplicate_and_empty_actions_and_profiles() {
             "{data}"
         );
     }
+}
+
+fn built_validator(name: &str) -> PathBuf {
+    let exe = std::env::current_exe().expect("current test binary");
+    let directory = exe
+        .parent()
+        .expect("test binary directory")
+        .parent()
+        .expect("target profile directory")
+        .to_path_buf();
+    let validator = directory.join(name);
+    assert!(
+        validator.is_file(),
+        "built validator missing: {}",
+        validator.display()
+    );
+    validator
+}
+
+fn run_with_path(args: &[&str], path: &str) -> Output {
+    let home = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-real-validator-home");
+    fs::create_dir_all(&home).expect("create home");
+    Command::new(env!("CARGO_BIN_EXE_dsctl"))
+        .args(args)
+        .env("PATH", path)
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", &home)
+        .env_remove("LC_ALL")
+        .env("LC_MESSAGES", "en-US")
+        .env("LANG", "en-US")
+        .output()
+        .expect("run dsctl")
+}
+
+#[test]
+fn validate_veila_uses_the_fake_validator() {
+    let config = fixture("veila-validate/fixtures/valid-full.toml");
+    let valid = run(&["validate", "veila", "--config", config.to_str().unwrap()]);
+    assert!(valid.status.success(), "{}", stderr(&valid));
+    assert!(stdout(&valid).contains("\"valid\":true"));
+
+    let invalid = temp_config("veila-invalid", b"# INVALID\ntheme = \"default\"\n");
+    let rejected = run(&["validate", "veila", "--config", invalid.to_str().unwrap()]);
+    assert_eq!(rejected.status.code(), Some(1));
+    assert!(stdout(&rejected).contains("\"valid\":false"));
+    let show_rejected = run(&["show", "veila", "--config", invalid.to_str().unwrap()]);
+    assert_eq!(
+        show_rejected.status.code(),
+        Some(1),
+        "{}",
+        stderr(&show_rejected)
+    );
+}
+
+#[test]
+fn validate_stasis_uses_the_fake_validator() {
+    let config = fixture("stasis-validate/fixtures/feralos-stasis.rune");
+    let valid = run(&["validate", "stasis", "--config", config.to_str().unwrap()]);
+    assert!(valid.status.success(), "{}", stderr(&valid));
+    assert!(stdout(&valid).contains("\"valid\":true"));
+
+    let invalid = temp_config("stasis-invalid", b"default:\n  # INVALID\nend\n");
+    let rejected = run(&["validate", "stasis", "--config", invalid.to_str().unwrap()]);
+    assert_eq!(rejected.status.code(), Some(1));
+    assert!(stdout(&rejected).contains("\"valid\":false"));
+    let show_rejected = run(&["show", "stasis", "--config", invalid.to_str().unwrap()]);
+    assert_eq!(
+        show_rejected.status.code(),
+        Some(1),
+        "{}",
+        stderr(&show_rejected)
+    );
+}
+
+#[test]
+fn validate_veila_and_stasis_without_validators_exit_two() {
+    let veila = fixture("veila-validate/fixtures/valid-minimal.toml");
+    let stasis = fixture("stasis-validate/fixtures/valid-minimal.rune");
+    let home = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-home");
+    for (component, path) in [("veila", veila), ("stasis", stasis)] {
+        let output = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+            .args(["validate", component, "--config", path.to_str().unwrap()])
+            .env("PATH", empty_bin())
+            .env("HOME", &home)
+            .env("XDG_CONFIG_HOME", &home)
+            .output()
+            .expect("run dsctl");
+        assert_eq!(output.status.code(), Some(2), "{component}");
+        assert!(stderr(&output).contains("not found"), "{component}");
+        let shown = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+            .args(["show", component, "--config", path.to_str().unwrap()])
+            .env("PATH", empty_bin())
+            .env("HOME", &home)
+            .env("XDG_CONFIG_HOME", &home)
+            .output()
+            .expect("run dsctl");
+        assert_eq!(shown.status.code(), Some(2), "{component} show");
+        assert!(stderr(&shown).contains("not found"), "{component} show");
+    }
+}
+
+#[test]
+fn real_veila_validator_drives_validate_and_set_rejection() {
+    let validator = built_validator("veila-validate");
+    let target = validator.parent().expect("validator directory");
+    let path_env = format!("{}:{}", target.display(), fake_bin().display());
+
+    let valid = fixture("veila-validate/fixtures/valid-full.toml");
+    let output = run_with_path(
+        &["validate", "veila", "--config", valid.to_str().unwrap()],
+        &path_env,
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(stdout(&output).contains("\"valid\": true"));
+
+    let invalid = fixture("veila-validate/fixtures/invalid-color.toml");
+    let output = run_with_path(
+        &["validate", "veila", "--config", invalid.to_str().unwrap()],
+        &path_env,
+    );
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stdout(&output).contains("\"valid\": false"));
+
+    let path = temp_config(
+        "real-veila-set",
+        b"[idle]\nenabled = true\nlock_after_seconds = 300\n",
+    );
+    let before = fs::read(&path).expect("read before");
+    let output = run_with_path(
+        &[
+            "set",
+            "veila",
+            "--path",
+            "idle.lock_after_seconds",
+            "--value",
+            "1",
+            "--config",
+            path.to_str().unwrap(),
+        ],
+        &path_env,
+    );
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert_eq!(fs::read(&path).expect("read after"), before);
+}
+
+#[test]
+fn real_stasis_validator_drives_validate_and_apply() {
+    let validator = built_validator("stasis-validate");
+    let target = validator.parent().expect("validator directory");
+    let path_env = format!("{}:{}", target.display(), fake_bin().display());
+
+    let valid = fixture("stasis-validate/fixtures/feralos-stasis.rune");
+    let output = run_with_path(
+        &["validate", "stasis", "--config", valid.to_str().unwrap()],
+        &path_env,
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(stdout(&output).contains("\"valid\": true"));
+
+    let invalid = fixture("stasis-validate/fixtures/invalid-unknown-key.rune");
+    let output = run_with_path(
+        &["validate", "stasis", "--config", invalid.to_str().unwrap()],
+        &path_env,
+    );
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stdout(&output).contains("\"valid\": false"));
+
+    let path = temp_config(
+        "real-stasis-apply",
+        b"default:\n  debounce_seconds 5\nend\n",
+    );
+    let output = run_with_path(
+        &[
+            "apply",
+            "stasis",
+            "--data",
+            "{\"default\":{\"debounce_seconds\":10}}",
+            "--config",
+            path.to_str().unwrap(),
+        ],
+        &path_env,
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(
+        fs::read_to_string(&path)
+            .expect("read applied stasis")
+            .contains("debounce_seconds 10")
+    );
 }

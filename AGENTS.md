@@ -1,38 +1,48 @@
 # Project Context
 
 `desktop-settings` is a native Rust + iced application that edits the
-configuration of ashell and Niri. No daemon, no IPC, no background service.
+configuration of ashell, Niri, greetd, ReGreet, Veila, Stasis, Raffi, and the
+FeralOS awww session. No daemon, no IPC, no background service.
 
 ## Stack
 
 - Rust 2024, MSRV 1.89.
-- Cargo workspace, six crates, three binaries:
+- Cargo workspace, eight crates, five binaries:
   `desktop-settings-gui` (bin `desktop-settings`), `desktop-settings-cli`
-  (bin `dsctl`), `ashell-validate` (bin `ashell-validate`); libraries:
-  `desktop-settings-core`, `desktop-settings-model`, `desktop-settings-i18n`.
-  GUI and CLI are thin adapters over `core`; `core` is framework-agnostic.
+  (bin `dsctl`), `ashell-validate`, `veila-validate`, and `stasis-validate`
+  (each shipping its own validator binary); libraries: `desktop-settings-core`,
+  `desktop-settings-model`, `desktop-settings-i18n`. GUI and CLI are thin
+  adapters over `core`; `core` is framework-agnostic.
 - iced 0.14, multi-window, wgpu renderer with tiny-skia fallback.
 - Alpine 3.24 container build.
 - Nix flake and GitHub release tarball.
-- GPL-3.0-or-later.
+- GPL-3.0-or-later; the separate `stasis-validate` crate/binary is
+  GPL-3.0-only (Stasis derivative, compatible aggregate).
 
 ## Architecture
 
 - Elm architecture in the GUI: `App`, `Message`, `update`, `view`,
   `subscription`.
 - Main window plus child windows for confirmations and long lists.
-- Ashell: full pinned snapshot `0.12.1-171-g650887e` (base tag `0.12.1`)
-  config UI driven by the hand-written `AshellValues` model. Validation runs
-  the standalone `ashell-validate` binary as a subprocess.
+- Ashell: full pinned tag `0.12.1` config UI driven by the hand-written
+  `AshellValues` model. Validation runs the standalone `ashell-validate`
+  binary as a subprocess.
 - Niri: Ursine-parity managed subset driven by the hand-written `NiriValues`
   model. Validation runs the installed `niri validate -c`.
+- Veila: hand-written `VeilaValues` model; validation runs `veila-validate`
+  (schema `0.6.0`, theme/include layers, colors, enums, idle bounds).
+- Stasis: hand-written `StasisValues` model; validation runs
+  `stasis-validate` (FeralOS schema `1.6.3`, forward-compatible lid/game keys).
 - Lossless writes, explicit Apply per component, timestamped backup, atomic
   replace.
-- The Ashell section is hidden unless `ashell` **and** `ashell-validate` are on
-  `PATH`. The Niri section is hidden without `niri`.
-- `desktop-settings` never contains ashell upstream code.
+- The Ashell section needs `ashell` and `ashell-validate`; Veila needs `veila`
+  and `veila-validate`; Stasis needs `stasis` and `stasis-validate`; Niri needs
+  `niri`.
+- `desktop-settings` and `dsctl` never contain ashell, Veila, or Stasis
+  upstream code.
 - Dependency direction: `gui -> core -> model`; `cli -> core -> model`;
-  `gui, cli -> i18n`; `ashell-validate` stands alone. No cycles.
+  `gui, cli -> i18n`; `ashell-validate`, `veila-validate`, and
+  `stasis-validate` stand alone. No cycles.
 - Crate roots live under `src/<crate>/` and hold `Cargo.toml` plus compiled
   source files directly, with no nested `src/`. All tests and fixtures live in
   the workspace `tests/` tree, wired per crate with explicit `[[test]]`
@@ -43,6 +53,9 @@ configuration of ashell and Niri. No daemon, no IPC, no background service.
 - Record repository, tag, commit, source path, and sha256 in `UPSTREAM.toml`.
 - Ashell-derived code lives only in `src/ashell-validate`. Keep its parser
   module close to upstream `config.rs` so the PR stays a minimal diff.
+- Veila-derived code lives only in `src/veila-validate`; Stasis-derived code
+  lives only in `src/stasis-validate` (GPL-3.0-only). Record pins and source
+  file hashes in `UPSTREAM.toml`; see `docs/validators.md`.
 - `desktop-settings-model` is hand-written typed code, not upstream code. Keep
   it in sync with the validator through fixture tests.
 - Do not add the `niri-config` crate. Diff its managed declarations instead.
@@ -95,6 +108,7 @@ The gate runs with the project root read-only and only `artifacts/` writable.
 - `docs/PROJECT.md` — product specification.
 - `docs/TASKS.md` — implementation plan.
 - `docs/adr/` — architecture decisions.
+- `docs/validators.md` — extracted and external validator decisions.
 - `CONTEXT.md` — domain vocabulary.
 - `ROADMAP.md` — milestones.
 - `docs/global-setup.md` — host and global environment setup.

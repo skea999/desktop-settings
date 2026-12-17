@@ -3,14 +3,14 @@
 use std::path::{Path, PathBuf};
 
 use super::apps;
-use super::color::{contrast_on, mix, without_alpha};
+use super::color::{contrast_on, mix, rgb_decimal, without_alpha};
 use super::cosmic;
 use super::write::{
     merge_filesystems, merge_ini, mkdir_under_home, read_under_home, write_under_home,
 };
 use super::{
     ApplyOutcome, TargetResult, TargetStatus, ThemeApplyReport, ThemeSnapshot, ThemingError,
-    ThemingTarget, target_statuses_with,
+    ThemingTarget, qtct_ready, target_statuses_with,
 };
 
 /// Marker line: files we own carry it so a hand-edited file is never stomped.
@@ -29,6 +29,8 @@ pub(super) fn run_blocking(
     exists: &dyn Fn(&str) -> bool,
 ) -> ThemeApplyReport {
     let statuses = target_statuses_with(home, exists);
+    let qt5_ready = qtct_ready(home, exists, "qt5ct");
+    let qt6_ready = qtct_ready(home, exists, "qt6ct");
     let mut results = Vec::with_capacity(statuses.len());
     for status in &statuses {
         results.push(write_target(
@@ -36,7 +38,8 @@ pub(super) fn run_blocking(
             home,
             show_minimize,
             snapshot,
-            &statuses,
+            qt5_ready,
+            qt6_ready,
         ));
     }
     ThemeApplyReport { results }
@@ -55,7 +58,8 @@ fn write_target(
     home: &Path,
     show_minimize: bool,
     snap: &ThemeSnapshot,
-    statuses: &[TargetStatus],
+    qt5_ready: bool,
+    qt6_ready: bool,
 ) -> TargetResult {
     let target = status.target;
     if !status.available {
@@ -65,19 +69,16 @@ fn write_target(
             detail: status.detail.clone(),
         };
     }
-    if target == ThemingTarget::Cosmic {
-        return cosmic::skipped();
-    }
     let outcome = match target {
         ThemingTarget::Gtk3 => gtk_settings(home, show_minimize, snap, "gtk-3.0"),
         ThemingTarget::Gtk4 => gtk_settings(home, show_minimize, snap, "gtk-4.0"),
         ThemingTarget::Gtk2 => gtk2(home, snap),
         ThemingTarget::Qt5 => qtct(home, snap, "qt5ct"),
-        ThemingTarget::Qt6 => qtct(home, snap, "qt6ct"),
+        ThemingTarget::Qt6 => qt6(home, snap, qt6_ready),
         ThemingTarget::Kde => kde(home, show_minimize, snap),
         ThemingTarget::Flatpak => flatpak(home),
-        ThemingTarget::Cosmic => unreachable!("cosmic handled above"),
-        ThemingTarget::Environment => environment(home, snap, statuses),
+        ThemingTarget::Cosmic => cosmic::write(home, snap),
+        ThemingTarget::Environment => environment(home, snap, qt5_ready, qt6_ready),
         ThemingTarget::Portal => Ok(Applied::Kept(
             "settings portal derives color/font from the GTK/Qt/KDE layers".to_string(),
         )),
@@ -147,6 +148,10 @@ fn gtk_settings(
                 ":maximize,close".to_string()
             },
         ),
+        (
+            "gtk-application-prefer-dark-theme",
+            if snap.dark { "true" } else { "false" }.to_string(),
+        ),
     ];
     // Empty family = "leave fonts as configured" (Ashell exposes none by default).
     if !snap.fonts.ui.is_empty() {
@@ -166,19 +171,26 @@ fn gtk_settings(
         .collect();
     let ini_path = dir.join("settings.ini");
     let existing_ini = read_under_home(home, &ini_path)?;
-    let merged = merge_ini(&existing_ini, "Settings", &updates);
+    let merged = merge_ini(&existing_ini, "Settings", &updates)?;
     write_under_home(home, &ini_path, merged.as_bytes())?;
 
     let css_path = dir.join("gtk.css");
     let gtk4 = dir_name == "gtk-4.0";
     let existing_css = read_under_home(home, &css_path)?;
-    let note = if !existing_css.trim().is_empty() && !existing_css.contains(CSS_MARKER) {
+    let mut note = if !existing_css.trim().is_empty() && !existing_css.contains(CSS_MARKER) {
         "settings.ini written; custom gtk.css preserved (no marker)".to_string()
     } else {
         let css_body = gtk_css(snap, gtk4);
         write_under_home(home, &css_path, css_body.as_bytes())?;
         "settings.ini + gtk.css written".to_string()
     };
+    if dir_name == "gtk-3.0"
+        && home
+            .join(".config/libreoffice/4/user/registrymodifications.xcu")
+            .is_file()
+    {
+        note.push_str("; LibreOffice registrymodifications.xcu preserved (no safe merge)");
+    }
     Ok(Applied::Wrote(note))
 }
 
@@ -334,11 +346,47 @@ fn qtct(home: &Path, snap: &ThemeSnapshot, dir_name: &str) -> Result<Applied, Th
         updates.push(("icon", icon));
     }
     let existing = read_under_home(home, &conf_path)?;
-    let merged = merge_ini(&existing, "Appearance", &updates);
+    let merged = merge_ini(&existing, "Appearance", &updates)?;
     write_under_home(home, &conf_path, merged.as_bytes())?;
     Ok(Applied::Wrote(format!(
         "{dir_name}: colors/{scheme}.conf selected (qtct palette best-effort)"
     )))
+}
+
+/// Qt6 target: qt6ct config when present, plus OBS Studio themes when its
+/// config directory exists.
+fn qt6(home: &Path, snap: &ThemeSnapshot, qt6ct_ready: bool) -> Result<Applied, ThemingError> {
+    let mut notes: Vec<String> = Vec::new();
+    let mut wrote = false;
+    if qt6ct_ready {
+        match qtct(home, snap, "qt6ct")? {
+            Applied::Wrote(detail) => {
+                wrote = true;
+                notes.push(detail);
+            }
+            Applied::Kept(detail) => notes.push(detail),
+        }
+    }
+    if home.join(".config/obs-studio").is_dir() {
+        match apps::obs(home, snap)? {
+            Applied::Wrote(detail) => {
+                wrote = true;
+                notes.push(detail);
+            }
+            Applied::Kept(detail) => notes.push(detail),
+        }
+    }
+    if notes.is_empty() {
+        return Ok(Applied::Kept(
+            "qt6ct not installed; OBS Studio not configured".to_string(),
+        ));
+    }
+    let detail = notes.join("; ");
+    if wrote {
+        Ok(Applied::Wrote(detail))
+    } else {
+        Ok(Applied::Kept(detail))
+    }
 }
 
 /// qtct positional palette (`QPalette` role order, best-effort mapping).
@@ -385,6 +433,7 @@ fn qtct_colors(snap: &ThemeSnapshot) -> String {
 fn kde(home: &Path, show_minimize: bool, snap: &ThemeSnapshot) -> Result<Applied, ThemingError> {
     let scheme = format!("desktop-settings-{}", snap.source.as_str());
     let colors_dir = home.join(".local/share/color-schemes");
+    let konsole_active = true;
     mkdir_under_home(home, &colors_dir)?;
     write_under_home(
         home,
@@ -394,18 +443,18 @@ fn kde(home: &Path, show_minimize: bool, snap: &ThemeSnapshot) -> Result<Applied
 
     let globals = home.join(".config/kdeglobals");
     let existing = read_under_home(home, &globals)?;
-    let mut merged = replace_section_value(&existing, "General", "ColorScheme", &scheme);
+    let mut merged = replace_section_value(&existing, "General", "ColorScheme", &scheme)?;
     // Classic set on kwin titlebars (KDecoration letters: I=minimize,
     // A=maximize, X=close); left side emptied for right-aligned uniformity.
-    merged = replace_section_value(&merged, "WM", "ButtonsOnLeft", "");
+    merged = replace_section_value(&merged, "WM", "ButtonsOnLeft", "")?;
     let right_buttons = if show_minimize { "IAX" } else { "AX" };
-    merged = replace_section_value(&merged, "WM", "ButtonsOnRight", right_buttons);
+    merged = replace_section_value(&merged, "WM", "ButtonsOnRight", right_buttons)?;
     if let Some(icon) = &snap.icon_theme {
-        merged = replace_section_value(&merged, "Icons", "Theme", icon);
+        merged = replace_section_value(&merged, "Icons", "Theme", icon)?;
     }
     if let Some(cursor) = &snap.cursor {
-        merged = replace_section_value(&merged, "Mouse", "cursorTheme", &cursor.name);
-        merged = replace_section_value(&merged, "Mouse", "cursorSize", &cursor.size.to_string());
+        merged = replace_section_value(&merged, "Mouse", "cursorTheme", &cursor.name)?;
+        merged = replace_section_value(&merged, "Mouse", "cursorSize", &cursor.size.to_string())?;
     }
     // Empty family = leave the configured font alone.
     if !snap.fonts.ui.is_empty() {
@@ -414,12 +463,79 @@ fn kde(home: &Path, show_minimize: bool, snap: &ThemeSnapshot) -> Result<Applied
             snap.fonts.ui,
             font_point(snap.fonts.scale)
         );
-        merged = replace_section_value(&merged, "General", "Font", &font);
+        merged = replace_section_value(&merged, "General", "Font", &font)?;
     }
     write_under_home(home, &globals, merged.as_bytes())?;
+    let konsole_note = konsole(home, snap, konsole_active)?;
     Ok(Applied::Wrote(format!(
-        "kdeglobals + color-schemes/{scheme}.colors"
+        "kdeglobals + color-schemes/{scheme}.colors{konsole_note}"
     )))
+}
+
+/// Konsole: marker-owned color scheme + profile, minimal `konsolerc` merge.
+fn konsole(home: &Path, snap: &ThemeSnapshot, active: bool) -> Result<String, ThemingError> {
+    if !active {
+        return Ok(String::new());
+    }
+    let konsole_dir = home.join(".local/share/konsole");
+    mkdir_under_home(home, &konsole_dir)?;
+    let scheme_path = konsole_dir.join("desktop-settings.colorscheme");
+    let existing_scheme = read_under_home(home, &scheme_path)?;
+    if std::fs::symlink_metadata(&scheme_path).is_ok() && !existing_scheme.contains(MARKER) {
+        return Ok("; custom Konsole color scheme preserved (no marker)".to_string());
+    }
+    write_under_home(home, &scheme_path, konsole_colorscheme(snap).as_bytes())?;
+
+    let profile_path = konsole_dir.join("desktop-settings.profile");
+    let existing_profile = read_under_home(home, &profile_path)?;
+    if std::fs::symlink_metadata(&profile_path).is_ok() && !existing_profile.contains(MARKER) {
+        return Ok("; foreign Konsole profile preserved (no marker)".to_string());
+    }
+    let profile = format!(
+        "{MARKER}\n[General]\nName=desktop-settings-{}\nParent=default\n\n\
+        [Appearance]\nColorScheme=desktop-settings\n",
+        snap.source.as_str()
+    );
+    write_under_home(home, &profile_path, profile.as_bytes())?;
+
+    let rc_path = home.join(".config/konsolerc");
+    let existing_rc = read_under_home(home, &rc_path)?;
+    let merged = merge_ini(
+        &existing_rc,
+        "Desktop Entry",
+        &[("DefaultProfile", "desktop-settings.profile")],
+    )?;
+    write_under_home(home, &rc_path, merged.as_bytes())?;
+    Ok("; Konsole colorscheme + profile + konsolerc".to_string())
+}
+
+fn konsole_colorscheme(snap: &ThemeSnapshot) -> String {
+    let (normal, bright) = apps::ansi_palette(snap);
+    let mut lines = vec![
+        MARKER.to_string(),
+        "[Background]".to_string(),
+        format!("Color={}", rgb_decimal(&snap.colors.background)),
+        String::new(),
+        "[Foreground]".to_string(),
+        format!("Color={}", rgb_decimal(&snap.colors.foreground)),
+        String::new(),
+    ];
+    for (index, color) in normal.iter().enumerate() {
+        lines.push(format!("[Color{index}]"));
+        lines.push(format!("Color={}", rgb_decimal(color)));
+        lines.push(String::new());
+    }
+    for (index, color) in bright.iter().enumerate() {
+        lines.push(format!("[Color{index}Intense]"));
+        lines.push(format!("Color={}", rgb_decimal(color)));
+        lines.push(String::new());
+    }
+    lines.push("[General]".to_string());
+    lines.push(format!(
+        "Description=desktop-settings-{}",
+        snap.source.as_str()
+    ));
+    format!("{}\n", lines.join("\n"))
 }
 
 /// ARGB decimal (`#rrggbb` → `0xAARRGGBB`) for KDE color files.
@@ -453,12 +569,22 @@ fn kde_colors(snap: &ThemeSnapshot, scheme: &str) -> String {
 }
 
 /// Set `key=value` inside INI `section` (created when missing).
-fn replace_section_value(existing: &str, section: &str, key: &str, value: &str) -> String {
+fn replace_section_value(
+    existing: &str,
+    section: &str,
+    key: &str,
+    value: &str,
+) -> Result<String, ThemingError> {
     let header = format!("[{section}]");
     let updates = [(key, value)];
     if existing.contains(&header) {
         merge_ini(existing, section, &updates)
     } else {
+        if !super::color::sane_ini_value(value) {
+            return Err(ThemingError::Invalid(format!(
+                "unsafe INI value for `{key}`"
+            )));
+        }
         let mut text = existing.to_string();
         if !text.ends_with('\n') {
             text.push('\n');
@@ -472,7 +598,7 @@ fn replace_section_value(existing: &str, section: &str, key: &str, value: &str) 
         text.push('=');
         text.push_str(value);
         text.push('\n');
-        text
+        Ok(text)
     }
 }
 
@@ -544,26 +670,30 @@ fn merge_flatpak_context(existing: &str, add: &[&str]) -> String {
 fn environment(
     home: &Path,
     snap: &ThemeSnapshot,
-    statuses: &[TargetStatus],
+    qt5_ready: bool,
+    qt6_ready: bool,
 ) -> Result<Applied, ThemingError> {
     let dir = home.join(".config/environment.d");
     mkdir_under_home(home, &dir)?;
-    let available = |target: ThemingTarget| -> bool {
-        statuses
-            .iter()
-            .any(|status| status.target == target && status.available)
-    };
     let mut lines = vec![MARKER.to_string()];
     if let Some(cursor) = &snap.cursor {
+        if !super::color::sane_ini_value(&cursor.name) {
+            return Err(ThemingError::Invalid(
+                "unsafe XCURSOR_THEME value".to_string(),
+            ));
+        }
         lines.push(format!("XCURSOR_THEME={}", cursor.name));
         lines.push(format!("XCURSOR_SIZE={}", cursor.size));
     }
     if let Some(icon) = &snap.icon_theme {
+        if !super::color::sane_ini_value(icon) {
+            return Err(ThemingError::Invalid("unsafe ICON_THEME value".to_string()));
+        }
         lines.push(format!("ICON_THEME={icon}"));
     }
-    if available(ThemingTarget::Qt6) {
+    if qt6_ready {
         lines.push("QT_QPA_PLATFORMTHEME=qt6ct".to_string());
-    } else if available(ThemingTarget::Qt5) {
+    } else if qt5_ready {
         lines.push("QT_QPA_PLATFORMTHEME=qt5ct".to_string());
     }
     let content = format!("{}\n", lines.join("\n"));

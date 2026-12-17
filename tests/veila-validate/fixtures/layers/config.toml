@@ -1,0 +1,6 @@
+theme = "custom"
+include = "colors.toml"
+
+[background]
+mode = "solid"
+color = "#000000"

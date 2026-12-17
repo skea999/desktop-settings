@@ -12,6 +12,7 @@ use crate::fs::backup;
 use crate::fs::guard;
 
 use super::ThemingError;
+use super::color::sane_ini_value;
 
 /// Verify `dir` lies under `home` component by component: reject symlinks,
 /// reject `..`, and optionally create missing directories (0700).
@@ -157,7 +158,23 @@ pub(super) fn write_under_home(
 /// Merge `updates` into the INI `section` of `existing` (kept lines outside
 /// the section are preserved; keys in the section are replaced in place and
 /// new keys appended).
-pub(super) fn merge_ini(existing: &str, section: &str, updates: &[(&str, &str)]) -> String {
+pub(super) fn merge_ini(
+    existing: &str,
+    section: &str,
+    updates: &[(&str, &str)],
+) -> Result<String, ThemingError> {
+    for &(key, value) in updates {
+        if key.is_empty()
+            || !key
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+            || !sane_ini_value(value)
+        {
+            return Err(ThemingError::Invalid(format!(
+                "unsafe INI key or value for `{key}`"
+            )));
+        }
+    }
     let header = format!("[{section}]");
     let mut out: Vec<String> = Vec::new();
     let mut matched: Vec<&str> = Vec::new();
@@ -220,7 +237,7 @@ pub(super) fn merge_ini(existing: &str, section: &str, updates: &[(&str, &str)])
     if !text.ends_with('\n') {
         text.push('\n');
     }
-    text
+    Ok(text)
 }
 
 /// Merge a flatpak override `filesystems=` value: existing entries kept,

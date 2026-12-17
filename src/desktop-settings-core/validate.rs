@@ -1,9 +1,10 @@
-//! Subprocess validation orchestration for ashell and Niri.
+//! Subprocess validation orchestration for ashell, Niri, Veila, and Stasis.
 //!
 //! Validators run without a shell, with a private temporary config file, a
 //! fixed timeout, and capped output. A non-zero exit is a validation result,
 //! not an orchestration error.
 
+use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -15,9 +16,15 @@ use crate::subprocess::{self, Limits, SubprocessError};
 
 const TEMP_PREFIX: &str = "desktop-settings-validate";
 
-/// Pinned ashell schema snapshot shown in the About window (base tag `0.12.1`;
+/// Pinned ashell schema version shown in the About window (tag `0.12.1`;
 /// upstream manifest version `0.12.1`).
-pub const ASHELL_SCHEMA_VERSION: &str = "0.12.1-171-g650887e";
+pub const ASHELL_SCHEMA_VERSION: &str = "0.12.1";
+
+/// Pinned Veila schema version (upstream reference `0.6.0`).
+pub const VEILA_SCHEMA_VERSION: &str = "0.6.0";
+
+/// Pinned Stasis schema version (FeralOS package pin `1.6.3`).
+pub const STASIS_SCHEMA_VERSION: &str = "1.6.3";
 
 /// Niri version shipped by Alpine 3.24.
 pub const NIRI_TARGET_VERSION: &str = "25.11-r2";
@@ -70,9 +77,7 @@ pub fn validate_ashell_file_with(
     config: &Path,
     limits: ValidationLimits,
 ) -> Result<ValidationReport, ValidationError> {
-    let mut command = Command::new(validator);
-    command.arg(config).arg("--json");
-    run(&mut command, limits)
+    validate_named_file_with(validator, config, &[OsStr::new("--json")], limits)
 }
 
 /// Write `content` to a private temp file and validate it with ashell.
@@ -91,6 +96,119 @@ pub fn validate_ashell_with(
 ) -> Result<ValidationReport, ValidationError> {
     let temp = TempConfig::new(content)?;
     validate_ashell_file_with(validator, &temp.path, limits)
+}
+
+/// Validate a Veila config file with `veila-validate <path> --json`.
+pub fn validate_veila_file(
+    validator: &Path,
+    config: &Path,
+) -> Result<ValidationReport, ValidationError> {
+    validate_veila_file_with(validator, config, ValidationLimits::default())
+}
+
+/// Validate a Veila config file with explicit limits.
+pub fn validate_veila_file_with(
+    validator: &Path,
+    config: &Path,
+    limits: ValidationLimits,
+) -> Result<ValidationReport, ValidationError> {
+    validate_named_file_with(validator, config, &[OsStr::new("--json")], limits)
+}
+
+/// Write `content` to a private temp file and validate it with Veila.
+pub fn validate_veila(
+    validator: &Path,
+    content: &[u8],
+) -> Result<ValidationReport, ValidationError> {
+    validate_veila_with(validator, content, ValidationLimits::default())
+}
+
+/// Write `content` to a private temp file and validate it with explicit limits.
+pub fn validate_veila_with(
+    validator: &Path,
+    content: &[u8],
+    limits: ValidationLimits,
+) -> Result<ValidationReport, ValidationError> {
+    let temp = TempConfig::new(content)?;
+    validate_veila_file_with(validator, &temp.path, limits)
+}
+
+/// Validate draft `content` as if it were stored at `config`, so relative
+/// theme and include paths resolve from the config directory.
+pub fn validate_veila_draft(
+    validator: &Path,
+    config: &Path,
+    content: &[u8],
+) -> Result<ValidationReport, ValidationError> {
+    validate_veila_draft_with(validator, config, content, ValidationLimits::default())
+}
+
+/// Validate a Veila draft with explicit limits and a config-relative base dir.
+pub fn validate_veila_draft_with(
+    validator: &Path,
+    config: &Path,
+    content: &[u8],
+    limits: ValidationLimits,
+) -> Result<ValidationReport, ValidationError> {
+    let base_dir = include_base_dir(config)?;
+    let temp = TempConfig::new(content)?;
+    validate_named_file_with(
+        validator,
+        &temp.path,
+        &[
+            OsStr::new("--json"),
+            OsStr::new("--base-dir"),
+            base_dir.as_os_str(),
+        ],
+        limits,
+    )
+}
+
+/// Validate a Stasis config file with `stasis-validate <path> --json`.
+pub fn validate_stasis_file(
+    validator: &Path,
+    config: &Path,
+) -> Result<ValidationReport, ValidationError> {
+    validate_stasis_file_with(validator, config, ValidationLimits::default())
+}
+
+/// Validate a Stasis config file with explicit limits.
+pub fn validate_stasis_file_with(
+    validator: &Path,
+    config: &Path,
+    limits: ValidationLimits,
+) -> Result<ValidationReport, ValidationError> {
+    validate_named_file_with(validator, config, &[OsStr::new("--json")], limits)
+}
+
+/// Write `content` to a private temp file and validate it with Stasis.
+pub fn validate_stasis(
+    validator: &Path,
+    content: &[u8],
+) -> Result<ValidationReport, ValidationError> {
+    validate_stasis_with(validator, content, ValidationLimits::default())
+}
+
+/// Write `content` to a private temp file and validate it with explicit limits.
+pub fn validate_stasis_with(
+    validator: &Path,
+    content: &[u8],
+    limits: ValidationLimits,
+) -> Result<ValidationReport, ValidationError> {
+    let temp = TempConfig::new(content)?;
+    validate_stasis_file_with(validator, &temp.path, limits)
+}
+
+fn validate_named_file_with(
+    validator: &Path,
+    config: &Path,
+    args: &[&OsStr],
+    limits: ValidationLimits,
+) -> Result<ValidationReport, ValidationError> {
+    let mut command = Command::new(validator);
+    command.arg(config);
+    command.args(args);
+    run(&mut command, limits)
 }
 
 /// Validate a config file with `niri validate -c <path>`.
@@ -122,6 +240,46 @@ pub fn validate_niri_with(
 ) -> Result<ValidationReport, ValidationError> {
     let temp = TempConfig::new(content)?;
     validate_niri_file_with(niri, &temp.path, limits)
+}
+
+/// Validate draft `content` as if it were stored at `config`, resolving
+/// relative top-level `include` paths from the directory containing `config`.
+pub fn validate_niri_draft(
+    niri: &Path,
+    config: &Path,
+    content: &[u8],
+) -> Result<ValidationReport, ValidationError> {
+    validate_niri_draft_with(niri, config, content, ValidationLimits::default())
+}
+
+/// Validate draft `content` as if it were stored at `config` with explicit limits.
+pub fn validate_niri_draft_with(
+    niri: &Path,
+    config: &Path,
+    content: &[u8],
+    limits: ValidationLimits,
+) -> Result<ValidationReport, ValidationError> {
+    let base_dir = include_base_dir(config)?;
+    let prepared = std::str::from_utf8(content).map_or_else(
+        |_| content.to_vec(),
+        |source| {
+            desktop_settings_model::niri::rewrite_validation_includes(source, &base_dir)
+                .into_bytes()
+        },
+    );
+    let temp = TempConfig::new(&prepared)?;
+    validate_niri_file_with(niri, &temp.path, limits)
+}
+
+fn include_base_dir(config: &Path) -> Result<PathBuf, ValidationError> {
+    let parent = config.parent().filter(|path| !path.as_os_str().is_empty());
+    match parent {
+        Some(parent) if parent.is_absolute() => Ok(parent.to_path_buf()),
+        Some(parent) => std::env::current_dir()
+            .map(|cwd| cwd.join(parent))
+            .map_err(ValidationError::IncludeBase),
+        None => std::env::current_dir().map_err(ValidationError::IncludeBase),
+    }
 }
 
 fn run(
@@ -201,6 +359,8 @@ pub enum ValidationError {
     Timeout { timeout: Duration },
     #[error("cannot create a private temporary config: {0}")]
     Temp(io::Error),
+    #[error("cannot resolve the configuration base directory: {0}")]
+    IncludeBase(io::Error),
     #[error("cannot read validator output: {0}")]
     Io(io::Error),
 }

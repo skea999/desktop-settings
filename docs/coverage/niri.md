@@ -131,6 +131,22 @@ app-id/title (or namespace) but differ in match flags or excludes, `--index`
 addresses a specific rule; plain `--key`/`--rule` reports ambiguity. Rule
 exclude operations accept `--rule-index` to resolve that ambiguity.
 
+Niri draft validation runs `niri validate -c` on a private `0700` temp
+directory holding a `0600` config copy with the existing timeout, process-group,
+and output limits. Top-level relative `include` paths are rewritten to absolute
+paths under the original config file's directory in that temp copy only;
+nested relative includes resolve from each included file's original directory,
+and absolute includes (including FeralOS `include "/usr/share/niri/base.kdl"`)
+stay unchanged. Comments, unknown nodes, and all original config/include files
+stay untouched. `dsctl validate niri --config <path>` and `dsctl validate
+niri --data <text> --config <path>` resolve against that path, and
+`dsctl set|item|apply` plus GUI Validate/Apply use the edited config path.
+Core tests cover relative, nested, absolute, space/quote paths, invalid
+included content, timeout cleanup, and the real FeralOS skel/base fixtures;
+CLI tests cover relative, nested, absolute, and quoted includes; GUI tests
+cover relative/nested includes, rejection of invalid included content, and
+apply preserving includes.
+
 List writes reconcile existing KDL nodes instead of recreating whole groups:
 spawn-at-startup nodes, switch-event blocks, ignored DRM devices and preset
 sizes keep unchanged entries byte-for-byte (including comments and named

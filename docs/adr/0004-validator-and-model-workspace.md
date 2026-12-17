@@ -1,9 +1,15 @@
 # ADR 0004 — Validator binary and hand-written model workspace
 
-**Status:** accepted
+**Status:** accepted (amended 2026-12-17)
 **Date:** 2026-12-04
 **Supersedes:** [ADR 0001](0001-upstream-config-integration.md)
 **Decision owners:** skea999
+
+> **Amendment 2026-12-17:** The workspace now has eight crates and five shipped
+> binaries. `veila-validate` and `stasis-validate` follow the same standalone
+> validator pattern for Veila `0.6.0` and FeralOS Stasis `1.6.3` (the Stasis
+> crate/binary is GPL-3.0-only as a separate derivative aggregate). See
+> `docs/validators.md` and `UPSTREAM.toml` for pins and licensing.
 
 ## Context
 
@@ -56,10 +62,9 @@ Three binaries ship: `desktop-settings` (GUI), `dsctl` (headless), and
 
 - Standalone CLI: `ashell-validate <path> [--json]`.
 - Exit codes: `0` valid, `1` invalid, `2` usage or I/O error.
-- Contains the ashell schema and validation derived from the pinned post-tag
-  snapshot `0.12.1-171-g650887e` (base tag `0.12.1`; upstream manifest version
-  `0.12.1`)
-  `src/config.rs`, stripped of iced, watcher, fonts, and UI coupling.
+- Contains the ashell schema and validation derived from pinned tag `0.12.1`
+  (upstream manifest version `0.12.1`) `src/config.rs`, stripped of iced,
+  watcher, fonts, and UI coupling.
 - No GUI dependency. Minimal dependencies: `serde`, `toml`, `serde_ignored`,
   `regex`, `hex_color`, and small local shim types.
 - Internal layout stays close to upstream `config.rs` so the future upstream PR

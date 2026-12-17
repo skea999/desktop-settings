@@ -1,0 +1,94 @@
+# Validators
+
+`desktop-settings` validates proposed files before every write. Three validators
+are extracted as standalone binaries (`ashell-validate`, `veila-validate`,
+`stasis-validate`), one is the upstream binary (`niri validate -c`), and the
+remaining components keep local model validation unless an upstream validator
+is provided.
+
+## Extracted and external validators
+
+| Component | Upstream source / version | License | Dependencies | Effort | Decision |
+|---|---|---|---|---|---|
+| ashell | `src/config.rs`, tag `0.12.1` (`b5302b1f`) | GPL-3.0-or-later | `serde`, `toml`, `serde_ignored`, `regex`, `hex_color`, `serde_json` | Complete | Extracted as `ashell-validate`; PR candidate for `ashell config validate` |
+| Veila | `crates/common/src/config/validation/{mod.rs,schema.rs,schema/visuals.rs}`, `config/{mod.rs,color.rs,idle.rs,include.rs,background.rs,lock.rs,fingerprint.rs,battery.rs,now_playing.rs,weather.rs}`, reference `0.6.0` (`bce390b5`) | GPL-3.0-or-later | `libc`, `toml`, `serde`, `serde_json` | Complete | Extracted as `veila-validate`; schema, confined theme/include layering, colors, enums, idle range, bounded non-blocking file opens |
+| Stasis | `src/config/mod.rs` and `src/core/config.rs`, FeralOS pin `1.6.3` (`v1.6.3`, `aa1dde4d`), plus `1.7.0` (`859cad74`) lid/game keys | GPL-3.0-only (validator crate and binary) | `libc`, `regex`, `serde`, `serde_json` | Complete | Extracted as `stasis-validate`; strict RUNE subset, nesting/variable depth limits, bounded non-blocking opens; no `rune-cfg` dependency |
+| Niri | `niri-config/src`, target `25.11-r2` | GPL-3.0-or-later | Upstream `niri` binary | Complete | External `niri validate -c`; avoids smithay/libinput/udev and `niri-config` drift |
+
+### Version pins and compatibility notes
+
+- **Veila** follows the reference checkout at `0.6.0` (`bce390b5`). The
+  FeralOS `veila` APKBUILD in the reference checkout still pins `0.4.4`; the
+  validator tracks the upstream source tree used for schema review. Unknown
+  keys are reported as warnings (matching ashell's lossless policy); malformed
+  TOML, types, colors, enums, idle ranges, theme names, missing themes, and
+  invalid includes are hard errors. Include/theme targets are canonicalized and
+  confined under the config root (or the trusted asset theme directory);
+  relative and absolute in-root includes stay valid, while absolute external
+  includes, traversal, and symlink escapes outside the root are rejected.
+  Include count is capped at 64, cumulative layer bytes at 4 MiB (each file is
+  still capped at 1 MiB), canonical paths are deduplicated, and main/layer
+  files open non-blocking (`O_NONBLOCK|O_CLOEXEC`, layer reads add
+  `O_NOFOLLOW`) before `fstat` regular/size checks. Included values are not
+  echoed in diagnostics.
+- **Stasis** follows the FeralOS package pin `1.6.3` (`v1.6.3`, `aa1dde4d`).
+  The reference checkout HEAD is `1.6.3`'s immediate successor `1.7.0`
+  (`859cad74`); its only schema additions are the lid-pause and game-detection
+  keys and the `use_loginctl`/legacy alias warnings. The validator accepts that
+  forward-compatible superset so the reference `lid-grace-period.rune` example
+  validates too, while rejecting any unknown key. Stasis 1.6.3 depends on
+  `rune-cfg` `0.5.0`; reference 1.7.0 uses `0.8.0`. Rather than add the
+  `rune-cfg` crate graph (`tower-lsp`, `sysinfo`, extra Tokio stack), the
+  validator implements the required RUNE parser subset locally and compiles
+  regex atoms with the workspace `regex` crate. Parsing, block nesting, value
+  nesting, and variable resolution enforce an explicit depth limit (64) so
+  hostile inputs return validation errors instead of overflowing the stack.
+  Duplicate key/block detection uses ordered sets instead of quadratic scans,
+  and resolved `$env` values are never echoed in diagnostics. The CLI opens
+  the main path with `O_NONBLOCK|O_CLOEXEC` and checks regular file/size via
+  `fstat` before reading.
+- **License compatibility:** Veila and `rune-cfg` are GPL-3.0-or-later and
+  fit the workspace directly. Stasis is GPL-3.0-only; the adapted
+  `stasis-validate` crate and binary therefore retain `GPL-3.0-only`. It ships
+  as a separate validator binary, not linked into `desktop-settings` or
+  `dsctl`, so the aggregate is compatible with the GPL-3.0-or-later workspace
+  (GPLv3-only and GPLv3-or-later components can be conveyed together under
+  GPLv3 terms). `deny.toml` allows `GPL-3.0-only` for this reason.
+- **Stasis third-party notice:** Stasis's optional game detection links
+  `lib_game_detector` (AGPL-3.0-only). The validator extracts only the config
+  parser/schema and does not copy or link `lib_game_detector` or any AGPL-only
+  code.
+
+## Not-extracted validators
+
+| Component | Upstream source / license | Dependencies | Effort | Decision |
+|---|---|---|---|---|
+| greetd `0.10.3` | greetd `config.toml` loader in `greetd/` (GPL-3.0-only) | `toml`/`serde` parser already in model; upstream parser tied to daemon binary | Medium to extract faithfully; low drift | Not extracted. Local strict model validation covers types, enums, and required fields; no upstream validate command exists. Revisit if greetd adds one. |
+| ReGreet `0.5.0` | ReGreet config loader (GPL-3.0-or-later) | `toml`/`serde`; GTK/iced GUI tied config types | Medium | Not extracted. Model keeps strict typed TOML validation; upstream has no validator command. |
+| Raffi `0.27.0` | Raffi YAML config (Apache-2.0) | Upstream config structs are inside the app; YAML parser already in model | Medium; YAML deserialization/schema drift | Not extracted. Local strict model validation covers managed keys; no upstream validate command. Apache-2.0 is GPL-3.0-or-later compatible if extracted later. |
+| Wayle | Out of scope (no reference checkout; Wayle integration not implemented) | None | Not applicable | Out of scope; no validator, no section, no config writer. |
+| awww | awww `0.12.1` (GPL-3.0) | No config file; action-only (`awww img -- <path>`) | Not applicable | No config validator needed. FeralOS `awww-session` validates image path and runs the binary after `--`; legacy Niri entries use Niri validation. |
+| Niri | `niri` `25.11-r2` (GPL-3.0-or-later) | `niri-config` pulls Smithay/libinput/udev graph | High | External `niri validate -c`; never vendor the crate. |
+
+## Validator CLI contract
+
+All three standalone validators share the same contract:
+
+- `<path> [--json]`; `veila-validate` also accepts `--base-dir DIR` so draft
+  validation can resolve config-relative themes/includes from the original
+  config directory. Stasis does not resolve includes.
+- `<path>` must be a regular file of at most 1 MiB; invalid UTF-8 is reported
+  without panicking.
+- Exit `0` valid, `1` validation/config error, `2` CLI usage or I/O error.
+- `--version` prints the crate version plus the pinned upstream schema version
+  (`ashell 0.12.1`, `veila 0.6.0`, `stasis 1.6.3`).
+- JSON reports are `{"valid":bool,"errors":[{"message":...}],"warnings":[...]}`;
+  issues may include an optional dotted `path`.
+- Subprocess orchestration in `desktop-settings-core` uses a private `0700`
+  temp directory with a `0600` draft file, a fixed timeout, process-group
+  termination, and capped stdout/stderr.
+- Missing validators fail closed: the ASHELL/Veila/Stasis sections stay hidden
+  and `dsctl show|validate|set|item|apply` exits `2` without touching the target
+  file. `dsctl show` also checks component availability for Ashell, Niri,
+  Veila, and Stasis, and `dsctl theming status|show|apply` requires the Ashell
+  component (`ashell` plus `ashell-validate`) like the GUI Theming section.

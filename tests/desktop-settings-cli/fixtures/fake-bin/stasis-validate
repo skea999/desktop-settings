@@ -1,0 +1,3 @@
+#!/bin/sh
+# fake stasis-validate shim
+exec "${0%/*}/fake-validator" "$@"

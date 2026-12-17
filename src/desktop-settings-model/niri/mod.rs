@@ -1,5 +1,10 @@
 //! Niri typed values and lossless KDL reader/applier.
 
+use std::ops::Range;
+use std::path::Path;
+
+use kdl::{KdlDocument, KdlEntry, KdlValue};
+
 pub mod apply;
 pub mod read;
 pub mod values;
@@ -325,6 +330,80 @@ pub(crate) fn escape_kdl(value: &str) -> String {
         }
     }
     escaped
+}
+
+/// Rewrite top-level relative `include` string arguments in a Niri draft to
+/// absolute paths under `base_dir`, leaving every other byte untouched.
+///
+/// Validation writes drafts to a private temporary directory outside the real
+/// config directory. Niri resolves relative includes from the including file's
+/// directory, so top-level relative includes must be made absolute in the
+/// temporary copy only. Nested includes resolve from each included file's
+/// original directory. Absolute includes are preserved unchanged. Invalid KDL
+/// is returned unchanged so the external validator reports the syntax error.
+#[must_use]
+pub fn rewrite_validation_includes(source: &str, base_dir: &Path) -> String {
+    let Ok(document) = KdlDocument::parse(source) else {
+        return source.to_owned();
+    };
+    let mut patches: Vec<(Range<usize>, String)> = Vec::new();
+    for node in document.nodes() {
+        if node.name().value() != "include" {
+            continue;
+        }
+        let Some(entry) = node.entries().iter().find(|entry| entry.name().is_none()) else {
+            continue;
+        };
+        let KdlValue::String(include) = entry.value() else {
+            continue;
+        };
+        if include.is_empty() || Path::new(include).is_absolute() {
+            continue;
+        }
+        let resolved = base_dir.join(include);
+        let Some(resolved) = resolved.to_str() else {
+            continue;
+        };
+        let Some(range) = entry_value_range(source, entry) else {
+            continue;
+        };
+        patches.push((range, format!("\"{}\"", escape_kdl(resolved))));
+    }
+    if patches.is_empty() {
+        return source.to_owned();
+    }
+    patches.sort_by_key(|(range, _)| range.start);
+    let mut output = String::with_capacity(source.len());
+    let mut cursor = 0;
+    for (range, replacement) in patches {
+        if range.start < cursor || range.end > source.len() {
+            return source.to_owned();
+        }
+        output.push_str(&source[cursor..range.start]);
+        output.push_str(&replacement);
+        cursor = range.end;
+    }
+    output.push_str(&source[cursor..]);
+    output
+}
+
+fn entry_value_range(source: &str, entry: &KdlEntry) -> Option<Range<usize>> {
+    let format = entry.format()?;
+    let repr = format.value_repr.as_str();
+    if repr.is_empty() {
+        return None;
+    }
+    let span = entry.span();
+    let start = span.offset();
+    let end = start.checked_add(span.len())?;
+    if source.get(start..end)? == repr {
+        return Some(start..end);
+    }
+    // The KDL v2 parser pads entry spans with leading/trailing whitespace;
+    // format.leading holds the prefix before the value token.
+    let token_start = start.checked_add(format.leading.len())?;
+    let token_end = token_start.checked_add(repr.len())?;
+    (source.get(token_start..token_end)? == repr).then_some(token_start..token_end)
 }
 
 impl NiriSpring {

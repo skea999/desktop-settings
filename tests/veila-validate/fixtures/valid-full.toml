@@ -1,0 +1,368 @@
+theme = "default"
+
+[background]
+mode = "layered"
+path = "~/Pictures/wall.png"
+video_path = "/srv/loop.mp4"
+color = "#102030"
+scaling = "fit"
+tint = [1, 2, 3, 128]
+blur_strength = 8
+dim_strength = 12
+
+[[background.outputs]]
+name = "eDP-1"
+path = "/wall/one.png"
+
+[background.slideshow]
+enabled = true
+directory = "/wallpapers"
+files = ["/a.png", "/b.webp"]
+order = "random"
+mode = "lock_only"
+change_every_seconds = 300
+
+[background.gradient]
+top_left = [168, 91, 255]
+top_right = "#39b8ff"
+bottom_left = "rgb(111, 226, 255)"
+bottom_right = "rgba(111, 76, 255, 0.5)"
+
+[background.radial]
+center = "#373057"
+edge = "#1f1b2e"
+center_x = 50
+center_y = 40
+radius = 80
+
+[background.layered.base]
+mode = "gradient"
+color = "#000000"
+
+[[background.layered.blobs]]
+color = [255, 255, 255]
+opacity = 18
+x = 50
+y = 60
+size = 36
+
+[lock]
+acquire_timeout_seconds = 5
+auto_reload_config = true
+auto_reload_debounce_ms = 250
+log_to_file = false
+log_file_path = "~/.local/state/veila/veila.log"
+auth_backoff_base_ms = 750
+auth_backoff_max_seconds = 12
+hide_cursor = true
+allow_empty_password = false
+screen_off_seconds = 60
+power_off_secondary_outputs = true
+suspend_seconds = 900
+suspend_only_on_battery = true
+skip_suspend_while_media_playing = true
+avatar_path = "~/avatar.png"
+
+[fingerprint]
+enabled = true
+max_failed_attempts = 3
+
+[idle]
+enabled = true
+lock_after_seconds = 600
+lock_before_sleep = true
+
+[battery]
+enabled = true
+refresh_seconds = 30
+mock_percent = 80
+mock_charging = true
+
+[now_playing]
+include_players = ["spotify", "mpd"]
+exclude_players = ["firefox"]
+
+[weather]
+enabled = true
+location = "Reykjavik"
+latitude = 64.1466
+longitude = -21.9426
+refresh_minutes = 15
+unit = "celsius"
+
+[visuals.input]
+placeholder = "Password"
+reveal_on_interaction = true
+reveal_mode = "full"
+reveal_hint = "Press any key"
+font_family = "Google Sans Flex"
+font_weight = 400
+font_style = "normal"
+font_size = 16
+background_color = "#0d121c"
+border_color = "rgba(255, 255, 255, 0)"
+width = 310
+height = 54
+radius = 10
+border_width = 1
+mask_color = "#ffffff"
+halign = "center"
+valign = "center"
+x = 0
+y = 80
+relative_to = "screen"
+
+[visuals.avatar]
+enabled = true
+image_path = "/avatar.png"
+size = 150
+radius = 75
+background_color = [255, 255, 255, 10]
+placeholder_padding = 28
+ring_color = "#222222"
+ring_width = 2
+icon_color = "#333333"
+halign = "center"
+valign = "center"
+x = 0
+y = -80
+
+[visuals.username]
+enabled = true
+text = "alice"
+font_family = "Geom"
+font_weight = 600
+font_style = "italic"
+color = "#eeeeee"
+font_size = 20
+halign = "center"
+valign = "top"
+
+[visuals.clock]
+enabled = true
+font_family = "Geom"
+font_weight = 600
+font_style = "normal"
+style = "stacked"
+format = "24h"
+meridiem_font_size = 22
+meridiem_x = 6
+meridiem_y = 7
+color = "rgba(255, 255, 255, 0.4)"
+font_size = 88
+halign = "center"
+valign = "top"
+x = 0
+y = 40
+
+[visuals.date]
+enabled = true
+format = "dmy-dots"
+font_family = "Geom"
+font_weight = 600
+font_style = "normal"
+color = "#cccccc"
+font_size = 18
+halign = "center"
+valign = "top"
+
+[visuals.placeholder]
+enabled = true
+color = "rgba(255, 255, 255, 0.9)"
+
+[visuals.reveal]
+mode = "hidden"
+text = "Revealed"
+color = "#ffffff"
+font_family = "Geom"
+font_weight = 500
+font_style = "normal"
+font_size = 16
+
+[visuals.status]
+enabled = true
+mode = "external"
+color = "#ffffff"
+pending_color = "#eeeeee"
+rejected_color = "#ff5353"
+halign = "center"
+valign = "bottom"
+
+[visuals.eye]
+enabled = true
+color = "#ffffff"
+
+[visuals.caps_lock]
+enabled = true
+color = "#ffffff"
+
+[visuals.keyboard]
+enabled = true
+background_color = "#111111"
+background_size = 44
+radius = 8
+color = "#ffffff"
+size = 20
+halign = "right"
+valign = "top"
+
+[visuals.battery]
+enabled = true
+background_color = "#111111"
+background_size = 44
+radius = 8
+color = "#ffffff"
+size = 20
+halign = "right"
+valign = "top"
+
+[visuals.power_status]
+enabled = true
+halign = "left"
+valign = "bottom"
+x = 28
+y = -36
+
+[visuals.power.suspend]
+enabled = true
+background_color = "#10203040"
+background_size = 50
+radius = 12
+color = "#ffe0aa"
+size = 22
+confirm = true
+halign = "left"
+valign = "bottom"
+x = 40
+y = -44
+
+[visuals.power.reboot]
+enabled = true
+confirm = true
+
+[visuals.power.poweroff]
+enabled = false
+
+[visuals.grid]
+enabled = true
+cell_size = 48
+color = "#ffffff12"
+major_every = 5
+major_color = "#ffffff2c"
+
+[visuals.weather.icon]
+enabled = true
+size = 64
+opacity = 70
+halign = "left"
+valign = "bottom"
+
+[visuals.weather.temperature]
+enabled = true
+font_size = 18
+font_family = "Geom"
+font_weight = 600
+font_style = "normal"
+letter_spacing = 1
+color = "#ffffff"
+halign = "left"
+valign = "bottom"
+
+[visuals.weather.location]
+enabled = false
+font_size = 14
+font_family = "Geom"
+font_weight = 400
+font_style = "italic"
+color = "#cccccc"
+halign = "left"
+valign = "bottom"
+
+[[visuals.backdrop]]
+name = "card"
+enabled = true
+show_when = "weather"
+mode = "blur"
+color = "rgba(255, 255, 255, 0.05)"
+blur_strength = 12
+radius = 10
+border_color = "rgba(255, 255, 255, 0.1)"
+border_width = 1
+full_width = false
+full_height = false
+inset_top = 4
+inset_bottom = 4
+inset_left = 4
+inset_right = 4
+width = 400
+height = 60
+rotate = 0
+z = 2
+halign = "right"
+valign = "bottom"
+x = -40
+y = -40
+relative_to = "input"
+
+[[visuals.layer]]
+name = "header"
+enabled = true
+kind = "text"
+text = "Hello"
+font_family = "Geom"
+font_weight = 600
+font_style = "normal"
+font_size = 20
+color = "#ffffff"
+background_color = "#00000080"
+width = 200
+height = 40
+padding = 8
+radius = 4
+z = 1
+halign = "center"
+valign = "center"
+
+[visuals.now_playing]
+enabled = true
+fade_duration_ms = 250
+
+[visuals.now_playing.artwork]
+enabled = true
+size = 96
+radius = 8
+opacity = 80
+halign = "right"
+valign = "bottom"
+
+[visuals.now_playing.artist]
+enabled = true
+width = 200
+color = "#ffffff"
+font_family = "Geom"
+font_size = 16
+font_weight = 600
+font_style = "normal"
+halign = "right"
+valign = "bottom"
+
+[visuals.now_playing.title]
+enabled = true
+width = 200
+color = "#dddddd"
+font_family = "Geom"
+font_size = 15
+font_weight = 400
+font_style = "italic"
+halign = "right"
+valign = "bottom"
+
+[visuals.outputs]
+ui_mode = "single"
+ui_output = "eDP-1"
+
+[visuals.palette]
+foreground = "#f0f4fa"
+muted = "#444e66"
+pending = "#ececec"
+rejected = "#ff5353"

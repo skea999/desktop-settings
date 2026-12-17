@@ -1,0 +1,40 @@
+[package]
+name = "stasis-validate"
+description = "Standalone Stasis RUNE configuration validator"
+keywords = [ "stasis", "configuration", "validator" ]
+categories = [ "command-line-utilities" ]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "GPL-3.0-only"
+authors.workspace = true
+repository.workspace = true
+
+[lib]
+name = "stasis_validate"
+path = "lib.rs"
+
+[[bin]]
+name = "stasis-validate"
+path = "main.rs"
+
+[[test]]
+name = "parser"
+path = "../../tests/stasis-validate/parser.rs"
+
+[[test]]
+name = "fixtures"
+path = "../../tests/stasis-validate/fixtures.rs"
+
+[[test]]
+name = "cli"
+path = "../../tests/stasis-validate/cli.rs"
+
+[dependencies]
+libc.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

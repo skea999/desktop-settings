@@ -1,0 +1,12 @@
+notice "notify-send 'Ready'"
+delay 17
+
+default:
+  startup:
+    timeout 0
+    command "$notice"
+  end
+  suspend:
+    timeout delay
+  end
+end

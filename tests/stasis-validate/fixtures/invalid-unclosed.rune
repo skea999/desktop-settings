@@ -1,0 +1,2 @@
+default:
+  debounce_seconds 5

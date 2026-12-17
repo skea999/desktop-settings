@@ -1,0 +1,3 @@
+default:
+  inhibit_apps [ r"[" ]
+end

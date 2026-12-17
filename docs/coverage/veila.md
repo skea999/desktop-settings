@@ -1,8 +1,10 @@
 # Veila coverage
 
-Upstream: current Veila. Status: **complete** (typed model, GUI, and per-item
-CLI for all declared groups); upstream runtime validation remains deferred.
-Closed enums and color syntax are validated in the typed model, CLI, and GUI.
+Upstream: Veila `0.6.0` (reference commit `bce390b5`). Status: **complete**
+(typed model, GUI, per-item CLI for all declared groups, and extracted
+`veila-validate` runtime validator). Closed enums and color syntax are
+validated in the typed model and by the standalone validator; theme/include
+layers are validated by the validator.
 
 Implemented groups:
 
@@ -30,9 +32,28 @@ Closed enum fields are validated against the upstream value sets in the model
 and rejected by read, apply, CLI `set`, and GUI edits. GUI enum controls are
 dropdowns matching the allowed values.
 
+Validation: the mandatory `veila-validate` binary mirrors upstream
+`crates/common/src/config/validation` schema traversal (unknown keys become
+warnings under the lossless-unknown-key policy), `AppConfig` color/enum/type
+rules, `[idle].lock_after_seconds` bounds `5..=86400`, and theme/include
+resolution. `dsctl show|validate|set|item|apply` and GUI Validate/Apply run the
+validator on a private temporary copy; draft validation passes the original
+config directory as `--base-dir` so relative includes and user themes resolve.
+Theme/include targets are confined to canonical paths under the config root
+(or the trusted asset theme directory): absolute external includes, traversal,
+and symlink escapes are rejected, while relative and absolute in-root includes
+remain valid. Includes are capped at 64 entries and 4 MiB cumulative layer
+bytes with deduplicated canonical paths; main and layer files open
+non-blocking (`O_NONBLOCK|O_CLOEXEC`, layers also `O_NOFOLLOW`) before
+regular/size checks, and included values are not echoed in diagnostics. A
+missing validator or component hides the Veila section and fails
+`show|validate|set|item|apply` closed. See `docs/validators.md` for the pinned
+source paths and hashes.
+
 Deferred / limitations:
 
 - Theme and include files remain read-only; `desktop-settings` edits
   `veila/config.toml` only.
-- Sentinel/runtime validation stays in the backlog until upstream provides it.
-  Local validation covers typed TOML shape, closed enums, and color syntax.
+- The validator tracks reference `0.6.0`; the FeralOS `veila` APKBUILD in the
+  reference checkout still pins `0.4.4`, so schema drift must be rechecked when
+  that package is bumped.

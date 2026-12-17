@@ -6,9 +6,8 @@
 
 ## Context
 
-The app must edit the pinned ashell snapshot `0.12.1-171-g650887e` (base tag
-`0.12.1`; upstream manifest version `0.12.1`) `config.toml` and the
-Ursine-managed subset of
+The app must edit the pinned ashell tag `0.12.1` (upstream manifest version
+`0.12.1`) `config.toml` and the Ursine-managed subset of
 Niri `config.kdl`, with blocking validation.
 
 - Ashell has no configuration CLI. Its validator is the private

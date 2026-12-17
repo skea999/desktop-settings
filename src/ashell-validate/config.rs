@@ -2,17 +2,15 @@
 // Copyright (C) Simone Camito (Zibo) and contributors
 // Copyright (C) 2026 skea999
 //
-// Derived from ashell `src/config.rs` at pinned post-tag snapshot
-// `0.12.1-171-g650887e` (171 commits after base tag `0.12.1`; upstream
+// Derived from ashell `src/config.rs` at pinned tag `0.12.1` (upstream
 // manifest version `0.12.1`), commit
-// 650887e71225320d6602e089dc1d228602e1aee9.
+// b5302b1fa813e83036728fdfa782498041a8d545.
 // Modifications: removed iced, watcher, theme, and font coupling; added
 // standalone validation shims and warning collection.
 //
-//! Pinned Ashell configuration schema and validation
-//! (`0.12.1-171-g650887e`).
+//! Pinned Ashell configuration schema and validation (`0.12.1`).
 //!
-//! Derived from ashell `src/config.rs` at the pinned commit. Iced, watcher,
+//! Derived from ashell `src/config.rs` at the pinned tag. Iced, watcher,
 //! theme, and font coupling are removed; the type layout stays close to
 //! upstream so the future upstream PR is a minimal diff.
 
@@ -97,7 +95,6 @@ pub struct Config {
     pub appearance: Appearance,
     pub media_player: MediaPlayerModuleConfig,
     pub keyboard_layout: KeyboardLayoutModuleConfig,
-    pub keyboard_locks: KeyboardLocksModuleConfig,
     pub animations: AnimationsConfig,
     pub enable_esc_key: bool,
     pub osd: OsdConfig,
@@ -216,22 +213,6 @@ impl Default for WindowTitleConfig {
 #[serde(default)]
 pub struct KeyboardLayoutModuleConfig {
     pub labels: HashMap<String, String>,
-}
-
-#[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum LockVisibility {
-    Hidden,
-    #[default]
-    ActiveOnly,
-    AlwaysVisible,
-}
-
-#[derive(Deserialize, Clone, Debug, Default, PartialEq, Eq)]
-#[serde(default)]
-pub struct KeyboardLocksModuleConfig {
-    pub caps_lock: LockVisibility,
-    pub num_lock: LockVisibility,
-    pub scroll_lock: LockVisibility,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -533,17 +514,6 @@ impl NotificationsModuleConfig {
             );
             self.history_limit = clamped;
         }
-
-        // A toast leaves with its notification, so the history keeps at least
-        // what the toasts show.
-        if self.history_limit < self.toast_limit {
-            let raised = self.toast_limit.min(1000);
-            warn!(
-                "notifications.history_limit ({}) below toast_limit ({}), raising it to {raised}",
-                self.history_limit, self.toast_limit
-            );
-            self.history_limit = raised;
-        }
     }
 }
 
@@ -617,6 +587,14 @@ impl WindSpeedUnit {
             Self::Ms => "m/s",
         }
     }
+
+    pub fn api_param(self) -> &'static str {
+        match self {
+            Self::Kmh => "kmh",
+            Self::Mph => "mph",
+            Self::Ms => "ms",
+        }
+    }
 }
 
 #[derive(Deserialize, Default, Clone, Debug, PartialEq, Eq)]
@@ -633,6 +611,20 @@ pub enum WeatherLocation {
     Current,
     City(String),
     Coordinates(f32, f32),
+}
+
+impl std::hash::Hash for WeatherLocation {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        std::mem::discriminant(self).hash(state);
+        match self {
+            WeatherLocation::Current => {}
+            WeatherLocation::City(city) => city.hash(state),
+            WeatherLocation::Coordinates(lat, lon) => {
+                lat.to_bits().hash(state);
+                lon.to_bits().hash(state);
+            }
+        }
+    }
 }
 
 impl Default for TempoModuleConfig {
@@ -716,7 +708,6 @@ pub struct SettingsModuleConfig {
     pub microphone_indicator_format: SettingsFormat,
     pub network_indicator_format: SettingsFormat,
     pub network_backend: NetworkBackend,
-    pub wifi_password_agent: bool,
     pub bluetooth_indicator_format: SettingsFormat,
     pub brightness_indicator_format: SettingsFormat,
     #[serde(default, deserialize_with = "empty_string_as_none")]
@@ -764,7 +755,6 @@ impl Default for SettingsModuleConfig {
             microphone_indicator_format: SettingsFormat::Icon,
             network_indicator_format: SettingsFormat::Icon,
             network_backend: NetworkBackend::Auto,
-            wifi_password_agent: true,
             bluetooth_indicator_format: SettingsFormat::Icon,
             brightness_indicator_format: SettingsFormat::Icon,
             audio_sinks_more_cmd: Default::default(),
@@ -831,8 +821,6 @@ pub enum MediaPlayerFormat {
     #[serde(alias = "IconAndTitle")]
     #[default]
     IconAndText,
-    Cover,
-    CoverAndText,
 }
 
 #[derive(Deserialize, Copy, Clone, PartialEq, Eq, Debug)]
@@ -1714,11 +1702,9 @@ pub enum ModuleName {
     Updates,
     Workspaces,
     WindowTitle,
-    Minimap,
     SystemInfo,
     KeyboardLayout,
     KeyboardSubmap,
-    KeyboardLocks,
     Tray,
     Tempo,
     Privacy,
@@ -1730,11 +1716,10 @@ pub enum ModuleName {
 
 /// Each builtin module's layout name and its snake_case name, used for its
 /// settings section and its `[appearance.modules]` key.
-const BUILTIN_MODULES: [(&str, &str, ModuleName); 14] = [
+const BUILTIN_MODULES: [(&str, &str, ModuleName); 12] = [
     ("Updates", "updates", ModuleName::Updates),
     ("Workspaces", "workspaces", ModuleName::Workspaces),
     ("WindowTitle", "window_title", ModuleName::WindowTitle),
-    ("Minimap", "minimap", ModuleName::Minimap),
     ("SystemInfo", "system_info", ModuleName::SystemInfo),
     (
         "KeyboardLayout",
@@ -1746,7 +1731,6 @@ const BUILTIN_MODULES: [(&str, &str, ModuleName); 14] = [
         "keyboard_submap",
         ModuleName::KeyboardSubmap,
     ),
-    ("KeyboardLocks", "keyboard_locks", ModuleName::KeyboardLocks),
     ("Tray", "tray", ModuleName::Tray),
     ("Notifications", "notifications", ModuleName::Notifications),
     ("Tempo", "tempo", ModuleName::Tempo),
@@ -1840,22 +1824,16 @@ pub struct Modules {
     pub right: Vec<ModuleDef>,
 }
 
-impl ModuleDef {
-    pub fn contains(&self, target: &ModuleName) -> bool {
-        match self {
-            ModuleDef::Single(m) => m == target,
-            ModuleDef::Group(ms) => ms.contains(target),
-        }
-    }
-}
-
 impl Modules {
     pub fn contains(&self, target: &ModuleName) -> bool {
         self.left
             .iter()
             .chain(&self.center)
             .chain(&self.right)
-            .any(|def| def.contains(target))
+            .any(|def| match def {
+                ModuleDef::Single(m) => m == target,
+                ModuleDef::Group(ms) => ms.contains(target),
+            })
     }
 }
 

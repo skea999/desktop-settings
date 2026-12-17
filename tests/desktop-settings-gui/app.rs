@@ -49,9 +49,12 @@ fn ashell_detected() -> Detection {
         greetd: None,
         regreet: None,
         veila: None,
+        veila_validate: None,
         stasis: None,
+        stasis_validate: None,
         raffi: None,
         awww: None,
+        awww_session: None,
     }
 }
 
@@ -82,14 +85,72 @@ fn ashell_without_validator_is_hidden() {
         greetd: None,
         regreet: None,
         veila: None,
+        veila_validate: None,
         stasis: None,
+        stasis_validate: None,
         raffi: None,
         awww: None,
+        awww_session: None,
     });
 
     let _ = app.update(Message::SelectComponent(Component::Ashell));
 
     assert_eq!(app.section(), Section::Overview);
+}
+
+#[test]
+fn veila_without_validator_is_hidden() {
+    let mut app = app_with(Detection {
+        veila: Some(PathBuf::from("/bin/veila")),
+        ..Detection::default()
+    });
+
+    let _ = app.update(Message::SelectComponent(Component::Veila));
+
+    assert_eq!(app.section(), Section::Overview);
+}
+
+#[test]
+fn stasis_without_validator_is_hidden() {
+    let mut app = app_with(Detection {
+        stasis: Some(PathBuf::from("/bin/stasis")),
+        ..Detection::default()
+    });
+
+    let _ = app.update(Message::SelectComponent(Component::Stasis));
+
+    assert_eq!(app.section(), Section::Overview);
+}
+
+#[test]
+fn veila_and_stasis_validation_uses_external_validators() {
+    let (mut veila, _veila_path) = veila_app("veila-external-validator", b"");
+    veila.set_draft(Component::Veila, b"# INVALID\n".to_vec());
+    let _ = veila.update(Message::ValidateCurrent);
+    let state = veila.validation().expect("veila validation state");
+    assert_eq!(state.component, Component::Veila);
+    assert!(
+        state
+            .result
+            .as_ref()
+            .is_ok_and(|report| report.exit_code == Some(1)),
+        "{:?}",
+        state.result
+    );
+
+    let (mut stasis, _stasis_path) = stasis_app("stasis-external-validator", b"default:\nend\n");
+    stasis.set_draft(Component::Stasis, b"default:\n  # INVALID\nend\n".to_vec());
+    let _ = stasis.update(Message::ValidateCurrent);
+    let state = stasis.validation().expect("stasis validation state");
+    assert_eq!(state.component, Component::Stasis);
+    assert!(
+        state
+            .result
+            .as_ref()
+            .is_ok_and(|report| report.exit_code == Some(1)),
+        "{:?}",
+        state.result
+    );
 }
 
 #[test]
@@ -332,9 +393,12 @@ fn validation_uses_the_detected_validator() {
             greetd: None,
             regreet: None,
             veila: None,
+            veila_validate: None,
             stasis: None,
+            stasis_validate: None,
             raffi: None,
             awww: None,
+            awww_session: None,
         },
     );
     let _ = app.update(Message::SelectComponent(Component::Ashell));
@@ -536,6 +600,18 @@ fn validator() -> PathBuf {
         .join("tests/desktop-settings-cli/fixtures/fake-bin/ashell-validate")
 }
 
+fn veila_validator() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join("tests/desktop-settings-cli/fixtures/fake-bin/veila-validate")
+}
+
+fn stasis_validator() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join("tests/desktop-settings-cli/fixtures/fake-bin/stasis-validate")
+}
+
 fn ashell_app(path: PathBuf) -> App {
     let mut args = args();
     args.ashell_config = Some(path);
@@ -602,9 +678,12 @@ fn niri_app(path: PathBuf) -> App {
             greetd: None,
             regreet: None,
             veila: None,
+            veila_validate: None,
             stasis: None,
+            stasis_validate: None,
             raffi: None,
             awww: None,
+            awww_session: None,
         },
     )
 }
@@ -615,6 +694,7 @@ fn stasis_app(name: &str, source: &[u8]) -> (App, PathBuf) {
     args.stasis_config = Some(path.clone());
     let detection = Detection {
         stasis: Some(PathBuf::from("/bin/stasis")),
+        stasis_validate: Some(stasis_validator()),
         ..Detection::default()
     };
     let mut app = App::for_test(args, detection);
@@ -1063,9 +1143,12 @@ fn greetd_fields_reach_the_file() {
             greetd: Some(PathBuf::from("/bin/greetd")),
             regreet: None,
             veila: None,
+            veila_validate: None,
             stasis: None,
+            stasis_validate: None,
             raffi: None,
             awww: None,
+            awww_session: None,
         },
     );
     let _ = app.update(Message::SelectComponent(Component::Greetd));
@@ -1113,9 +1196,12 @@ fn regreet_fields_and_env_reach_the_file() {
             greetd: None,
             regreet: Some(PathBuf::from("/bin/regreet")),
             veila: None,
+            veila_validate: None,
             stasis: None,
+            stasis_validate: None,
             raffi: None,
             awww: None,
+            awww_session: None,
         },
     );
     let _ = app.update(Message::SelectComponent(Component::Regreet));
@@ -1166,9 +1252,12 @@ fn veila_fields_reach_the_file() {
             greetd: None,
             regreet: None,
             veila: Some(PathBuf::from("/bin/veila")),
+            veila_validate: Some(veila_validator()),
             stasis: None,
+            stasis_validate: None,
             raffi: None,
             awww: None,
+            awww_session: None,
         },
     );
     let _ = app.update(Message::SelectComponent(Component::Veila));
@@ -1197,6 +1286,7 @@ fn veila_app(name: &str, source: &[u8]) -> (App, PathBuf) {
     args.veila_config = Some(path.clone());
     let detection = Detection {
         veila: Some(PathBuf::from("/bin/veila")),
+        veila_validate: Some(veila_validator()),
         ..Detection::default()
     };
     let mut app = App::for_test(args, detection);
@@ -2353,9 +2443,12 @@ fn stasis_fields_reach_the_file() {
             greetd: None,
             regreet: None,
             veila: None,
+            veila_validate: None,
             stasis: Some(PathBuf::from("/bin/stasis")),
+            stasis_validate: Some(stasis_validator()),
             raffi: None,
             awww: None,
+            awww_session: None,
         },
     );
     let _ = app.update(Message::SelectComponent(Component::Stasis));
@@ -2397,9 +2490,12 @@ fn stasis_lists_actions_and_chassis_reach_the_file() {
             greetd: None,
             regreet: None,
             veila: None,
+            veila_validate: None,
             stasis: Some(PathBuf::from("/bin/stasis")),
+            stasis_validate: Some(stasis_validator()),
             raffi: None,
             awww: None,
+            awww_session: None,
         },
     );
     let _ = app.update(Message::SelectComponent(Component::Stasis));
@@ -2564,9 +2660,12 @@ fn stasis_profile_editor_updates_fields_lists_actions_and_preserves_comments() {
             greetd: None,
             regreet: None,
             veila: None,
+            veila_validate: None,
             stasis: Some(PathBuf::from("/bin/stasis")),
+            stasis_validate: Some(stasis_validator()),
             raffi: None,
             awww: None,
+            awww_session: None,
         },
     );
     let _ = app.update(Message::SelectComponent(Component::Stasis));
@@ -2741,9 +2840,12 @@ fn stasis_profile_table_adds_renames_and_deletes() {
             greetd: None,
             regreet: None,
             veila: None,
+            veila_validate: None,
             stasis: Some(PathBuf::from("/bin/stasis")),
+            stasis_validate: Some(stasis_validator()),
             raffi: None,
             awww: None,
+            awww_session: None,
         },
     );
     let _ = app.update(Message::SelectComponent(Component::Stasis));
@@ -2828,9 +2930,12 @@ fn raffi_fields_reach_the_file() {
             greetd: None,
             regreet: None,
             veila: None,
+            veila_validate: None,
             stasis: None,
+            stasis_validate: None,
             raffi: Some(PathBuf::from("/bin/raffi")),
             awww: None,
+            awww_session: None,
         },
     );
     let _ = app.update(Message::SelectComponent(Component::Raffi));
@@ -2877,9 +2982,12 @@ fn awww_selection_updates_the_niri_startup_entry() {
             greetd: None,
             regreet: None,
             veila: None,
+            veila_validate: None,
             stasis: None,
+            stasis_validate: None,
             raffi: None,
             awww: Some(workspace.join("tests/desktop-settings-cli/fixtures/fake-bin/awww")),
+            awww_session: None,
         },
     );
     let _ = app.update(Message::SelectComponent(Component::Awww));
@@ -2923,9 +3031,12 @@ fn awww_requires_niri_and_removes_startup_entries() {
             greetd: None,
             regreet: None,
             veila: None,
+            veila_validate: None,
             stasis: None,
+            stasis_validate: None,
             raffi: None,
             awww: Some(fake.join("awww")),
+            awww_session: None,
         },
     );
     let _ = app.update(Message::SelectComponent(Component::Awww));
@@ -2949,6 +3060,326 @@ fn awww_without_niri_is_hidden() {
     let _ = app.update(Message::SelectComponent(Component::Awww));
 
     assert_eq!(app.section(), Section::Overview);
+}
+
+#[test]
+fn awww_session_section_is_default_and_legacy_is_opt_in_only() {
+    let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let fake_bin = workspace.join("tests/desktop-settings-cli/fixtures/fake-bin");
+    let detection = Detection::from_path_var_with_legacy(fake_bin.as_os_str(), false);
+    assert!(detection.is_available(Component::AwwwSession));
+    assert!(!detection.is_available(Component::Awww));
+
+    let mut app = App::for_test(args(), detection.clone());
+    let _ = app.update(Message::SelectComponent(Component::Awww));
+    assert_eq!(app.section(), Section::Overview);
+    let _ = app.update(Message::SelectComponent(Component::AwwwSession));
+    assert_eq!(app.section(), Section::AwwwSession);
+    app.render_content_for_test();
+
+    let opted_in = Detection::from_path_var_with_legacy(fake_bin.as_os_str(), true);
+    let mut app = App::for_test(args(), opted_in);
+    let _ = app.update(Message::SelectComponent(Component::Awww));
+    assert_eq!(app.section(), Section::Awww);
+    let _ = app.update(Message::SelectComponent(Component::AwwwSession));
+    assert_eq!(app.section(), Section::AwwwSession);
+}
+
+#[cfg(unix)]
+#[test]
+fn awww_session_set_wallpaper_confirms_runs_worker_and_creates_marker() {
+    let root = temp_root("awww-session-apply");
+    let home = root.join("home");
+    std::fs::create_dir_all(&home).expect("create home");
+    let niri = root.join("config.kdl");
+    let niri_source = b"spawn-at-startup \"awww\" \"img\" \"/niri-untouched.jpg\"\n";
+    std::fs::write(&niri, niri_source).expect("write niri sentinel");
+    let image = test_image("awww-session-apply");
+    let canonical = std::fs::canonicalize(&image).expect("canonical image");
+    let (awww, marker) = fake_awww("awww-session-apply");
+    let mut test_args = args();
+    test_args.niri_config = Some(niri.clone());
+    let mut app = App::for_test_deferred(
+        test_args,
+        Detection {
+            awww_session: Some(awww),
+            ..Detection::default()
+        },
+    );
+    app.set_home_for_test(home.clone());
+    let _ = app.update(Message::SelectComponent(Component::AwwwSession));
+    assert_eq!(app.section(), Section::AwwwSession);
+    let _ = app.update(Message::AwwwSessionPath(image.display().to_string()));
+    let _ = app.update(Message::AwwwSessionApply);
+    assert!(app.has_pending_awww_session());
+    assert!(!marker.exists(), "awww must wait for confirmation");
+
+    let confirm = confirm_window(&mut app, ConfirmKind::ApplyAwwwSession);
+    assert!(!marker.exists());
+    let _ = app.update(Message::Confirm(confirm));
+    assert!(!app.has_pending_awww_session());
+    assert_eq!(
+        app.pending_phase(Component::AwwwSession),
+        Some(PendingPhase::Runtime)
+    );
+    assert!(app.has_pending_work());
+    let _ = app.update(Message::AwwwSessionPath(image.display().to_string()));
+    let _ = app.update(Message::AwwwSessionApply);
+    assert!(
+        app.pending_phase(Component::AwwwSession).is_some(),
+        "duplicate apply must be ignored while pending"
+    );
+    assert!(app.run_next_operation());
+    assert_eq!(app.pending_phase(Component::AwwwSession), None);
+    assert!(!app.has_pending_work());
+
+    let logged = std::fs::read_to_string(&marker).expect("read awww log");
+    let expected = format!("img -- {}", canonical.display());
+    assert!(logged.contains(&expected), "{logged}");
+    let seed = home.join(".config/wayle/.wallpaper-seeded");
+    assert!(seed.is_file(), "seed guard marker missing");
+    assert_eq!(std::fs::read(&seed).expect("read seed marker"), b"");
+    assert!(app.awww_session_error().is_none());
+    assert!(app.awww_session_notice().is_some());
+    assert_eq!(
+        std::fs::read(&niri).expect("read niri sentinel"),
+        niri_source
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn awww_session_invalid_path_and_runtime_error_paths() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = temp_root("awww-session-errors");
+    let home = root.join("home");
+    std::fs::create_dir_all(&home).expect("create home");
+    let image = test_image("awww-session-errors");
+    let failing = root.join("awww");
+    std::fs::write(
+        &failing,
+        b"#!/bin/sh\necho 'awww failed hard' >&2\nexit 1\n",
+    )
+    .expect("write failing awww");
+    std::fs::set_permissions(&failing, std::fs::Permissions::from_mode(0o755))
+        .expect("chmod failing awww");
+    let mut app = App::for_test_deferred(
+        args(),
+        Detection {
+            awww_session: Some(failing),
+            ..Detection::default()
+        },
+    );
+    app.set_home_for_test(home.clone());
+    let _ = app.update(Message::SelectComponent(Component::AwwwSession));
+
+    let _ = app.update(Message::AwwwSessionApply);
+    assert!(
+        app.awww_session_error()
+            .is_some_and(|error| error.contains("Select an existing image")),
+        "{:?}",
+        app.awww_session_error()
+    );
+
+    let missing = root.join("missing.png");
+    let _ = app.update(Message::AwwwSessionPath(missing.display().to_string()));
+    let _ = app.update(Message::AwwwSessionApply);
+    assert!(
+        app.awww_session_error()
+            .is_some_and(|error| error.contains("cannot resolve image")),
+        "{:?}",
+        app.awww_session_error()
+    );
+    assert!(!app.has_pending_awww_session());
+
+    let _ = app.update(Message::AwwwSessionPath(image.display().to_string()));
+    let _ = app.update(Message::AwwwSessionApply);
+    assert!(app.has_pending_awww_session());
+    assert!(app.awww_session_error().is_none());
+    let confirm = confirm_window(&mut app, ConfirmKind::ApplyAwwwSession);
+    let _ = app.update(Message::Confirm(confirm));
+    assert_eq!(
+        app.pending_phase(Component::AwwwSession),
+        Some(PendingPhase::Runtime)
+    );
+    assert!(app.run_next_operation());
+    assert_eq!(app.pending_phase(Component::AwwwSession), None);
+    assert!(
+        app.awww_session_error()
+            .is_some_and(|error| error.contains("awww failed hard")),
+        "{:?}",
+        app.awww_session_error()
+    );
+    assert!(app.awww_session_notice().is_none());
+    assert!(
+        !home.join(".config/wayle/.wallpaper-seeded").exists(),
+        "marker must not be created when awww fails"
+    );
+
+    let mut missing_bin_app = App::for_test_deferred(args(), Detection::default());
+    let _ = missing_bin_app.update(Message::AwwwSessionPath(image.display().to_string()));
+    let _ = missing_bin_app.update(Message::AwwwSessionApply);
+    assert!(
+        missing_bin_app
+            .awww_session_error()
+            .is_some_and(|error| error.contains("not found on PATH")),
+        "{:?}",
+        missing_bin_app.awww_session_error()
+    );
+}
+
+#[test]
+fn awww_session_cancelled_confirmation_clears_pending_request() {
+    let mut app = App::for_test(
+        args(),
+        Detection {
+            awww_session: Some(PathBuf::from("/bin/awww")),
+            ..Detection::default()
+        },
+    );
+    let image = test_image("awww-session-cancel");
+    let _ = app.update(Message::AwwwSessionPath(image.display().to_string()));
+    let _ = app.update(Message::AwwwSessionApply);
+    assert!(app.has_pending_awww_session());
+    let confirm = confirm_window(&mut app, ConfirmKind::ApplyAwwwSession);
+    let _ = app.update(Message::Cancel(confirm));
+    assert!(!app.has_pending_awww_session());
+}
+
+#[test]
+#[cfg(unix)]
+fn awww_session_picker_resets_directory_entries_and_error() {
+    let root = temp_root("awww-session-picker-reset");
+    let home = root.join("home");
+    let one = root.join("one");
+    let two = root.join("two");
+    std::fs::create_dir_all(&home).expect("create home");
+    std::fs::create_dir_all(&one).expect("create one");
+    std::fs::create_dir_all(&two).expect("create two");
+    let image_one = one.join("pick.png");
+    let image_two = two.join("other.png");
+    std::fs::write(&image_one, b"png").expect("write image one");
+    std::fs::write(&image_two, b"png").expect("write image two");
+    let mut app = App::for_test(
+        args(),
+        Detection {
+            awww_session: Some(PathBuf::from("/bin/awww")),
+            ..Detection::default()
+        },
+    );
+    app.set_home_for_test(home.clone());
+    let _ = app.update(Message::SelectComponent(Component::AwwwSession));
+    let _ = app.update(Message::AwwwSessionApply);
+    assert!(
+        app.awww_session_error()
+            .is_some_and(|error| error.contains("Select an existing image")),
+        "{:?}",
+        app.awww_session_error()
+    );
+
+    let _ = app.update(Message::AwwwSessionPath(image_one.display().to_string()));
+    let _ = app.update(Message::AwwwSessionBrowse);
+    assert!(app.awww_session_error().is_none());
+    assert_eq!(
+        app.awww_picker_dir_for_test(),
+        std::fs::canonicalize(&one).expect("canonical one")
+    );
+    assert!(
+        app.awww_picker_entries_for_test()
+            .iter()
+            .any(|entry| entry == &std::fs::canonicalize(&image_one).expect("canonical image")),
+        "{:?}",
+        app.awww_picker_entries_for_test()
+    );
+
+    let _ = app.update(Message::AwwwSessionPath(image_two.display().to_string()));
+    let _ = app.update(Message::AwwwSessionBrowse);
+    assert_eq!(
+        app.awww_picker_dir_for_test(),
+        std::fs::canonicalize(&two).expect("canonical two")
+    );
+    let entries = app.awww_picker_entries_for_test();
+    assert!(
+        entries.contains(&std::fs::canonicalize(&image_two).expect("canonical image two")),
+        "{entries:?}"
+    );
+    assert!(
+        !entries.contains(&std::fs::canonicalize(&image_one).expect("canonical image one")),
+        "{entries:?}"
+    );
+
+    let _ = app.update(Message::AwwwSessionPath(String::new()));
+    let _ = app.update(Message::AwwwSessionBrowse);
+    assert_eq!(
+        app.awww_picker_dir_for_test(),
+        std::fs::canonicalize(&home).expect("canonical home")
+    );
+}
+
+#[test]
+#[cfg(unix)]
+fn awww_session_marker_failure_surfaces_error() {
+    use std::os::unix::fs::symlink;
+
+    let root = temp_root("awww-session-marker-error");
+    let home = root.join("home");
+    std::fs::create_dir_all(home.join(".config")).expect("create config dir");
+    let outside = root.join("outside");
+    std::fs::create_dir_all(&outside).expect("create outside dir");
+    symlink(&outside, home.join(".config/wayle")).expect("create wayle symlink");
+    let image = test_image("awww-session-marker-error");
+    let (awww, _log) = fake_awww("awww-session-marker-error");
+    let mut app = App::for_test_deferred(
+        args(),
+        Detection {
+            awww_session: Some(awww),
+            ..Detection::default()
+        },
+    );
+    app.set_home_for_test(home.clone());
+    let _ = app.update(Message::SelectComponent(Component::AwwwSession));
+    let _ = app.update(Message::AwwwSessionPath(image.display().to_string()));
+    let _ = app.update(Message::AwwwSessionApply);
+    let confirm = confirm_window(&mut app, ConfirmKind::ApplyAwwwSession);
+    let _ = app.update(Message::Confirm(confirm));
+    assert!(app.run_next_operation());
+    assert!(
+        app.awww_session_error().is_some_and(|error| {
+            error.contains("marker could not be created") && error.contains("symlinked")
+        }),
+        "{:?}",
+        app.awww_session_error()
+    );
+    assert!(app.awww_session_notice().is_none());
+    assert!(
+        !outside.join(".wallpaper-seeded").exists(),
+        "marker escaped home"
+    );
+}
+
+#[test]
+#[cfg(unix)]
+fn awww_session_picker_updates_only_session_path() {
+    let root = temp_root("awww-session-picker");
+    let image = root.join("pick.png");
+    std::fs::write(&image, b"png").expect("write pick image");
+    let mut app = App::for_test(
+        args(),
+        Detection {
+            awww_session: Some(PathBuf::from("/bin/awww")),
+            ..Detection::default()
+        },
+    );
+    let _ = app.update(Message::SelectComponent(Component::AwwwSession));
+    let _ = app.update(Message::AwwwSessionBrowse);
+    let picker = iced::window::Id::unique();
+    let _ = app.update(Message::ChildOpened(picker, WindowKind::AwwwPicker));
+    let _ = app.update(Message::AwwwPick(image.clone()));
+    let _ = app.update(Message::AwwwSessionApply);
+    assert!(app.has_pending_awww_session());
+    let confirm = confirm_window(&mut app, ConfirmKind::ApplyAwwwSession);
+    let _ = app.update(Message::Cancel(confirm));
 }
 
 #[test]
@@ -3407,6 +3838,84 @@ fn raffi_web_search_edits_reach_the_file() {
     let rendered = std::fs::read_to_string(&path).unwrap();
     assert!(rendered.contains("DDG"), "{rendered}");
     assert!(rendered.contains("keyword: ddg"), "{rendered}");
+}
+
+#[test]
+fn niri_validation_and_apply_resolve_sibling_and_nested_includes() {
+    let path = temp_niri(
+        "niri-include-gui",
+        b"include \"extra.kdl\"\ninclude \"nested/outer.kdl\"\nlayout {\n    gaps 8\n}\n",
+    );
+    let directory = path.parent().expect("config parent");
+    std::fs::create_dir_all(directory.join("nested")).expect("create nested dir");
+    std::fs::write(directory.join("extra.kdl"), b"prefer-no-csd\n").expect("write include");
+    std::fs::write(
+        directory.join("nested/outer.kdl"),
+        b"include \"inner.kdl\"\n",
+    )
+    .expect("write nested include");
+    std::fs::write(
+        directory.join("nested/inner.kdl"),
+        b"environment {\n    FERALOS_TEST \"ok\"\n}\n",
+    )
+    .expect("write inner include");
+    let original = std::fs::read(&path).expect("read original");
+    let mut app = niri_app(path.clone());
+    let _ = app.update(Message::SelectComponent(Component::Niri));
+
+    let _ = app.update(Message::ValidateCurrent);
+    let state = app.validation().expect("validation state");
+    assert_eq!(state.component, Component::Niri);
+    assert!(
+        state.result.as_ref().is_ok_and(|report| report.is_valid()),
+        "{:?}",
+        state.result
+    );
+    assert_eq!(std::fs::read(&path).expect("read config"), original);
+
+    let _ = app.update(Message::NiriText(NiriField::LayoutGaps, "20".to_owned()));
+    let _ = app.update(Message::Apply(Component::Niri));
+    let rendered = std::fs::read_to_string(&path).expect("read applied config");
+    assert!(rendered.contains("gaps 20"), "{rendered}");
+    assert!(rendered.contains("include \"extra.kdl\""), "{rendered}");
+    assert_eq!(
+        std::fs::read(directory.join("extra.kdl")).expect("read include"),
+        b"prefer-no-csd\n"
+    );
+}
+
+#[test]
+fn niri_validation_rejects_invalid_included_content_and_blocks_apply() {
+    let path = temp_niri(
+        "niri-include-invalid-gui",
+        b"include \"extra.kdl\"\nlayout {\n    gaps 8\n}\n",
+    );
+    std::fs::write(
+        path.parent().expect("config parent").join("extra.kdl"),
+        b"draw-behind-window\n",
+    )
+    .expect("write invalid include");
+    let original = std::fs::read(&path).expect("read original");
+    let mut app = niri_app(path.clone());
+    let _ = app.update(Message::SelectComponent(Component::Niri));
+
+    let _ = app.update(Message::ValidateCurrent);
+    let state = app.validation().expect("validation state");
+    assert!(
+        state.result.as_ref().is_ok_and(|report| !report.is_valid()),
+        "{:?}",
+        state.result
+    );
+    assert_eq!(std::fs::read(&path).expect("read config"), original);
+
+    let _ = app.update(Message::NiriText(NiriField::LayoutGaps, "20".to_owned()));
+    let _ = app.update(Message::Apply(Component::Niri));
+    assert_eq!(std::fs::read(&path).expect("read config"), original);
+    assert!(
+        app.validation()
+            .is_some_and(|state| state.result.as_ref().is_ok_and(|report| !report.is_valid())),
+        "apply must still surface the included-file validation error"
+    );
 }
 
 #[test]
@@ -4794,7 +5303,9 @@ fn stasis_section_switch_preserves_draft_and_selection() {
     args.veila_config = Some(path.clone());
     let detection = Detection {
         stasis: Some(PathBuf::from("/bin/stasis")),
+        stasis_validate: Some(stasis_validator()),
         veila: Some(PathBuf::from("/bin/veila")),
+        veila_validate: Some(veila_validator()),
         ..Detection::default()
     };
     let mut app = App::for_test(args, detection);
@@ -4881,6 +5392,8 @@ fn niri_gui_bind_actions_parse_and_preserve_typed_args() {
         "niri-bind-typed-gui",
         b"include \"extra.kdl\"\nbinds {\n    Mod+W {\n        focus-workspace 2\n    }\n    Mod+F {\n        toggle-window-floating false\n    }\n    Mod+Q {\n        close-window\n    }\n}\n",
     );
+    std::fs::write(path.parent().expect("config parent").join("extra.kdl"), b"")
+        .expect("write include");
     let mut app = niri_app(path.clone());
     let _ = app.update(Message::SelectComponent(Component::Niri));
     let _ = app.update(Message::NiriBindActions(0, "focus-workspace 2".to_owned()));
@@ -4913,6 +5426,8 @@ fn niri_gui_edge_gesture_exposes_all_four_trigger_fields() {
         "niri-edge-all-gui",
         b"include \"edge.kdl\"\nlayout {\n    gaps 8\n}\n",
     );
+    std::fs::write(path.parent().expect("config parent").join("edge.kdl"), b"")
+        .expect("write include");
     let mut app = niri_app(path.clone());
     let _ = app.update(Message::SelectComponent(Component::Niri));
     for (field, value) in [
@@ -6511,6 +7026,7 @@ fn toml_form_cache_veila_reuses_cache_and_retains_invalid_draft() {
     args.veila_config = Some(path.clone());
     let detection = Detection {
         veila: Some(PathBuf::from("/bin/veila")),
+        veila_validate: Some(veila_validator()),
         ..Detection::default()
     };
     let mut app = App::for_test(args, detection);

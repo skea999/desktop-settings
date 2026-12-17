@@ -1,0 +1,3 @@
+default:
+  unknown_key true
+end

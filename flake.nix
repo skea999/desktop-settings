@@ -16,8 +16,9 @@
       inherit (pkgs) lib;
       src = lib.cleanSourceWith {
         src = ./.;
-        # Match the release source archive: keep local agent/skill tooling and
-        # upstream reference checkouts out of the Nix source derivation.
+        # Match the release source archive and .gitignore: keep local
+        # agent/skill tooling, upstream references, and secret/temp material
+        # out of the Nix source derivation.
         filter = path: _type: let
           name = baseNameOf (toString path);
           rel = lib.removePrefix (toString ./. + "/") (toString path);
@@ -28,29 +29,79 @@
             "opencode.json"
             "skills-lock.json"
           ];
-        in
-          !(builtins.elem name [
+          excludedNames = [
             ".git"
             ".direnv"
+            ".aws"
+            ".ssh"
+            ".idea"
+            ".claude"
+            ".continue"
             "artifacts"
             "references"
             "target"
             "result"
-          ])
+            "node_modules"
+            "logs"
+            "tmp"
+            "temp"
+            ".tmp"
+            "dist"
+            "build"
+            "secrets.json"
+            "credentials.json"
+            ".netrc"
+            "id_rsa"
+            "id_ed25519"
+            "npm-debug.log"
+            "yarn-error.log"
+            ".DS_Store"
+            "Thumbs.db"
+          ];
+          excludedSuffixes = [
+            ".pem"
+            ".key"
+            ".p12"
+            ".pfx"
+            ".kdbx"
+            ".secret"
+            ".log"
+            ".swp"
+            ".swo"
+            ".tmp"
+            ".bak"
+            ".prof"
+            ".profraw"
+            ".profdata"
+            ".pprof"
+            ".cpuprofile"
+            ".heapprofile"
+            ".heapsnapshot"
+            ".tsbuildinfo"
+            ".rs.bk"
+          ];
+          docsCoverage = rel == "docs/coverage" || lib.hasPrefix "docs/coverage/" rel;
+        in
+          !(builtins.elem name excludedNames)
+          && !(lib.hasPrefix ".env" name)
+          && !(lib.hasPrefix "perf.data" name)
+          && !(lib.hasPrefix "callgrind.out." name)
           && !(builtins.elem rel toolingFiles)
           && !(builtins.any (part: builtins.elem part toolingDirs) parts)
+          && !(builtins.any (suffix: lib.hasSuffix suffix name) excludedSuffixes)
+          && !(builtins.elem "coverage" parts && !docsCoverage)
           && !(lib.hasPrefix "result-" name);
       };
       desktop-settings = pkgs.rustPlatform.buildRustPackage {
         pname = "desktop-settings";
-        version = "0.65.0";
+        version = "0.66.0";
         inherit src;
 
         cargoLock.lockFile = ./Cargo.lock;
         cargoBuildFlags = ["--workspace" "--locked"];
         cargoTestFlags = ["--workspace" "--all-targets" "--locked"];
 
-        nativeBuildInputs = [pkgs.pkg-config];
+        nativeBuildInputs = [pkgs.nodejs pkgs.pkg-config];
         buildInputs = [
           pkgs.libGL
           pkgs.libxkbcommon
@@ -70,7 +121,9 @@
             $out/share/icons/hicolor/scalable/apps \
             $out/share/polkit-1/actions \
             $out/share/doc/desktop-settings
-          for bin in desktop-settings dsctl ashell-validate; do
+          cargo metadata --locked --offline --format-version 1 \
+            | node scripts/render-third-party-notices.js "$TMPDIR/THIRD-PARTY-NOTICES.md"
+          for bin in desktop-settings dsctl ashell-validate veila-validate stasis-validate; do
             path=$(find target -type f -path "*/release/$bin" | head -1)
             if [ -z "$path" ]; then
               echo "missing release binary: $bin" >&2
@@ -87,14 +140,27 @@
           install -m644 assets/org.desktop-settings.policy \
             $out/share/polkit-1/actions/
           install -m644 README.md LICENSE NOTICE UPSTREAM.toml \
+            "$TMPDIR/THIRD-PARTY-NOTICES.md" \
             $out/share/doc/desktop-settings/
+          # The /usr/libexec/desktop-settings-privileged helper and
+          # /usr/share/polkit-1/actions policy remain administrator wiring steps.
           runHook postInstall
+        '';
+
+        doInstallCheck = true;
+        installCheckPhase = ''
+          runHook preInstallCheck
+          "$out/bin/dsctl" --version
+          "$out/bin/ashell-validate" --version
+          "$out/bin/veila-validate" --version
+          "$out/bin/stasis-validate" --version
+          runHook postInstallCheck
         '';
 
         meta = {
           description = "Daemon-free configuration editor for ashell and Niri";
           homepage = "https://github.com/skea999/desktop-settings";
-          license = lib.licenses.gpl3Plus;
+          license = [lib.licenses.gpl3Plus lib.licenses.gpl3Only];
           mainProgram = "desktop-settings";
           platforms = lib.platforms.linux;
         };

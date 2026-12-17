@@ -1,7 +1,7 @@
 //! Config path resolution from explicit overrides or XDG defaults.
 
 use std::env;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// Relative path of the ashell config under the XDG config directory.
 pub const ASHELL_CONFIG: &str = "ashell/config.toml";
@@ -109,6 +109,49 @@ pub fn config_home(xdg_config_home: Option<&Path>, home: Option<&Path>) -> Optio
         Some(path) if path.is_absolute() => Some(path.to_path_buf()),
         _ => home.map(|home| home.join(".config")),
     }
+}
+
+/// Validate a user home path used as a write containment root.
+///
+/// Rejects relative/root paths, lexical `.`/`..` components, and paths whose
+/// canonical target is `/` (such as `HOME=/./` or `HOME=/tmp/..`).
+pub fn validate_home_path(home: &Path) -> Result<(), String> {
+    if !home.is_absolute() {
+        return Err(format!("home is not absolute: {}", home.display()));
+    }
+    let raw = home.as_os_str().as_encoded_bytes();
+    if let Some(rest) = raw.strip_prefix(b"/")
+        && rest
+            .split(|byte| *byte == b'/')
+            .any(|part| part == b"." || part == b"..")
+    {
+        return Err(format!(
+            "home contains a non-normal path component: {}",
+            home.display()
+        ));
+    }
+    let mut normal_components = 0usize;
+    for (index, component) in home.components().enumerate() {
+        match component {
+            Component::RootDir if index == 0 => {}
+            Component::Normal(_) => normal_components += 1,
+            _ => {
+                return Err(format!(
+                    "home contains a non-normal path component: {}",
+                    home.display()
+                ));
+            }
+        }
+    }
+    if normal_components == 0 {
+        return Err("refusing to use / as the home directory".to_string());
+    }
+    if let Ok(canonical) = std::fs::canonicalize(home)
+        && canonical == Path::new("/")
+    {
+        return Err(format!("home canonicalizes to /: {}", home.display()));
+    }
+    Ok(())
 }
 
 /// A path that cannot be resolved.

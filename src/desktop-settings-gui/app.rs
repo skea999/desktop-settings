@@ -128,9 +128,14 @@ pub struct App {
     awww_dir: PathBuf,
     awww_entries: Vec<PathBuf>,
     awww_picker: Option<window::Id>,
+    awww_picker_session: bool,
     awww_notice: Option<String>,
     awww_error: Option<String>,
     pending_awww: Option<PendingAwww>,
+    awww_session_path: String,
+    awww_session_notice: Option<String>,
+    awww_session_error: Option<String>,
+    awww_session_pending: Option<PathBuf>,
     apps_write_pending: Option<u64>,
     apps_load_pending: Option<u64>,
     apps_cache: Option<AppsCache>,
@@ -2191,9 +2196,6 @@ pub enum AshellField {
     WindowTitleMode,
     WindowTitleTruncate,
     KeyboardLayoutLabels,
-    KeyboardLocksCaps,
-    KeyboardLocksNum,
-    KeyboardLocksScroll,
     SystemIndicators,
     SystemInterval,
     SystemCpuWarn,
@@ -2268,7 +2270,6 @@ pub enum AshellField {
     SettingsBatteryHideWhenFull,
     SettingsPeripheralExpanded,
     SettingsBatteryHealth,
-    SettingsWifiPasswordAgent,
     SettingsRemoveAirplane,
     SettingsRemoveIdle,
     SettingsRemoveDnd,
@@ -2314,9 +2315,6 @@ impl AshellField {
             Self::WorkspacesIndicator => Some(&["Name", "NameAndIcons"]),
             Self::WorkspacesInvertScroll => Some(&["All", "Mouse", "Trackpad"]),
             Self::WindowTitleMode => Some(&["Title", "Class", "InitialTitle", "InitialClass"]),
-            Self::KeyboardLocksCaps | Self::KeyboardLocksNum | Self::KeyboardLocksScroll => {
-                Some(&["Hidden", "ActiveOnly", "AlwaysVisible"])
-            }
             Self::SystemCpuFormat => Some(&["Percentage", "Frequency"]),
             Self::SystemMemoryFormat => Some(&["Percentage", "Amount", "Fraction"]),
             Self::SystemTemperatureUnits => Some(&["Celsius", "Fahrenheit"]),
@@ -2332,9 +2330,7 @@ impl AshellField {
             Self::TrayRightClick => Some(&["Open", "Menu"]),
             Self::TempoWeatherIndicator => Some(&["IconAndTemperature", "Icon", "None"]),
             Self::TempoWindSpeedUnit => Some(&["Kmh", "Mph", "Ms"]),
-            Self::MediaIndicatorFormat => {
-                Some(&["Icon", "Text", "IconAndText", "Cover", "CoverAndText"])
-            }
+            Self::MediaIndicatorFormat => Some(&["Icon", "Text", "IconAndText"]),
             Self::MediaVisualizer => Some(&["Background", "Before", "After"]),
             Self::MediaControlLeft | Self::MediaControlMiddle | Self::MediaControlRight => {
                 Some(&["Menu", "Prev", "PlayPause", "Next", "None"])
@@ -2519,6 +2515,7 @@ pub enum ConfirmKind {
     ResetDefaults(Component),
     DeleteCustomModule { index: usize, generation: u64 },
     ApplyTheming,
+    ApplyAwwwSession,
     DiscardAndQuit,
 }
 
@@ -2533,6 +2530,7 @@ pub enum Section {
     Stasis,
     Raffi,
     Awww,
+    AwwwSession,
     Apps,
     Theming,
 }
@@ -2553,7 +2551,7 @@ pub enum Message {
         id: u64,
         component: Component,
         draft: Vec<u8>,
-        detection: Detection,
+        detection: Box<Detection>,
         purpose: ValidationPurpose,
         result: Result<ValidationReport, ValidationFailure>,
     },
@@ -2639,6 +2637,13 @@ pub enum Message {
     AwwwPick(PathBuf),
     AwwwApply,
     AwwwRemove,
+    AwwwSessionPath(String),
+    AwwwSessionBrowse,
+    AwwwSessionApply,
+    AwwwSessionRuntimeFinished {
+        id: u64,
+        result: Result<(), String>,
+    },
     OpenApps,
     OpenTheming,
     ReloadTheming,
@@ -2772,9 +2777,14 @@ impl App {
             awww_dir: PathBuf::from("/"),
             awww_entries: Vec::new(),
             awww_picker: None,
+            awww_picker_session: false,
             awww_notice: None,
             awww_error: None,
             pending_awww: None,
+            awww_session_path: String::new(),
+            awww_session_notice: None,
+            awww_session_error: None,
+            awww_session_pending: None,
             apps_write_pending: None,
             apps_load_pending: None,
             apps_cache: None,
@@ -2889,9 +2899,14 @@ impl App {
             awww_dir: PathBuf::from("/"),
             awww_entries: Vec::new(),
             awww_picker: None,
+            awww_picker_session: false,
             awww_notice: None,
             awww_error: None,
             pending_awww: None,
+            awww_session_path: String::new(),
+            awww_session_notice: None,
+            awww_session_error: None,
+            awww_session_pending: None,
             apps_write_pending: None,
             apps_load_pending: None,
             apps_cache: None,
@@ -2945,8 +2960,15 @@ impl App {
                 ) {
                     self.pending_awww = None;
                 }
+                if matches!(
+                    removed,
+                    Some(WindowKind::Confirm(ConfirmKind::ApplyAwwwSession))
+                ) {
+                    self.awww_session_pending = None;
+                }
                 if self.awww_picker == Some(id) {
                     self.awww_picker = None;
+                    self.awww_picker_session = false;
                 }
                 if self.main_window == Some(id) {
                     self.main_window = None;
@@ -2976,10 +2998,10 @@ impl App {
             }
             Message::SelectComponent(component) => {
                 if self.component_available(component) {
-                    if component != Component::Awww {
-                        self.ensure_editor(component);
-                    } else {
-                        self.open_awww();
+                    match component {
+                        Component::Awww => self.open_awww(),
+                        Component::AwwwSession => self.open_awww_session(),
+                        _ => self.ensure_editor(component),
                     }
                     if component == Component::Ashell {
                         self.refresh_theming_data();
@@ -2993,6 +3015,7 @@ impl App {
                         Component::Stasis => Section::Stasis,
                         Component::Raffi => Section::Raffi,
                         Component::Awww => Section::Awww,
+                        Component::AwwwSession => Section::AwwwSession,
                     };
                 }
                 Task::none()
@@ -3010,7 +3033,7 @@ impl App {
                 detection,
                 purpose,
                 result,
-            } => self.handle_validation_finished(id, component, draft, detection, purpose, result),
+            } => self.handle_validation_finished(id, component, draft, *detection, purpose, result),
             Message::ApplyFinished {
                 id,
                 component,
@@ -3277,6 +3300,15 @@ impl App {
             Message::AwwwPick(path) => self.awww_pick(path),
             Message::AwwwApply => self.apply_awww(),
             Message::AwwwRemove => self.remove_awww(),
+            Message::AwwwSessionPath(value) => {
+                self.awww_session_path = value;
+                Task::none()
+            }
+            Message::AwwwSessionBrowse => self.awww_session_open_picker(),
+            Message::AwwwSessionApply => self.apply_awww_session(),
+            Message::AwwwSessionRuntimeFinished { id, result } => {
+                self.handle_awww_session_runtime_finished(id, result)
+            }
             Message::OpenApps => {
                 if self.component_available(Component::Niri) {
                     let task = self.open_apps();
@@ -3541,7 +3573,15 @@ impl App {
                 Task::none()
             }
             Message::Confirm(id) => self.confirm(id),
-            Message::Cancel(id) => window::close(id),
+            Message::Cancel(id) => {
+                if matches!(
+                    self.windows.get(&id),
+                    Some(WindowKind::Confirm(ConfirmKind::ApplyAwwwSession))
+                ) {
+                    self.awww_session_pending = None;
+                }
+                window::close(id)
+            }
             Message::Quit => {
                 if self.has_pending_work() {
                     self.shutdown_refused = true;
@@ -3566,6 +3606,7 @@ impl App {
         self.detection = detection;
         self.validation_cache.clear();
         self.pending_awww = None;
+        self.awww_session_pending = None;
         if !self.section_available() {
             self.section = Section::Overview;
         }
@@ -3708,10 +3749,17 @@ impl App {
         self.section
     }
 
+    /// Override the home directory used by the GUI theming and wallpaper
+    /// marker helpers in tests.
+    #[doc(hidden)]
+    pub fn set_home_for_test(&mut self, home: PathBuf) {
+        self.home = Some(home);
+    }
+
     /// Override the home directory used by the GUI theming section in tests.
     #[doc(hidden)]
     pub fn set_theming_home_for_test(&mut self, home: PathBuf) {
-        self.home = Some(home);
+        self.set_home_for_test(home);
         self.refresh_theming_data();
     }
 
@@ -3955,6 +4003,41 @@ impl App {
         self.awww_notice.as_deref()
     }
 
+    /// Visible FeralOS awww-session error, exposed for tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn awww_session_error(&self) -> Option<&str> {
+        self.awww_session_error.as_deref()
+    }
+
+    /// Visible FeralOS awww-session notice, exposed for tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn awww_session_notice(&self) -> Option<&str> {
+        self.awww_session_notice.as_deref()
+    }
+
+    /// Current wallpaper picker directory, exposed for tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn awww_picker_dir_for_test(&self) -> &Path {
+        &self.awww_dir
+    }
+
+    /// Current wallpaper picker entries, exposed for tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn awww_picker_entries_for_test(&self) -> &[PathBuf] {
+        &self.awww_entries
+    }
+
+    /// Whether a FeralOS awww-session confirmation is pending, for tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn has_pending_awww_session(&self) -> bool {
+        self.awww_session_pending.is_some()
+    }
+
     /// Visible form error for one component, exposed for tests.
     pub fn form_error(&mut self, component: Component) -> Option<&str> {
         self.flush_component_draft(component);
@@ -3987,7 +4070,7 @@ impl App {
                 .raffi_form
                 .as_ref()
                 .and_then(|form| form.error.as_deref()),
-            Component::Awww => None,
+            Component::Awww | Component::AwwwSession => None,
         }
     }
 
@@ -4080,6 +4163,22 @@ impl App {
                     return close;
                 }
                 let task = self.start_theming_apply();
+                Task::batch([close, task])
+            }
+            ConfirmKind::ApplyAwwwSession => {
+                if self.is_pending_operation(Component::AwwwSession) {
+                    self.awww_session_pending = None;
+                    return close;
+                }
+                let Some(image) = self.awww_session_pending.take() else {
+                    return close;
+                };
+                let Some(awww) = self.detection.awww_session.clone() else {
+                    self.awww_session_error = Some(self.tr("awww-session-not-found", &[]));
+                    return close;
+                };
+                let id = self.allocate_operation_id();
+                let task = self.begin_awww_session_runtime(id, awww, image);
                 Task::batch([close, task])
             }
             ConfirmKind::DiscardAndQuit => {
@@ -4329,7 +4428,7 @@ impl App {
             Component::Veila => paths.veila.clone(),
             Component::Stasis => paths.stasis.clone(),
             Component::Raffi => paths.raffi.clone(),
-            Component::Awww => {
+            Component::Awww | Component::AwwwSession => {
                 return Err(self.tr("awww-no-config", &[]));
             }
         })
@@ -4347,7 +4446,7 @@ impl App {
             Component::Veila => self.flush_veila_draft(false),
             Component::Stasis => self.flush_stasis_draft(false),
             Component::Raffi => self.flush_raffi_draft(false),
-            Component::Awww => {
+            Component::Awww | Component::AwwwSession => {
                 self.draft_render_pending.remove(&component);
             }
         }
@@ -4511,7 +4610,14 @@ impl App {
             return Task::none();
         }
         let detection = self.detection.clone();
-        self.start_validation_job(component, draft, detection, ValidationPurpose::Validate)
+        let config_path = self.component_path(component).ok();
+        self.start_validation_job(
+            component,
+            draft,
+            detection,
+            config_path,
+            ValidationPurpose::Validate,
+        )
     }
 
     fn start_validation_job(
@@ -4519,6 +4625,7 @@ impl App {
         component: Component,
         draft: Vec<u8>,
         detection: Detection,
+        config_path: Option<PathBuf>,
         purpose: ValidationPurpose,
     ) -> Task<Message> {
         let id = self.allocate_operation_id();
@@ -4534,13 +4641,14 @@ impl App {
         let draft_fallback = draft.clone();
         let detection_job = detection.clone();
         let detection_fallback = detection.clone();
+        let config_path_job = config_path.clone();
         let purpose_job = purpose.clone();
         let purpose_fallback = purpose;
         let fallback = Message::ValidationFinished {
             id,
             component,
             draft: draft_fallback,
-            detection: detection_fallback,
+            detection: Box::new(detection_fallback),
             purpose: purpose_fallback,
             result: Err(ValidationFailure::Message(
                 "validation worker failed".to_owned(),
@@ -4548,12 +4656,17 @@ impl App {
         };
         self.spawn_job(
             move || {
-                let result = run_validation_job(component, &draft_job, &detection_job);
+                let result = run_validation_job(
+                    component,
+                    &draft_job,
+                    &detection_job,
+                    config_path_job.as_deref(),
+                );
                 Message::ValidationFinished {
                     id,
                     component,
                     draft: draft_job,
-                    detection: detection_job,
+                    detection: Box::new(detection_job),
                     purpose: purpose_job,
                     result,
                 }
@@ -5030,6 +5143,7 @@ impl App {
             };
             return self.spawn_apply_job(id, component, draft, report, context);
         }
+        let config_path = Some(path.clone());
         let context = ApplyContext {
             path,
             original,
@@ -5041,6 +5155,7 @@ impl App {
             component,
             draft,
             detection,
+            config_path,
             ValidationPurpose::Apply(context),
         )
     }
@@ -5121,7 +5236,7 @@ impl App {
             Component::Veila => self.rebuild_veila_form(),
             Component::Stasis => self.rebuild_stasis_form(),
             Component::Raffi => self.rebuild_raffi_form(),
-            Component::Awww => {}
+            Component::Awww | Component::AwwwSession => {}
         }
     }
 
@@ -7982,6 +8097,27 @@ impl App {
         if self.awww_entries.is_empty() {
             self.open_awww();
         }
+        self.awww_picker_session = false;
+        Self::open_child(WindowKind::AwwwPicker, (540.0, 600.0))
+    }
+
+    fn open_awww_session(&mut self) {
+        if self.awww_session_notice.is_some() {
+            self.awww_session_notice = None;
+        }
+    }
+
+    fn awww_session_open_picker(&mut self) -> Task<Message> {
+        self.awww_entries.clear();
+        let start = Path::new(&self.awww_session_path)
+            .parent()
+            .filter(|parent| parent.is_dir())
+            .map(Path::to_path_buf)
+            .or_else(|| self.home.clone().filter(|home| home.is_dir()))
+            .unwrap_or_else(|| PathBuf::from("/"));
+        self.awww_enter(start);
+        self.awww_session_error = None;
+        self.awww_picker_session = true;
         Self::open_child(WindowKind::AwwwPicker, (540.0, 600.0))
     }
 
@@ -8008,12 +8144,111 @@ impl App {
     }
 
     fn awww_pick(&mut self, path: PathBuf) -> Task<Message> {
-        self.awww_path = path.display().to_string();
-        self.awww_error = None;
+        if self.awww_picker_session {
+            self.awww_session_path = path.display().to_string();
+            self.awww_session_error = None;
+        } else {
+            self.awww_path = path.display().to_string();
+            self.awww_error = None;
+        }
+        self.awww_picker_session = false;
         match self.awww_picker {
             Some(id) => window::close(id),
             None => Task::none(),
         }
+    }
+
+    fn apply_awww_session(&mut self) -> Task<Message> {
+        if self.is_pending_operation(Component::AwwwSession) || self.awww_session_pending.is_some()
+        {
+            return Task::none();
+        }
+        self.awww_session_notice = None;
+        self.awww_session_error = None;
+        let raw_image = PathBuf::from(self.awww_session_path.trim());
+        if raw_image.as_os_str().is_empty() {
+            self.awww_session_error = Some(self.tr("awww-session-missing-image", &[]));
+            return Task::none();
+        }
+        let image = match wallpaper::resolve_image(&raw_image) {
+            Ok(image) => image,
+            Err(error) => {
+                self.awww_session_error = Some(error);
+                return Task::none();
+            }
+        };
+        if self.detection.awww_session.is_none() {
+            self.awww_session_error = Some(self.tr("awww-session-not-found", &[]));
+            return Task::none();
+        }
+        self.awww_session_pending = Some(image);
+        self.open_confirm(ConfirmKind::ApplyAwwwSession)
+    }
+
+    fn begin_awww_session_runtime(
+        &mut self,
+        id: u64,
+        awww: PathBuf,
+        image: PathBuf,
+    ) -> Task<Message> {
+        self.pending_operations.insert(
+            Component::AwwwSession,
+            PendingOperation {
+                id,
+                phase: PendingPhase::Runtime,
+            },
+        );
+        let timeout = self.awww_timeout;
+        let home = self.home.clone();
+        let fallback = Message::AwwwSessionRuntimeFinished {
+            id,
+            result: Err("wallpaper worker failed".to_owned()),
+        };
+        self.spawn_job(
+            move || {
+                let result = wallpaper::set_with_timeout(&awww, &image, timeout)
+                    .and_then(|()| {
+                        let Some(home) = home.as_deref() else {
+                            return Err("HOME is not available".to_owned());
+                        };
+                        wallpaper::ensure_seed_marker(home)
+                            .map(|_| ())
+                            .map_err(|error| {
+                                format!(
+                                    "wallpaper changed, but the awww-session marker could not be created: {error}"
+                                )
+                            })
+                    });
+                Message::AwwwSessionRuntimeFinished { id, result }
+            },
+            fallback,
+        )
+    }
+
+    fn handle_awww_session_runtime_finished(
+        &mut self,
+        id: u64,
+        result: Result<(), String>,
+    ) -> Task<Message> {
+        if self
+            .pending_operations
+            .get(&Component::AwwwSession)
+            .is_some_and(|pending| pending.id == id && pending.phase == PendingPhase::Runtime)
+        {
+            self.pending_operations.remove(&Component::AwwwSession);
+        }
+        match result {
+            Ok(()) => {
+                self.awww_session_error = None;
+                self.awww_session_notice = Some(self.tr("awww-session-applied", &[]));
+            }
+            Err(error) => {
+                self.awww_session_notice = None;
+                self.awww_session_error =
+                    Some(self.tr("awww-session-error", &[("error", error.as_str())]));
+            }
+        }
+        Task::none()
     }
 
     fn apply_awww(&mut self) -> Task<Message> {
@@ -8496,24 +8731,6 @@ impl App {
                         }
                     }
                 }
-            }
-            AshellField::KeyboardLocksCaps => {
-                values
-                    .keyboard_locks
-                    .get_or_insert_with(Default::default)
-                    .caps_lock = option;
-            }
-            AshellField::KeyboardLocksNum => {
-                values
-                    .keyboard_locks
-                    .get_or_insert_with(Default::default)
-                    .num_lock = option;
-            }
-            AshellField::KeyboardLocksScroll => {
-                values
-                    .keyboard_locks
-                    .get_or_insert_with(Default::default)
-                    .scroll_lock = option;
             }
             AshellField::SystemIndicators => {
                 values
@@ -9302,7 +9519,6 @@ impl App {
             | AshellField::SettingsBatteryHideWhenFull
             | AshellField::SettingsPeripheralExpanded
             | AshellField::SettingsBatteryHealth
-            | AshellField::SettingsWifiPasswordAgent
             | AshellField::SettingsRemoveAirplane
             | AshellField::SettingsRemoveIdle
             | AshellField::SettingsRemoveDnd
@@ -9416,12 +9632,6 @@ impl App {
                     .settings
                     .get_or_insert_with(Default::default)
                     .battery_health = Some(value);
-            }
-            AshellField::SettingsWifiPasswordAgent => {
-                form.values
-                    .settings
-                    .get_or_insert_with(Default::default)
-                    .wifi_password_agent = Some(value);
             }
             AshellField::SettingsRemoveAirplane => {
                 form.values
@@ -9695,6 +9905,7 @@ impl App {
             Section::Stasis => self.view_stasis(),
             Section::Raffi => self.view_raffi(),
             Section::Awww => self.view_awww(),
+            Section::AwwwSession => self.view_awww_session(),
             Section::Apps => self.view_apps(),
             Section::Theming => self.view_theming(),
         };
@@ -9715,20 +9926,25 @@ impl App {
         .spacing(10);
 
         let mut found = false;
-        items =
-            items.push(text(self.tr(
+        for (name, path) in [
+            ("ashell-validate", self.detection.ashell_validate.as_deref()),
+            ("veila-validate", self.detection.veila_validate.as_deref()),
+            ("stasis-validate", self.detection.stasis_validate.as_deref()),
+        ] {
+            items = items.push(text(self.tr(
                 "overview-component",
                 &[
-                    ("name", "ashell-validate"),
+                    ("name", name),
                     (
                         "path",
-                        &self.detection.ashell_validate.as_ref().map_or_else(
+                        &path.map_or_else(
                             || "not found".to_owned(),
                             |path| path.display().to_string(),
                         ),
                     ),
                 ],
             )));
+        }
         for component in Component::ALL {
             let name = self.component_name(component);
             match self.detection.binary(component) {
@@ -12017,6 +12233,38 @@ impl App {
             items = items.push(text(self.tr("awww-error", &[("error", error.as_str())])));
         }
         if let Some(notice) = &self.awww_notice {
+            items = items.push(text(notice));
+        }
+        items.into()
+    }
+
+    fn view_awww_session(&self) -> Element<'_, Message> {
+        let pending = self.is_pending_operation(Component::AwwwSession)
+            || self.awww_session_pending.is_some();
+        let mut items = column![
+            text(self.component_name(Component::AwwwSession)).size(32),
+            text(self.tr("awww-session-subtitle", &[])),
+            text(self.tr("awww-session-image", &[])).size(20),
+            row![
+                text_input("/path/to/wallpaper.jpg", &self.awww_session_path)
+                    .on_input(Message::AwwwSessionPath)
+                    .width(Fill),
+                button(text(self.tr("awww-session-browse", &[])))
+                    .style(theme::sidebar_button)
+                    .on_press(Message::AwwwSessionBrowse),
+            ]
+            .spacing(8),
+            button(text(self.tr("awww-session-apply", &[])))
+                .style(theme::primary_button)
+                .on_press_maybe((!pending).then_some(Message::AwwwSessionApply)),
+        ]
+        .spacing(10);
+        if let Some(error) = &self.awww_session_error {
+            items = items.push(text(
+                self.tr("awww-session-error", &[("error", error.as_str())]),
+            ));
+        }
+        if let Some(notice) = &self.awww_session_notice {
             items = items.push(text(notice));
         }
         items.into()
@@ -17670,39 +17918,6 @@ impl App {
                 AshellField::KeyboardLayoutLabels,
             ),
         );
-        items = items.push(
-            self.text_field(
-                "ashell-keyboard-caps",
-                values
-                    .keyboard_locks
-                    .as_ref()
-                    .and_then(|locks| locks.caps_lock.as_deref())
-                    .unwrap_or_default(),
-                AshellField::KeyboardLocksCaps,
-            ),
-        );
-        items = items.push(
-            self.text_field(
-                "ashell-keyboard-num",
-                values
-                    .keyboard_locks
-                    .as_ref()
-                    .and_then(|locks| locks.num_lock.as_deref())
-                    .unwrap_or_default(),
-                AshellField::KeyboardLocksNum,
-            ),
-        );
-        items = items.push(
-            self.text_field(
-                "ashell-keyboard-scroll",
-                values
-                    .keyboard_locks
-                    .as_ref()
-                    .and_then(|locks| locks.scroll_lock.as_deref())
-                    .unwrap_or_default(),
-                AshellField::KeyboardLocksScroll,
-            ),
-        );
 
         items = items.push(text(self.tr("ashell-system-info", &[])).size(20));
         items = items.push(
@@ -18529,15 +18744,6 @@ impl App {
                 AshellField::SettingsBatteryHealth,
             ),
             (
-                "ashell-settings-wifi-password-agent",
-                values
-                    .settings
-                    .as_ref()
-                    .and_then(|settings| settings.wifi_password_agent)
-                    .unwrap_or(false),
-                AshellField::SettingsWifiPasswordAgent,
-            ),
-            (
                 "ashell-settings-remove-airplane",
                 values
                     .settings
@@ -18891,20 +19097,25 @@ impl App {
         ]
         .spacing(8);
 
-        items =
-            items.push(text(self.tr(
+        for (name, path) in [
+            ("ashell-validate", self.detection.ashell_validate.as_deref()),
+            ("veila-validate", self.detection.veila_validate.as_deref()),
+            ("stasis-validate", self.detection.stasis_validate.as_deref()),
+        ] {
+            items = items.push(text(self.tr(
                 "overview-component",
                 &[
-                    ("name", "ashell-validate"),
+                    ("name", name),
                     (
                         "path",
-                        &self.detection.ashell_validate.as_ref().map_or_else(
+                        &path.map_or_else(
                             || "not found".to_owned(),
                             |path| path.display().to_string(),
                         ),
                     ),
                 ],
             )));
+        }
         for component in Component::ALL {
             let name = self.component_name(component);
             match self.detection.binary(component) {
@@ -19364,7 +19575,8 @@ impl App {
             | ConfirmKind::Overwrite(Component::Veila)
             | ConfirmKind::Overwrite(Component::Stasis)
             | ConfirmKind::Overwrite(Component::Raffi)
-            | ConfirmKind::Overwrite(Component::Awww) => (
+            | ConfirmKind::Overwrite(Component::Awww)
+            | ConfirmKind::Overwrite(Component::AwwwSession) => (
                 self.tr("confirm-overwrite", &[]),
                 self.tr("confirm-overwrite-action", &[]),
             ),
@@ -19375,7 +19587,8 @@ impl App {
             | ConfirmKind::ResetDefaults(Component::Veila)
             | ConfirmKind::ResetDefaults(Component::Stasis)
             | ConfirmKind::ResetDefaults(Component::Raffi)
-            | ConfirmKind::ResetDefaults(Component::Awww) => (
+            | ConfirmKind::ResetDefaults(Component::Awww)
+            | ConfirmKind::ResetDefaults(Component::AwwwSession) => (
                 self.tr("confirm-reset", &[]),
                 self.tr("confirm-reset-action", &[]),
             ),
@@ -19386,6 +19599,10 @@ impl App {
             ConfirmKind::ApplyTheming => (
                 self.tr("confirm-theming", &[]),
                 self.tr("confirm-theming-action", &[]),
+            ),
+            ConfirmKind::ApplyAwwwSession => (
+                self.tr("confirm-awww-session", &[]),
+                self.tr("confirm-awww-session-action", &[]),
             ),
             ConfirmKind::DiscardAndQuit => (
                 self.tr("confirm-discard", &[]),
@@ -19438,6 +19655,7 @@ impl App {
                 Component::Stasis => "section-stasis-title",
                 Component::Raffi => "section-raffi-title",
                 Component::Awww => "section-awww-title",
+                Component::AwwwSession => "section-awww-session-title",
             },
             &[],
         )
@@ -19454,6 +19672,7 @@ impl App {
             Section::Stasis => self.detection.is_available(Component::Stasis),
             Section::Raffi => self.detection.is_available(Component::Raffi),
             Section::Awww => self.component_available(Component::Awww),
+            Section::AwwwSession => self.component_available(Component::AwwwSession),
             Section::Apps => self.component_available(Component::Niri),
             Section::Theming => self.component_available(Component::Ashell),
         }
@@ -19543,6 +19762,7 @@ fn run_validation_job(
     component: Component,
     content: &[u8],
     detection: &Detection,
+    config_path: Option<&Path>,
 ) -> Result<ValidationReport, ValidationFailure> {
     match component {
         Component::Ashell => {
@@ -19558,8 +19778,11 @@ fn run_validation_job(
                 .niri
                 .as_deref()
                 .ok_or(ValidationFailure::MissingBinary("niri"))?;
-            validate::validate_niri(niri, content)
-                .map_err(|error| ValidationFailure::Message(error.to_string()))
+            match config_path {
+                Some(config) => validate::validate_niri_draft(niri, config, content),
+                None => validate::validate_niri(niri, content),
+            }
+            .map_err(|error| ValidationFailure::Message(error.to_string()))
         }
         Component::Raffi => {
             let text = String::from_utf8_lossy(content);
@@ -19570,20 +19793,23 @@ fn run_validation_job(
             ))
         }
         Component::Stasis => {
-            let text = String::from_utf8_lossy(content);
-            Ok(parse_validation_report(
-                StasisConfig::parse(text.as_ref())
-                    .map(|_| ())
-                    .map_err(|error| error.to_string()),
-            ))
+            let validator = detection
+                .stasis_validate
+                .as_deref()
+                .ok_or(ValidationFailure::MissingBinary("stasis-validate"))?;
+            validate::validate_stasis(validator, content)
+                .map_err(|error| ValidationFailure::Message(error.to_string()))
         }
         Component::Veila => {
-            let text = String::from_utf8_lossy(content);
-            Ok(parse_validation_report(
-                VeilaConfig::parse(text.as_ref())
-                    .map(|_| ())
-                    .map_err(|error| error.to_string()),
-            ))
+            let validator = detection
+                .veila_validate
+                .as_deref()
+                .ok_or(ValidationFailure::MissingBinary("veila-validate"))?;
+            match config_path {
+                Some(config) => validate::validate_veila_draft(validator, config, content),
+                None => validate::validate_veila(validator, content),
+            }
+            .map_err(|error| ValidationFailure::Message(error.to_string()))
         }
         Component::Regreet => {
             let text = String::from_utf8_lossy(content);
@@ -19601,7 +19827,7 @@ fn run_validation_job(
                     .map_err(|error| error.to_string()),
             ))
         }
-        Component::Awww => Ok(parse_validation_report(Ok(()))),
+        Component::Awww | Component::AwwwSession => Ok(parse_validation_report(Ok(()))),
     }
 }
 
@@ -19707,6 +19933,7 @@ impl Section {
             Self::Stasis => Some(Component::Stasis),
             Self::Raffi => Some(Component::Raffi),
             Self::Awww => Some(Component::Awww),
+            Self::AwwwSession => Some(Component::AwwwSession),
             Self::Apps | Self::Theming => None,
         }
     }

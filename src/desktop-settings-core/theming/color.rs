@@ -84,12 +84,33 @@ pub(super) fn without_alpha(hex: &str) -> String {
 }
 
 /// A label propagated into INI/env files (font family, icon/cursor theme):
-/// no ASCII control bytes (newlines!), no `=`, no surrounding whitespace,
-/// bounded length. Blocks config-line injection from shell values.
+/// no ASCII control bytes (newlines!), no `=`, no quote characters, no
+/// surrounding whitespace, bounded length. Blocks config-line injection from
+/// shell values.
 pub(super) fn sane_label(value: &str) -> bool {
     let trimmed = value.trim();
     !trimmed.is_empty()
         && trimmed.len() <= 128
         && trimmed == value
-        && !value.bytes().any(|b| b.is_ascii_control() || b == b'=')
+        && !value
+            .bytes()
+            .any(|b| b.is_ascii_control() || matches!(b, b'=' | b'\'' | b'"'))
+}
+
+/// An INI or environment value written after `key=`: no line breaks, no extra
+/// `=` and no control bytes.
+pub(super) fn sane_ini_value(value: &str) -> bool {
+    !value.contains(['\r', '\n', '=']) && !value.bytes().any(|b| b.is_ascii_control())
+}
+
+/// `#rrggbb` → KDE `r,g,b` decimal triplet (alpha ignored).
+pub(super) fn rgb_decimal(hex: &str) -> String {
+    let normalized = normalize_hex(hex).unwrap_or_else(|_| "#000000".to_string());
+    let body = normalized.trim_start_matches('#');
+    let channel = |start: usize| -> u8 {
+        body.get(start..start + 2)
+            .and_then(|pair| u8::from_str_radix(pair, 16).ok())
+            .unwrap_or(0)
+    };
+    format!("{},{},{}", channel(0), channel(2), channel(4))
 }

@@ -1,0 +1,23 @@
+// FeralOS niri — YOUR niri config (the entry file, shared by both
+// niri-family desktops). The STATIC base ships in niri-base-config at
+// /usr/share/niri/base.kdl and merges PER-PROPERTY into this file:
+//     include "/usr/share/niri/base.kdl"
+//
+// NOTE: NO optional includes — niri 25.11 rejects `include optional=true`
+// (verified live on the guest, "unexpected property optional"; the optional
+// One desktop per install: the installer APPENDS the per-install parts to
+// THIS file at install time (the keymap from variables + the user-path
+// XDG_DATA_DIRS) and never overwrites: ONE config lineage, the skel
+// config = the entry file. Your edits HERE merge per-key over everything.
+
+include "/usr/share/niri/base.kdl"
+
+// The cursor: EXPLICIT theme+size (the 2026-12-17 xcursor fix). Without
+// this block niri loads the theme named "default"@24 and only the
+// /usr/share/icons/default alias (shipped by this package) made it
+// resolve; the block ALSO exports XCURSOR_THEME/XCURSOR_SIZE to every
+// child (toolkits, XWayland) instead of relying on the alias alone.
+cursor {
+    xcursor-theme "Adwaita"
+    xcursor-size 24
+}

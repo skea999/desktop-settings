@@ -1,0 +1,3 @@
+#!/bin/sh
+# fake veila-validate shim
+exec "${0%/*}/fake-validator" "$@"

@@ -1,0 +1,10 @@
+theme = "default"
+
+[background]
+mode = "solid"
+color = "#102030"
+unknown_bg = "kept"
+
+[visuals.palette]
+foreground = "#ffffff"
+accent = "#ff00ff"

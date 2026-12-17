@@ -22,7 +22,9 @@ Niri reject the config.
   Ashell and Niri have independent dirty states and Apply buttons.
 - **Blocking validation.** Ashell writes the proposed TOML to a private temp
   file and runs `ashell-validate`. Niri writes a temporary copy and runs
-  `niri validate -c`. Any hard error blocks Apply.
+  `niri validate -c`; top-level relative `include` paths are absolutized
+  against the original config file's directory in that copy only so nested
+  includes resolve as they do for the real file. Any hard error blocks Apply.
 - **Warnings are visible.** Unknown ashell keys and semantic normalizations are
   reported. A normalization that changes a user value requires confirmation.
 - **Backups.** Before each write, copy the current file to a timestamped sibling:

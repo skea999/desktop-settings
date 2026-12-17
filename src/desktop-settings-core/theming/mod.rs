@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::fs::guard;
 use crate::paths::{ConfigPaths, PathError, PathOverrides};
+use color::{normalize_hex, sane_label};
 
 mod apply;
 mod apps;
@@ -320,23 +321,32 @@ pub fn target_statuses_in(home: &Path) -> Vec<TargetStatus> {
     target_statuses_with(home, &system_exists)
 }
 
+/// True when `qt5ct`/`qt6ct` is installed or already configured for `home`.
+pub(super) fn qtct_ready(home: &Path, exists: &dyn Fn(&str) -> bool, dir_name: &str) -> bool {
+    exists(&format!("/usr/bin/{dir_name}"))
+        || exists(&format!("/usr/local/bin/{dir_name}"))
+        || home.join(".config").join(dir_name).is_dir()
+}
+
 /// Per-target availability with an injectable system-path probe (test seam).
 #[doc(hidden)]
 pub fn target_statuses_with(home: &Path, exists: &dyn Fn(&str) -> bool) -> Vec<TargetStatus> {
     let has = |rel: &str| home.join(rel).exists();
     let firefox = has(".mozilla/firefox/profiles.ini")
-        || has(".var/app/org.mozilla.firefox/.mozilla/firefox/profiles.ini");
+        || has(".var/app/org.mozilla.firefox/.mozilla/firefox/profiles.ini")
+        || has(".thunderbird/profiles.ini")
+        || has(".var/app/org.mozilla.Thunderbird/.thunderbird/profiles.ini");
     let mut statuses = vec![
         TargetStatus::available(ThemingTarget::Gtk3, "settings.ini + gtk.css"),
         TargetStatus::available(ThemingTarget::Gtk4, "settings.ini + gtk.css"),
         TargetStatus::available(ThemingTarget::Gtk2, "~/.gtkrc-2.0"),
-        if exists("/usr/bin/qt5ct") || exists("/usr/local/bin/qt5ct") || has(".config/qt5ct") {
+        if qtct_ready(home, exists, "qt5ct") {
             TargetStatus::available(ThemingTarget::Qt5, "~/.config/qt5ct")
         } else {
             TargetStatus::unavailable(ThemingTarget::Qt5, "qt5ct not installed")
         },
-        if exists("/usr/bin/qt6ct") || exists("/usr/local/bin/qt6ct") || has(".config/qt6ct") {
-            TargetStatus::available(ThemingTarget::Qt6, "~/.config/qt6ct")
+        if qtct_ready(home, exists, "qt6ct") || has(".config/obs-studio") {
+            TargetStatus::available(ThemingTarget::Qt6, "~/.config/qt6ct + OBS Studio themes")
         } else {
             TargetStatus::unavailable(ThemingTarget::Qt6, "qt6ct not installed")
         },
@@ -344,8 +354,10 @@ pub fn target_statuses_with(home: &Path, exists: &dyn Fn(&str) -> bool) -> Vec<T
             || exists("/usr/bin/kwriteconfig6")
             || has(".config/kdeglobals")
             || has(".local/share/color-schemes")
+            || has(".local/share/konsole")
+            || has(".config/konsolerc")
         {
-            TargetStatus::available(ThemingTarget::Kde, "kdeglobals + color scheme")
+            TargetStatus::available(ThemingTarget::Kde, "kdeglobals + color scheme + Konsole")
         } else {
             TargetStatus::unavailable(ThemingTarget::Kde, "KDE not detected")
         },
@@ -354,7 +366,10 @@ pub fn target_statuses_with(home: &Path, exists: &dyn Fn(&str) -> bool) -> Vec<T
         } else {
             TargetStatus::unavailable(ThemingTarget::Flatpak, "flatpak not installed")
         },
-        TargetStatus::unavailable(ThemingTarget::Cosmic, cosmic::UNAVAILABLE_DETAIL),
+        TargetStatus::available(
+            ThemingTarget::Cosmic,
+            "~/.config/cosmic (RON themes + mode)",
+        ),
         TargetStatus::available(ThemingTarget::Environment, "~/.config/environment.d"),
         if has(".config/xdg-desktop-portal") || exists("/usr/share/xdg-desktop-portal") {
             TargetStatus::available(ThemingTarget::Portal, "settings portal reads GTK/Qt config")
@@ -362,9 +377,15 @@ pub fn target_statuses_with(home: &Path, exists: &dyn Fn(&str) -> bool) -> Vec<T
             TargetStatus::unavailable(ThemingTarget::Portal, "no xdg portal")
         },
         if firefox {
-            TargetStatus::available(ThemingTarget::Firefox, "profile chrome/userChrome.css")
+            TargetStatus::available(
+                ThemingTarget::Firefox,
+                "Firefox/Thunderbird chrome/userChrome.css + user.js",
+            )
         } else {
-            TargetStatus::unavailable(ThemingTarget::Firefox, "no Firefox profile yet")
+            TargetStatus::unavailable(
+                ThemingTarget::Firefox,
+                "no Firefox profile (or Thunderbird profile) yet",
+            )
         },
         if has(".config/VSCodium") {
             TargetStatus::available(ThemingTarget::Vscodium, "User/settings.json")
@@ -396,7 +417,7 @@ pub fn target_statuses_with(home: &Path, exists: &dyn Fn(&str) -> bool) -> Vec<T
         } else {
             TargetStatus::unavailable(ThemingTarget::Foot, "foot not installed")
         },
-        if has(".config/wezterm") || exists("/usr/bin/wezterm") {
+        if has(".config/wezterm") || has(".wezterm.lua") || exists("/usr/bin/wezterm") {
             TargetStatus::available(ThemingTarget::Wezterm, "wezterm.lua")
         } else {
             TargetStatus::unavailable(ThemingTarget::Wezterm, "wezterm not installed")
@@ -407,11 +428,12 @@ pub fn target_statuses_with(home: &Path, exists: &dyn Fn(&str) -> bool) -> Vec<T
             TargetStatus::unavailable(ThemingTarget::Cava, "cava not configured")
         },
         if has(".config/electron-flags.conf")
+            || has(".var/app/com.logseq.Logseq")
             || exists("/usr/bin/electron")
             || exists("/usr/bin/electron30")
             || exists("/usr/bin/electron28")
         {
-            TargetStatus::available(ThemingTarget::Electron, "electron-flags.conf")
+            TargetStatus::available(ThemingTarget::Electron, "electron-flags.conf + Logseq")
         } else {
             TargetStatus::unavailable(ThemingTarget::Electron, "no Electron app detected")
         },
@@ -428,6 +450,128 @@ pub fn target_statuses_with(home: &Path, exists: &dyn Fn(&str) -> bool) -> Vec<T
             .unwrap_or(usize::MAX)
     });
     statuses
+}
+
+const MAX_CORNER_RADIUS: u32 = 256;
+const MAX_CURSOR_SIZE: u16 = 256;
+const MAX_COLOR_LIST: usize = 256;
+
+/// Validate and normalize a snapshot at the public apply boundary.
+///
+/// Writers only ever receive normalized lowercase hex colors and bounded,
+/// injection-free labels, even when a caller builds a `ThemeSnapshot` by hand.
+pub fn normalize_snapshot(snapshot: &ThemeSnapshot) -> Result<ThemeSnapshot, ThemingError> {
+    let normalize_color = |value: &str, label: &str| -> Result<String, ThemingError> {
+        let strict = value.starts_with('#')
+            && value.trim() == value
+            && !value.bytes().any(|b| b.is_ascii_control());
+        if !strict {
+            return Err(ThemingError::Invalid(format!("invalid {label} color")));
+        }
+        let normalized = normalize_hex(value)
+            .map_err(|_| ThemingError::Invalid(format!("invalid {label} color")))?;
+        if !matches!(normalized.len(), 7 | 9) {
+            return Err(ThemingError::Invalid(format!("invalid {label} color")));
+        }
+        Ok(normalized)
+    };
+    let normalize_list = |values: &[String], label: &str| -> Result<Vec<String>, ThemingError> {
+        if values.len() > MAX_COLOR_LIST {
+            return Err(ThemingError::Invalid(format!("too many {label} colors")));
+        }
+        values
+            .iter()
+            .enumerate()
+            .map(|(index, value)| normalize_color(value, &format!("{label}[{index}]")))
+            .collect()
+    };
+    let normalize_optional_label = |value: &str, label: &str| -> Result<String, ThemingError> {
+        if value.is_empty() {
+            return Ok(String::new());
+        }
+        if !sane_label(value) {
+            return Err(ThemingError::Invalid(format!("invalid {label} label")));
+        }
+        Ok(value.to_owned())
+    };
+    if !sane_label(&snapshot.name) {
+        return Err(ThemingError::Invalid(
+            "invalid theme name label".to_string(),
+        ));
+    }
+    let colors = ThemeColors {
+        background: normalize_color(&snapshot.colors.background, "colors.background")?,
+        foreground: normalize_color(&snapshot.colors.foreground, "colors.foreground")?,
+        primary: normalize_color(&snapshot.colors.primary, "colors.primary")?,
+        secondary: normalize_color(&snapshot.colors.secondary, "colors.secondary")?,
+        surface: normalize_color(&snapshot.colors.surface, "colors.surface")?,
+        error: normalize_color(&snapshot.colors.error, "colors.error")?,
+        success: normalize_color(&snapshot.colors.success, "colors.success")?,
+        warning: normalize_color(&snapshot.colors.warning, "colors.warning")?,
+        outline: normalize_color(&snapshot.colors.outline, "colors.outline")?,
+        muted: normalize_color(&snapshot.colors.muted, "colors.muted")?,
+    };
+    if !(1..=1000).contains(&snapshot.fonts.weight) {
+        return Err(ThemingError::Invalid("invalid fonts.weight".to_string()));
+    }
+    if !snapshot.fonts.scale.is_finite()
+        || snapshot.fonts.scale <= 0.0
+        || snapshot.fonts.scale > 4.0
+    {
+        return Err(ThemingError::Invalid("invalid fonts.scale".to_string()));
+    }
+    let fonts = ThemeFonts {
+        ui: normalize_optional_label(&snapshot.fonts.ui, "fonts.ui")?,
+        mono: normalize_optional_label(&snapshot.fonts.mono, "fonts.mono")?,
+        weight: snapshot.fonts.weight,
+        scale: snapshot.fonts.scale,
+    };
+    let icon_theme = match &snapshot.icon_theme {
+        Some(icon) => {
+            if !sane_label(icon) {
+                return Err(ThemingError::Invalid(
+                    "invalid icon_theme label".to_string(),
+                ));
+            }
+            Some(icon.clone())
+        }
+        None => None,
+    };
+    let cursor = match &snapshot.cursor {
+        Some(cursor) => {
+            if !sane_label(&cursor.name) {
+                return Err(ThemingError::Invalid(
+                    "invalid cursor name label".to_string(),
+                ));
+            }
+            if cursor.size == 0 || cursor.size > MAX_CURSOR_SIZE {
+                return Err(ThemingError::Invalid("invalid cursor size".to_string()));
+            }
+            Some(cursor.clone())
+        }
+        None => None,
+    };
+    if snapshot
+        .corner_radius
+        .is_some_and(|radius| radius > MAX_CORNER_RADIUS)
+    {
+        return Err(ThemingError::Invalid("invalid corner_radius".to_string()));
+    }
+    Ok(ThemeSnapshot {
+        source: snapshot.source,
+        name: snapshot.name.clone(),
+        dark: snapshot.dark,
+        colors,
+        fonts,
+        corner_radius: snapshot.corner_radius,
+        icon_theme,
+        cursor,
+        workspace_colors: normalize_list(&snapshot.workspace_colors, "workspace_colors")?,
+        special_workspace_colors: normalize_list(
+            &snapshot.special_workspace_colors,
+            "special_workspace_colors",
+        )?,
+    })
 }
 
 /// Apply the Ashell palette from `ashell_config` into `home`.
@@ -447,8 +591,8 @@ pub fn apply_in_with(
     show_minimize: bool,
     exists: &dyn Fn(&str) -> bool,
 ) -> Result<ThemeApplyReport, ThemingError> {
-    let snapshot = snapshot_in(ashell_config)?;
-    Ok(apply_snapshot_with(home, &snapshot, show_minimize, exists))
+    let snapshot = normalize_snapshot(&snapshot_in(ashell_config)?)?;
+    apply_snapshot_with(home, &snapshot, show_minimize, exists)
 }
 
 /// Apply a pre-built snapshot into `home` using real probes.
@@ -456,7 +600,7 @@ pub fn apply_snapshot_in(
     home: &Path,
     snapshot: &ThemeSnapshot,
     show_minimize: bool,
-) -> ThemeApplyReport {
+) -> Result<ThemeApplyReport, ThemingError> {
     apply_snapshot_with(home, snapshot, show_minimize, &system_exists)
 }
 
@@ -467,8 +611,23 @@ pub fn apply_snapshot_with(
     snapshot: &ThemeSnapshot,
     show_minimize: bool,
     exists: &dyn Fn(&str) -> bool,
-) -> ThemeApplyReport {
-    apply::run_blocking(home, snapshot, show_minimize, exists)
+) -> Result<ThemeApplyReport, ThemingError> {
+    let snapshot = normalize_snapshot(snapshot)?;
+    Ok(apply::run_blocking(home, &snapshot, show_minimize, exists))
+}
+
+/// Lua single-quoted string escaping, exposed for tests.
+#[doc(hidden)]
+#[must_use]
+pub fn escape_lua_string_for_test(value: &str) -> String {
+    apps::escape_lua_single(value)
+}
+
+/// RON string escaping, exposed for tests.
+#[doc(hidden)]
+#[must_use]
+pub fn escape_ron_string_for_test(value: &str) -> String {
+    cosmic::escape_ron(value)
 }
 
 /// Resolve and validate the current user's home directory.
@@ -480,17 +639,7 @@ pub fn user_home() -> Result<PathBuf, ThemingError> {
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
         .ok_or_else(|| ThemingError::Invalid("HOME is not set".to_string()))?;
-    if !home.is_absolute() {
-        return Err(ThemingError::Invalid(format!(
-            "HOME is not absolute: {}",
-            home.display()
-        )));
-    }
-    if home == Path::new("/") {
-        return Err(ThemingError::Invalid(
-            "refusing to use / as the theming home".to_string(),
-        ));
-    }
+    crate::paths::validate_home_path(&home).map_err(ThemingError::Invalid)?;
     Ok(home)
 }
 

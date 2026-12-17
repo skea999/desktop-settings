@@ -264,21 +264,20 @@ fn target_availability_in_temp_home() {
     assert_eq!(bare.targets.len(), ThemingTarget::ALL.len());
     assert_eq!(
         available_names(&bare),
-        vec!["gtk3", "gtk4", "gtk2", "environment"]
+        vec!["gtk3", "gtk4", "gtk2", "cosmic", "environment"]
     );
     let cosmic = bare
         .targets
         .iter()
         .find(|status| status.target == ThemingTarget::Cosmic)
         .expect("cosmic row");
-    assert!(!cosmic.available);
-    assert!(cosmic.detail.as_deref().unwrap_or("").contains("deny.toml"));
+    assert!(cosmic.available);
     assert!(
         cosmic
             .detail
             .as_deref()
             .unwrap_or("")
-            .contains("cosmic-config")
+            .contains(".config/cosmic")
     );
 
     for dir in [
@@ -309,8 +308,8 @@ fn target_availability_in_temp_home() {
     );
     let full = theming::status_in_with(&home, &config, &flatpak_probe);
     let names = available_names(&full);
-    assert_eq!(names.len(), ThemingTarget::ALL.len() - 1);
-    assert!(!names.contains(&"cosmic"));
+    assert_eq!(names.len(), ThemingTarget::ALL.len());
+    assert!(names.contains(&"cosmic"));
     assert!(names.contains(&"flatpak"));
     assert!(names.contains(&"portal"));
 
@@ -359,7 +358,7 @@ fn apply_writes_all_available_targets_idempotently() {
         .filter(|item| item.outcome == ApplyOutcome::Written)
         .map(|item| item.target.as_str())
         .collect();
-    assert_eq!(written.len(), 17, "{report:?}");
+    assert_eq!(written.len(), 19, "{report:?}");
     for target in [
         ThemingTarget::Gtk3,
         ThemingTarget::Gtk4,
@@ -368,6 +367,7 @@ fn apply_writes_all_available_targets_idempotently() {
         ThemingTarget::Qt6,
         ThemingTarget::Kde,
         ThemingTarget::Flatpak,
+        ThemingTarget::Cosmic,
         ThemingTarget::Environment,
         ThemingTarget::Firefox,
         ThemingTarget::Vscodium,
@@ -375,6 +375,7 @@ fn apply_writes_all_available_targets_idempotently() {
         ThemingTarget::Kitty,
         ThemingTarget::Ghostty,
         ThemingTarget::Foot,
+        ThemingTarget::Wezterm,
         ThemingTarget::Cava,
         ThemingTarget::Electron,
         ThemingTarget::Galculator,
@@ -387,22 +388,21 @@ fn apply_writes_all_available_targets_idempotently() {
         );
     }
     assert_eq!(
-        result(&report, ThemingTarget::Cosmic).outcome,
-        ApplyOutcome::Skipped
-    );
-    assert_eq!(
         result(&report, ThemingTarget::Portal).outcome,
         ApplyOutcome::Skipped
     );
-    let wezterm = result(&report, ThemingTarget::Wezterm);
-    assert_eq!(wezterm.outcome, ApplyOutcome::Skipped);
-    assert!(
-        wezterm
-            .detail
-            .as_deref()
-            .unwrap_or("")
-            .contains("no safe merge point")
-    );
+    let wezterm = read_to_string(&home.join(".config/wezterm/wezterm.lua"));
+    assert!(wezterm.contains("-- Written by desktop-settings"));
+    assert!(wezterm.contains("background = '#050607'"));
+    let cosmic_mode =
+        read_to_string(&home.join(".config/cosmic/com.system76.CosmicTheme.Mode/v1/is_dark"));
+    assert_eq!(cosmic_mode, "true");
+    let cosmic_dark =
+        read_to_string(&home.join(".config/cosmic/com.system76.CosmicTheme.Dark/v2/is_dark"));
+    assert_eq!(cosmic_dark, "true");
+    let cosmic_light =
+        read_to_string(&home.join(".config/cosmic/com.system76.CosmicTheme.Light/v2/is_dark"));
+    assert_eq!(cosmic_light, "false");
 
     let gtk3_ini = read_to_string(&home.join(".config/gtk-3.0/settings.ini"));
     assert!(gtk3_ini.contains("gtk-theme-name=Adwaita"));
@@ -865,6 +865,827 @@ fn typed_snapshot_serializes_with_stable_shapes() {
         );
     }
     assert_eq!(seen.len(), 20);
+}
+
+const COSMIC_FIELDS: [&str; 39] = [
+    "active_hint",
+    "accent",
+    "accent_button",
+    "accent_text",
+    "alpha_map",
+    "background",
+    "button",
+    "control_tint",
+    "corner_radii",
+    "destructive",
+    "destructive_button",
+    "frosted",
+    "frosted_applets",
+    "frosted_maximized_apps",
+    "frosted_panel",
+    "frosted_system_interface",
+    "frosted_windows",
+    "gaps",
+    "icon_button",
+    "is_dark",
+    "is_high_contrast",
+    "link_button",
+    "list_button",
+    "name",
+    "palette",
+    "primary",
+    "secondary",
+    "shade",
+    "spacing",
+    "success",
+    "success_button",
+    "text_button",
+    "text_tint",
+    "transparent_background",
+    "transparent_primary",
+    "transparent_secondary",
+    "warning",
+    "warning_button",
+    "window_hint",
+];
+
+fn dir_names(path: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(path)
+        .unwrap_or_else(|error| panic!("read {}: {error}", path.display()))
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+/// Collect every RON string literal starting with `#` (colors) from `text`.
+fn quoted_colors(text: &str) -> Vec<String> {
+    text.split('"')
+        .enumerate()
+        .filter(|&(index, piece)| index % 2 == 1 && piece.starts_with('#'))
+        .map(|(_, piece)| piece.to_string())
+        .collect()
+}
+
+fn assert_ron_colors_are_eight_digit_hex(text: &str) {
+    for color in quoted_colors(text) {
+        let body = color.trim_start_matches('#');
+        assert_eq!(
+            color.len(),
+            9,
+            "six-digit or malformed hex in RON: {color}\n{text}"
+        );
+        assert!(
+            body.bytes().all(|byte| byte.is_ascii_hexdigit()),
+            "non-hex RON color: {color}"
+        );
+    }
+}
+
+fn assert_balanced_ron(text: &str) {
+    let mut depth = 0_i32;
+    for ch in text.chars() {
+        match ch {
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                assert!(depth >= 0, "closing paren without open: {text}");
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(depth, 0, "unbalanced RON parens: {text}");
+}
+
+#[test]
+fn cosmic_ron_writer_emits_full_theme_tree_and_mode() {
+    let home = case("cosmic-ron");
+    let config = config_in(&home, COMPLETE);
+    let report = theming::apply_in_with(&home, &config, true, &|_| false).expect("apply");
+    let cosmic = result(&report, ThemingTarget::Cosmic);
+    assert_eq!(cosmic.outcome, ApplyOutcome::Written, "{cosmic:?}");
+
+    let dark = home.join(".config/cosmic/com.system76.CosmicTheme.Dark/v2");
+    let light = home.join(".config/cosmic/com.system76.CosmicTheme.Light/v2");
+    let mut expected = COSMIC_FIELDS.map(str::to_string).to_vec();
+    expected.sort();
+    for dir in [&dark, &light] {
+        assert_eq!(dir_names(dir), expected, "field map for {}", dir.display());
+        for field in COSMIC_FIELDS {
+            let text = read_to_string(&dir.join(field));
+            assert!(!text.trim().is_empty(), "{field} is empty");
+            assert_ron_colors_are_eight_digit_hex(&text);
+            assert_balanced_ron(&text);
+        }
+    }
+    assert_eq!(read_to_string(&dark.join("is_dark")), "true");
+    assert_eq!(read_to_string(&light.join("is_dark")), "false");
+    assert_eq!(
+        read_to_string(&dark.join("name")),
+        "\"desktop-settings-ashell\""
+    );
+    assert_eq!(read_to_string(&dark.join("is_high_contrast")), "false");
+    assert_eq!(read_to_string(&dark.join("frosted")), "Medium");
+    assert_eq!(read_to_string(&dark.join("gaps")), "(0, 8)");
+    assert_eq!(read_to_string(&dark.join("active_hint")), "3");
+    for key in ["window_hint", "accent_text", "control_tint", "text_tint"] {
+        assert_eq!(read_to_string(&dark.join(key)), "None", "{key}");
+    }
+    assert_eq!(read_to_string(&dark.join("shade")), "\"#090909ff\"");
+    assert_eq!(
+        read_to_string(&dark.join("background")),
+        concat!(
+            "(\n",
+            "    base: \"#101010ff\",\n",
+            "    component: (\n",
+            "        base: \"#202020ff\",\n",
+            "        hover: \"#292929ff\",\n",
+            "        pressed: \"#313131ff\",\n",
+            "        selected: \"#aa0000ff\",\n",
+            "        selected_text: \"#ffffffff\",\n",
+            "        focus: \"#aa0000ff\",\n",
+            "        divider: \"#393939ff\",\n",
+            "        on: \"#ddddddff\",\n",
+            "        disabled: \"#252525ff\",\n",
+            "        on_disabled: \"#777777ff\",\n",
+            "        border: \"#434343ff\",\n",
+            "        disabled_border: \"#292929ff\",\n",
+            "    ),\n",
+            "    divider: \"#434343ff\",\n",
+            "    on: \"#ddddddff\",\n",
+            "    small_widget: \"#1c1c1cff\",\n",
+            ")"
+        )
+    );
+    let transparent = read_to_string(&dark.join("transparent_background"));
+    let transparent_colors = quoted_colors(&transparent);
+    assert!(!transparent_colors.is_empty());
+    assert!(
+        transparent_colors.iter().all(|color| color.ends_with("d9")),
+        "{transparent}"
+    );
+    let background_colors = quoted_colors(&read_to_string(&dark.join("background")));
+    assert!(
+        background_colors.iter().all(|color| color.ends_with("ff")),
+        "{background_colors:?}"
+    );
+    assert_eq!(
+        read_to_string(&dark.join("corner_radii")),
+        concat!(
+            "(\n",
+            "    radius_0: (16.0, 16.0, 16.0, 16.0),\n",
+            "    radius_xs: (16.0, 16.0, 16.0, 16.0),\n",
+            "    radius_s: (16.0, 16.0, 16.0, 16.0),\n",
+            "    radius_m: (16.0, 16.0, 16.0, 16.0),\n",
+            "    radius_l: (16.0, 16.0, 16.0, 16.0),\n",
+            "    radius_xl: (16.0, 16.0, 16.0, 16.0),\n",
+            ")"
+        )
+    );
+    assert_eq!(
+        read_to_string(&dark.join("spacing")),
+        concat!(
+            "(\n",
+            "    space_none: 0,\n",
+            "    space_xxxs: 4,\n",
+            "    space_xxs: 8,\n",
+            "    space_xs: 12,\n",
+            "    space_s: 16,\n",
+            "    space_m: 24,\n",
+            "    space_l: 32,\n",
+            "    space_xl: 48,\n",
+            "    space_xxl: 64,\n",
+            "    space_xxxl: 128,\n",
+            ")"
+        )
+    );
+    let palette = read_to_string(&dark.join("palette"));
+    for expected_line in [
+        "    name: \"desktop-settings-ashell\",",
+        "    bright_red: \"#ff0000ff\",",
+        "    bright_green: \"#00ff00ff\",",
+        "    bright_orange: \"#ffff00ff\",",
+        "    gray_1: \"#202020ff\",",
+        "    gray_2: \"#3c3c3cff\",",
+        "    neutral_0: \"#101010ff\",",
+        "    neutral_10: \"#ddddddff\",",
+        "    accent_blue: \"#460a0aff\",",
+        "    accent_orange: \"#ffad00ff\",",
+        "    accent_warm_grey: \"#303030ff\",",
+        "    ext_indigo: \"#3e88ffff\",",
+    ] {
+        assert!(
+            palette.contains(expected_line),
+            "missing {expected_line}\n{palette}"
+        );
+    }
+    let alpha_map = read_to_string(&dark.join("alpha_map"));
+    assert!(alpha_map.starts_with("(\n    extremely_low: 0.9,\n"));
+    assert!(alpha_map.ends_with("\n)"));
+    assert_eq!(
+        read_to_string(&home.join(".config/cosmic/com.system76.CosmicTheme.Mode/v1/is_dark")),
+        "true"
+    );
+    assert_eq!(
+        read_to_string(&home.join(".config/cosmic/com.system76.CosmicTheme.Mode/v1/auto_switch")),
+        "false"
+    );
+    let first = collect_files(&home);
+    let second = theming::apply_in_with(&home, &config, true, &|_| false).expect("re-apply");
+    assert!(
+        second
+            .results
+            .iter()
+            .all(|item| item.outcome != ApplyOutcome::Failed),
+        "{second:?}"
+    );
+    assert_eq!(
+        collect_files(&home),
+        first,
+        "second cosmic apply changed files"
+    );
+}
+
+#[test]
+fn cosmic_light_selection_and_auto_switch_validation() {
+    let home = case("cosmic-light");
+    let config = config_in(
+        &home,
+        "[appearance]\nbackground_color = \"#ffffff\"\ntext_color = \"#000000\"\n",
+    );
+    let mode = home.join(".config/cosmic/com.system76.CosmicTheme.Mode/v1");
+    write(&mode.join("auto_switch"), "true\n");
+    write(&mode.join("is_dark"), "true\n");
+    let report = theming::apply_in_with(&home, &config, true, &|_| false).expect("apply");
+    assert_eq!(
+        result(&report, ThemingTarget::Cosmic).outcome,
+        ApplyOutcome::Written
+    );
+    assert_eq!(read_to_string(&mode.join("auto_switch")), "true");
+    assert_eq!(read_to_string(&mode.join("is_dark")), "false");
+    let light = home.join(".config/cosmic/com.system76.CosmicTheme.Light/v2");
+    let dark = home.join(".config/cosmic/com.system76.CosmicTheme.Dark/v2");
+    assert_eq!(read_to_string(&light.join("is_dark")), "false");
+    assert_eq!(read_to_string(&dark.join("is_dark")), "true");
+    assert_eq!(
+        read_to_string(&light.join("name")),
+        "\"desktop-settings-ashell\""
+    );
+    assert_eq!(read_to_string(&light.join("shade")), "\"#8c8c8cff\"");
+
+    let invalid = case("cosmic-invalid-auto");
+    let invalid_config = config_in(&invalid, SIMPLE);
+    let invalid_mode = invalid.join(".config/cosmic/com.system76.CosmicTheme.Mode/v1");
+    write(&invalid_mode.join("auto_switch"), "not-a-bool\n");
+    write(&invalid_mode.join("is_dark"), "false\n");
+    theming::apply_in_with(&invalid, &invalid_config, true, &|_| false).expect("apply invalid");
+    assert_eq!(read_to_string(&invalid_mode.join("auto_switch")), "false");
+    assert_eq!(read_to_string(&invalid_mode.join("is_dark")), "true");
+}
+
+#[cfg(unix)]
+#[test]
+fn cosmic_symlink_escape_is_rejected() {
+    use std::os::unix::fs::symlink;
+
+    let root = case("cosmic-symlink");
+    let home = root.join("home");
+    fs::create_dir_all(&home).expect("create home");
+    let outside = root.join("outside");
+    fs::create_dir_all(&outside).expect("create outside");
+    let config = config_in(&home, SIMPLE);
+    symlink(&outside, home.join(".config/cosmic")).expect("symlink cosmic");
+    let report = theming::apply_in_with(&home, &config, true, &|_| false).expect("apply");
+    let cosmic = result(&report, ThemingTarget::Cosmic);
+    assert_eq!(cosmic.outcome, ApplyOutcome::Failed);
+    assert!(
+        cosmic
+            .detail
+            .as_deref()
+            .unwrap_or("")
+            .contains("symlinked theming path"),
+        "{cosmic:?}"
+    );
+    assert!(
+        fs::read_dir(&outside)
+            .expect("read outside")
+            .flatten()
+            .next()
+            .is_none(),
+        "cosmic files escaped home"
+    );
+}
+
+#[test]
+fn thunderbird_profiles_relative_absolute_escape_and_clobber_protection() {
+    let root = case("thunderbird");
+    let home = root.join("home");
+    fs::create_dir_all(&home).expect("create home");
+    let config = config_in(&home, SIMPLE);
+    let relative = home.join(".thunderbird/tb-rel");
+    let absolute = home.join("tb-absolute");
+    let flatpak = home.join(".var/app/org.mozilla.Thunderbird/.thunderbird/flat-tb");
+    let outside_home = root.join("outside-home");
+    let outside_relative = home.join("outside-relative");
+    for dir in [
+        &relative,
+        &absolute,
+        &flatpak,
+        &outside_home,
+        &outside_relative,
+    ] {
+        fs::create_dir_all(dir).expect("create profile dir");
+    }
+    write(
+        &relative.join("user.js"),
+        "user_pref(\"thunderbird.keep\", 1);\n",
+    );
+    // Foreign userChrome.css without our marker must stay untouched.
+    write(
+        &relative.join("chrome/userChrome.css"),
+        "/* my custom chrome */\n",
+    );
+    let absolute_text = absolute.display().to_string();
+    let outside_text = outside_home.display().to_string();
+    write(
+        &home.join(".thunderbird/profiles.ini"),
+        &format!(
+            "[Profile0]\nName=rel\nPath=tb-rel\nIsRelative=1\n\
+            [Profile1]\nName=abs\nPath={absolute_text}\nIsRelative=0\n\
+            [Profile2]\nName=escape\nPath=../outside-relative\nIsRelative=1\n\
+            [Profile3]\nName=outside\nPath={outside_text}\nIsRelative=0\n"
+        ),
+    );
+    write(
+        &home.join(".var/app/org.mozilla.Thunderbird/.thunderbird/profiles.ini"),
+        "[Profile0]\nName=flat\nPath=flat-tb\nIsRelative=1\n",
+    );
+
+    let status = theming::status_in_with(&home, &config, &|_| false);
+    assert!(available_names(&status).contains(&"firefox"));
+    let report = theming::apply_in_with(&home, &config, true, &|_| false).expect("apply");
+    let firefox = result(&report, ThemingTarget::Firefox);
+    assert_eq!(firefox.outcome, ApplyOutcome::Written, "{firefox:?}");
+    assert!(
+        firefox
+            .detail
+            .as_deref()
+            .unwrap_or("")
+            .contains("preserved"),
+        "{firefox:?}"
+    );
+    for profile in [&absolute, &flatpak] {
+        let chrome = read_to_string(&profile.join("chrome/userChrome.css"));
+        assert!(chrome.contains("/* Written by desktop-settings"));
+        assert!(chrome.contains("color-scheme: dark"));
+        assert!(chrome.contains("--in-content-page-background: #050607"));
+        let prefs = read_to_string(&profile.join("user.js"));
+        assert!(prefs.contains("toolkit.legacyUserProfileCustomizations.stylesheets\", true"));
+        assert!(prefs.contains("ui.systemUsesDarkTheme\", 1"));
+        assert!(prefs.contains("browser.theme.content-theme\", 0"));
+    }
+    assert_eq!(
+        read_to_string(&relative.join("chrome/userChrome.css")),
+        "/* my custom chrome */\n"
+    );
+    let relative_prefs = read_to_string(&relative.join("user.js"));
+    assert!(relative_prefs.contains("thunderbird.keep"));
+    assert!(relative_prefs.contains("toolkit.legacyUserProfileCustomizations.stylesheets"));
+    for escaped in [&outside_home, &outside_relative] {
+        assert!(!escaped.join("chrome").exists(), "escaped profile themed");
+        assert!(
+            !escaped.join("user.js").exists(),
+            "escaped profile prefs written"
+        );
+    }
+}
+
+#[test]
+fn wezterm_writer_only_creates_when_no_config_exists() {
+    let home = case("wezterm-create");
+    let config = config_in(&home, SIMPLE);
+    fs::create_dir_all(home.join(".config/wezterm")).expect("wezterm dir");
+    let report = theming::apply_in_with(&home, &config, true, &|_| false).expect("apply");
+    assert_eq!(
+        result(&report, ThemingTarget::Wezterm).outcome,
+        ApplyOutcome::Written
+    );
+    let path = home.join(".config/wezterm/wezterm.lua");
+    let lua = read_to_string(&path);
+    assert!(lua.starts_with("-- Written by desktop-settings (uniform theming)\n"));
+    assert!(lua.contains("local wezterm = require 'wezterm'"));
+    assert!(lua.contains("background = '#050607'"));
+    assert!(lua.contains("foreground = '#f0f0f0'"));
+    assert!(lua.contains("ansi = {"));
+    assert!(lua.contains("brights = {"));
+    let first = collect_files(&home);
+    theming::apply_in_with(&home, &config, true, &|_| false).expect("re-apply");
+    assert_eq!(collect_files(&home), first);
+    write(
+        &config,
+        "[appearance]\nbackground_color = \"#000000\"\ntext_color = \"#ffffff\"\n",
+    );
+    theming::apply_in_with(&home, &config, true, &|_| false).expect("re-apply new palette");
+    let lua = read_to_string(&path);
+    assert_eq!(lua.matches("-- Written by desktop-settings").count(), 1);
+    assert!(lua.contains("background = '#000000'"));
+
+    let foreign = case("wezterm-foreign");
+    let foreign_config = config_in(&foreign, SIMPLE);
+    let foreign_path = foreign.join(".config/wezterm/wezterm.lua");
+    write(&foreign_path, "return {}\n");
+    let report =
+        theming::apply_in_with(&foreign, &foreign_config, true, &|_| false).expect("apply");
+    let wezterm = result(&report, ThemingTarget::Wezterm);
+    assert_eq!(wezterm.outcome, ApplyOutcome::Skipped);
+    assert!(wezterm.detail.as_deref().unwrap_or("").contains("existing"));
+    assert_eq!(read_to_string(&foreign_path), "return {}\n");
+
+    let root_home = case("wezterm-root-file");
+    let root_config = config_in(&root_home, SIMPLE);
+    write(
+        &root_home.join(".wezterm.lua"),
+        "return { color_scheme = 'mine' }\n",
+    );
+    let status = theming::status_in_with(&root_home, &root_config, &|_| false);
+    assert!(available_names(&status).contains(&"wezterm"));
+    let report = theming::apply_in_with(&root_home, &root_config, true, &|_| false).expect("apply");
+    assert_eq!(
+        result(&report, ThemingTarget::Wezterm).outcome,
+        ApplyOutcome::Skipped
+    );
+    assert_eq!(
+        read_to_string(&root_home.join(".wezterm.lua")),
+        "return { color_scheme = 'mine' }\n"
+    );
+    assert!(!root_home.join(".config/wezterm/wezterm.lua").exists());
+}
+
+#[test]
+fn gtk_settings_prefer_dark_follows_snapshot() {
+    let home = case("gtk-prefer-dark");
+    let config = config_in(&home, SIMPLE);
+    theming::apply_in_with(&home, &config, true, &|_| false).expect("dark apply");
+    for dir in [".config/gtk-3.0", ".config/gtk-4.0"] {
+        let ini = read_to_string(&home.join(dir).join("settings.ini"));
+        assert!(
+            ini.contains("gtk-application-prefer-dark-theme=true"),
+            "{dir}: {ini}"
+        );
+    }
+    write(
+        &config,
+        "[appearance]\nbackground_color = \"#ffffff\"\ntext_color = \"#000000\"\n",
+    );
+    theming::apply_in_with(&home, &config, true, &|_| false).expect("light apply");
+    for dir in [".config/gtk-3.0", ".config/gtk-4.0"] {
+        let ini = read_to_string(&home.join(dir).join("settings.ini"));
+        assert!(
+            ini.contains("gtk-application-prefer-dark-theme=false"),
+            "{dir}: {ini}"
+        );
+    }
+}
+
+#[test]
+fn electron_flags_cover_logseq_flatpak() {
+    let home = case("electron-logseq");
+    let config = config_in(&home, SIMPLE);
+    let logseq_dir = home.join(".var/app/com.logseq.Logseq");
+    let logseq_flags = logseq_dir.join("config/electron-flags.conf");
+    write(&logseq_flags, "--disable-features=Foo\n");
+    let status = theming::status_in_with(&home, &config, &|_| false);
+    assert!(available_names(&status).contains(&"electron"));
+    let report = theming::apply_in_with(&home, &config, true, &|_| false).expect("apply");
+    assert_eq!(
+        result(&report, ThemingTarget::Electron).outcome,
+        ApplyOutcome::Written
+    );
+    let flags = read_to_string(&logseq_flags);
+    assert!(flags.contains("--disable-features=Foo"));
+    assert!(flags.contains("# Written by desktop-settings (uniform theming)"));
+    assert_eq!(flags.matches("--gtk-version=4").count(), 1);
+    let first = collect_files(&home);
+    theming::apply_in_with(&home, &config, true, &|_| false).expect("re-apply");
+    assert_eq!(collect_files(&home), first);
+
+    let already = case("electron-logseq-present");
+    let already_config = config_in(&already, SIMPLE);
+    let already_flags = already.join(".var/app/com.logseq.Logseq/config/electron-flags.conf");
+    write(&already_flags, "--gtk-version=4\n");
+    let report =
+        theming::apply_in_with(&already, &already_config, true, &|_| false).expect("apply");
+    assert_eq!(
+        result(&report, ThemingTarget::Electron).outcome,
+        ApplyOutcome::Written
+    );
+    assert_eq!(read_to_string(&already_flags), "--gtk-version=4\n");
+}
+
+#[test]
+fn konsole_colorscheme_profile_and_konsolerc_merge() {
+    let home = case("konsole");
+    let config = config_in(&home, SIMPLE);
+    fs::create_dir_all(home.join(".local/share/konsole")).expect("konsole dir");
+    let konsolerc = home.join(".config/konsolerc");
+    write(
+        &konsolerc,
+        "[Desktop Entry]\nOther=keep\nDefaultProfile=other.profile\n[General]\nFoo=Bar\n",
+    );
+    let status = theming::status_in_with(&home, &config, &|_| false);
+    assert!(available_names(&status).contains(&"kde"));
+    let report = theming::apply_in_with(&home, &config, true, &|_| false).expect("apply");
+    let kde = result(&report, ThemingTarget::Kde);
+    assert_eq!(kde.outcome, ApplyOutcome::Written, "{kde:?}");
+    assert!(
+        kde.detail.as_deref().unwrap_or("").contains("konsole"),
+        "{kde:?}"
+    );
+    let scheme = read_to_string(&home.join(".local/share/konsole/desktop-settings.colorscheme"));
+    assert!(scheme.starts_with("# Written by desktop-settings (uniform theming)\n"));
+    assert!(scheme.contains("[Background]\nColor=5,6,7"));
+    assert!(scheme.contains("[Foreground]\nColor=240,240,240"));
+    for index in 0..8 {
+        assert!(
+            scheme.contains(&format!("[Color{index}]\nColor=")),
+            "missing Color{index}\n{scheme}"
+        );
+        assert!(
+            scheme.contains(&format!("[Color{index}Intense]\nColor=")),
+            "missing Color{index}Intense\n{scheme}"
+        );
+    }
+    let profile = read_to_string(&home.join(".local/share/konsole/desktop-settings.profile"));
+    assert!(profile.starts_with("# Written by desktop-settings (uniform theming)\n"));
+    assert!(profile.contains("[General]"));
+    assert!(profile.contains("Name=desktop-settings-ashell"));
+    assert!(profile.contains("[Appearance]"));
+    assert!(profile.contains("ColorScheme=desktop-settings"));
+    let rc = read_to_string(&konsolerc);
+    assert!(rc.contains("Other=keep"));
+    assert!(rc.contains("Foo=Bar"));
+    assert_eq!(rc.matches("DefaultProfile=").count(), 1);
+    assert!(rc.contains("DefaultProfile=desktop-settings.profile"));
+    let first = collect_files(&home);
+    theming::apply_in_with(&home, &config, true, &|_| false).expect("re-apply");
+    assert_eq!(collect_files(&home), first);
+
+    let foreign = case("konsole-foreign-profile");
+    let foreign_config = config_in(&foreign, SIMPLE);
+    fs::create_dir_all(foreign.join(".local/share/konsole")).expect("konsole dir");
+    let foreign_profile = foreign.join(".local/share/konsole/desktop-settings.profile");
+    write(&foreign_profile, "[General]\nName=mine\n");
+    let foreign_rc = foreign.join(".config/konsolerc");
+    write(
+        &foreign_rc,
+        "[Desktop Entry]\nDefaultProfile=other.profile\n",
+    );
+    let report =
+        theming::apply_in_with(&foreign, &foreign_config, true, &|_| false).expect("apply");
+    let kde = result(&report, ThemingTarget::Kde);
+    assert!(
+        kde.detail.as_deref().unwrap_or("").contains("Konsole"),
+        "{kde:?}"
+    );
+    assert_eq!(read_to_string(&foreign_profile), "[General]\nName=mine\n");
+    assert_eq!(
+        read_to_string(&foreign_rc),
+        "[Desktop Entry]\nDefaultProfile=other.profile\n"
+    );
+}
+
+#[test]
+fn obs_theme_variant_and_user_ini_merge() {
+    let home = case("obs");
+    let config = config_in(&home, SIMPLE);
+    let user_ini = home.join(".config/obs-studio/user.ini");
+    write(
+        &user_ini,
+        "[General]\nFirstRun=true\n; keep comment\n[Appearance]\nTheme=Yami\nAutoReload=true\n",
+    );
+    let status = theming::status_in_with(&home, &config, &|_| false);
+    assert!(available_names(&status).contains(&"qt6"));
+    let report = theming::apply_in_with(&home, &config, true, &|_| false).expect("apply");
+    let qt6 = result(&report, ThemingTarget::Qt6);
+    assert_eq!(qt6.outcome, ApplyOutcome::Written, "{qt6:?}");
+    assert!(
+        qt6.detail.as_deref().unwrap_or("").contains("OBS"),
+        "{qt6:?}"
+    );
+    let ovt = read_to_string(&home.join(".config/obs-studio/themes/desktop-settings.ovt"));
+    assert!(ovt.starts_with("/* Written by desktop-settings (uniform theming) */"));
+    assert!(ovt.contains("@OBSThemeMeta"));
+    assert!(ovt.contains("id: 'com.desktop-settings.ashell'"));
+    assert!(ovt.contains("extends: 'com.obsproject.Yami'"));
+    assert!(ovt.contains("dark: 'true'"));
+    assert!(ovt.contains("--bg_window: #050607;"));
+    assert!(ovt.contains("--primary: #112233;"));
+    assert!(ovt.contains("--text: #f0f0f0;"));
+    let ini = read_to_string(&user_ini);
+    assert!(ini.contains("FirstRun=true"));
+    assert!(ini.contains("; keep comment"));
+    assert!(ini.contains("AutoReload=true"));
+    assert_eq!(ini.matches("Theme=").count(), 1);
+    assert!(ini.contains("Theme=com.desktop-settings.ashell"));
+    assert!(
+        !home.join(".config/qt6ct").exists(),
+        "OBS-only apply created qt6ct config"
+    );
+    let first = collect_files(&home);
+    theming::apply_in_with(&home, &config, true, &|_| false).expect("re-apply");
+    assert_eq!(collect_files(&home), first);
+
+    let foreign = case("obs-foreign-theme");
+    let foreign_config = config_in(&foreign, SIMPLE);
+    let foreign_ovt = foreign.join(".config/obs-studio/themes/desktop-settings.ovt");
+    write(&foreign_ovt, "/* my own variant */\n");
+    let foreign_ini = foreign.join(".config/obs-studio/user.ini");
+    write(&foreign_ini, "[Appearance]\nTheme=Yami\n");
+    let report =
+        theming::apply_in_with(&foreign, &foreign_config, true, &|_| false).expect("apply");
+    let qt6 = result(&report, ThemingTarget::Qt6);
+    assert_eq!(qt6.outcome, ApplyOutcome::Skipped, "{qt6:?}");
+    assert!(
+        qt6.detail.as_deref().unwrap_or("").contains("preserved"),
+        "{qt6:?}"
+    );
+    assert_eq!(read_to_string(&foreign_ovt), "/* my own variant */\n");
+    assert_eq!(read_to_string(&foreign_ini), "[Appearance]\nTheme=Yami\n");
+}
+
+#[test]
+fn libreoffice_registry_is_preserved_and_reported() {
+    let home = case("libreoffice");
+    let config = config_in(&home, SIMPLE);
+    let xcu = home.join(".config/libreoffice/4/user/registrymodifications.xcu");
+    let original = concat!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
+        "<oor:items xmlns:oor=\"http://openoffice.org/2001/registry\" ",
+        "xmlns:xs=\"http://www.w3.org/2001/XMLSchema\">\n",
+        "<item oor:path=\"/org.openoffice.Office.UI/ColorScheme\">",
+        "<prop oor:name=\"Current\" oor:op=\"fuse\"><value>mine</value></prop>",
+        "</item>\n</oor:items>\n"
+    );
+    write(&xcu, original);
+    let report = theming::apply_in_with(&home, &config, true, &|_| false).expect("apply");
+    let gtk3 = result(&report, ThemingTarget::Gtk3);
+    assert_eq!(gtk3.outcome, ApplyOutcome::Written);
+    let detail = gtk3.detail.as_deref().unwrap_or("");
+    assert!(detail.contains("LibreOffice"), "{detail}");
+    assert!(detail.contains("preserved"), "{detail}");
+    assert_eq!(read_to_string(&xcu), original);
+    assert_eq!(
+        dir_names(&home.join(".config/libreoffice/4/user")),
+        vec!["registrymodifications.xcu"],
+        "LibreOffice user dir gained backup or temp files"
+    );
+}
+
+#[test]
+fn apply_boundary_rejects_malicious_snapshots_and_normalizes_values() {
+    let base = theming::snapshot_from_str(SIMPLE).expect("snapshot");
+    let home = case("malicious-snapshot");
+    type Mutation = fn(&mut ThemeSnapshot);
+    let mutations: Vec<(Mutation, &str)> = vec![
+        (
+            |snapshot| snapshot.colors.background = "red".to_string(),
+            "colors.background",
+        ),
+        (
+            |snapshot| snapshot.colors.primary = "#112233\n".to_string(),
+            "colors.primary",
+        ),
+        (
+            |snapshot| snapshot.workspace_colors = vec!["#zzzzzz".to_string()],
+            "workspace_colors[0]",
+        ),
+        (
+            |snapshot| snapshot.fonts.ui = "Bad'Font".to_string(),
+            "fonts.ui",
+        ),
+        (
+            |snapshot| snapshot.fonts.ui = "Bad\"Font".to_string(),
+            "fonts.ui",
+        ),
+        (
+            |snapshot| snapshot.fonts.mono = "Bad=Font".to_string(),
+            "fonts.mono",
+        ),
+        (|snapshot| snapshot.fonts.weight = 0, "fonts.weight"),
+        (|snapshot| snapshot.fonts.scale = f64::NAN, "fonts.scale"),
+        (
+            |snapshot| snapshot.corner_radius = Some(9999),
+            "corner_radius",
+        ),
+        (
+            |snapshot| snapshot.icon_theme = Some("Icon\nTheme".to_string()),
+            "icon_theme",
+        ),
+        (
+            |snapshot| {
+                snapshot.cursor = Some(theming::CursorTheme {
+                    name: "Cursor'Name".to_string(),
+                    size: 24,
+                });
+            },
+            "cursor",
+        ),
+        (
+            |snapshot| {
+                snapshot.cursor = Some(theming::CursorTheme {
+                    name: "Cursor".to_string(),
+                    size: 0,
+                });
+            },
+            "cursor",
+        ),
+    ];
+    for (mutate, needle) in mutations {
+        let mut snapshot = base.clone();
+        mutate(&mut snapshot);
+        let error = theming::apply_snapshot_with(&home, &snapshot, true, &|_| false)
+            .expect_err("malicious snapshot must be rejected");
+        assert!(error.to_string().contains(needle), "{needle}: {error}");
+    }
+    assert!(
+        !home.join(".config/gtk-3.0/settings.ini").exists(),
+        "rejected snapshot wrote target files"
+    );
+
+    fs::create_dir_all(home.join(".config/wezterm")).expect("create wezterm dir");
+    let mut normal = base;
+    normal.colors.background = "#AABBCC".to_string();
+    normal.colors.primary = "#112233DD".to_string();
+    normal.workspace_colors = vec!["#AABBCC".to_string()];
+    let normalized = theming::normalize_snapshot(&normal).expect("normalize");
+    assert_eq!(normalized.colors.background, "#aabbcc");
+    assert_eq!(normalized.colors.primary, "#112233dd");
+    assert_eq!(normalized.workspace_colors, vec!["#aabbcc"]);
+    let report =
+        theming::apply_snapshot_with(&home, &normal, true, &|_| false).expect("apply normalized");
+    assert!(
+        report
+            .results
+            .iter()
+            .all(|result| result.outcome != ApplyOutcome::Failed),
+        "{report:?}"
+    );
+    let css = read_to_string(&home.join(".config/gtk-3.0/gtk.css"));
+    assert!(css.contains("window_bg_color #aabbcc;"), "{css}");
+    let lua = read_to_string(&home.join(".config/wezterm/wezterm.lua"));
+    assert!(lua.contains("background = '#aabbcc'"), "{lua}");
+}
+
+#[test]
+fn target_escaping_helpers_escape_quotes_backslashes_and_controls() {
+    assert_eq!(
+        theming::escape_lua_string_for_test("a'b\\c\nd\u{1}"),
+        "a\\'b\\\\c\\nd\\001"
+    );
+    assert_eq!(
+        theming::escape_ron_string_for_test("a\"b\\c\nd\u{1}"),
+        "a\\\"b\\\\c\\nd\\u{1}"
+    );
+}
+
+#[test]
+fn merge_user_prefs_preserves_comments_and_inline_suffixes() {
+    let home = case("user-prefs-comments");
+    let config = config_in(&home, SIMPLE);
+    let profile = home.join(".mozilla/firefox/abc.default");
+    write(
+        &home.join(".mozilla/firefox/profiles.ini"),
+        "[Profile0]\nPath=abc.default\nIsRelative=1\n",
+    );
+    write(
+        &profile.join("user.js"),
+        concat!(
+            "// user_pref(\"ui.systemUsesDarkTheme\", 0);\n",
+            "/* block comment\n",
+            "user_pref(\"toolkit.legacyUserProfileCustomizations.stylesheets\", false);\n",
+            "*/\n",
+            "user_pref(\"keep.me\", 1);\n",
+            "user_pref(\"browser.theme.content-theme\", 9); // keep suffix\n",
+        ),
+    );
+    theming::apply_in_with(&home, &config, true, &|_| false).expect("apply");
+    let merged = read_to_string(&profile.join("user.js"));
+    assert!(merged.contains("// user_pref(\"ui.systemUsesDarkTheme\", 0);"));
+    assert!(merged.contains("/* block comment"));
+    assert!(
+        merged
+            .contains("user_pref(\"toolkit.legacyUserProfileCustomizations.stylesheets\", false);")
+    );
+    assert!(merged.contains("user_pref(\"keep.me\", 1);"));
+    assert!(merged.contains("user_pref(\"browser.theme.content-theme\", 0); // keep suffix"));
+    assert_eq!(
+        merged
+            .lines()
+            .filter(|line| line.starts_with("user_pref(\"ui.systemUsesDarkTheme\""))
+            .count(),
+        1
+    );
 }
 
 fn read_to_string(path: &Path) -> String {

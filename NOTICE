@@ -21,9 +21,8 @@ The Ashell configuration parser and validation code in
 - Project: https://github.com/MalpenZibo/ashell
 - Copyright: Simone Camito (Zibo) and contributors
 - License: GPL-3.0-or-later
-- Upstream pin: post-tag snapshot `0.12.1-171-g650887e` (171 commits after
-  tag `0.12.1`; upstream manifest version `0.12.1`), commit
-  `650887e71225320d6602e089dc1d228602e1aee9`
+- Upstream pin: tag `0.12.1` (upstream manifest version `0.12.1`), commit
+  `b5302b1fa813e83036728fdfa782498041a8d545`
 
 The uniform theming backend in `src/desktop-settings-core/theming/` (and its
 CLI/GUI wiring and global iced theme bridge) is adapted from Ursine's theming
@@ -52,6 +51,37 @@ LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR
 OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
 PERFORMANCE OF THIS SOFTWARE.
 
+The Veila configuration schema, layered theme/include validation, and color
+rules in `src/veila-validate/` are adapted from Veila:
+- Project: https://github.com/naurissteins/Veila
+- Copyright: Nauris Steins and contributors
+- License: GPL-3.0-or-later
+- Upstream reference: version `0.6.0`, commit
+  `bce390b5073dd5891b884ae4b7d69cc48523af71`
+- FeralOS package check: `references/feralos-aports/src/veila/APKBUILD`
+
+The Stasis configuration schema and validation logic in
+`src/stasis-validate/` are adapted from Stasis and its RUNE format:
+- Stasis project: https://github.com/saltnpepper97/stasis
+- Stasis copyright: Dustin Pilgrim and contributors
+- Stasis license: GPL-3.0-only
+- FeralOS pin: version `1.6.3`, tag `v1.6.3`, commit
+  `aa1dde4d058fc7476c7d4d266af7bfc422110355`
+- Reference HEAD used for forward-compatible lid/game keys: `1.7.0`, commit
+  `859cad7440a3c6d3590570e1517929d37787604e`
+- RUNE project: https://github.com/saltnpepper97/rune-cfg (GPL-3.0-or-later);
+  Stasis 1.6.3 uses `rune-cfg` `0.5.0`, reference 1.7.0 uses `0.8.0`. The
+  validator implements the needed RUNE subset locally instead of adding the
+  crate dependency graph.
+
+The `stasis-validate` crate and binary are licensed GPL-3.0-only so the Stasis
+derivative retains its upstream terms. It is shipped as a separate validator
+binary, not linked into `desktop-settings` or `dsctl`; this is compatible with
+the GPL-3.0-or-later workspace as a combined distribution because GPLv3-only
+and GPLv3-or-later components may be conveyed together under GPLv3 terms. The
+rest of desktop-settings remains GPL-3.0-or-later. See `UPSTREAM.toml` and
+`docs/validators.md`.
+
 Niri configuration references and the `niri validate` integration target Niri:
 - Project: https://github.com/niri-wm/niri
 - Copyright: Ivan Molodetskikh and contributors
@@ -71,8 +101,11 @@ checkout their licensing is defined by their own packages and lockfiles.
 
 ## Third-party notices
 
-Release artifacts include a compact generated `THIRD-PARTY-NOTICES.md` built
-from the locked Cargo metadata. Full third-party license texts are not vendored
-in this repository; they are available from each upstream package distribution,
+Release artifacts and Nix packages include a compact generated
+`THIRD-PARTY-NOTICES.md` built from the locked Cargo metadata. It records crate
+names, versions, license expressions, author/copyright metadata, and
+repositories. Full third-party license texts are not vendored in this
+repository; they are available from each upstream package distribution,
 licenses are enforced by `cargo deny check licenses`, and dependency metadata
-is recorded in the generated CycloneDX SBOM files.
+is recorded in the generated CycloneDX SBOM files. This remains a documented
+pre-release gap rather than a claim of complete license-text compliance.

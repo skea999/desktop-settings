@@ -1,12 +1,23 @@
 # ashell coverage
 
-Upstream: post-tag snapshot `0.12.1-171-g650887e` (base tag `0.12.1`;
-upstream manifest version `0.12.1`). Status: **complete**.
+Upstream: tag `0.12.1` (upstream manifest version `0.12.1`; commit
+`b5302b1fa813e83036728fdfa782498041a8d545`). Status: **complete**.
 
 Implemented groups: position, layer, region/language, logging, modules,
 custom modules, settings, media player, workspace, window title, system info,
 clock, battery, network, bluetooth, audio, power, updates, tray, keyboard
 layout, idle inhibitor, notification, OSD, clipboard, and custom buttons.
+
+The validator and hand-written `AshellValues` model are synchronized to tag
+`0.12.1`: post-tag-only fields are not part of the schema. Unknown top-level or
+section keys such as `keyboard_locks` and `settings.wifi_password_agent` stay
+warnings so Apply remains lossless; post-tag-only enum values such as
+`Cover`/`CoverAndText` and post-tag-only builtin module style tables such as
+`minimap`/`keyboard_locks` are hard errors. The FeralOS shipped
+`ashell-config/config.toml` is a regression fixture: tag-schema fixes were
+`appearance.bar.surface = "solid"` (named enum, replacing a surface table) and
+`appearance.bar.radius = "lg"` (named radius token with upstream default 16 px,
+replacing `radius = 16`); no other invalid fields were found.
 
 The full-field fixture is read, applied, and passed through `ashell-validate`
 in tests. No known missing field.

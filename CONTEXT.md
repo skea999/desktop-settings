@@ -5,13 +5,15 @@ Use these terms consistently in code, docs, commits, and conversation.
 ## Terms
 
 **Component**
-One configurable program: `ashell` or `niri`. A component has a binary, a
-config path, a parser, a validator, and a UI section.
+One configurable program: `ashell`, `niri`, `greetd`, `ReGreet`, `Veila`,
+`Stasis`, `Raffi`, or `awww`. A component has a binary, a config path, a
+parser, a validator, and a UI section.
 _Avoid_: module, plugin, target.
 
 **Section**
-The navigation entry and editor for one component. A section is hidden when the
-component binary is absent.
+The navigation entry and editor for one component. A section is hidden when
+its required binaries (including a mandatory validator where applicable) are
+absent.
 _Avoid_: tab, page, screen.
 
 **Managed field**
@@ -25,8 +27,9 @@ The exact upstream repository, tag, commit, source path, and sha256 recorded in
 _Avoid_: version, dependency.
 
 **Validator**
-The binary that decides whether a proposed config is acceptable. Ashell uses
-the standalone `ashell-validate` binary. Niri uses `niri validate -c`.
+The binary that decides whether a proposed config is acceptable. Ashell,
+Veila, and Stasis use the standalone `ashell-validate`, `veila-validate`, and
+`stasis-validate` binaries. Niri uses `niri validate -c`.
 _Avoid_: checker, linter.
 
 **Model crate**
@@ -36,8 +39,9 @@ code and no iced code.
 _Avoid_: schema, vendor.
 
 **Validator crate**
-`ashell-validate`: standalone binary. The only crate allowed to contain
-ashell-derived code. It is the upstream PR candidate.
+`ashell-validate`, `veila-validate`, `stasis-validate`: standalone binaries.
+They are the only crates allowed to contain ashell-, Veila-, or Stasis-derived
+code. `ashell-validate` is the upstream PR candidate.
 _Avoid_: library, helper.
 
 **Apply**

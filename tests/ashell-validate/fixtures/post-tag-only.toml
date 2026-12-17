@@ -1,0 +1,7 @@
+# Fields added after ashell tag 0.12.1 are not part of the pinned schema.
+# Unknown keys remain warnings so Apply stays lossless.
+[keyboard_locks]
+caps_lock = "Hidden"
+
+[settings]
+wifi_password_agent = false

@@ -29,9 +29,7 @@ pub(super) fn write_target(
         ThemingTarget::Kitty => kitty(home, snap),
         ThemingTarget::Ghostty => ghostty(home, snap),
         ThemingTarget::Foot => foot(home, snap),
-        ThemingTarget::Wezterm => Ok(Applied::Kept(
-            "wezterm.lua has no safe merge point; colors left to the user (see SPEC)".to_string(),
-        )),
+        ThemingTarget::Wezterm => wezterm(home, snap),
         ThemingTarget::Cava => cava(home, snap),
         ThemingTarget::Galculator => galculator(home, snap),
         ThemingTarget::Electron => electron(home),
@@ -41,83 +39,120 @@ pub(super) fn write_target(
     }
 }
 
-// -- Firefox ---------------------------------------------------------------
+// -- Firefox / Thunderbird -------------------------------------------------
 
-/// Resolve a profile path from `profiles.ini` strictly inside `base` (the
-/// profiles directory, itself under home): absolute paths and `..` escapes
-/// are rejected.
-fn resolve_profile(base: &Path, rel: &str, is_relative: bool) -> Option<PathBuf> {
-    if !is_relative {
+/// Resolve a profile path from `profiles.ini` strictly inside `home` (the
+/// profile root for relative entries, or the user home for absolute entries):
+/// `..` escapes, prefixes, and absolute paths outside home are rejected.
+fn resolve_profile(home: &Path, base: &Path, rel: &str, is_relative: bool) -> Option<PathBuf> {
+    let trimmed = rel.trim();
+    if trimmed.is_empty() {
         return None;
     }
-    let candidate = base.join(rel);
-    let mut depth = 0usize;
-    for component in candidate.components() {
-        match component {
-            Component::Normal(_) => depth += 1,
-            Component::CurDir | Component::RootDir => {}
-            Component::ParentDir | Component::Prefix(_) => return None,
+    if is_relative {
+        let relative = Path::new(trimmed);
+        let mut depth = 0usize;
+        for component in relative.components() {
+            match component {
+                Component::Normal(_) => depth += 1,
+                Component::CurDir => {}
+                Component::ParentDir | Component::RootDir | Component::Prefix(_) => return None,
+            }
         }
+        if depth == 0 {
+            return None;
+        }
+        Some(base.join(relative))
+    } else {
+        let candidate = PathBuf::from(trimmed);
+        if !candidate.is_absolute() || !candidate.starts_with(home) || candidate == home {
+            return None;
+        }
+        for component in candidate.components() {
+            if matches!(component, Component::ParentDir | Component::Prefix(_)) {
+                return None;
+            }
+        }
+        Some(candidate)
     }
-    if depth == 0 {
-        return None;
-    }
-    Some(candidate)
 }
 
-/// Firefox profiles from `profiles.ini` (host + flatpak layouts), parsed
-/// per section so `Path=`/`IsRelative=` order never matters.
-fn firefox_profiles(home: &Path) -> Result<Vec<PathBuf>, ThemingError> {
-    let roots = [
-        home.join(".mozilla/firefox"),
-        home.join(".var/app/org.mozilla.firefox/.mozilla/firefox"),
-    ];
-    let mut profiles = Vec::new();
-    for root in roots {
-        let ini = root.join("profiles.ini");
-        if !ini.is_file() {
+fn flush_profile(
+    home: &Path,
+    base: &Path,
+    path: &mut Option<String>,
+    relative: bool,
+    out: &mut Vec<PathBuf>,
+) {
+    if let Some(value) = path.take()
+        && let Some(resolved) = resolve_profile(home, base, &value, relative)
+        && resolved.is_dir()
+        && !out.contains(&resolved)
+    {
+        out.push(resolved);
+    }
+}
+
+/// Profiles listed in `<root>/profiles.ini`, parsed per section so `Path=` /
+/// `IsRelative=` order never matters.
+fn profiles_from_root(
+    home: &Path,
+    root: &Path,
+    out: &mut Vec<PathBuf>,
+) -> Result<(), ThemingError> {
+    let ini = root.join("profiles.ini");
+    if !ini.is_file() {
+        return Ok(());
+    }
+    let text = read_under_home(home, &ini)?;
+    let mut current_path: Option<String> = None;
+    let mut current_relative = true;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            flush_profile(home, root, &mut current_path, current_relative, out);
+            current_relative = true;
             continue;
         }
-        let text = read_under_home(home, &ini)?;
-        let mut current_path: Option<String> = None;
-        let mut current_relative = true;
-        let flush = |path: &mut Option<String>, relative: bool, out: &mut Vec<PathBuf>| {
-            if let Some(value) = path.take()
-                && let Some(resolved) = resolve_profile(&root, &value, relative)
-                && resolved.is_dir()
-            {
-                out.push(resolved);
-            }
-        };
-        for line in text.lines() {
-            let line = line.trim();
-            if line.starts_with('[') {
-                flush(&mut current_path, current_relative, &mut profiles);
-                current_relative = true;
-                continue;
-            }
-            if let Some(value) = line.strip_prefix("Path=") {
-                current_path = Some(value.trim().to_string());
-            } else if let Some(value) = line.strip_prefix("IsRelative=") {
-                current_relative = value.trim() == "1";
-            }
+        if let Some(value) = line.strip_prefix("Path=") {
+            current_path = Some(value.trim().to_string());
+        } else if let Some(value) = line.strip_prefix("IsRelative=") {
+            current_relative = value.trim() == "1";
         }
-        flush(&mut current_path, current_relative, &mut profiles);
+    }
+    flush_profile(home, root, &mut current_path, current_relative, out);
+    Ok(())
+}
+
+fn firefox_profiles(home: &Path) -> Result<Vec<PathBuf>, ThemingError> {
+    let mut profiles = Vec::new();
+    for root in [
+        home.join(".mozilla/firefox"),
+        home.join(".var/app/org.mozilla.firefox/.mozilla/firefox"),
+    ] {
+        profiles_from_root(home, &root, &mut profiles)?;
     }
     Ok(profiles)
 }
 
-fn firefox(home: &Path, snap: &ThemeSnapshot) -> Result<Applied, ThemingError> {
-    let profiles = firefox_profiles(home)?;
-    if profiles.is_empty() {
-        return Ok(Applied::Kept("no Firefox profile yet; skipped".to_string()));
+fn thunderbird_profiles(home: &Path) -> Result<Vec<PathBuf>, ThemingError> {
+    let mut profiles = Vec::new();
+    for root in [
+        home.join(".thunderbird"),
+        home.join(".var/app/org.mozilla.Thunderbird/.thunderbird"),
+    ] {
+        profiles_from_root(home, &root, &mut profiles)?;
     }
+    Ok(profiles)
+}
+
+fn mozilla_css(snap: &ThemeSnapshot) -> String {
     let c = &snap.colors;
     let scheme = if snap.dark { "dark" } else { "light" };
     let on_primary = contrast_on(&c.primary);
     let css_lines = [
         CSS_MARKER.to_string(),
-        "/* Uniform Firefox colors from the Ashell palette. */".to_string(),
+        "/* Uniform Firefox/Thunderbird colors from the Ashell palette. */".to_string(),
         format!(":root {{ color-scheme: {scheme}; }}"),
         "@-moz-document url-prefix(\"about:\") {".to_string(),
         format!(
@@ -130,8 +165,11 @@ fn firefox(home: &Path, snap: &ThemeSnapshot) -> Result<Applied, ThemingError> {
         format!("    --in-content-border-color: {}; }}", c.outline),
         "}".to_string(),
     ];
-    let css = format!("{}\n", css_lines.join("\n"));
-    let prefs: Vec<(&str, &str)> = vec![
+    format!("{}\n", css_lines.join("\n"))
+}
+
+fn mozilla_prefs(snap: &ThemeSnapshot) -> Vec<(&'static str, &'static str)> {
+    vec![
         (
             "toolkit.legacyUserProfileCustomizations.stylesheets",
             "true",
@@ -141,10 +179,18 @@ fn firefox(home: &Path, snap: &ThemeSnapshot) -> Result<Applied, ThemingError> {
             "browser.theme.content-theme",
             if snap.dark { "0" } else { "1" },
         ),
-    ];
+    ]
+}
+
+fn apply_mozilla_profiles(
+    home: &Path,
+    profiles: &[PathBuf],
+    css: &str,
+    prefs: &[(&str, &str)],
+) -> Result<(usize, usize), ThemingError> {
     let mut touched = 0;
     let mut preserved = 0;
-    for profile in &profiles {
+    for profile in profiles {
         let chrome = profile.join("chrome");
         mkdir_under_home(home, &chrome)?;
         let user_chrome = chrome.join("userChrome.css");
@@ -157,35 +203,78 @@ fn firefox(home: &Path, snap: &ThemeSnapshot) -> Result<Applied, ThemingError> {
         }
         let user_js = profile.join("user.js");
         let existing_js = read_under_home(home, &user_js)?;
-        let merged = merge_user_prefs(&existing_js, &prefs);
+        let merged = merge_user_prefs(&existing_js, prefs);
         write_under_home(home, &user_js, merged.as_bytes())?;
     }
+    Ok((touched, preserved))
+}
+
+fn firefox(home: &Path, snap: &ThemeSnapshot) -> Result<Applied, ThemingError> {
+    let firefox = firefox_profiles(home)?;
+    let thunderbird = thunderbird_profiles(home)?;
+    if firefox.is_empty() && thunderbird.is_empty() {
+        return Ok(Applied::Kept(
+            "no Firefox profile (or Thunderbird profile) yet; skipped".to_string(),
+        ));
+    }
+    let css = mozilla_css(snap);
+    let prefs = mozilla_prefs(snap);
+    let (firefox_touched, firefox_preserved) =
+        apply_mozilla_profiles(home, &firefox, &css, &prefs)?;
+    let (thunderbird_touched, thunderbird_preserved) =
+        apply_mozilla_profiles(home, &thunderbird, &css, &prefs)?;
+    let preserved = firefox_preserved + thunderbird_preserved;
     let note = if preserved > 0 {
         format!(", {preserved} custom userChrome.css preserved")
     } else {
         String::new()
     };
     Ok(Applied::Wrote(format!(
-        "{touched} Firefox profile(s): chrome/userChrome.css + user.js prefs{note}"
+        "{firefox_touched} Firefox profile(s), {thunderbird_touched} Thunderbird profile(s): \
+        chrome/userChrome.css + user.js prefs{note}"
     )))
 }
 
-/// Merge our `user_pref` lines into `user.js`, preserving every other pref.
+/// Merge our `user_pref` lines into `user.js`, preserving every other pref
+/// and comment. Lines inside `//` or `/* ... */` comments are never treated as
+/// active preferences, and an existing inline suffix after `);` is kept.
 fn merge_user_prefs(existing: &str, updates: &[(&str, &str)]) -> String {
     let mut out: Vec<String> = Vec::new();
     let mut matched: Vec<&str> = Vec::new();
     if existing.trim().is_empty() {
         out.push(format!("/* {MARKER} */"));
     } else {
+        let mut in_block = false;
         for line in existing.lines() {
+            let trimmed = line.trim_start();
+            if in_block {
+                if trimmed.contains("*/") {
+                    in_block = false;
+                }
+                out.push(line.to_string());
+                continue;
+            }
+            if trimmed.starts_with("/*") {
+                if !trimmed.contains("*/") {
+                    in_block = true;
+                }
+                out.push(line.to_string());
+                continue;
+            }
             let mut replaced = false;
-            for &(key, value) in updates {
-                let needle = format!("user_pref(\"{key}\"");
-                if line.contains(&needle) {
-                    out.push(format!("user_pref(\"{key}\", {value});"));
-                    matched.push(key);
-                    replaced = true;
-                    break;
+            if !trimmed.starts_with("//") {
+                for &(key, value) in updates {
+                    let needle = format!("user_pref(\"{key}\"");
+                    if trimmed.starts_with(&needle) {
+                        let indent = &line[..line.len() - trimmed.len()];
+                        let suffix = trimmed
+                            .find(");")
+                            .map_or("", |end| trimmed.get(end + 2..).unwrap_or(""));
+                        out.push(format!("{indent}user_pref(\"{key}\", {value});{suffix}"));
+                        matched.push(key);
+                        replaced = true;
+                        break;
+                    }
                 }
             }
             if !replaced {
@@ -365,11 +454,11 @@ fn alacritty(home: &Path, snap: &ThemeSnapshot) -> Result<Applied, ThemingError>
 }
 
 /// Derived terminal accents shared by the terminal writers.
-struct TerminalAccents {
-    selected: String,
-    magenta: String,
-    cyan: String,
-    dim: String,
+pub(super) struct TerminalAccents {
+    pub(super) selected: String,
+    pub(super) magenta: String,
+    pub(super) cyan: String,
+    pub(super) dim: String,
 }
 
 fn terminal_accents(snap: &ThemeSnapshot) -> TerminalAccents {
@@ -380,6 +469,33 @@ fn terminal_accents(snap: &ThemeSnapshot) -> TerminalAccents {
         cyan: mix(&c.primary, &c.success, 0.5),
         dim: mix(&c.background, &c.foreground, 0.3),
     }
+}
+
+/// Terminal ANSI normal + bright palette derived from the snapshot.
+pub(super) fn ansi_palette(snap: &ThemeSnapshot) -> ([String; 8], [String; 8]) {
+    let c = &snap.colors;
+    let accents = terminal_accents(snap);
+    let normal = [
+        c.background.clone(),
+        c.error.clone(),
+        c.success.clone(),
+        c.warning.clone(),
+        c.primary.clone(),
+        accents.magenta,
+        accents.cyan,
+        c.foreground.clone(),
+    ];
+    let bright = [
+        accents.dim,
+        normal[1].clone(),
+        normal[2].clone(),
+        normal[3].clone(),
+        normal[4].clone(),
+        normal[5].clone(),
+        normal[6].clone(),
+        normal[7].clone(),
+    ];
+    (normal, bright)
 }
 
 fn alacritty_colors(snap: &ThemeSnapshot) -> String {
@@ -494,6 +610,101 @@ fn kitty(home: &Path, snap: &ThemeSnapshot) -> Result<Applied, ThemingError> {
     Ok(Applied::Wrote(
         "kitty: desktop-settings-theme.conf written + included".to_string(),
     ))
+}
+
+/// WezTerm: write a complete config only when no user config exists yet;
+/// any foreign config (host, XDG, or `~/.wezterm.lua`) stays untouched.
+fn wezterm(home: &Path, snap: &ThemeSnapshot) -> Result<Applied, ThemingError> {
+    const LUA_MARKER: &str = "-- Written by desktop-settings (uniform theming)";
+    let default_path = home.join(".config/wezterm/wezterm.lua");
+    if let Some(env_path) = std::env::var_os("WEZTERM_CONFIG_FILE")
+        && !env_path.is_empty()
+    {
+        return Ok(Applied::Kept(format!(
+            "existing WezTerm config preserved: {}",
+            PathBuf::from(env_path).display()
+        )));
+    }
+    if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
+        let xdg = PathBuf::from(xdg);
+        if xdg.is_absolute() {
+            let candidate = xdg.join("wezterm/wezterm.lua");
+            if candidate != default_path && std::fs::symlink_metadata(&candidate).is_ok() {
+                return Ok(Applied::Kept(format!(
+                    "existing WezTerm config preserved: {}",
+                    candidate.display()
+                )));
+            }
+        }
+    }
+    let root_config = home.join(".wezterm.lua");
+    if std::fs::symlink_metadata(&root_config).is_ok() {
+        return Ok(Applied::Kept(
+            "existing ~/.wezterm.lua preserved".to_string(),
+        ));
+    }
+    let existing = read_under_home(home, &default_path)?;
+    let exists = std::fs::symlink_metadata(&default_path).is_ok();
+    if exists && !existing.contains(LUA_MARKER) {
+        return Ok(Applied::Kept(format!(
+            "existing WezTerm config preserved: {}",
+            default_path.display()
+        )));
+    }
+    let content = wezterm_lua(snap, LUA_MARKER);
+    write_under_home(home, &default_path, content.as_bytes())?;
+    Ok(Applied::Wrote("wezterm.lua: colors written".to_string()))
+}
+
+pub(super) fn escape_lua_single(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '\'' => out.push_str("\\'"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            ctrl if ctrl.is_control() => out.push_str(&format!("\\{:03}", u32::from(ctrl))),
+            normal => out.push(normal),
+        }
+    }
+    out
+}
+
+fn wezterm_lua(snap: &ThemeSnapshot, marker: &str) -> String {
+    let c = &snap.colors;
+    let accents = terminal_accents(snap);
+    let (normal, bright) = ansi_palette(snap);
+    let lua = escape_lua_single;
+    let mut lines = vec![
+        marker.to_string(),
+        "local wezterm = require 'wezterm'".to_string(),
+        "return {".to_string(),
+        "  colors = {".to_string(),
+        format!("    background = '{}',", lua(&c.background)),
+        format!("    foreground = '{}',", lua(&c.foreground)),
+        format!("    cursor_bg = '{}',", lua(&c.primary)),
+        format!("    cursor_fg = '{}',", lua(&c.background)),
+        format!("    cursor_border = '{}',", lua(&c.primary)),
+        format!("    selection_bg = '{}',", lua(&accents.selected)),
+        format!("    selection_fg = '{}',", lua(&c.foreground)),
+        format!("    scrollbar_thumb = '{}',", lua(&accents.dim)),
+        format!("    split = '{}',", lua(&c.outline)),
+        "    ansi = {".to_string(),
+    ];
+    for color in &normal {
+        lines.push(format!("      '{}',", lua(color)));
+    }
+    lines.push("    },".to_string());
+    lines.push("    brights = {".to_string());
+    for color in &bright {
+        lines.push(format!("      '{}',", lua(color)));
+    }
+    lines.push("    },".to_string());
+    lines.push("  },".to_string());
+    lines.push("}".to_string());
+    format!("{}\n", lines.join("\n"))
 }
 
 /// Ghostty: marked block in `~/.config/ghostty/config`.
@@ -638,7 +849,7 @@ fn galculator(home: &Path, snap: &ThemeSnapshot) -> Result<Applied, ThemingError
         .iter()
         .map(|(key, value)| (*key, value.as_str()))
         .collect();
-    let merged = merge_ini(&existing, "general", &refs);
+    let merged = merge_ini(&existing, "general", &refs)?;
     write_under_home(home, &path, merged.as_bytes())?;
     Ok(Applied::Wrote(
         "galculator display colors from Ashell palette".to_string(),
@@ -646,26 +857,141 @@ fn galculator(home: &Path, snap: &ThemeSnapshot) -> Result<Applied, ThemingError
 }
 
 /// Electron: keep Chromium on GTK4 so the GTK layers drive its colors.
+/// Also covers the flatpak Logseq app when its config directory exists.
 fn electron(home: &Path) -> Result<Applied, ThemingError> {
-    let path = home.join(".config/electron-flags.conf");
-    let existing = read_under_home(home, &path)?;
-    if existing
-        .lines()
-        .any(|line| line.trim() == "--gtk-version=4")
-    {
+    let mut paths = vec![home.join(".config/electron-flags.conf")];
+    if home.join(".var/app/com.logseq.Logseq").is_dir() {
+        paths.push(home.join(".var/app/com.logseq.Logseq/config/electron-flags.conf"));
+    }
+    let mut wrote = false;
+    for path in &paths {
+        let existing = read_under_home(home, path)?;
+        if existing
+            .lines()
+            .any(|line| line.trim() == "--gtk-version=4")
+        {
+            continue;
+        }
+        let mut text = existing;
+        if !text.is_empty() && !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text.push_str(&format!("{MARKER}\n--gtk-version=4\n"));
+        write_under_home(home, path, text.as_bytes())?;
+        wrote = true;
+    }
+    if !wrote {
         return Ok(Applied::Kept(
             "electron-flags.conf already requests GTK4".to_string(),
         ));
     }
-    let mut text = existing;
-    if !text.is_empty() && !text.ends_with('\n') {
-        text.push('\n');
+    if paths.len() > 1 {
+        Ok(Applied::Wrote(
+            "electron-flags.conf: --gtk-version=4 appended (+ Logseq flatpak)".to_string(),
+        ))
+    } else {
+        Ok(Applied::Wrote(
+            "electron-flags.conf: --gtk-version=4 appended".to_string(),
+        ))
     }
-    text.push_str(&format!("{MARKER}\n--gtk-version=4\n"));
-    write_under_home(home, &path, text.as_bytes())?;
+}
+
+// -- OBS Studio ------------------------------------------------------------
+
+const OBS_THEME_ID: &str = "com.desktop-settings.ashell";
+
+/// OBS Studio: marker-owned `.ovt` variant extending the bundled Yami base,
+/// selected through `user.ini` `[Appearance] Theme=<id>`.
+pub(super) fn obs(home: &Path, snap: &ThemeSnapshot) -> Result<Applied, ThemingError> {
+    let obs_dir = home.join(".config/obs-studio");
+    if !obs_dir.is_dir() {
+        return Ok(Applied::Kept(
+            "OBS Studio config dir absent; skipped".to_string(),
+        ));
+    }
+    let themes_dir = obs_dir.join("themes");
+    mkdir_under_home(home, &themes_dir)?;
+    let theme_path = themes_dir.join("desktop-settings.ovt");
+    let existing_theme = read_under_home(home, &theme_path)?;
+    if std::fs::symlink_metadata(&theme_path).is_ok() && !existing_theme.contains(CSS_MARKER) {
+        return Ok(Applied::Kept(
+            "foreign OBS theme file preserved (no marker)".to_string(),
+        ));
+    }
+    write_under_home(home, &theme_path, obs_theme(snap).as_bytes())?;
+    let ini_path = obs_dir.join("user.ini");
+    let existing_ini = read_under_home(home, &ini_path)?;
+    let merged = merge_ini(&existing_ini, "Appearance", &[("Theme", OBS_THEME_ID)])?;
+    write_under_home(home, &ini_path, merged.as_bytes())?;
     Ok(Applied::Wrote(
-        "electron-flags.conf: --gtk-version=4 appended".to_string(),
+        "OBS Studio theme variant + user.ini [Appearance] Theme".to_string(),
     ))
+}
+
+fn obs_theme(snap: &ThemeSnapshot) -> String {
+    let c = &snap.colors;
+    let bg = c.background.as_str();
+    let fg = c.foreground.as_str();
+    let primary = c.primary.as_str();
+    let mut vars: Vec<(String, String)> = vec![
+        ("--bg_window".to_string(), bg.to_string()),
+        ("--bg_base".to_string(), c.surface.clone()),
+        ("--bg_preview".to_string(), mix(bg, fg, 0.04)),
+        ("--primary".to_string(), primary.to_string()),
+        ("--primary_light".to_string(), mix(primary, fg, 0.20)),
+        ("--primary_lighter".to_string(), mix(primary, fg, 0.35)),
+        ("--primary_dark".to_string(), mix(primary, bg, 0.20)),
+        ("--primary_darker".to_string(), mix(primary, bg, 0.35)),
+        ("--text".to_string(), fg.to_string()),
+        ("--text_light".to_string(), fg.to_string()),
+        ("--text_muted".to_string(), c.muted.clone()),
+        ("--text_disabled".to_string(), c.muted.clone()),
+        ("--text_inactive".to_string(), fg.to_string()),
+        ("--border_color".to_string(), c.outline.clone()),
+        ("--grey1".to_string(), mix(bg, fg, 0.55)),
+        ("--grey2".to_string(), mix(bg, fg, 0.45)),
+        ("--grey3".to_string(), mix(bg, fg, 0.36)),
+        ("--grey4".to_string(), mix(bg, fg, 0.27)),
+        ("--grey5".to_string(), mix(bg, fg, 0.20)),
+        ("--grey6".to_string(), c.surface.clone()),
+        ("--grey7".to_string(), bg.to_string()),
+        ("--grey8".to_string(), mix(bg, "#000000", 0.25)),
+    ];
+    let families = [
+        ("blue", primary.to_string()),
+        ("red", c.error.clone()),
+        ("green", c.success.clone()),
+        ("yellow", c.warning.clone()),
+        ("pink", mix(primary, &c.error, 0.5)),
+        ("teal", mix(primary, &c.success, 0.5)),
+        ("purple", mix(primary, &c.error, 0.75)),
+    ];
+    for (name, base) in families {
+        for step in 1..=6_u8 {
+            #[allow(clippy::cast_precision_loss)] // 0..=5 shade index
+            let weight = f64::from(step - 1) * 0.12;
+            vars.push((format!("--{name}{step}"), mix(&base, bg, weight)));
+        }
+    }
+    let dark = if snap.dark { "true" } else { "false" };
+    let mut lines = vec![
+        CSS_MARKER.to_string(),
+        String::new(),
+        "@OBSThemeMeta {".to_string(),
+        format!("    name: 'desktop-settings ({})';", snap.source.as_str()),
+        format!("    id: '{OBS_THEME_ID}';"),
+        "    extends: 'com.obsproject.Yami';".to_string(),
+        "    author: 'desktop-settings';".to_string(),
+        format!("    dark: '{dark}';"),
+        "}".to_string(),
+        String::new(),
+        "@OBSThemeVars {".to_string(),
+    ];
+    for (name, value) in vars {
+        lines.push(format!("    {name}: {value};"));
+    }
+    lines.push("}".to_string());
+    format!("{}\n", lines.join("\n"))
 }
 
 /// Hex without the leading `#` (foot/cava color syntax).

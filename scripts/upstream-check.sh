@@ -131,7 +131,6 @@ ashell_commit=$(value ashell commit)
 ashell_path=$(value ashell source)
 ashell_sha=$(value ashell sha256)
 ashell_tag=$(value ashell tag)
-ashell_snapshot=$(value ashell snapshot)
 ashell_parser=$(value ashell parser)
 check_file ashell "${ashell_repo#https://github.com/}" \
   "$ashell_commit" "$ashell_path" "$ashell_sha"
@@ -155,7 +154,7 @@ check_file niri "${niri_repo#https://github.com/}" \
 step "newer upstream releases (advisory)"
 ashell_latest=$(latest_tag MalpenZibo/ashell || true)
 niri_latest=$(latest_tag niri-wm/niri || true)
-[ -n "$ashell_latest" ] && echo "ashell latest release: $ashell_latest (pinned snapshot ${ashell_snapshot:-$ashell_tag}; base tag $ashell_tag)"
+[ -n "$ashell_latest" ] && echo "ashell latest release: $ashell_latest (pinned tag $ashell_tag)"
 [ -n "$niri_latest" ] && echo "niri latest release: $niri_latest (pinned $niri_tag)"
 
 printf '\n==> upstream-check: %s\n' "$([ "$STATUS" -eq 0 ] && echo PASS || echo FAIL)"

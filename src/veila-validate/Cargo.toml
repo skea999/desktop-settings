@@ -1,0 +1,40 @@
+[package]
+name = "veila-validate"
+description = "Standalone Veila configuration validator"
+keywords = [ "veila", "configuration", "validator" ]
+categories = [ "command-line-utilities" ]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[lib]
+name = "veila_validate"
+path = "lib.rs"
+
+[[bin]]
+name = "veila-validate"
+path = "main.rs"
+
+[[test]]
+name = "parser"
+path = "../../tests/veila-validate/parser.rs"
+
+[[test]]
+name = "fixtures"
+path = "../../tests/veila-validate/fixtures.rs"
+
+[[test]]
+name = "cli"
+path = "../../tests/veila-validate/cli.rs"
+
+[dependencies]
+libc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+
+[lints]
+workspace = true

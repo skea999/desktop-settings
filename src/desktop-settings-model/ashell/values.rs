@@ -1,5 +1,4 @@
-//! Typed Ashell values covering the pinned `0.12.1-171-g650887e`
-//! `config.toml` surface.
+//! Typed Ashell values covering the pinned `0.12.1` `config.toml` surface.
 
 use std::collections::BTreeMap;
 
@@ -43,8 +42,6 @@ pub struct AshellValues {
     pub window_title: Option<WindowTitle>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keyboard_layout: Option<KeyboardLayout>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub keyboard_locks: Option<KeyboardLocks>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub system_info: Option<SystemInfo>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -162,17 +159,6 @@ pub struct WindowTitle {
 pub struct KeyboardLayout {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub labels: Option<BTreeMap<String, String>>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct KeyboardLocks {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub caps_lock: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub num_lock: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub scroll_lock: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -334,8 +320,6 @@ pub struct Settings {
     pub network_indicator_format: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub network_backend: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub wifi_password_agent: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bluetooth_indicator_format: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

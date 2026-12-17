@@ -1,17 +1,17 @@
 # desktop-settings — Product Specification
 
-**Status:** implemented; v0.65.0 released
-**Version:** 0.65.0
+**Status:** implemented; v0.66.0 released
+**Version:** 0.66.0
 **Date:** 2026-12-16
 **Intent:** [`docs/intent/desktop-settings.md`](intent/desktop-settings.md)
 **Plan:** [`docs/TASKS.md`](TASKS.md)
 
 ## 1. Vision
 
-A small, reliable desktop application that edits the configuration of ashell
-and Niri without a daemon. It behaves like a native settings app: open a window,
-change values, review validation, press Apply. Files remain human-editable
-TOML and KDL.
+A small, reliable desktop application that edits the configuration of ashell,
+Niri, and the additional FeralOS desktop integrations without a daemon. It
+behaves like a native settings app: open a window, change values, review
+validation, press Apply. Files remain human-editable TOML, KDL, RUNE, and YAML.
 
 ## 2. Users
 
@@ -23,9 +23,8 @@ TOML and KDL.
 
 ## 3. Goals
 
-1. Full configuration coverage for the pinned ashell snapshot
-   `0.12.1-171-g650887e` (base tag `0.12.1`; upstream manifest version
-   `0.12.1`).
+1. Full configuration coverage for pinned ashell tag `0.12.1` (upstream
+   manifest version `0.12.1`).
 2. Ursine-parity Niri coverage for the managed subset.
 3. Hide a component section when its binary is absent from `PATH`.
 4. Lossless edits: comments, ordering, includes, and unknown keys survive.
@@ -51,28 +50,31 @@ TOML and KDL.
 ### 5.1 Startup and detection
 
 - **DS-001** The app opens one main window titled `Desktop Settings`.
-- **DS-002** On startup, detect `ashell`, `ashell-validate`, and `niri` by
-  looking for executable files on `PATH`. The detection can be refreshed
-  manually.
+- **DS-002** On startup, detect `ashell`, `ashell-validate`, `niri`,
+  `greetd`, `regreet`, `veila`, `veila-validate`, `stasis`,
+  `stasis-validate`, `raffi`, and `awww` by looking for executable files on
+  `PATH`. The detection can be refreshed manually.
 - **DS-003** The Ashell section is absent unless **both** `ashell` and
-  `ashell-validate` are found. A missing validator hides the section exactly
-  like a missing component.
+  `ashell-validate` are found. Veila requires `veila` plus `veila-validate`;
+  Stasis requires `stasis` plus `stasis-validate`. A missing validator hides
+  the section exactly like a missing component and fails validation/apply
+  closed.
 - **DS-004** If `niri` is not found, the Niri section is absent from the
   navigation and no Niri editor is reachable.
 - **DS-005** If neither binary is found, the main window shows a single empty
   state listing the searched commands and a Refresh action.
 - **DS-006** Config-file existence never enables a section. A binary with no
   config file enables the section and offers to create the config.
-- **DS-007** The About window shows the detected binary paths and versions, the
-  pinned ashell schema version, and the supported Niri range.
+- **DS-007** The About window shows the detected binary and validator paths,
+  the pinned ashell, Veila, and Stasis schema versions, and the supported Niri
+  range.
 
 ### 5.2 Ashell editor
 
-- **DS-010** Cover every field in the pinned ashell snapshot
-  `0.12.1-171-g650887e` (base tag `0.12.1`; upstream manifest version
-  `0.12.1`) `config.toml` through the hand-written typed model
+- **DS-010** Cover every field in the pinned ashell tag `0.12.1` (upstream
+  manifest version `0.12.1`) `config.toml` through the hand-written typed model
   `AshellValues`: general options, logging, module layout, custom modules,
-  updates, workspaces, window title, keyboard layout and locks, system info,
+  updates, workspaces, window title, keyboard layout, system info,
   notifications, tray, tempo, settings, appearance, media player, animations,
   OSD, and `enable_esc_key`.
 - **DS-011** Load `~/.config/ashell/config.toml` by default. A missing file
@@ -175,10 +177,9 @@ TOML and KDL.
 
 ### 5.7 Upstream maintenance
 
-- **DS-060** Pin ashell post-tag snapshot `0.12.1-171-g650887e` (171 commits
-  after base tag `0.12.1`; upstream manifest version `0.12.1`) and Niri
-  `25.11`. Record repository, tag, snapshot, commit, source path, and sha256
-  in `UPSTREAM.toml`.
+- **DS-060** Pin ashell tag `0.12.1` (upstream manifest version `0.12.1`) and
+  Niri `25.11`. Record repository, tag, commit, source path, and sha256 in
+  `UPSTREAM.toml`.
 - **DS-061** Ashell-derived code lives only in the `ashell-validate` crate. Its
   parser module stays close to upstream `config.rs`, so the future upstream PR
   is a minimal diff. The GUI and the model crate never contain ashell-derived
@@ -222,14 +223,15 @@ TOML and KDL.
   colors incl. derived secondary/surface/outline/muted, fonts, weight, scale,
   dark/light, corner radius, workspace colors). Invalid colors, labels,
   weights, scales, or radius tokens fail snapshot creation.
-- **DS-086** Propagation writes target GTK3/4/2, Qt5/6, KDE, Flatpak,
-  environment.d, Portal, Firefox, VSCodium/Code, Alacritty, Kitty, Ghostty,
-  Foot, Cava, Electron, and galculator with marker-protected atomic writes,
-  five-backup rotation, `0600` new files, per-target reports, and a three-button
-  minimize toggle. Wezterm is intentionally report-only (`wezterm.lua` has no
-  safe merge point); COSMIC is intentionally unavailable/skipped because
-  `cosmic-config`/`cosmic-theme` are git-only dependencies disallowed by
-  `deny.toml`. The Ashell config and shell config are never modified.
+- **DS-086** Propagation writes target GTK3/4/2, Qt5/6 (including OBS Studio
+  themes), KDE/Konsole, Flatpak, COSMIC (direct RON config), environment.d,
+  Portal, Firefox/Thunderbird, VSCodium/Code, Alacritty, Kitty, Ghostty, Foot,
+  Wezterm (safe generated config only when no user config exists), Cava,
+  Electron (including Flatpak Logseq), and galculator with marker-protected
+  atomic writes, backup rotation, `0600` new files, per-target reports, and a
+  three-button minimize toggle. Existing LibreOffice
+  `registrymodifications.xcu` is preserved untouched with a no-safe-merge note
+  (deferred). The Ashell config and shell config are never modified.
 - **DS-087** The GUI Theming section is visible only when the Ashell component
   is detected (`ashell` plus `ashell-validate`) and resolves the config path
   through `ConfigPaths` overrides. Missing configs show an inactive state;
@@ -247,21 +249,25 @@ TOML and KDL.
   styles stay readable. Unavailable or invalid snapshots use `Theme::Dark`.
 - **DS-089** `dsctl theming` provides CLI parity: `status [--config PATH]
   [--json]`, `show [--config PATH] [--json]`, and `apply [--config PATH]
-  [--json] [--show-minimize true|false] [--no-minimize]`. All commands resolve
+  [--json] [--show-minimize true|false] [--no-minimize]`. All commands require
+  the Ashell component (`ashell` plus `ashell-validate`) like the GUI, resolve
   HOME and `ConfigPaths` with the optional Ashell override, print per-target
   availability/report rows, and serialize typed JSON. Invalid palette/parse/
-  config/HOME errors exit `2`; failed target results exit `1`; written/skipped
-  results exit `0`.
+  config/HOME/missing-component errors exit `2`; failed target results exit `1`;
+  written/skipped results exit `0`.
 - **DS-090** Theming writes stay strictly under the validated absolute
-  non-root `HOME`, reject symlinks and `..` in parent components, and require
+  non-root `HOME` (rejecting `/`, canonical `/`, and non-normal components),
+  reject symlinks and `..` in parent components, validate/normalize snapshot
+  colors and labels at the public apply boundary, escape target syntax
+  (Wezterm Lua, RON) and reject newline/`=` in INI/env values, and require
   explicit confirmation in the GUI. Tests use temp homes and never write host
   `/tmp` or outside the workspace.
 - **DS-091** Theming labels, target names, statuses, report outcomes, notices,
   and confirmation strings exist in both `en-US` and `it-IT` catalogs with
   key-parity tests.
 - **DS-092** The theming backend and its palette/theme integration retain the
-  Ursine ISC attribution in `NOTICE` and `UPSTREAM.toml`, including the
-  intentional COSMIC and Wezterm limits.
+  Ursine ISC attribution in `NOTICE` and `UPSTREAM.toml`; the COSMIC writer is
+  a local hand-written RON schema with no added git dependencies.
 
 ## 6. Safety Requirements
 
@@ -292,11 +298,49 @@ TOML and KDL.
   `dsctl item … update --data` keeps partial per-item merging; repeatable
   `--clear <KEY>` removes top-level item keys (used for Niri recent-window
   `hotkey_overlay_title` absent/null/string parity).
-- **DS-084** `dsctl awww --image` validates and persists the Niri startup entry
-  before running `awww img`. Validation or external-change failures abort
-  before the runtime update; runtime updates still run when the config already
-  records the image, and runtime failures after persistence report the partial
-  state clearly.
+- **DS-084** Legacy `dsctl awww --image` is opt-in (`DESKTOP_SETTINGS_LEGACY_AWWW=1`):
+  it validates and persists the Niri startup entry before running `awww img`.
+  Validation or external-change failures abort before the runtime update;
+  runtime updates still run when the config already records the image, and
+  runtime failures after persistence report the partial state clearly. Without
+  the opt-in, legacy detection, GUI section, and `dsctl awww` behave as if
+  `awww` were absent and `dsctl awww` refuses with a clear opt-in message.
+- **DS-094** Veila validation runs the standalone `veila-validate` binary
+  (schema `0.6.0`) on a private temporary copy with the original config
+  directory passed as the base for relative includes and user themes. Unknown
+  keys are warnings; malformed TOML, types, colors, enums, idle bounds, invalid
+  theme names, and invalid existing included files block Apply; missing include
+  files are ignored like upstream load semantics. Theme/include targets are
+  confined to canonical paths under the config root (including symlink and
+  traversal rejection; absolute external includes rejected), capped at 64 entries and
+  4 MiB cumulative bytes with deduplicated canonical paths, opened
+  non-blocking (`O_NONBLOCK|O_CLOEXEC`, layers also `O_NOFOLLOW`) before
+  regular/size checks, and included values are not echoed in errors.
+  `dsctl show|validate|set|item|apply` and GUI Validate/Apply use the subprocess
+  validator; missing validators/components fail closed.
+- **DS-095** Stasis validation runs the standalone `stasis-validate` binary
+  (FeralOS schema `1.6.3`, forward-compatible with reference `1.7.0` lid/game
+  keys) on a private temporary copy. Malformed RUNE, unknown keys/action
+  fields, wrong types, invalid regexes, bad indentation, duplicate or unclosed
+  blocks, missing `default`, invalid modes, empty profiles/containers,
+  fieldless action blocks, and excessive value/block/variable nesting (limit
+  64) block Apply; duplicate detection uses linear sets, resolved `$env` values
+  are not echoed in diagnostics, and the main path opens non-blocking with
+  `O_NONBLOCK|O_CLOEXEC` plus `fstat` regular/size checks. `dsctl
+  show|validate|set|item|apply` and GUI Validate/Apply use the subprocess
+  validator; missing validators/components fail closed.
+- **DS-093** FeralOS awww session is the default awww flow: detection is
+  `awww` on `PATH` without requiring Niri or legacy markers; the GUI section
+  provides image input/picker (resetting directory/entries and stale errors on
+  open), confirmation, pending/error/notice states, and a worker that runs only
+  `awww img -- <canonical path>` without editing Niri config or startup entries.
+  After success it ensures the parent (`0700`) and empty
+  `~/.config/wayle/.wallpaper-seeded` seed-guard marker (`0600`, opened
+  `O_NOFOLLOW|O_CREAT|O_APPEND`, checked regular via `fstat`) and surfaces
+  marker errors; HOME must be absolute with only normal components and must not
+  be/canonicalize to `/`. CLI parity is `dsctl awww-session --image PATH
+  [--json]` with validation, runtime errors, marker creation/failure, and exit
+  codes.
 - **DS-079** Privileged helper uploads use a private `0700` directory with
   `0600` files, opened with `O_NOFOLLOW` and checked by `fstat` for regular
   file, owner, and 1 MiB cap. The helper requires a valid `PKEXEC_UID` and
@@ -314,18 +358,20 @@ TOML and KDL.
 
 ### 7.1 Shape
 
-Cargo workspace with six crates and three shipped binaries. Split by
+Cargo workspace with eight crates and five shipped binaries. Split by
 responsibility: `core` is framework-agnostic, GUI and CLI are thin adapters.
 See [ADR 0004](adr/0004-validator-and-model-workspace.md).
 
 | Crate | Kind | Ships | Contains |
 |-------|------|-------|----------|
 | `desktop-settings-gui` | lib + thin bin `desktop-settings` | GUI binary | iced UI, app state, Ashell-derived global theme |
-| `desktop-settings-cli` | lib + thin bin `dsctl` | headless CLI | detect, show, validate, set, apply, reset, preferences, about, per-item item, theming status/show/apply |
+| `desktop-settings-cli` | lib + thin bin `dsctl` | headless CLI | detect, show, validate, set, apply, reset, preferences, about, per-item item, awww-session, opt-in awww, theming status/show/apply |
 | `desktop-settings-core` | library only | nothing | detection, paths, prefs, validation orchestration, backup/atomic/apply pipeline, uniform theming snapshot/targets/writers |
 | `desktop-settings-model` | library only | nothing | hand-written typed models + lossless readers/appliers |
 | `desktop-settings-i18n` | library only | nothing | Fluent catalogs + loader |
 | `ashell-validate` | lib + thin bin `ashell-validate` | validator CLI | ashell-derived schema + validation (PR candidate) |
+| `veila-validate` | lib + thin bin `veila-validate` | validator CLI | Veila-derived schema, layering, color/enum/idle validation |
+| `stasis-validate` | lib + thin bin `stasis-validate` | validator CLI | Stasis-derived RUNE schema/parser (GPL-3.0-only crate) |
 
 Dependency direction (one-way, no cycles):
 
@@ -333,7 +379,7 @@ Dependency direction (one-way, no cycles):
 gui -> core -> model
 cli -> core -> model
 gui, cli -> i18n
-ashell-validate: standalone, depends on nothing of ours
+ashell-validate, veila-validate, stasis-validate: standalone, depend on nothing of ours
 ```
 
 Crate roots live under `src/<crate>/`: each crate holds `Cargo.toml` and its
@@ -357,10 +403,10 @@ src/
 ├── desktop-settings-core/       # framework-agnostic logic
 │   ├── Cargo.toml
 │   ├── lib.rs
-│   ├── detect.rs                # binary detection (ashell, ashell-validate, niri)
+│   ├── detect.rs                # binary/validator detection
 │   ├── paths.rs                 # config path resolution + overrides
 │   ├── prefs.rs                 # app preferences file
-│   ├── validate.rs              # subprocess wrappers: ashell-validate, niri validate
+│   ├── validate.rs              # subprocess wrappers: validator binaries, niri validate
 │   ├── theming/                 # Ashell palette snapshot + target writers (Ursine-derived)
 │   └── fs/                      # atomic write, backup rotation, conflict guards
 ├── desktop-settings-model/      # typed models + lossless readers/appliers
@@ -373,12 +419,26 @@ src/
 │   ├── Cargo.toml
 │   ├── lib.rs
 │   └── locales/                 # en-US, it-IT (include_str!, compiled in)
-└── ashell-validate/             # validator crate (ashell-derived code lives here only)
+├── ashell-validate/             # validator crate (ashell-derived code lives here only)
+│   ├── Cargo.toml
+│   ├── lib.rs                   # exposes parse_and_validate + report types
+│   ├── main.rs                  # thin CLI: <path> [--json], exit codes
+│   ├── config.rs                # pinned ashell tag schema + validation, no GUI deps
+│   └── report.rs                # ValidationReport, JSON types
+├── veila-validate/              # Veila-derived validator crate
+│   ├── Cargo.toml
+│   ├── lib.rs
+│   ├── main.rs                  # <path> [--json] [--base-dir DIR]
+│   ├── schema.rs                # typed schema + unknown-key warnings
+│   ├── validate.rs              # theme/include layering + semantic checks
+│   ├── color.rs                 # upstream color syntax
+│   └── report.rs
+└── stasis-validate/             # Stasis-derived validator crate (GPL-3.0-only)
     ├── Cargo.toml
-    ├── lib.rs                   # exposes parse_and_validate + report types
-    ├── main.rs                  # thin CLI: <path> [--json], exit codes
-    ├── config.rs                # pinned ashell snapshot schema + validation, no GUI deps
-    └── report.rs                # ValidationReport, JSON types
+    ├── lib.rs
+    ├── main.rs                  # <path> [--json]
+    ├── rune.rs                  # strict RUNE subset parser + schema
+    └── report.rs
 ```
 
 Tests never live under `src/<crate>/`. Crate roots contain compiled code and
@@ -403,11 +463,21 @@ tests/
 │   ├── sync.rs             # model <-> ashell-validate sync tests
 │   └── fixtures/
 │       └── niri/*.kdl
+├── veila-validate/
+│   ├── parser.rs           # schema/semantic tests (crate: veila-validate)
+│   ├── fixtures.rs         # fixture checks
+│   ├── cli.rs              # exit codes, JSON report, bounds
+│   └── fixtures/           # valid/invalid Veila TOML + layers
+├── stasis-validate/
+│   ├── parser.rs           # RUNE/schema tests (crate: stasis-validate)
+│   ├── fixtures.rs         # FeralOS/upstream/lid-grace fixtures
+│   ├── cli.rs              # exit codes, JSON report, bounds
+│   └── fixtures/           # valid/invalid RUNE
 ├── desktop-settings-core/
 │   ├── detect.rs           # detection matrix (crate: desktop-settings-core)
 │   ├── pipeline.rs         # backup/atomic/conflict tests
 │   ├── validate.rs         # subprocess orchestration with fake binaries
-│   └── fixtures/fake-bin/  # fake ashell-validate / niri executables
+│   └── fixtures/fake-bin/  # fake validator / niri executables
 ├── desktop-settings-cli/
 │   └── cli.rs              # dsctl commands (crate: desktop-settings-cli)
 └── desktop-settings-gui/
@@ -431,14 +501,27 @@ Each crate declares its tests with `[[test]] name = "..." path =
 ### 7.3 Ashell integration
 
 - `src/ashell-validate` owns the ashell schema and validation derived from
-  the pinned ashell post-tag snapshot `0.12.1-171-g650887e` (base tag
-  `0.12.1`; upstream manifest version `0.12.1`) `config.rs`.
+  the pinned ashell tag `0.12.1` (upstream manifest version `0.12.1`)
+  `config.rs`.
 - The validator runs as a subprocess on any proposed file; exit `1` blocks
   Apply.
 - `desktop-settings-model` holds hand-written `AshellValues` and a lossless
   `toml_edit` reader/applier. It is kept in sync with the validator through
   fixture tests.
 - There is no in-process ashell validation in the GUI.
+
+### 7.3.1 Veila and Stasis integration
+
+- `src/veila-validate` owns the Veila `0.6.0` schema/validation extraction;
+  `src/stasis-validate` owns the Stasis `1.6.3`-aligned strict RUNE parser and
+  schema (GPL-3.0-only crate). Both run as subprocesses on proposed files;
+  exit `1` blocks Apply and a missing validator fails closed.
+- `desktop-settings-model` keeps the hand-written typed values and lossless
+  readers/appliers; the validators remain mandatory for validation.
+- Draft Veila validation passes the original config directory as `--base-dir`
+  so relative includes and user themes resolve as on disk.
+- Source pins, licenses, and not-extracted validator decisions are recorded in
+  `UPSTREAM.toml`, `NOTICE`, and `docs/validators.md`.
 
 ### 7.4 Niri integration
 
@@ -455,8 +538,9 @@ Each crate declares its tests with `[[test]] name = "..." path =
 - GUI: `iced` 0.14, `clap`, `toml_edit` via the model, `fluent-bundle`,
   `unic-langid`, `log`, `anyhow`, `thiserror`.
 - Model: `serde`, `toml`, `toml_edit`, `kdl`, `thiserror`.
-- Validator: `serde`, `toml`, `serde_ignored`, `regex`, `hex_color`,
-  `serde_with`, `clap`, `serde_json`, `thiserror`.
+- Validators: `serde`, `toml`, `serde_ignored`, `regex`, `hex_color`,
+  `serde_json`; Veila adds `toml`, Stasis adds `regex`. No `rune-cfg` crate
+  dependency.
 - Exact versions are pinned in each crate and in `Cargo.lock`.
 - No dependency may add a daemon, network listener, or background service.
 
@@ -534,14 +618,21 @@ Additional application tests:
 - Nix flake exposes `packages.<system>.default` and `checks` for
   `x86_64-linux` and `aarch64-linux`.
 - Tagged releases publish a binary tarball containing `desktop-settings`,
-  `dsctl`, `ashell-validate`, the `libexec/desktop-settings-privileged` helper
-  copy, the polkit action policy, the desktop entry, the icon, README, LICENSE,
+  `dsctl`, `ashell-validate`, `veila-validate`, `stasis-validate`, the
+  `libexec/desktop-settings-privileged` helper copy, the polkit action policy,
+  the desktop entry, the icon, README, LICENSE,
   NOTICE, UPSTREAM.toml, THIRD-PARTY-NOTICES.md, and a sha256 file. Tarball
   members use numeric root ownership (UID/GID 0), fixed `0755`/`0644` modes,
   sorted order, and fixed mtime/gzip metadata so repeated packaging is
   byte-identical. A separate compact third-party notice asset is also
-  published; full license texts are not vendored (licenses are enforced by
-  cargo-deny and recorded in the SBOMs). They also publish a source tarball
+  published with license expressions and crate copyright metadata; full
+  license texts are not vendored and this documented pre-release gap remains
+  (licenses are enforced by cargo-deny and recorded in the SBOMs). The Nix
+  package installs the generated `THIRD-PARTY-NOTICES.md` in
+  `share/doc/desktop-settings` and applies the release archive plus
+  gitignore/secret/temp filters to its source; installing the helper at
+  `/usr/libexec` and policy at `/usr/share/polkit-1/actions` remains an
+  administrator/package-manager step. They also publish a source tarball
   `desktop-settings-<version>-source.tar.gz` with fixed modes and sha256,
   excluding local agent/skill tooling (`.agents/`, `.agent-memory/`,
   `.opencode/`, `.opencode-agents-version`, `skills-lock.json`, `opencode.json`)
@@ -564,18 +655,21 @@ Additional application tests:
 
 - [x] App starts on Niri 25.11-r2 and shows both sections.
 - [x] Ashell section is absent when `ashell` or `ashell-validate` is not on
-      `PATH`; Niri section is absent when `niri` is not on `PATH`.
-- [x] Every pinned ashell snapshot field is reachable in the UI and round-trips.
+      `PATH`; Veila and Stasis sections are absent when their validator is
+      missing; Niri section is absent when `niri` is not on `PATH`.
+- [x] Every pinned ashell tag field is reachable in the UI and round-trips.
 - [x] Every Ursine Niri managed field is reachable and round-trips.
 - [x] Comments, includes, ordering, and unknown nodes survive both editors.
 - [x] Invalid TOML, invalid enum values, and invalid KDL never reach disk.
-- [x] `niri validate` failure blocks Niri Apply.
+- [x] `niri validate` failure blocks Niri Apply; Veila and Stasis validator
+      failures block their Apply paths.
 - [x] Apply writes a backup and atomically replaces the target.
 - [x] Child windows open for confirmations and long lists.
 - [x] English and Italian catalogs are complete.
 - [x] Uniform theming from the Ashell palette is available in GUI and CLI,
-      uses a confirm-gated global GUI theme with `Theme::Dark` fallback, and
-      reports COSMIC unavailable and Wezterm report-only by design.
+      uses a confirm-gated global GUI theme with `Theme::Dark` fallback, writes
+      COSMIC RON and safe Wezterm config, and preserves LibreOffice registry
+      with a no-safe-merge note.
 - [x] Full blocking gate and Nix package pass.
 - [x] Tagged release contains the musl binary tarball and checksum.
 - [x] Repository is public at `skea999/desktop-settings`.
@@ -592,3 +686,5 @@ Additional application tests:
 | Build time grows | Slow CI | No niri-config/smithay; single container; Cargo cache |
 | External edits race with Apply | User loses changes | Conflict detection, Reload/Overwrite confirmation |
 | `ashell-validate` missing on user systems | Ashell section unusable | Section hidden without the binary; packaging ships both binaries |
+| `veila-validate`/`stasis-validate` missing on user systems | Veila/Stasis sections unusable | Sections hidden without their validators; packaging and Nix install all three validator binaries |
+| Stasis validator schema misses FeralOS pin | False acceptance or rejection | Pin `1.6.3` in UPSTREAM.toml, test FeralOS fixture + upstream examples, document 1.7 forward keys |

@@ -1,0 +1,4 @@
+default:
+    debounce_seconds 5
+  monitor_media true
+end

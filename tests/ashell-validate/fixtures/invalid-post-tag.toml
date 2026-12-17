@@ -1,0 +1,3 @@
+# Cover and CoverAndText media-player formats were added after tag 0.12.1.
+[media_player]
+indicator_format = "CoverAndText"

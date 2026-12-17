@@ -1,0 +1,25 @@
+#!/bin/sh
+file=
+for arg in "$@"; do
+    case "$arg" in
+        --json|--base-dir|--base-dir=*) ;;
+        *)
+            if [ -z "$file" ] && [ -f "$arg" ]; then
+                file=$arg
+            fi
+            ;;
+    esac
+done
+found=0
+if [ -n "$file" ]; then
+    while IFS= read -r line; do
+        case "$line" in
+            *INVALID*) found=1 ;;
+        esac
+    done < "$file"
+fi
+if [ "$found" = "1" ]; then
+    printf '{"valid":false,"errors":[{"message":"invalid"}],"warnings":[]}\n'
+    exit 1
+fi
+printf '{"valid":true,"errors":[],"warnings":[]}\n'

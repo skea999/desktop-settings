@@ -1,6 +1,6 @@
 # Roadmap
 
-**Status:** alpha — v0.65.0 released
+**Status:** alpha — v0.66.0 released
 **Updated:** 2026-12-16
 
 ## Milestones
@@ -9,7 +9,7 @@
 |-------|--------|--------|------|
 | v0.1 | Scaffold | Done | Cargo package, Alpine CI image, gate scripts, minimal window |
 | v0.2 | Config core | Done | `ashell-validate` binary, typed models, lossless edits |
-| v0.3 | Ashell editor | Done | Full pinned ashell snapshot configuration UI |
+| v0.3 | Ashell editor | Done | Full pinned ashell configuration UI |
 | v0.4 | Niri editor | Done | Ursine-parity Niri UI |
 | v0.5 | Safety | Done | Apply, backups, atomic writes, conflict detection, child windows |
 | v0.6 | Hardening | Done | Full test gate, SBOM, packaging, upstream automation |
@@ -21,8 +21,10 @@
 |---------|------|--------|-------|
 | Documentation and intent | P0 | Done | First push |
 | Build skeleton | P0 | Done | Cargo, container, scripts |
-| Six-crate workspace | P0 | Done | core, model, i18n, CLI, validator |
+| Eight-crate workspace | P0 | Done | core, model, i18n, CLI, three validators |
 | `ashell-validate` binary | P0 | Done | Parser plus JSON report |
+| `veila-validate` binary | P0 | Done | Veila 0.6.0 schema/layering/color/enum/idle validator |
+| `stasis-validate` binary | P0 | Done | FeralOS Stasis 1.6.3 RUNE schema validator |
 | Niri subset | P0 | Done | `niri validate` as oracle |
 | Multi-window shell | P0 | Done | iced 0.14 child windows |
 | Full ashell UI | P0 | Done | Large surface |

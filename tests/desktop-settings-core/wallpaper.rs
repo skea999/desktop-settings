@@ -77,6 +77,85 @@ fn set_passes_double_dash_and_the_canonical_path() {
     );
 }
 
+#[test]
+fn ensure_seed_marker_creates_parent_and_empty_marker() {
+    let home = temp::case_dir("wallpaper", "marker");
+    let marker = wallpaper::ensure_seed_marker(&home).expect("create seed marker");
+
+    assert_eq!(marker, home.join(wallpaper::SEED_MARKER_RELATIVE));
+    assert!(marker.is_file());
+    assert_eq!(fs::read(&marker).expect("read marker"), b"");
+    for bad in [
+        Path::new("/"),
+        Path::new("/./"),
+        Path::new("/./tmp"),
+        Path::new("/tmp/.."),
+    ] {
+        assert!(
+            wallpaper::ensure_seed_marker(bad).is_err(),
+            "degenerate home must be rejected: {}",
+            bad.display()
+        );
+    }
+    let relative = wallpaper::ensure_seed_marker(Path::new("relative-home"));
+    assert!(relative.is_err(), "relative home must be rejected");
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        for dir in [home.join(".config"), home.join(".config/wayle")] {
+            let mode = fs::metadata(&dir).expect("stat dir").permissions().mode() & 0o777;
+            assert_eq!(mode, 0o700, "unexpected mode on {}", dir.display());
+        }
+        let marker_mode = fs::metadata(&marker)
+            .expect("stat marker")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(marker_mode, 0o600);
+
+        let linked = temp::case_dir("wallpaper", "marker-symlink");
+        let target = linked.join("target");
+        fs::create_dir_all(&target).expect("create symlink target");
+        fs::create_dir_all(linked.join(".config")).expect("create config dir");
+        symlink(&target, linked.join(".config/wayle")).expect("create wayle symlink");
+        let error = wallpaper::ensure_seed_marker(&linked).expect_err("symlink must fail");
+        assert!(error.contains("symlinked"), "{error}");
+
+        let swapped = temp::case_dir("wallpaper", "marker-file-symlink");
+        fs::create_dir_all(swapped.join(".config/wayle")).expect("create wayle dir");
+        let outside = swapped.join("outside");
+        fs::write(&outside, b"keep").expect("write outside target");
+        symlink(&outside, swapped.join(wallpaper::SEED_MARKER_RELATIVE))
+            .expect("create marker symlink");
+        let error = wallpaper::ensure_seed_marker(&swapped).expect_err("marker symlink must fail");
+        assert!(error.contains("symlinked"), "{error}");
+        assert_eq!(fs::read(&outside).expect("read outside"), b"keep");
+    }
+}
+
+#[test]
+fn validate_home_path_rejects_root_and_non_normal_components() {
+    use desktop_settings_core::paths::validate_home_path;
+    let home = temp::case_dir("wallpaper", "home-validation");
+    assert!(validate_home_path(&home).is_ok());
+    for bad in [
+        Path::new("relative"),
+        Path::new("/"),
+        Path::new("/./"),
+        Path::new("/./tmp"),
+        Path::new("/tmp/.."),
+        Path::new("/tmp/foo/.."),
+    ] {
+        assert!(
+            validate_home_path(bad).is_err(),
+            "expected rejection for {}",
+            bad.display()
+        );
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn set_timeout_kills_slow_fake_awww_promptly() {

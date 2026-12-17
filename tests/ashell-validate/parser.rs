@@ -1,5 +1,6 @@
 //! Parser and validation behavior for the standalone ashell validator.
 
+use ashell_validate::config::parse;
 use ashell_validate::parse_and_validate;
 
 #[test]
@@ -36,4 +37,34 @@ fn invalid_enum_value_is_hard_error() {
 
     assert!(!report.valid);
     assert_eq!(report.errors.len(), 1);
+}
+
+#[test]
+fn post_tag_only_media_formats_are_hard_errors() {
+    for format in ["Cover", "CoverAndText"] {
+        let report = parse_and_validate(&format!(
+            "[media_player]\nindicator_format = \"{format}\"\n"
+        ));
+        assert!(!report.valid, "{format} must be rejected");
+        assert_eq!(report.errors.len(), 1);
+    }
+}
+
+#[test]
+fn post_tag_only_builtin_module_styles_are_hard_errors() {
+    for module in ["minimap", "keyboard_locks"] {
+        let report = parse_and_validate(&format!("[appearance.modules.{module}]\n"));
+        assert!(!report.valid, "{module} must be rejected");
+        assert_eq!(report.errors.len(), 1);
+    }
+}
+
+#[test]
+fn notifications_history_limit_is_not_raised_to_toast_limit() {
+    let (config, unknown, warnings) =
+        parse("[notifications]\nhistory_limit = 2\ntoast_limit = 5\n").expect("parse config");
+
+    assert_eq!(config.notifications.history_limit, 2);
+    assert!(unknown.is_empty());
+    assert!(warnings.is_empty(), "{warnings:?}");
 }

@@ -1,0 +1,6 @@
+default:
+  suspend:
+    timeout 10
+    bogus true
+  end
+end

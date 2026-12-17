@@ -10,6 +10,7 @@ use desktop_settings_model::ashell::{
 };
 
 const FULL: &str = include_str!("../ashell-validate/fixtures/ashell-full.toml");
+const FERALOS: &str = include_str!("../ashell-validate/fixtures/feralos-config.toml");
 
 fn parsed() -> AshellConfig {
     AshellConfig::parse(FULL).expect("parse fixture")
@@ -42,7 +43,6 @@ fn reads_the_full_config() {
         values.workspaces.is_some(),
         values.window_title.is_some(),
         values.keyboard_layout.is_some(),
-        values.keyboard_locks.is_some(),
         values.system_info.is_some(),
         values.notifications.is_some(),
         values.tray.is_some(),
@@ -115,6 +115,42 @@ fn unchanged_apply_is_byte_identical() {
     let rendered = apply(&config, config.values()).expect("apply unchanged");
 
     assert_eq!(rendered, FULL);
+}
+
+#[test]
+fn feralos_shipped_config_reads_and_applies_unchanged() {
+    let config = AshellConfig::parse(FERALOS).expect("parse FeralOS config");
+    let values = config.values();
+
+    assert_eq!(values.position.as_deref(), Some("Bottom"));
+    assert_eq!(
+        values
+            .appearance
+            .as_ref()
+            .and_then(|appearance| appearance.font_name.as_deref()),
+        Some("Noto Sans")
+    );
+    let bar = values
+        .appearance
+        .as_ref()
+        .and_then(|appearance| appearance.bar.as_ref())
+        .expect("appearance.bar");
+    assert_eq!(bar.surface.as_deref(), Some("solid"));
+    assert_eq!(
+        bar.radius.as_ref(),
+        Some(&toml::Value::String("lg".to_owned()))
+    );
+    assert_eq!(
+        values
+            .settings
+            .as_ref()
+            .and_then(|settings| settings.lock_cmd.as_deref()),
+        Some("veila lock")
+    );
+    assert_eq!(values.custom_modules.as_ref().map(Vec::len), Some(1));
+
+    let rendered = apply(&config, values).expect("apply unchanged");
+    assert_eq!(rendered, FERALOS);
 }
 
 #[test]

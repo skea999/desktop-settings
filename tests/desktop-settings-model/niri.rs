@@ -13,9 +13,31 @@ use desktop_settings_model::niri::{
 };
 
 const FULL: &str = include_str!("fixtures/niri-full.kdl");
+const FERALOS_CONFIG: &str = include_str!("fixtures/feralos-niri-config.kdl");
+const FERALOS_BASE: &str = include_str!("fixtures/feralos-niri-base.kdl");
 
 fn parsed() -> NiriConfig {
     NiriConfig::parse(FULL).expect("parse fixture")
+}
+
+#[test]
+fn feralos_niri_fixture_config_and_base_parse() {
+    assert!(FERALOS_CONFIG.contains("include \"/usr/share/niri/base.kdl\""));
+    let config = NiriConfig::parse(FERALOS_CONFIG).expect("parse FeralOS niri skel config");
+    assert_eq!(config.values().cursor_size, Some(24));
+    assert_eq!(config.values().cursor_theme.as_deref(), Some("Adwaita"));
+
+    let base = NiriConfig::parse(FERALOS_BASE).expect("parse FeralOS niri base");
+    assert!(!base.values().keybinds.is_empty());
+    assert_eq!(
+        base.values()
+            .keybinds
+            .iter()
+            .find(|bind| bind.key == "Mod+T")
+            .and_then(|bind| bind.actions.first())
+            .map(|action| action.name.as_str()),
+        Some("spawn")
+    );
 }
 
 fn base_config() -> NiriConfig {

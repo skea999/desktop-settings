@@ -1,3 +1,51 @@
+## 2026-12-17 — Unreleased — round-4 review/security hardening
+
+- Hardened Stasis validator (depth limits, linear duplicate detection, no
+  `$env` echo, non-blocking main open) and Veila validator (include caps,
+  canonical confinement/dedupe, symlink/traversal rejection, no-follow
+  non-blocking opens, no included value echo) with deep/FIFO/escape tests.
+- Rejected canonical `/` and non-normal HOME components; hardened wallpaper
+  marker (`0700` dirs, `0600` no-follow file, `fstat`, surfaced errors) and
+  CLI/GUI callers; reset awww-session picker state and error key.
+- Added fail-closed CLI `show`/`theming` component+validator gates, theming
+  snapshot boundary validation/normalization with Lua/INI/RON escaping,
+  Wezterm env/comment coverage, Nix source secret filters and generated
+  third-party notices install; documented full license-text gap.
+- Hardened container checks passed: fmt, check --all-targets --locked,
+  workspace tests, clippy -D warnings, typos, PII self-test+scan, duplicate
+  self-test+gate, docs-check, editorconfig, shellcheck/shfmt, taplo.
+
+## 2026-12-17 — v0.66.0 — FeralOS desktop alignment
+
+- Ashell pinned to tag 0.12.1 (validator/model/GUI synced; post-tag-only fields
+  removed); FeralOS ashell-config fixed and regression-fixtured.
+- FeralOS awww session section added (awww img + seed marker, no Niri startup
+  edits) as default; legacy Niri-startup awww retained behind default-off
+  `DESKTOP_SETTINGS_LEGACY_AWWW=1` opt-in.
+- Niri draft validation resolves relative includes against the real config
+  directory with relative/nested/absolute/FeralOS tests.
+- Theming destinations completed: direct COSMIC RON themes, Thunderbird,
+  Wezterm safe writer, GTK prefer-dark, Flatpak Electron, Konsole, OBS; and
+  Ashell source retained. LibreOffice XML merge still untouched.
+- Mandatory standalone `veila-validate` and `stasis-validate` crates/binaries
+  extracted and wired into detection/CLI/GUI validation/release/Nix; Stasis
+  aligns FeralOS 1.6.3; validators backlog documented in docs/validators.md.
+- FeralOS aports stasis config moved to skel with session seeding; desktop-
+  settings APKBUILD refreshed after release.
+
+## 2026-12-17 — Unreleased — Mandatory Veila and Stasis validators
+
+- Added standalone `veila-validate` (Veila `0.6.0` schema, theme/include
+  layers, colors, enums, idle bounds, `--base-dir` draft support) and
+  `stasis-validate` (FeralOS Stasis `1.6.3` schema plus reference `1.7.0`
+  lid/game keys, strict RUNE parser without `rune-cfg` dependency;
+  GPL-3.0-only crate/binary) modeled on `ashell-validate`.
+- Wired mandatory validators through detection, component visibility, core
+  bounded subprocess validation, CLI `validate|set|item|apply`, and GUI
+  Validate/Apply/hidden sections; added fake and real-validator tests,
+  FeralOS/upstream fixtures, packaging/Nix/APKBUILD installs, notices/pins,
+  coverage docs, and `docs/validators.md`.
+
 ## 2026-12-17 — v0.65.0 — Ashell-sourced uniform theming
 
 - Ported Ursine theming backend into core using Ashell `[appearance]` as the
@@ -47,6 +95,36 @@
   static-pie binaries; verify.sh asserts musl 1.2.6 and rejects 1.2.3.
 
 # Milestones
+
+## 2026-12-17 — Unreleased — awww dual behavior and theming completion
+
+- Legacy awww/Niri startup-entry detection, GUI section, and `dsctl awww` are
+  now default-off behind `DESKTOP_SETTINGS_LEGACY_AWWW=1`, with clear refusal
+  while all legacy code and tests remain intact. Added the default FeralOS
+  awww-session component (`awww` on PATH, no Niri/legacy requirement): GUI
+  image picker/path, confirmation, pending/error/notice, worker `awww img --`
+  only, best-effort empty `~/.config/wayle/.wallpaper-seeded` marker, and
+  untouched Niri config; CLI parity `dsctl awww-session --image PATH [--json]`.
+- Added core detection/marker helpers, fake-awww core/GUI/CLI tests, en-US/
+  it-IT keys, and coverage docs; refreshed theming coverage for COSMIC RON,
+  Wezterm safe writer, Thunderbird, Konsole, OBS, GTK prefer-dark, Flatpak
+  Electron/Logseq, and preserved/deferred LibreOffice, and updated CLI theming
+  tests to expect COSMIC and Wezterm written.
+
+## 2026-12-17 — Unreleased — Ashell tag 0.12.1 pin sync
+
+- Re-pinned Ashell upstream metadata to tag `0.12.1` (commit
+  `b5302b1fa813e83036728fdfa782498041a8d545`) across `UPSTREAM.toml`,
+  NOTICE, README, docs, coverage, state, handoff, and changelog.
+- Re-synced `ashell-validate`, `AshellValues`, GUI/CLI, and fixtures to the tag
+  schema: removed post-tag `keyboard_locks`, `settings.wifi_password_agent`,
+  `Cover`/`CoverAndText` media formats, and builtin `Minimap`/`KeyboardLocks`
+  modules; tag keeps `notifications.history_limit` clamping without raising to
+  `toast_limit`. Added negative tests for post-tag-only fields/values.
+- Fixed FeralOS shipped `ashell-config/config.toml` to tag syntax
+  (`appearance.bar.surface = "solid"`, `radius = "lg"`), refreshed its APKBUILD
+  sha512/pkgrel to 8, and added the config as a validator/model regression
+  fixture; no other invalid fields were found.
 
 ## 2026-12-17 — Unreleased — theming phase 2
 
@@ -117,8 +195,8 @@
   `.gitattributes`. README documents root:root install and verification.
 - `scripts/upstream-check.sh` hashes downloaded files without stripping
   trailing newlines and includes a self-test; `UPSTREAM.toml`, schema
-  constants, NOTICE, README, docs, coverage, and state record the post-tag
-  ashell snapshot `0.12.1-171-g650887e` (base tag `0.12.1`).
+  constants, NOTICE, README, docs, coverage, and state record the ashell tag
+  `0.12.1` pin (upstream manifest version `0.12.1`).
 - Upstream drift workflow builds and runs the hardened non-root CI image;
   artifact directories use owner-only `0700` modes; `nix.yml` no longer
   accepts flake config; CI image overlays musl 1.2.6-r7 for CVE-2026-107891;

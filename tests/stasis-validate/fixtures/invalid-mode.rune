@@ -1,0 +1,6 @@
+default:
+end
+
+gaming:
+  mode "chaos"
+end

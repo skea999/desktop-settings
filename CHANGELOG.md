@@ -2,6 +2,122 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [Unreleased]
+
+### Fixed
+
+- Stasis validator now bounds value/block/variable nesting (depth 64), detects
+  duplicate keys in linear time with ordered sets, and never echoes resolved
+  `$env` values in diagnostics. Its CLI opens the main path non-blocking with
+  `O_NONBLOCK|O_CLOEXEC` and checks regular-file/size via `fstat` so FIFOs fail
+  fast.
+- Veila validator caps includes at 64 entries and 4 MiB cumulative layer bytes,
+  deduplicates canonical paths, confines theme/include targets under the
+  canonical config root (rejecting absolute external includes, traversal, and
+  symlink escapes while keeping relative/absolute in-root includes valid),
+  opens main/layer files non-blocking (`O_NONBLOCK|O_CLOEXEC`, layers add
+  `O_NOFOLLOW`) before `fstat` regular/size checks, and stops echoing included
+  values in diagnostics.
+- Theming/wallpaper HOME validation rejects `/`, canonical `/`, and non-normal
+  components such as `/./` or `..`; the awww-session marker uses `0700` parent
+  dirs, a `0600` `O_NOFOLLOW|O_CREAT|O_APPEND` marker checked regular via
+  `fstat`, and marker/HOME errors are surfaced consistently by CLI and GUI.
+- CLI fail-closed parity: `dsctl show` for Ashell/Niri/Veila/Stasis checks
+  component/validator availability and `dsctl theming status|show|apply`
+  requires the Ashell component plus `ashell-validate` like the GUI.
+- Theming apply validates and normalizes snapshot colors/labels/cursor/icon/
+  radius/weight/scale at the public boundary, escapes Wezterm Lua and RON
+  strings, rejects newline/`=` in INI/env values, preserves `WEZTERM_CONFIG_FILE`
+  configs, preserves `user.js` comments/inline suffixes, and covers Konsole
+  determinism.
+- awww-session picker resets directory/entries and stale errors from the
+  current path or home, renders errors with `awww-session-error`, and surfaces
+  marker failures.
+- Nix flake source filtering mirrors `.gitignore` secret/temp patterns,
+  installs generated `THIRD-PARTY-NOTICES.md` in `share/doc/desktop-settings`,
+  and metadata records both GPL-3.0-or-later and GPL-3.0-only components; the
+  generated notice table now includes license/copyright metadata with the
+  remaining full-license-text gap documented honestly.
+
+## [0.66.0] — 2026-12-17
+
+### Changed
+
+- Legacy awww/Niri startup-entry integration is disabled by default as if
+  `awww` were absent: legacy detection, the legacy GUI wallpaper section, and
+  `dsctl awww` require `DESKTOP_SETTINGS_LEGACY_AWWW=1`; without it
+  `dsctl awww` refuses with a clear opt-in message. All legacy code and Niri
+  entry rewriting remain intact behind the opt-in.
+- Theming completeness: COSMIC now writes the user RON theme/mode tree
+  directly under `~/.config/cosmic` without git dependencies; Wezterm creates
+  its marked `wezterm.lua` only when no user config exists; Thunderbird
+  profiles join Firefox; KDE also writes Konsole scheme/profile and
+  `konsolerc`; Qt6 writes OBS Studio themes; GTK writes prefer-dark; Electron
+  covers Flatpak Logseq; existing LibreOffice `registrymodifications.xcu` stays
+  preserved with no safe merge (deferred). Coverage docs and CLI tests expect
+  COSMIC and Wezterm written.
+- Pinned Ashell upstream metadata to tag `0.12.1` (commit
+  `b5302b1fa813e83036728fdfa782498041a8d545`, `src/config.rs` sha256
+  `2409b7935b55858f1f3eea009ee229ef365080c36ca567c64575e8e1d125d773`) in
+  `UPSTREAM.toml`, NOTICE, README, docs, coverage, state, handoff, and
+  milestones; schema/About version is `0.12.1`.
+- Re-synced `ashell-validate`, the hand-written `AshellValues` model, GUI/CLI
+  forms, fixtures, and negative tests to tag `0.12.1`: post-tag-only
+  `keyboard_locks`, `settings.wifi_password_agent`, media `Cover`/
+  `CoverAndText`, and builtin `Minimap`/`KeyboardLocks` modules are removed;
+  `notifications.history_limit` stays clamped but is not raised to
+  `toast_limit`.
+- Corrected the FeralOS shipped `ashell-config/config.toml` for tag syntax:
+  `appearance.bar.surface = "solid"` replaces the invalid surface table and
+  `appearance.bar.radius = "lg"` (16 px upstream default) replaces
+  `radius = 16`; APKBUILD sha512 and pkgrel 8 are refreshed. No other invalid
+  fields were found.
+
+### Added
+
+- Standalone mandatory validators `src/veila-validate` (`veila-validate`,
+  Veila `0.6.0` schema) and `src/stasis-validate` (`stasis-validate`, FeralOS
+  Stasis `1.6.3` schema plus forward-compatible reference `1.7.0` lid/game
+  keys). Both share the `ashell-validate` CLI contract (`<path> [--json]`,
+  `--version`, bounded 1 MiB UTF-8 reads, exit `0/1/2`, JSON
+  `{valid,errors,warnings}`), with Veila theme/include layering and color/
+  enum/idle checks, Stasis strict RUNE parsing/schema validation, upstream
+  fixtures, FeralOS/upstream examples, real-validator integration tests, and
+  attribution plus `docs/validators.md`.
+- Veila and Stasis detection now records `veila-validate`/`stasis-validate`;
+  their sections require the component binary and validator (missing validator
+  hides the section and fails validate/apply closed). Core, CLI
+  `validate|set|item|apply`, and GUI Validate/Apply run the validators through
+  bounded subprocesses with private temp files, timeout/process-group cleanup,
+  and config-relative `--base-dir` for Veila drafts. Release tarballs, smoke
+  checks, `verify.sh`, the Nix flake install check, and the FeralOS
+  `desktop-settings` APKBUILD install the new binaries. `stasis-validate` is
+  GPL-3.0-only (Stasis derivative, separate binary aggregate); `deny.toml`
+  allows that license.
+- FeralOS awww-session wallpaper flow (default when `awww` is on `PATH`,
+  independent of Niri and the legacy opt-in): `FeralOS awww` GUI sidebar
+  section with image path/picker, confirmation, pending/error/notice states,
+  worker execution of only `awww img -- <canonical path>`, and best-effort
+  creation of the empty `~/.config/wayle/.wallpaper-seeded` guard marker; it
+  never edits Niri config or startup entries. CLI parity:
+  `dsctl awww-session --image PATH [--json]` with path validation, runtime
+  errors, marker creation, and exit codes. Core detection, marker helper,
+  fake-awww GUI/CLI/core tests, and en-US/it-IT keys added.
+- FeralOS shipped Ashell `config.toml` regression fixture with validator and
+  typed-model tests, plus negative fixtures for post-tag-only fields and media
+  formats.
+
+### Fixed
+
+- Niri draft validation now resolves relative top-level `include` paths
+  against the original config file's directory inside the private `0700/0600`
+  temporary validation copy, leaving the original config and included files
+  untouched and preserving timeout, process-group, and output limits. Nested
+  and absolute includes (including FeralOS `/usr/share/niri/base.kdl`),
+  paths with spaces/quotes, and invalid included content are covered by core,
+  CLI, and GUI tests; `dsctl validate niri --config`, `--data` with `--config`,
+  and CLI/GUI apply pass the config path as the include base.
+
 ## [0.65.0] — 2026-12-17
 
 ### Added
@@ -196,13 +312,12 @@ All notable changes to this project are documented in this file (Keep a Changelo
   `.opencode/`, `.opencode-agents-version`, `skills-lock.json`, and
   `references/` via `.gitattributes`; README installs root:root files and
   verifies helper/policy ownership; a package smoke test runs in the gate.
-- Upstream metadata now records the post-tag ashell snapshot
-  `0.12.1-171-g650887e` (base tag `0.12.1`; upstream manifest version
-  `0.12.1`) across `UPSTREAM.toml`, schema constants, README, NOTICE, docs,
-  coverage, and state. The upstream drift workflow builds and runs the
-  hardened non-root CI image; artifact directories use owner-only `0700`
-  modes; `nix.yml` no longer accepts flake config; `docs-check.sh` validates
-  state status, handoff/MILESTONES release versions, and CHANGELOG headings.
+- Upstream metadata now records the pinned ashell release schema across
+  `UPSTREAM.toml`, schema constants, README, NOTICE, docs, coverage, and
+  state. The upstream drift workflow builds and runs the hardened non-root CI
+  image; artifact directories use owner-only `0700` modes; `nix.yml` no longer
+  accepts flake config; `docs-check.sh` validates state status,
+  handoff/MILESTONES release versions, and CHANGELOG headings.
 - CI image overlays musl, musl-dev, and musl-utils `1.2.6-r7` from
   edge/main for CVE-2026-107891 (Alpine 3.24 base still shipped `1.2.6-r3`);
   `Cargo.lock` updates `owned_ttf_parser` `0.25.1` to `0.25.3` and

@@ -22,7 +22,7 @@ fail() {
   exit 1
 }
 
-for binary in desktop-settings dsctl ashell-validate; do
+for binary in desktop-settings dsctl ashell-validate veila-validate stasis-validate; do
   [ -x "$TARGET/$binary" ] ||
     fail "missing release binary: $TARGET/$binary"
 done
@@ -40,6 +40,8 @@ install -m755 "$TARGET/desktop-settings" "$STAGE/bin/"
 install -m755 "$TARGET/dsctl" "$STAGE/bin/"
 install -m755 "$TARGET/dsctl" "$STAGE/libexec/desktop-settings-privileged"
 install -m755 "$TARGET/ashell-validate" "$STAGE/bin/"
+install -m755 "$TARGET/veila-validate" "$STAGE/bin/"
+install -m755 "$TARGET/stasis-validate" "$STAGE/bin/"
 install -m644 assets/desktop-settings.desktop "$STAGE/share/applications/"
 install -m644 assets/desktop-settings.svg \
   "$STAGE/share/icons/hicolor/scalable/apps/desktop-settings.svg"
@@ -56,6 +58,7 @@ chmod 644 "$DIST/desktop-settings-${VERSION}-third-party-notices.md"
 
 for required in \
   bin/desktop-settings bin/dsctl bin/ashell-validate \
+  bin/veila-validate bin/stasis-validate \
   libexec/desktop-settings-privileged \
   share/applications/desktop-settings.desktop \
   share/icons/hicolor/scalable/apps/desktop-settings.svg \
@@ -65,7 +68,7 @@ for required in \
 done
 
 if [ "$(uname -m)" = "x86_64" ]; then
-  for binary in desktop-settings dsctl ashell-validate; do
+  for binary in desktop-settings dsctl ashell-validate veila-validate stasis-validate; do
     output=$("$STAGE/bin/$binary" --version)
     case "$output" in
     *"$VERSION"*) ;;
@@ -83,7 +86,8 @@ for entry in \
   "$PACKAGE/NOTICE" "$PACKAGE/UPSTREAM.toml" \
   "$PACKAGE/THIRD-PARTY-NOTICES.md" \
   "$PACKAGE/bin/desktop-settings" "$PACKAGE/bin/dsctl" \
-  "$PACKAGE/bin/ashell-validate"; do
+  "$PACKAGE/bin/ashell-validate" "$PACKAGE/bin/veila-validate" \
+  "$PACKAGE/bin/stasis-validate"; do
   tar -tzf "$TARBALL" | grep -qx "$entry" ||
     fail "tarball missing $entry"
 done
@@ -100,6 +104,8 @@ awk -v pkg="$PACKAGE" '
     if (path == pkg "/bin/desktop-settings" ||
         path == pkg "/bin/dsctl" ||
         path == pkg "/bin/ashell-validate" ||
+        path == pkg "/bin/veila-validate" ||
+        path == pkg "/bin/stasis-validate" ||
         path == pkg "/libexec/desktop-settings-privileged")
       return "-rwxr-xr-x"
     if (path == pkg "/share/polkit-1/actions/org.desktop-settings.policy" ||
@@ -117,14 +123,16 @@ awk -v pkg="$PACKAGE" '
     required[1] = pkg "/bin/desktop-settings"
     required[2] = pkg "/bin/dsctl"
     required[3] = pkg "/bin/ashell-validate"
-    required[4] = pkg "/libexec/desktop-settings-privileged"
-    required[5] = pkg "/share/polkit-1/actions/org.desktop-settings.policy"
-    required[6] = pkg "/README.md"
-    required[7] = pkg "/LICENSE"
-    required[8] = pkg "/NOTICE"
-    required[9] = pkg "/THIRD-PARTY-NOTICES.md"
-    required[10] = pkg "/UPSTREAM.toml"
-    required_count = 10
+    required[4] = pkg "/bin/veila-validate"
+    required[5] = pkg "/bin/stasis-validate"
+    required[6] = pkg "/libexec/desktop-settings-privileged"
+    required[7] = pkg "/share/polkit-1/actions/org.desktop-settings.policy"
+    required[8] = pkg "/README.md"
+    required[9] = pkg "/LICENSE"
+    required[10] = pkg "/NOTICE"
+    required[11] = pkg "/THIRD-PARTY-NOTICES.md"
+    required[12] = pkg "/UPSTREAM.toml"
+    required_count = 12
   }
   {
     mode = $1
@@ -163,7 +171,9 @@ source_prefix="desktop-settings-${VERSION}"
 for entry in \
   "$source_prefix/Cargo.toml" "$source_prefix/NOTICE" \
   "$source_prefix/UPSTREAM.toml" \
-  "$source_prefix/src/ashell-validate/config.rs"; do
+  "$source_prefix/src/ashell-validate/config.rs" \
+  "$source_prefix/src/veila-validate/lib.rs" \
+  "$source_prefix/src/stasis-validate/lib.rs"; do
   tar -tzf "$SOURCE_TARBALL" | grep -qx "$entry" ||
     fail "source tarball missing $entry"
 done

@@ -1,11 +1,11 @@
 {
-  "goal": "desktop-settings: a daemon-free Rust/iced GUI that edits ashell and Niri configuration with lossless writes, blocking validation, and explicit Apply.",
-  "status": "release-0.65.0",
+  "goal": "desktop-settings: a daemon-free Rust/iced GUI that edits ashell, Niri, Veila, Stasis, and FeralOS desktop configuration with lossless writes, blocking validation, and explicit Apply.",
+  "status": "release-0.66.0",
   "repository": "https://github.com/skea999/desktop-settings",
   "active_goals": [
     "Phases 1-12 complete; Phase 9 upstream follow-up backlogged.",
-    "v0.65.0 released: Ashell-sourced uniform theming core, CLI, GUI section, and global GUI theme.",
-    "All declared integration groups implemented for ashell, Niri managed subset, greetd, ReGreet, Veila, Stasis, Raffi, awww, XDG defaults, and theming."
+    "v0.66.0: FeralOS desktop alignment \u2014 Ashell 0.12.1 tag pin, FeralOS awww session + legacy opt-in, Niri include validation, full theming destinations including COSMIC, mandatory Veila/Stasis validators.",
+    "Todo.md items 1-7 complete; final release + FeralOS desktop-settings APKBUILD pending."
   ],
   "decisions": [
     "Repository: public github.com/skea999/desktop-settings, current folder is project root.",
@@ -17,9 +17,10 @@
     "Deny license/bans/sources graph covers x86_64 and aarch64 musl; unused allowed licenses are denied; allowlist pruned to licenses in use.",
     "CI mounts the project root read-only and only artifacts/ writable; verify passes in that mode.",
     "Distribution: no daemon, IPC server, auto-save, or background watcher.",
-    "Ashell UI: full pinned snapshot 0.12.1-171-g650887e config coverage (base tag 0.12.1; upstream manifest version 0.12.1). Niri UI: Ursine-parity managed subset with documented deferred preserved-only groups. Veila: complete declared config groups with deferred runtime validation.",
+    "Ashell UI: full pinned tag 0.12.1 config coverage (upstream manifest version 0.12.1). Niri UI: Ursine-parity managed subset with documented deferred preserved-only groups. Veila: complete declared config groups with deferred runtime validation.",
+    "Ashell upstream pin is tag 0.12.1 (commit b5302b1fa813e83036728fdfa782498041a8d545, config.rs sha256 2409b7935b55858f1f3eea009ee229ef365080c36ca567c64575e8e1d125d773); validator, typed model, GUI/CLI, fixtures, and docs are synced to the tag schema (post-tag keyboard_locks, settings.wifi_password_agent, Cover/CoverAndText, and Minimap/KeyboardLocks builtins removed; notifications history_limit is clamped but not raised to toast_limit). FeralOS ashell-config fixed to tag schema with bar surface \"solid\" and radius \"lg\", APKBUILD pkgrel 8 with refreshed sha512, and a regression fixture; no other invalid fields were found.",
     "Component detection: Niri section needs niri on PATH; Ashell section needs ashell AND ashell-validate on PATH; config-file existence never enables a section.",
-    "Workspace: six crates, split by responsibility. desktop-settings-gui (bin desktop-settings), desktop-settings-cli (bin dsctl), ashell-validate (bin ashell-validate), desktop-settings-core (detection, paths, prefs, validation orchestration, backup/atomic/apply), desktop-settings-model (typed AshellValues/NiriValues + lossless readers/appliers), desktop-settings-i18n (Fluent).",
+    "Workspace: eight crates, five binaries. desktop-settings-gui (bin desktop-settings), desktop-settings-cli (bin dsctl), ashell-validate, veila-validate, stasis-validate (standalone validator binaries; stasis-validate crate/binary GPL-3.0-only), desktop-settings-core (detection, paths, prefs, validation orchestration, backup/atomic/apply), desktop-settings-model (typed values + lossless readers/appliers), desktop-settings-i18n (Fluent).",
     "Dependency direction: gui -> core -> model; cli -> core -> model; gui,cli -> i18n; ashell-validate standalone. No cycles. Shared versions in [workspace.dependencies], metadata in [workspace.package].",
     "Crate roles: GUI and CLI are thin adapters over core; core is framework-agnostic and depends only on model; i18n is shared by GUI and CLI; ashell-validate stands alone and is the upstream PR candidate. Three shipped binaries, three libraries. Each crate root holds its source files directly, with no nested src/.",
     "Ashell validation: standalone ashell-validate <path> [--json] subprocess; exit 1 blocks Apply; GUI never links the validator.",
@@ -38,10 +39,12 @@
     "Test layout: crate roots keep compiled code only. All tests and fixtures live in the workspace tests/ tree, wired per crate with explicit [[test]] entries (Ursine pattern). No #[cfg(test)] modules in crate roots.",
     "CLI parity: every GUI capability has a headless dsctl equivalent; add both in the same change (DS-077).",
     "CLI parity is per item: every GUI list editor exposes dsctl add/update/delete/move commands. Whole-document apply --data is bulk/recovery only, never sufficient for list parity (ADR 0005).",
-    "Uniform theming (phase 2): core theming snapshot/status/apply wrappers accept PathOverrides and validate a non-root absolute HOME; GUI uses ConfigPaths --ashell-config override, confirm-gated worker Apply, disk-only reads, en-US/it-IT keys, and maps snapshot colors to iced Theme::custom with Theme::Dark fallback; dsctl theming status/show/apply adds --json, --show-minimize/--no-minimize, exit 2 parse/config errors and exit 1 target failures; COSMIC unavailable and Wezterm report-only intentional; Ursine ISC attribution retained in NOTICE/UPSTREAM.toml.",
+    "Uniform theming (phase 2): core theming snapshot/status/apply wrappers accept PathOverrides and validate a non-root absolute HOME; GUI uses ConfigPaths --ashell-config override, confirm-gated worker Apply, disk-only reads, en-US/it-IT keys, and maps snapshot colors to iced Theme::custom with Theme::Dark fallback; dsctl theming status/show/apply adds --json, --show-minimize/--no-minimize, exit 2 parse/config errors and exit 1 target failures; COSMIC now writes direct RON under ~/.config/cosmic without git crates, Wezterm writes a safe marked config only when no user config exists, Thunderbird/Konsole/OBS/GTK prefer-dark/Flatpak Electron are covered, LibreOffice registry stays preserved with no safe merge (deferred); Ursine ISC attribution retained in NOTICE/UPSTREAM.toml.",
+    "awww dual behavior: legacy awww/Niri detection, GUI section, and dsctl awww stay intact but default-off behind DESKTOP_SETTINGS_LEGACY_AWWW=1 (clear refusal when disabled). Default FeralOS awww-session component detects awww on PATH with no Niri/legacy requirement; GUI image picker/path, confirmation, pending/error/notice, worker awww img -- canonical only, never edits Niri config, best-effort empty ~/.config/wayle/.wallpaper-seeded marker; CLI parity dsctl awww-session --image PATH [--json].",
     "Niri layout overrides reuse NiriLayoutPart model/validation/applier for outputs and named workspaces; workspace overrides reject insert-hint and empty-workspace-above-first; CLI exposes item JSON and nested outputs.<name>.layout / workspaces.<name>.layout scalar paths; GUI renders all layout-part fields with clear-override actions.",
     "Niri recent-windows binds use Option<Vec<NiriRecentWindowBind>> so absence preserves upstream defaults and Some(empty) models an explicit binds {} block; CLI per-item kind recent-windows-binds and GUI list editor cover key/action/scope/filter/allow-inhibiting/title; unsupported standard bind props and unknown bind forms stay unmanaged or are rejected clearly.",
-    "CI image installs Rust under /opt/rustup and /opt/cargo and runs as non-root builder; Makefile and GitHub CI/release/upstream workflows pass host UID/GID and RUSTUP_HOME=/opt/rustup with read-only rootfs/mounts, cap-drop ALL, no-new-privileges; upstream.yml builds the CI image instead of runtime apk add."
+    "CI image installs Rust under /opt/rustup and /opt/cargo and runs as non-root builder; Makefile and GitHub CI/release/upstream workflows pass host UID/GID and RUSTUP_HOME=/opt/rustup with read-only rootfs/mounts, cap-drop ALL, no-new-privileges; upstream.yml builds the CI image instead of runtime apk add.",
+    "Mandatory Veila/Stasis validators: new standalone crates src/veila-validate (Veila 0.6.0 schema, theme/include layering, colors/enums/idle, --base-dir for drafts) and src/stasis-validate (FeralOS Stasis 1.6.3 schema plus 1.7.0 lid/game forward keys, strict RUNE parser, no rune-cfg dependency). Detection records both validators; visibility and validate/set/item/apply require them; core runs bounded subprocesses with private temp files; release/Nix/APKBUILD install all five binaries; docs/validators.md records extracted and deferred validators; stasis-validate crate/binary is GPL-3.0-only (separate aggregate)."
   ],
   "risks": [
     "AshellValues model can drift from the ashell-validate parser; every Apply runs the binary, drift surfaces as visible rejection, and pins are checksum-verified for manual review.",
@@ -53,18 +56,21 @@
     "Full cargo-geiger traversal is too slow for the iced/wgpu graph; the gate uses --forbid-only.",
     "Alpine 3.24 is newer than the generic template default; keep the container and Nix builds reproducible.",
     "Alpine 3.24 main has shipped musl 1.2.6-r3 (CVE-2026-107891); CI image overlays musl/musl-dev/musl-utils 1.2.6-r7 from edge/main and copies system libc/crt into rustup's self-contained sysroot; scripts/verify.sh guards release binary musl strings until base packages catch up.",
-    "The upstream ashell validate command does not exist yet."
+    "The upstream ashell validate command does not exist yet.",
+    "Veila validator tracks reference 0.6.0 while FeralOS veila package still pins 0.4.4; Stasis validator aligns with FeralOS 1.6.3 plus reference 1.7.0 lid/game keys and is GPL-3.0-only (separate binary aggregate). Recheck pins on package bumps."
   ],
   "next_actions": [
-    "Remaining: historical PII rewrite confirmation, Raffi launchers, Niri preserved-only groups, COSMIC theming direct writer if allowed, Wezterm user-managed colors, detached signing/full license texts."
+    "Round-4 review/security hardening fixes applied; hardened fmt/check/tests/clippy/typos/PII/duplicates/docs/editorconfig/shellcheck/shfmt/taplo checks passed. Full release gate/tag, Nix eval/build verification, and FeralOS desktop-settings APKBUILD finalization remain pending.",
+    "Run full gate + review, tag v0.66.0, verify workflows, fetch tarball sha512 and finalize references/feralos-aports desktop-settings APKBUILD/checksums; commit local aports changes (do not push)."
   ],
   "upstream": {
     "ashell": {
       "version": "0.12.1",
-      "base_tag": "0.12.1",
-      "snapshot": "0.12.1-171-g650887e",
+      "tag": "0.12.1",
+      "commit": "b5302b1fa813e83036728fdfa782498041a8d545",
       "source": "references/ashell",
-      "policy": "post-tag snapshot 171 commits after tag 0.12.1; ashell-derived code lives only in src/ashell-validate; keep parser close to upstream config.rs for minimal PR diff",
+      "sha256": "2409b7935b55858f1f3eea009ee229ef365080c36ca567c64575e8e1d125d773",
+      "policy": "pinned tag 0.12.1; ashell-derived code lives only in src/ashell-validate; keep parser close to upstream config.rs for minimal PR diff",
       "follow_up": "propose ashell config validate <path> upstream; after merge ashell-validate may delegate"
     },
     "niri": {
@@ -72,6 +78,25 @@
       "tag": "v25.11",
       "source": "references/niri",
       "policy": "no niri-config dependency; hand-written NiriValues subset; niri validate -c at runtime; verify pinned manifest checksum and review managed sections manually on pin changes"
+    },
+    "veila": {
+      "version": "0.6.0",
+      "commit": "bce390b5073dd5891b884ae4b7d69cc48523af71",
+      "source": "artifacts/reference/apps/Veila/crates/common/src/config",
+      "validator": "src/veila-validate",
+      "policy": "schema, theme/include layering, color/enum/idle rules adapted; GPL-3.0-or-later; FeralOS APKBUILD still 0.4.4 noted for recheck"
+    },
+    "stasis": {
+      "version": "1.6.3",
+      "tag": "v1.6.3",
+      "commit": "aa1dde4d058fc7476c7d4d266af7bfc422110355",
+      "reference_head_version": "1.7.0",
+      "reference_head_commit": "859cad7440a3c6d3590570e1517929d37787604e",
+      "source": "artifacts/ref-stasis-1.6.3 + artifacts/reference/apps/stasis",
+      "validator": "src/stasis-validate",
+      "policy": "FeralOS 1.6.3 schema plus 1.7.0 lid/game forward keys; strict RUNE subset implemented locally; GPL-3.0-only derivative crate/binary; rune-cfg 0.5.0/0.8.0 documented"
     }
-  }
+  },
+  "plan_file": "TODO.md",
+  "plan_status": "in-progress-final-release"
 }

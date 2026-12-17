@@ -39,17 +39,20 @@ const lines = [
   "# Third-party notices",
   "",
   "Generated from the locked Cargo metadata for desktop-settings. The license",
-  "allowlist is enforced by `cargo deny check licenses`; full license texts are",
-  "available from each upstream package distribution and the generated",
-  "CycloneDX SBOM files. This compact bundle lists dependency metadata only.",
+  "allowlist is enforced by `cargo deny check licenses`. License expressions and",
+  "crate author copyright metadata are recorded below; full license texts are",
+  "not vendored in this bundle and remain available from each upstream package",
+  "distribution and the generated CycloneDX SBOM files. This compact bundle is",
+  "metadata-only and does not replace upstream license files.",
   "",
-  "| Crate | Version | License | Repository |",
-  "|-------|---------|---------|------------|",
+  "| Crate | Version | License | Copyright | Repository |",
+  "|-------|---------|---------|-----------|------------|",
 ];
 
 for (const pkg of packages) {
   const license = pkg.license || (pkg.license_file ? `see ${pkg.license_file}` : "see crate metadata");
-  lines.push(`| ${clean(pkg.name)} | ${clean(pkg.version)} | ${clean(license)} | ${clean(pkg.repository)} |`);
+  const authors = Array.isArray(pkg.authors) && pkg.authors.length > 0 ? pkg.authors.join("; ") : "-";
+  lines.push(`| ${clean(pkg.name)} | ${clean(pkg.version)} | ${clean(license)} | ${clean(authors)} | ${clean(pkg.repository)} |`);
 }
 
 fs.writeFileSync(outputPath, `${lines.join("\n")}\n`);

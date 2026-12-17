@@ -21,7 +21,7 @@ if [ ! -x "$BIN" ]; then
   exit 1
 fi
 
-for extra in dsctl ashell-validate; do
+for extra in dsctl ashell-validate veila-validate stasis-validate; do
   if [ ! -x "$ROOT/artifacts/target/release/$extra" ]; then
     echo "verify: release binary missing: $extra" >&2
     exit 1
@@ -32,6 +32,8 @@ printf '\n==> binary smoke\n'
 "$BIN" --version
 "$ROOT/artifacts/target/release/dsctl" --version
 "$ROOT/artifacts/target/release/ashell-validate" --version
+"$ROOT/artifacts/target/release/veila-validate" --version
+"$ROOT/artifacts/target/release/stasis-validate" --version
 file "$BIN"
 SELF_CONTAINED="$RUSTUP_HOME/toolchains/1.89.0-x86_64-unknown-linux-musl/lib/rustlib/x86_64-unknown-linux-musl/lib/self-contained"
 if ! cmp -s /usr/lib/libc.a "$SELF_CONTAINED/libc.a"; then

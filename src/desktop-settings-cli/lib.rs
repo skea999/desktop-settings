@@ -8,15 +8,16 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use desktop_settings_core::applications::{self, DesktopApp};
-use desktop_settings_core::detect::{Component, Detection};
+use desktop_settings_core::detect::{Component, Detection, legacy_awww_enabled};
 use desktop_settings_core::fs::apply::{self, ApplyError};
 use desktop_settings_core::fs::guard;
-use desktop_settings_core::paths::{ConfigPaths, PathOverrides};
+use desktop_settings_core::paths::{ConfigPaths, PathOverrides, validate_home_path};
 use desktop_settings_core::prefs::Preferences;
 use desktop_settings_core::privilege::{self, PrivilegedComponent};
 use desktop_settings_core::theming::{self, ApplyOutcome, ThemeApplyReport, ThemingStatus};
 use desktop_settings_core::validate::{
-    self, ASHELL_SCHEMA_VERSION, NIRI_TARGET_VERSION, ValidationReport,
+    self, ASHELL_SCHEMA_VERSION, NIRI_TARGET_VERSION, STASIS_SCHEMA_VERSION, VEILA_SCHEMA_VERSION,
+    ValidationReport,
 };
 use desktop_settings_core::wallpaper;
 use desktop_settings_i18n::{Locale, Translator};
@@ -78,8 +79,9 @@ pub enum Command {
         /// Override the config path.
         #[arg(long, value_name = "PATH")]
         config: Option<PathBuf>,
-        /// Validate this draft content instead of the file on disk.
-        #[arg(long, value_name = "TEXT", conflicts_with = "config")]
+        /// Validate this draft content instead of the file on disk. With
+        /// `--config`, that path supplies the Niri include base directory.
+        #[arg(long, value_name = "TEXT")]
         data: Option<String>,
     },
     /// Hidden helper installed at the fixed path and run by pkexec to write
@@ -108,6 +110,7 @@ pub enum Command {
         command: ThemingCommand,
     },
     /// Change the wallpaper with `awww img` and persist the Niri startup entry.
+    /// Disabled by default; set `DESKTOP_SETTINGS_LEGACY_AWWW=1` to opt in.
     Awww {
         /// Wallpaper image path.
         #[arg(long, value_name = "PATH", conflicts_with = "remove")]
@@ -121,6 +124,15 @@ pub enum Command {
         /// Replace the config even after an external change.
         #[arg(long)]
         overwrite: bool,
+    },
+    /// Set the FeralOS awww-session wallpaper without editing Niri config.
+    AwwwSession {
+        /// Wallpaper image path.
+        #[arg(long, value_name = "PATH")]
+        image: PathBuf,
+        /// Emit JSON.
+        #[arg(long)]
+        json: bool,
     },
     /// Set one TOML field, validate, back up, and apply.
     Set {
@@ -497,10 +509,7 @@ fn execute(cli: Cli) -> Result<ExitCode, CliError> {
             component,
             config,
             json,
-        } => {
-            print_values(component, config.as_deref(), json)?;
-            Ok(ExitCode::SUCCESS)
-        }
+        } => print_values(component, config.as_deref(), json),
         Command::Validate {
             component,
             config,
@@ -559,6 +568,11 @@ fn execute(cli: Cli) -> Result<ExitCode, CliError> {
             config,
             overwrite,
         } => {
+            if !legacy_awww_enabled() {
+                return Err(failure(
+                    "legacy awww/Niri integration is disabled; set DESKTOP_SETTINGS_LEGACY_AWWW=1 to opt in",
+                ));
+            }
             if remove {
                 awww_remove(config.as_deref(), overwrite)
             } else if let Some(image) = image {
@@ -567,6 +581,7 @@ fn execute(cli: Cli) -> Result<ExitCode, CliError> {
                 Err(failure("awww needs --image or --remove"))
             }
         }
+        Command::AwwwSession { image, json } => awww_session(&image, json),
         Command::PrivilegedApply {
             component,
             target,
@@ -606,50 +621,91 @@ fn detect(explicit: Option<&str>) -> Result<ExitCode, CliError> {
 fn print_detection(detection: &Detection, translator: &Translator) {
     let available = translator.text("status-available");
     let missing = translator.text("status-missing");
-    println!(
-        "ashell: {}",
-        detection
-            .ashell
-            .as_deref()
-            .map_or_else(|| missing.clone(), |path| path.display().to_string())
-    );
+    let path_or_missing = |path: Option<&Path>| {
+        path.map_or_else(|| missing.clone(), |path| path.display().to_string())
+    };
+    println!("ashell: {}", path_or_missing(detection.ashell.as_deref()));
     println!(
         "ashell-validate: {}",
-        detection
-            .ashell_validate
-            .as_deref()
-            .map_or_else(|| missing.clone(), |path| path.display().to_string())
+        path_or_missing(detection.ashell_validate.as_deref())
     );
     println!(
         "ashell available: {}",
         if detection.is_available(Component::Ashell) {
-            available.clone()
+            &available
         } else {
-            missing.clone()
+            &missing
         }
     );
-    println!(
-        "niri: {}",
-        detection
-            .niri
-            .as_deref()
-            .map_or_else(|| missing.clone(), |path| path.display().to_string())
-    );
+    println!("niri: {}", path_or_missing(detection.niri.as_deref()));
     println!(
         "niri available: {}",
         if detection.is_available(Component::Niri) {
-            available
+            &available
         } else {
-            missing
+            &missing
         }
     );
+    println!("veila: {}", path_or_missing(detection.veila.as_deref()));
+    println!(
+        "veila-validate: {}",
+        path_or_missing(detection.veila_validate.as_deref())
+    );
+    println!(
+        "veila available: {}",
+        if detection.is_available(Component::Veila) {
+            &available
+        } else {
+            &missing
+        }
+    );
+    println!("stasis: {}", path_or_missing(detection.stasis.as_deref()));
+    println!(
+        "stasis-validate: {}",
+        path_or_missing(detection.stasis_validate.as_deref())
+    );
+    println!(
+        "stasis available: {}",
+        if detection.is_available(Component::Stasis) {
+            &available
+        } else {
+            &missing
+        }
+    );
+}
+
+fn require_component_available(
+    component: ComponentArg,
+    detection: &Detection,
+) -> Result<(), CliError> {
+    let target: Component = component.into();
+    if detection.is_available(target) {
+        return Ok(());
+    }
+    let message = match target {
+        Component::Ashell if detection.ashell.is_none() => "ashell not found on PATH".to_owned(),
+        Component::Ashell => "ashell-validate not found on PATH".to_owned(),
+        Component::Veila if detection.veila.is_none() => "veila not found on PATH".to_owned(),
+        Component::Veila => "veila-validate not found on PATH".to_owned(),
+        Component::Stasis if detection.stasis.is_none() => "stasis not found on PATH".to_owned(),
+        Component::Stasis => "stasis-validate not found on PATH".to_owned(),
+        other => format!("{} not found on PATH", other.binary()),
+    };
+    Err(failure(message))
 }
 
 fn print_values(
     component: ComponentArg,
     config: Option<&Path>,
     json: bool,
-) -> Result<(), CliError> {
+) -> Result<ExitCode, CliError> {
+    let detection = Detection::detect();
+    if matches!(
+        component,
+        ComponentArg::Ashell | ComponentArg::Niri | ComponentArg::Veila | ComponentArg::Stasis
+    ) {
+        require_component_available(component, &detection)?;
+    }
     let paths = resolve_paths(component, config)?;
     let path = match component {
         ComponentArg::Ashell => &paths.ashell,
@@ -661,6 +717,31 @@ fn print_values(
         ComponentArg::Raffi => &paths.raffi,
     };
     let source = read_text(path)?;
+    match component {
+        ComponentArg::Veila => {
+            let validator = detection
+                .veila_validate
+                .ok_or_else(|| failure("veila-validate not found on PATH"))?;
+            let report = validate::validate_veila_file(&validator, path)
+                .map_err(|error| failure(error.to_string()))?;
+            if !report.is_valid() {
+                print_report(&report);
+                return Ok(ExitCode::from(1));
+            }
+        }
+        ComponentArg::Stasis => {
+            let validator = detection
+                .stasis_validate
+                .ok_or_else(|| failure("stasis-validate not found on PATH"))?;
+            let report = validate::validate_stasis_file(&validator, path)
+                .map_err(|error| failure(error.to_string()))?;
+            if !report.is_valid() {
+                print_report(&report);
+                return Ok(ExitCode::from(1));
+            }
+        }
+        _ => {}
+    }
     match component {
         ComponentArg::Ashell => {
             let config = AshellConfig::parse(source).map_err(invalid)?;
@@ -718,7 +799,7 @@ fn print_values(
             }
         }
     }
-    Ok(())
+    Ok(ExitCode::SUCCESS)
 }
 
 fn theming_overrides(config: Option<&Path>) -> PathOverrides {
@@ -729,6 +810,8 @@ fn theming_overrides(config: Option<&Path>) -> PathOverrides {
 }
 
 fn theming_command(command: ThemingCommand) -> Result<ExitCode, CliError> {
+    let detection = Detection::detect();
+    require_component_available(ComponentArg::Ashell, &detection)?;
     match command {
         ThemingCommand::Status { config, json } => {
             let overrides = theming_overrides(config.as_deref());
@@ -881,19 +964,11 @@ fn validate_component(
     data: Option<&str>,
 ) -> Result<ExitCode, CliError> {
     let report = if let Some(data) = data {
-        validate_bytes(component, data.as_bytes()).map_err(failure)?
+        validate_bytes(component, data.as_bytes(), config).map_err(failure)?
     } else {
-        let paths = resolve_paths(component, config)?;
-        let source = match component {
-            ComponentArg::Ashell => read_text(&paths.ashell)?,
-            ComponentArg::Niri => read_text(&paths.niri)?,
-            ComponentArg::Greetd => read_text(&paths.greetd)?,
-            ComponentArg::Regreet => read_text(&paths.regreet)?,
-            ComponentArg::Veila => read_text(&paths.veila)?,
-            ComponentArg::Stasis => read_text(&paths.stasis)?,
-            ComponentArg::Raffi => read_text(&paths.raffi)?,
-        };
-        validate_bytes(component, source.as_bytes()).map_err(failure)?
+        let path = config_path(component, config)?;
+        let source = read_text(&path)?;
+        validate_bytes(component, source.as_bytes(), Some(&path)).map_err(failure)?
     };
     print_report(&report);
     Ok(if report.is_valid() {
@@ -3751,6 +3826,36 @@ impl ItemKind {
     }
 }
 
+fn awww_session(image: &Path, json: bool) -> Result<ExitCode, CliError> {
+    let home = env::var_os("HOME")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .ok_or_else(|| failure("HOME is not set"))?;
+    validate_home_path(&home).map_err(failure)?;
+    let image = wallpaper::resolve_image(image).map_err(failure)?;
+    let detection = Detection::detect();
+    let awww = detection
+        .awww_session
+        .ok_or_else(|| failure("awww not found on PATH"))?;
+    wallpaper::set(&awww, &image).map_err(failure)?;
+    let marker = wallpaper::ensure_seed_marker(&home).map_err(|error| {
+        failure(format!(
+            "wallpaper changed, but the awww-session marker could not be created: {error}"
+        ))
+    })?;
+    if json {
+        let value = serde_json::json!({
+            "image": image.display().to_string(),
+            "marker": marker.display().to_string(),
+        });
+        let rendered = serde_json::to_string_pretty(&value).map_err(invalid)?;
+        println!("{rendered}");
+    } else {
+        println!("wallpaper set: {}", image.display());
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
 fn awww_set(image: &Path, config: Option<&Path>, overwrite: bool) -> Result<ExitCode, CliError> {
     let image = wallpaper::resolve_image(image).map_err(failure)?;
     let detection = require_awww_with_niri()?;
@@ -3941,7 +4046,7 @@ fn apply_proposed_checked(
     proposed: &[u8],
     overwrite: bool,
 ) -> Result<ApplyProposed, CliError> {
-    let report = validate_bytes(component, proposed).map_err(failure)?;
+    let report = validate_bytes(component, proposed, Some(path)).map_err(failure)?;
     if !report.is_valid() {
         print_report(&report);
         return Ok(ApplyProposed::ValidationRejected);
@@ -3982,7 +4087,11 @@ fn apply_proposed_checked(
     }
 }
 
-fn validate_bytes(component: ComponentArg, content: &[u8]) -> Result<ValidationReport, String> {
+fn validate_bytes(
+    component: ComponentArg,
+    content: &[u8],
+    config: Option<&Path>,
+) -> Result<ValidationReport, String> {
     let detection = Detection::detect();
     match component {
         ComponentArg::Ashell => {
@@ -3995,7 +4104,11 @@ fn validate_bytes(component: ComponentArg, content: &[u8]) -> Result<ValidationR
             let niri = detection
                 .niri
                 .ok_or_else(|| "niri not found on PATH".to_owned())?;
-            validate::validate_niri(&niri, content).map_err(|error| error.to_string())
+            match config {
+                Some(config) => validate::validate_niri_draft(&niri, config, content),
+                None => validate::validate_niri(&niri, content),
+            }
+            .map_err(|error| error.to_string())
         }
         ComponentArg::Raffi => {
             let text = std::str::from_utf8(content)
@@ -4016,40 +4129,20 @@ fn validate_bytes(component: ComponentArg, content: &[u8]) -> Result<ValidationR
             }
         }
         ComponentArg::Stasis => {
-            let text = std::str::from_utf8(content)
-                .map_err(|error| format!("Stasis config is not UTF-8: {error}"))?;
-            match StasisConfig::parse(text) {
-                Ok(_) => Ok(ValidationReport {
-                    exit_code: Some(0),
-                    stdout: String::new(),
-                    stderr: String::new(),
-                    truncated: false,
-                }),
-                Err(error) => Ok(ValidationReport {
-                    exit_code: Some(1),
-                    stdout: String::new(),
-                    stderr: error.to_string(),
-                    truncated: false,
-                }),
-            }
+            let validator = detection
+                .stasis_validate
+                .ok_or_else(|| "stasis-validate not found on PATH".to_owned())?;
+            validate::validate_stasis(&validator, content).map_err(|error| error.to_string())
         }
         ComponentArg::Veila => {
-            let text = std::str::from_utf8(content)
-                .map_err(|error| format!("Veila config is not UTF-8: {error}"))?;
-            match VeilaConfig::parse(text) {
-                Ok(_) => Ok(ValidationReport {
-                    exit_code: Some(0),
-                    stdout: String::new(),
-                    stderr: String::new(),
-                    truncated: false,
-                }),
-                Err(error) => Ok(ValidationReport {
-                    exit_code: Some(1),
-                    stdout: String::new(),
-                    stderr: error.to_string(),
-                    truncated: false,
-                }),
+            let validator = detection
+                .veila_validate
+                .ok_or_else(|| "veila-validate not found on PATH".to_owned())?;
+            match config {
+                Some(config) => validate::validate_veila_draft(&validator, config, content),
+                None => validate::validate_veila(&validator, content),
             }
+            .map_err(|error| error.to_string())
         }
         ComponentArg::Regreet => {
             let text = std::str::from_utf8(content)
@@ -4306,6 +4399,8 @@ fn preferences(lang: Option<&str>) -> Result<ExitCode, CliError> {
 fn print_about() {
     println!("dsctl {}", env!("CARGO_PKG_VERSION"));
     println!("ashell schema: {ASHELL_SCHEMA_VERSION}");
+    println!("veila schema: {VEILA_SCHEMA_VERSION}");
+    println!("stasis schema: {STASIS_SCHEMA_VERSION}");
     println!("niri target: {NIRI_TARGET_VERSION}");
     let detection = Detection::detect();
     if let Some(version) = niri_version(&detection) {
@@ -4314,8 +4409,14 @@ fn print_about() {
             eprintln!("dsctl: warning: niri {version} is outside the supported 25.11.x range");
         }
     }
-    if let Some(path) = &detection.ashell_validate {
-        println!("ashell-validate: {}", path.display());
+    for (label, path) in [
+        ("ashell-validate", detection.ashell_validate.as_deref()),
+        ("veila-validate", detection.veila_validate.as_deref()),
+        ("stasis-validate", detection.stasis_validate.as_deref()),
+    ] {
+        if let Some(path) = path {
+            println!("{label}: {}", path.display());
+        }
     }
     for component in Component::ALL {
         println!(
