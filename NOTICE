@@ -25,6 +25,33 @@ The Ashell configuration parser and validation code in
   tag `0.12.1`; upstream manifest version `0.12.1`), commit
   `650887e71225320d6602e089dc1d228602e1aee9`
 
+The uniform theming backend in `src/desktop-settings-core/theming/` (and its
+CLI/GUI wiring and global iced theme bridge) is adapted from Ursine's theming
+module (palette source replaced with the Ashell `[appearance]` table and
+writes scoped to the current user's home):
+- Project: https://github.com/skea999/ursine
+- Copyright (c) 2026 by skea999
+- License: ISC
+- Reference: commit `6342c57093421752a5cbb36aea62d046393c08e2` (version
+  `0.51.0-dev`), files under `src/ursine-core/src/modules/theming/` and
+  `docs/specs/SPEC-theming.md`
+
+ISC License:
+
+Copyright (c) 2026 by skea999
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND SKEA999 DISCLAIMS ALL WARRANTIES WITH
+REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY
+AND FITNESS. IN NO EVENT SHALL SKEA999 BE LIABLE FOR ANY SPECIAL, DIRECT,
+INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM
+LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR
+OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
+PERFORMANCE OF THIS SOFTWARE.
+
 Niri configuration references and the `niri validate` integration target Niri:
 - Project: https://github.com/niri-wm/niri
 - Copyright: Ivan Molodetskikh and contributors

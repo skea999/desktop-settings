@@ -16,6 +16,10 @@ use desktop_settings_core::paths::{ConfigPaths, PathOverrides};
 use desktop_settings_core::prefs::Preferences;
 use desktop_settings_core::privilege::{self, PrivilegedComponent};
 use desktop_settings_core::subprocess::{self, Limits};
+use desktop_settings_core::theming::{
+    self, ApplyOutcome as ThemingOutcome, ThemeApplyReport, ThemeSnapshot, ThemingStatus,
+    ThemingTarget,
+};
 use desktop_settings_core::validate::{
     self, ASHELL_SCHEMA_VERSION, NIRI_TARGET_VERSION, ValidationReport,
 };
@@ -75,6 +79,31 @@ pub fn run(args: Args) -> iced::Result {
         .run()
 }
 
+#[derive(Debug, Clone)]
+struct ThemingState {
+    status: Option<ThemingStatus>,
+    snapshot: Option<ThemeSnapshot>,
+    report: Option<ThemeApplyReport>,
+    error: Option<String>,
+    notice: Option<String>,
+    show_minimize: bool,
+    pending_apply: Option<u64>,
+}
+
+impl Default for ThemingState {
+    fn default() -> Self {
+        Self {
+            status: None,
+            snapshot: None,
+            report: None,
+            error: None,
+            notice: None,
+            show_minimize: true,
+            pending_apply: None,
+        }
+    }
+}
+
 pub struct App {
     args: Args,
     detection: Detection,
@@ -82,6 +111,9 @@ pub struct App {
     windows: BTreeMap<window::Id, WindowKind>,
     main_window: Option<window::Id>,
     paths: Result<ConfigPaths, desktop_settings_core::paths::PathError>,
+    home: Option<PathBuf>,
+    theming: ThemingState,
+    theme: Theme,
     locale: Locale,
     translator: Translator,
     editors: BTreeMap<Component, EditorState>,
@@ -2486,6 +2518,7 @@ pub enum ConfirmKind {
     Overwrite(Component),
     ResetDefaults(Component),
     DeleteCustomModule { index: usize, generation: u64 },
+    ApplyTheming,
     DiscardAndQuit,
 }
 
@@ -2501,6 +2534,7 @@ pub enum Section {
     Raffi,
     Awww,
     Apps,
+    Theming,
 }
 
 #[derive(Debug, Clone)]
@@ -2606,6 +2640,14 @@ pub enum Message {
     AwwwApply,
     AwwwRemove,
     OpenApps,
+    OpenTheming,
+    ReloadTheming,
+    ThemingShowMinimize(bool),
+    ApplyTheming,
+    ThemingApplyFinished {
+        id: u64,
+        result: Result<ThemeApplyReport, String>,
+    },
     AppsSearch(String),
     AppsPrevPage,
     AppsNextPage,
@@ -2705,6 +2747,7 @@ impl App {
             paths.as_ref().ok().map(|paths| paths.preferences.as_path()),
         );
         let detection = Detection::detect();
+        let home = theming::user_home().ok();
         let mut app = Self {
             args,
             detection,
@@ -2712,6 +2755,9 @@ impl App {
             windows,
             main_window: Some(id),
             paths,
+            home,
+            theming: ThemingState::default(),
+            theme: Theme::Dark,
             locale,
             translator: translator(locale),
             editors: BTreeMap::new(),
@@ -2756,6 +2802,7 @@ impl App {
             custom_module_generation: 0,
             shutdown_refused: false,
         };
+        app.refresh_theming_data();
         let version_task = app.request_niri_version();
         (
             app,
@@ -2818,13 +2865,16 @@ impl App {
         let main_window = window::Id::unique();
         let mut windows = BTreeMap::new();
         windows.insert(main_window, WindowKind::Main);
-        Self {
+        let mut app = Self {
             args,
             detection,
             section: Section::Overview,
             windows,
             main_window: Some(main_window),
             paths,
+            home: None,
+            theming: ThemingState::default(),
+            theme: Theme::Dark,
             locale,
             translator: translator(locale),
             editors: BTreeMap::new(),
@@ -2868,7 +2918,9 @@ impl App {
             form_cache_builds: BTreeMap::new(),
             custom_module_generation: 0,
             shutdown_refused: false,
-        }
+        };
+        app.refresh_theming_data();
+        app
     }
 
     /// Apply one message. Exposed for tests and the app shell.
@@ -2928,6 +2980,9 @@ impl App {
                         self.ensure_editor(component);
                     } else {
                         self.open_awww();
+                    }
+                    if component == Component::Ashell {
+                        self.refresh_theming_data();
                     }
                     self.section = match component {
                         Component::Ashell => Section::Ashell,
@@ -2992,6 +3047,23 @@ impl App {
                 }
                 self.reload_component(component);
                 Task::none()
+            }
+            Message::OpenTheming => self.open_theming(),
+            Message::ReloadTheming => {
+                if self.theming.pending_apply.is_none() {
+                    self.reload_theming();
+                }
+                Task::none()
+            }
+            Message::ThemingShowMinimize(value) => {
+                if self.theming.pending_apply.is_none() {
+                    self.theming.show_minimize = value;
+                }
+                Task::none()
+            }
+            Message::ApplyTheming => self.request_theming_apply(),
+            Message::ThemingApplyFinished { id, result } => {
+                self.handle_theming_apply_finished(id, result)
             }
             Message::ResetDefaults(component) => {
                 if component == Component::Ashell && !self.is_pending_operation(component) {
@@ -3636,6 +3708,69 @@ impl App {
         self.section
     }
 
+    /// Override the home directory used by the GUI theming section in tests.
+    #[doc(hidden)]
+    pub fn set_theming_home_for_test(&mut self, home: PathBuf) {
+        self.home = Some(home);
+        self.refresh_theming_data();
+    }
+
+    /// Current theming status, exposed for tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn theming_status(&self) -> Option<&ThemingStatus> {
+        self.theming.status.as_ref()
+    }
+
+    /// Current palette snapshot, exposed for tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn theming_snapshot(&self) -> Option<&ThemeSnapshot> {
+        self.theming.snapshot.as_ref()
+    }
+
+    /// Last theming apply report, exposed for tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn theming_report(&self) -> Option<&ThemeApplyReport> {
+        self.theming.report.as_ref()
+    }
+
+    /// Current theming error, exposed for tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn theming_error(&self) -> Option<&str> {
+        self.theming.error.as_deref()
+    }
+
+    /// Current theming notice, exposed for tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn theming_notice(&self) -> Option<&str> {
+        self.theming.notice.as_deref()
+    }
+
+    /// Current minimize toggle value, exposed for tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn theming_show_minimize(&self) -> bool {
+        self.theming.show_minimize
+    }
+
+    /// Whether a theming apply worker is pending.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn theming_pending(&self) -> bool {
+        self.theming.pending_apply.is_some()
+    }
+
+    /// Current GUI theme, exposed for tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn current_theme(&self) -> Theme {
+        self.theme.clone()
+    }
+
     /// Current locale, exposed for tests.
     #[must_use]
     pub fn locale(&self) -> Locale {
@@ -3668,6 +3803,7 @@ impl App {
         !self.pending_operations.is_empty()
             || self.apps_write_pending.is_some()
             || self.apps_load_pending.is_some()
+            || self.theming.pending_apply.is_some()
     }
 
     /// Whether the last close or quit request was refused because work is pending.
@@ -3939,6 +4075,13 @@ impl App {
                 self.delete_custom_module(index);
                 Task::batch([close, self.apply_component(Component::Ashell, false)])
             }
+            ConfirmKind::ApplyTheming => {
+                if self.theming.pending_apply.is_some() {
+                    return close;
+                }
+                let task = self.start_theming_apply();
+                Task::batch([close, task])
+            }
             ConfirmKind::DiscardAndQuit => {
                 if self.has_pending_work() {
                     self.shutdown_refused = true;
@@ -3986,6 +4129,7 @@ impl App {
         self.validation_cache.remove(&component);
         if component == Component::Ashell {
             self.rebuild_ashell_form();
+            self.refresh_theming_data();
         }
         if component == Component::Niri {
             self.pending_awww = None;
@@ -4006,6 +4150,159 @@ impl App {
         if component == Component::Raffi {
             self.rebuild_raffi_form();
         }
+    }
+
+    fn open_theming(&mut self) -> Task<Message> {
+        if !self.component_available(Component::Ashell) {
+            return Task::none();
+        }
+        self.section = Section::Theming;
+        self.refresh_theming_data();
+        Task::none()
+    }
+
+    fn reload_theming(&mut self) {
+        self.refresh_theming_data();
+        self.theming.report = None;
+        self.theming.notice = None;
+    }
+
+    fn refresh_theming_data(&mut self) {
+        self.theming.status = None;
+        self.theming.snapshot = None;
+        self.theming.error = None;
+        let config = match self.component_path(Component::Ashell) {
+            Ok(path) => path,
+            Err(error) => {
+                self.theming.error = Some(error);
+                self.theme = Theme::Dark;
+                return;
+            }
+        };
+        let (snapshot, snapshot_error) = match theming::snapshot_in(&config) {
+            Ok(snapshot) => (Some(snapshot), None),
+            Err(theming::ThemingError::Unavailable(_)) => (None, None),
+            Err(error) => (None, Some(error.to_string())),
+        };
+        let status = if let Some(home) = &self.home {
+            theming::status_in(home, &config)
+        } else {
+            let available = config.is_file();
+            ThemingStatus {
+                available,
+                source: available.then_some(theming::ThemeSource::Ashell),
+                targets: Vec::new(),
+                show_minimize: self.theming.show_minimize,
+            }
+        };
+        self.theming.show_minimize = status.show_minimize;
+        self.theming.status = Some(status);
+        let invalid_colors = self.tr("theming-invalid-colors", &[]);
+        self.theme = match &snapshot {
+            Some(snapshot) => match theme::from_theming_snapshot(snapshot) {
+                Some(theme) => theme,
+                None => {
+                    self.theming.error = Some(invalid_colors);
+                    Theme::Dark
+                }
+            },
+            None => Theme::Dark,
+        };
+        self.theming.snapshot = snapshot;
+        if let Some(error) = snapshot_error {
+            self.theming.error = Some(error);
+        }
+    }
+
+    fn request_theming_apply(&mut self) -> Task<Message> {
+        if self.theming.pending_apply.is_some()
+            || !self.component_available(Component::Ashell)
+            || !self
+                .theming
+                .status
+                .as_ref()
+                .is_some_and(|status| status.available)
+        {
+            return Task::none();
+        }
+        self.open_confirm(ConfirmKind::ApplyTheming)
+    }
+
+    fn start_theming_apply(&mut self) -> Task<Message> {
+        if self.theming.pending_apply.is_some() {
+            return Task::none();
+        }
+        let Some(home) = self.home.clone() else {
+            self.theming.error = Some(self.tr("theming-home-missing", &[]));
+            return Task::none();
+        };
+        let config = match self.component_path(Component::Ashell) {
+            Ok(path) => path,
+            Err(error) => {
+                self.theming.error = Some(error);
+                return Task::none();
+            }
+        };
+        let id = self.allocate_operation_id();
+        self.theming.pending_apply = Some(id);
+        self.theming.report = None;
+        self.theming.notice = None;
+        self.theming.error = None;
+        let show_minimize = self.theming.show_minimize;
+        let worker_error = self.tr("theming-worker-failed", &[]);
+        let fallback = Message::ThemingApplyFinished {
+            id,
+            result: Err(worker_error),
+        };
+        self.spawn_job(
+            move || {
+                let result = theming::apply_in(&home, &config, show_minimize)
+                    .map_err(|error| error.to_string());
+                Message::ThemingApplyFinished { id, result }
+            },
+            fallback,
+        )
+    }
+
+    fn handle_theming_apply_finished(
+        &mut self,
+        id: u64,
+        result: Result<ThemeApplyReport, String>,
+    ) -> Task<Message> {
+        if self.theming.pending_apply != Some(id) {
+            return Task::none();
+        }
+        self.theming.pending_apply = None;
+        match result {
+            Ok(report) => {
+                let failed = report
+                    .results
+                    .iter()
+                    .filter(|result| result.outcome == ThemingOutcome::Failed)
+                    .count();
+                self.refresh_theming_data();
+                if failed == 0 {
+                    self.theming.error = None;
+                    self.theming.notice = Some(self.tr("theming-apply-success", &[]));
+                } else {
+                    let message = self.tr(
+                        "theming-apply-partial",
+                        &[("count", failed.to_string().as_str())],
+                    );
+                    self.theming.error = Some(message);
+                    self.theming.notice = None;
+                }
+                self.theming.report = Some(report);
+            }
+            Err(error) => {
+                self.refresh_theming_data();
+                let message = self.tr("theming-apply-failed", &[("error", error.as_str())]);
+                self.theming.report = None;
+                self.theming.notice = None;
+                self.theming.error = Some(message);
+            }
+        }
+        Task::none()
     }
 
     fn load_editor(&self, component: Component) -> EditorState {
@@ -4495,6 +4792,9 @@ impl App {
         match result {
             ApplyJobResult::Applied(outcome) => {
                 self.finish_apply(component, draft, report, outcome);
+                if component == Component::Ashell {
+                    self.refresh_theming_data();
+                }
                 match context.request {
                     ApplyRequest::AwwwApply { awww, image } => {
                         self.pending_awww = None;
@@ -9334,6 +9634,15 @@ impl App {
             }
         }
 
+        if self.component_available(Component::Ashell) {
+            items = items.push(
+                button(text(self.tr("nav-theming", &[])))
+                    .style(theme::sidebar_button)
+                    .width(Fill)
+                    .on_press(Message::OpenTheming),
+            );
+        }
+
         if self.component_available(Component::Niri) {
             items = items.push(
                 button(text(self.tr("section-apps-title", &[])))
@@ -9387,6 +9696,7 @@ impl App {
             Section::Raffi => self.view_raffi(),
             Section::Awww => self.view_awww(),
             Section::Apps => self.view_apps(),
+            Section::Theming => self.view_theming(),
         };
 
         scrollable(container(body).padding(24).width(Fill))
@@ -9446,6 +9756,186 @@ impl App {
 
         items = items.push(text(""));
         items = items.push(text(self.tr("overview-hidden-hint", &[])));
+
+        items.into()
+    }
+
+    fn view_theming(&self) -> Element<'_, Message> {
+        let status = self.theming.status.as_ref();
+        let available = status.is_some_and(|status| status.available);
+        let pending = self.theming.pending_apply.is_some();
+        let config_path = self
+            .paths
+            .as_ref()
+            .ok()
+            .map(|paths| paths.ashell.display().to_string());
+        let mut items = column![
+            text(self.tr("theming-title", &[])).size(32),
+            text(self.tr("theming-subtitle", &[])),
+            row![
+                button(text(self.tr("theming-reload", &[])))
+                    .style(theme::sidebar_button)
+                    .on_press_maybe((!pending).then_some(Message::ReloadTheming)),
+                button(text(self.tr("theming-apply", &[])))
+                    .style(theme::primary_button)
+                    .on_press_maybe((available && !pending).then_some(Message::ApplyTheming)),
+            ]
+            .spacing(8),
+        ]
+        .spacing(10);
+
+        if let Some(path) = config_path.as_deref() {
+            items = items.push(text(self.tr("theming-config", &[("path", path)])));
+        }
+        if pending {
+            items = items.push(text(self.tr("theming-apply-pending", &[])));
+        }
+        if let Some(error) = &self.theming.error {
+            items = items.push(text(error.clone()));
+        }
+        if let Some(notice) = &self.theming.notice {
+            items = items.push(text(notice.clone()));
+        }
+        if !available {
+            items = items.push(text(self.tr("theming-inactive", &[])).size(20));
+            if let Some(path) = config_path.as_deref() {
+                items = items.push(text(self.tr("theming-inactive-detail", &[("path", path)])));
+            }
+        }
+
+        if let Some(snapshot) = &self.theming.snapshot {
+            items = items.push(text(self.tr("theming-palette", &[])).size(20));
+            items = items.push(text(
+                self.tr("theming-source", &[("source", snapshot.source.as_str())]),
+            ));
+            let mode = self.tr(
+                if snapshot.dark {
+                    "theming-mode-dark"
+                } else {
+                    "theming-mode-light"
+                },
+                &[],
+            );
+            items = items.push(text(self.tr("theming-mode", &[("mode", mode.as_str())])));
+            let colors = &snapshot.colors;
+            for (label_key, hex) in [
+                ("theming-color-background", colors.background.as_str()),
+                ("theming-color-foreground", colors.foreground.as_str()),
+                ("theming-color-primary", colors.primary.as_str()),
+                ("theming-color-secondary", colors.secondary.as_str()),
+                ("theming-color-surface", colors.surface.as_str()),
+                ("theming-color-error", colors.error.as_str()),
+                ("theming-color-success", colors.success.as_str()),
+                ("theming-color-warning", colors.warning.as_str()),
+                ("theming-color-outline", colors.outline.as_str()),
+                ("theming-color-muted", colors.muted.as_str()),
+            ] {
+                let color = theme::parse_color(hex).unwrap_or(iced::Color::TRANSPARENT);
+                let swatch =
+                    container(text(""))
+                        .width(22)
+                        .height(22)
+                        .style(move |_| container::Style {
+                            background: Some(iced::Background::Color(color)),
+                            border: iced::Border {
+                                color: iced::Color::from_rgb8(0x80, 0x80, 0x80),
+                                width: 1.0,
+                                radius: 3.0.into(),
+                            },
+                            ..container::Style::default()
+                        });
+                items = items.push(
+                    row![swatch, text(self.tr(label_key, &[])), text(hex.to_owned())].spacing(8),
+                );
+            }
+            items = items.push(text(self.tr("theming-fonts", &[])).size(20));
+            let fonts = &snapshot.fonts;
+            for (label_key, value) in [
+                ("theming-font-ui", fonts.ui.clone()),
+                ("theming-font-mono", fonts.mono.clone()),
+                ("theming-font-weight", fonts.weight.to_string()),
+                ("theming-font-scale", fonts.scale.to_string()),
+            ] {
+                let display = if value.is_empty() {
+                    self.tr("theming-font-unset", &[])
+                } else {
+                    value
+                };
+                items = items.push(text(self.tr(label_key, &[("value", display.as_str())])));
+            }
+            if let Some(radius) = snapshot.corner_radius {
+                let value = radius.to_string();
+                items = items.push(text(
+                    self.tr("theming-radius", &[("value", value.as_str())]),
+                ));
+            }
+            if !snapshot.workspace_colors.is_empty() {
+                let value = snapshot.workspace_colors.join(", ");
+                items = items.push(text(
+                    self.tr("theming-workspace-colors", &[("value", value.as_str())]),
+                ));
+            }
+            if !snapshot.special_workspace_colors.is_empty() {
+                let value = snapshot.special_workspace_colors.join(", ");
+                items = items.push(text(self.tr(
+                    "theming-special-workspace-colors",
+                    &[("value", value.as_str())],
+                )));
+            }
+        }
+
+        items = items.push(
+            checkbox(self.theming.show_minimize)
+                .label(self.tr("theming-show-minimize", &[]))
+                .on_toggle(Message::ThemingShowMinimize),
+        );
+        items = items.push(text(self.tr("theming-show-minimize-hint", &[])));
+
+        if let Some(status) = status
+            && !status.targets.is_empty()
+        {
+            items = items.push(text(self.tr("theming-targets", &[])).size(20));
+            for target in &status.targets {
+                let availability = self.tr(
+                    if target.available {
+                        "theming-target-available"
+                    } else {
+                        "theming-target-unavailable"
+                    },
+                    &[],
+                );
+                let mut line = format!(
+                    "{}: {availability}",
+                    self.tr(theming_target_key(target.target), &[])
+                );
+                if let Some(detail) = &target.detail {
+                    line.push_str(&format!(" ({detail})"));
+                }
+                items = items.push(text(line));
+            }
+        }
+
+        if let Some(report) = &self.theming.report {
+            items = items.push(text(self.tr("theming-report", &[])).size(20));
+            for result in &report.results {
+                let outcome = self.tr(
+                    match result.outcome {
+                        ThemingOutcome::Written => "theming-report-written",
+                        ThemingOutcome::Skipped => "theming-report-skipped",
+                        ThemingOutcome::Failed => "theming-report-failed",
+                    },
+                    &[],
+                );
+                let mut line = format!(
+                    "{}: {outcome}",
+                    self.tr(theming_target_key(result.target), &[])
+                );
+                if let Some(detail) = &result.detail {
+                    line.push_str(&format!(" ({detail})"));
+                }
+                items = items.push(text(line));
+            }
+        }
 
         items.into()
     }
@@ -18893,6 +19383,10 @@ impl App {
                 self.tr("confirm-delete-module", &[]),
                 self.tr("confirm-delete-module-action", &[]),
             ),
+            ConfirmKind::ApplyTheming => (
+                self.tr("confirm-theming", &[]),
+                self.tr("confirm-theming-action", &[]),
+            ),
             ConfirmKind::DiscardAndQuit => (
                 self.tr("confirm-discard", &[]),
                 self.tr("confirm-discard-action", &[]),
@@ -18961,6 +19455,7 @@ impl App {
             Section::Raffi => self.detection.is_available(Component::Raffi),
             Section::Awww => self.component_available(Component::Awww),
             Section::Apps => self.component_available(Component::Niri),
+            Section::Theming => self.component_available(Component::Ashell),
         }
     }
 
@@ -19006,7 +19501,7 @@ impl App {
     }
 
     fn theme(&self, _window: window::Id) -> Option<Theme> {
-        Some(Theme::Dark)
+        Some(self.theme.clone())
     }
 
     fn subscription(&self) -> Subscription<Message> {
@@ -19175,6 +19670,31 @@ fn run_apply_job(
     }
 }
 
+fn theming_target_key(target: ThemingTarget) -> &'static str {
+    match target {
+        ThemingTarget::Gtk3 => "theming-target-gtk3",
+        ThemingTarget::Gtk4 => "theming-target-gtk4",
+        ThemingTarget::Gtk2 => "theming-target-gtk2",
+        ThemingTarget::Qt5 => "theming-target-qt5",
+        ThemingTarget::Qt6 => "theming-target-qt6",
+        ThemingTarget::Kde => "theming-target-kde",
+        ThemingTarget::Flatpak => "theming-target-flatpak",
+        ThemingTarget::Cosmic => "theming-target-cosmic",
+        ThemingTarget::Environment => "theming-target-environment",
+        ThemingTarget::Portal => "theming-target-portal",
+        ThemingTarget::Firefox => "theming-target-firefox",
+        ThemingTarget::Vscodium => "theming-target-vscodium",
+        ThemingTarget::Alacritty => "theming-target-alacritty",
+        ThemingTarget::Kitty => "theming-target-kitty",
+        ThemingTarget::Ghostty => "theming-target-ghostty",
+        ThemingTarget::Foot => "theming-target-foot",
+        ThemingTarget::Wezterm => "theming-target-wezterm",
+        ThemingTarget::Cava => "theming-target-cava",
+        ThemingTarget::Electron => "theming-target-electron",
+        ThemingTarget::Galculator => "theming-target-galculator",
+    }
+}
+
 impl Section {
     fn component(self) -> Option<Component> {
         match self {
@@ -19187,7 +19707,7 @@ impl Section {
             Self::Stasis => Some(Component::Stasis),
             Self::Raffi => Some(Component::Raffi),
             Self::Awww => Some(Component::Awww),
-            Self::Apps => None,
+            Self::Apps | Self::Theming => None,
         }
     }
 }

@@ -1,7 +1,7 @@
 # desktop-settings — Product Specification
 
-**Status:** implemented; v0.64.2 released
-**Version:** 0.64.2
+**Status:** implemented; v0.65.0 released
+**Version:** 0.65.0
 **Date:** 2026-12-16
 **Intent:** [`docs/intent/desktop-settings.md`](intent/desktop-settings.md)
 **Plan:** [`docs/TASKS.md`](TASKS.md)
@@ -215,6 +215,54 @@ TOML and KDL.
   `[Removed Associations]` sections are preserved byte-for-byte.
   See `docs/specs/default-applications.md`.
 
+### 5.9 Uniform theming
+
+- **DS-085** `desktop-settings-core::theming` reads the persisted Ashell
+  `[appearance]` table read-only and builds a typed snapshot (normalized
+  colors incl. derived secondary/surface/outline/muted, fonts, weight, scale,
+  dark/light, corner radius, workspace colors). Invalid colors, labels,
+  weights, scales, or radius tokens fail snapshot creation.
+- **DS-086** Propagation writes target GTK3/4/2, Qt5/6, KDE, Flatpak,
+  environment.d, Portal, Firefox, VSCodium/Code, Alacritty, Kitty, Ghostty,
+  Foot, Cava, Electron, and galculator with marker-protected atomic writes,
+  five-backup rotation, `0600` new files, per-target reports, and a three-button
+  minimize toggle. Wezterm is intentionally report-only (`wezterm.lua` has no
+  safe merge point); COSMIC is intentionally unavailable/skipped because
+  `cosmic-config`/`cosmic-theme` are git-only dependencies disallowed by
+  `deny.toml`. The Ashell config and shell config are never modified.
+- **DS-087** The GUI Theming section is visible only when the Ashell component
+  is detected (`ashell` plus `ashell-validate`) and resolves the config path
+  through `ConfigPaths` overrides. Missing configs show an inactive state;
+  invalid/reload errors are shown and the theme falls back to `Theme::Dark`.
+  The section shows palette swatches/values, fonts, dark/light, target
+  availability, the Show minimize checkbox, Reload, and Apply. Apply requires
+  the confirmation child window, runs as a worker operation with pending/stale
+  handling, reports every target result, and reads the persisted config (never
+  an unapplied draft). Loading, Reload, Ashell Reload, and successful Ashell
+  Apply refresh the section from disk.
+- **DS-088** The GUI converts snapshot colors into an iced custom `Palette`
+  (`background`, `text=foreground`, `primary`, `success`, `warning`,
+  `danger=error`) and `App::theme` applies it to every window and widget;
+  extended palette colors derive from the base so existing sidebar/button
+  styles stay readable. Unavailable or invalid snapshots use `Theme::Dark`.
+- **DS-089** `dsctl theming` provides CLI parity: `status [--config PATH]
+  [--json]`, `show [--config PATH] [--json]`, and `apply [--config PATH]
+  [--json] [--show-minimize true|false] [--no-minimize]`. All commands resolve
+  HOME and `ConfigPaths` with the optional Ashell override, print per-target
+  availability/report rows, and serialize typed JSON. Invalid palette/parse/
+  config/HOME errors exit `2`; failed target results exit `1`; written/skipped
+  results exit `0`.
+- **DS-090** Theming writes stay strictly under the validated absolute
+  non-root `HOME`, reject symlinks and `..` in parent components, and require
+  explicit confirmation in the GUI. Tests use temp homes and never write host
+  `/tmp` or outside the workspace.
+- **DS-091** Theming labels, target names, statuses, report outcomes, notices,
+  and confirmation strings exist in both `en-US` and `it-IT` catalogs with
+  key-parity tests.
+- **DS-092** The theming backend and its palette/theme integration retain the
+  Ursine ISC attribution in `NOTICE` and `UPSTREAM.toml`, including the
+  intentional COSMIC and Wezterm limits.
+
 ## 6. Safety Requirements
 
 - **DS-070** No secrets, tokens, or credentials are read or stored.
@@ -227,8 +275,9 @@ TOML and KDL.
   passes the config path as one argv element.
 - **DS-075** Temporary files are created in the target directory with a unique
   name and removed on failure.
-- **DS-076** The app never writes outside the two config paths and the
-  preferences file.
+- **DS-076** The app never writes outside the component config paths, the
+  preferences file, and the confirmed uniform-theming targets confined under
+  the validated user home.
 - **DS-077** Every GUI capability has a headless `dsctl` equivalent. List
   editors expose per-item add, update, delete, and move commands; a
   whole-document JSON replacement is not sufficient. A feature is not complete
@@ -271,9 +320,9 @@ See [ADR 0004](adr/0004-validator-and-model-workspace.md).
 
 | Crate | Kind | Ships | Contains |
 |-------|------|-------|----------|
-| `desktop-settings-gui` | lib + thin bin `desktop-settings` | GUI binary | iced UI, app state, theme |
-| `desktop-settings-cli` | lib + thin bin `dsctl` | headless CLI | detect, show, validate, set, apply, reset, preferences, about, per-item item commands |
-| `desktop-settings-core` | library only | nothing | detection, paths, prefs, validation orchestration, backup/atomic/apply pipeline |
+| `desktop-settings-gui` | lib + thin bin `desktop-settings` | GUI binary | iced UI, app state, Ashell-derived global theme |
+| `desktop-settings-cli` | lib + thin bin `dsctl` | headless CLI | detect, show, validate, set, apply, reset, preferences, about, per-item item, theming status/show/apply |
+| `desktop-settings-core` | library only | nothing | detection, paths, prefs, validation orchestration, backup/atomic/apply pipeline, uniform theming snapshot/targets/writers |
 | `desktop-settings-model` | library only | nothing | hand-written typed models + lossless readers/appliers |
 | `desktop-settings-i18n` | library only | nothing | Fluent catalogs + loader |
 | `ashell-validate` | lib + thin bin `ashell-validate` | validator CLI | ashell-derived schema + validation (PR candidate) |
@@ -312,6 +361,7 @@ src/
 │   ├── paths.rs                 # config path resolution + overrides
 │   ├── prefs.rs                 # app preferences file
 │   ├── validate.rs              # subprocess wrappers: ashell-validate, niri validate
+│   ├── theming/                 # Ashell palette snapshot + target writers (Ursine-derived)
 │   └── fs/                      # atomic write, backup rotation, conflict guards
 ├── desktop-settings-model/      # typed models + lossless readers/appliers
 │   ├── Cargo.toml
@@ -523,6 +573,9 @@ Additional application tests:
 - [x] Apply writes a backup and atomically replaces the target.
 - [x] Child windows open for confirmations and long lists.
 - [x] English and Italian catalogs are complete.
+- [x] Uniform theming from the Ashell palette is available in GUI and CLI,
+      uses a confirm-gated global GUI theme with `Theme::Dark` fallback, and
+      reports COSMIC unavailable and Wezterm report-only by design.
 - [x] Full blocking gate and Nix package pass.
 - [x] Tagged release contains the musl binary tarball and checksum.
 - [x] Repository is public at `skea999/desktop-settings`.

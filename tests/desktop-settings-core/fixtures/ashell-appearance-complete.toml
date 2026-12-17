@@ -1,0 +1,18 @@
+[appearance]
+font_name = "Inter"
+font_weight = "bold"
+scale_factor = 1.0
+background_color = { base = "#101010", weak = "#202020", strong = "#303030", text = "#eeeeee" }
+primary_color = { base = "#aa0000", strong = "#880000", weak = "#cc0000", text = "#ffffff" }
+success_color = "#00ff00"
+warning_color = "#ffff00"
+danger_color = "#ff0000"
+text_color = "#dddddd"
+workspace_colors = [ "#aa0000" ]
+special_workspace_colors = [ "#00ffff", { base = "#ff00ff" } ]
+
+[appearance.bar]
+radius = "lg"
+
+[appearance.modules.default]
+radius = "sm"

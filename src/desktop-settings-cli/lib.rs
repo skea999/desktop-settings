@@ -14,6 +14,7 @@ use desktop_settings_core::fs::guard;
 use desktop_settings_core::paths::{ConfigPaths, PathOverrides};
 use desktop_settings_core::prefs::Preferences;
 use desktop_settings_core::privilege::{self, PrivilegedComponent};
+use desktop_settings_core::theming::{self, ApplyOutcome, ThemeApplyReport, ThemingStatus};
 use desktop_settings_core::validate::{
     self, ASHELL_SCHEMA_VERSION, NIRI_TARGET_VERSION, ValidationReport,
 };
@@ -100,6 +101,11 @@ pub enum Command {
     Apps {
         #[command(subcommand)]
         command: AppsCommand,
+    },
+    /// Inspect the Ashell palette or apply uniform desktop theming.
+    Theming {
+        #[command(subcommand)]
+        command: ThemingCommand,
     },
     /// Change the wallpaper with `awww img` and persist the Niri startup entry.
     Awww {
@@ -360,6 +366,49 @@ impl RoleArg {
     }
 }
 
+/// Theming inspection and apply subcommands.
+#[derive(Debug, Clone, Subcommand)]
+pub enum ThemingCommand {
+    /// Report theming availability, target detection, and the minimize toggle.
+    Status {
+        /// Override the Ashell config path.
+        #[arg(long, value_name = "PATH")]
+        config: Option<PathBuf>,
+        /// Emit JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show the normalized palette, fonts, mode, and target availability.
+    Show {
+        /// Override the Ashell config path.
+        #[arg(long, value_name = "PATH")]
+        config: Option<PathBuf>,
+        /// Emit JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Apply the Ashell palette to every available desktop target.
+    Apply {
+        /// Override the Ashell config path.
+        #[arg(long, value_name = "PATH")]
+        config: Option<PathBuf>,
+        /// Emit JSON.
+        #[arg(long)]
+        json: bool,
+        /// Include the minimize button in the GTK/KDE decoration layout.
+        #[arg(
+            long,
+            value_name = "BOOL",
+            value_parser = clap::value_parser!(bool),
+            conflicts_with = "no_minimize"
+        )]
+        show_minimize: Option<bool>,
+        /// Alias for `--show-minimize false`.
+        #[arg(long, conflicts_with = "show_minimize")]
+        no_minimize: bool,
+    },
+}
+
 /// Operation on one list item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum ItemAction {
@@ -526,6 +575,7 @@ fn execute(cli: Cli) -> Result<ExitCode, CliError> {
             overwrite,
         } => privileged_apply(&component, &target, &original, &proposed, overwrite),
         Command::Apps { command } => apps_command(command),
+        Command::Theming { command } => theming_command(command),
         Command::Preferences { lang } => preferences(lang.as_deref()),
         Command::About => {
             print_about();
@@ -669,6 +719,160 @@ fn print_values(
         }
     }
     Ok(())
+}
+
+fn theming_overrides(config: Option<&Path>) -> PathOverrides {
+    PathOverrides {
+        ashell: config.map(Path::to_path_buf),
+        ..PathOverrides::default()
+    }
+}
+
+fn theming_command(command: ThemingCommand) -> Result<ExitCode, CliError> {
+    match command {
+        ThemingCommand::Status { config, json } => {
+            let overrides = theming_overrides(config.as_deref());
+            let status = theming::current_status_with(&overrides).map_err(failure)?;
+            if json {
+                let rendered = serde_json::to_string_pretty(&status).map_err(invalid)?;
+                println!("{rendered}");
+            } else {
+                print_theming_status(&status);
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        ThemingCommand::Show { config, json } => {
+            let overrides = theming_overrides(config.as_deref());
+            let snapshot = theming::current_snapshot_with(&overrides).map_err(failure)?;
+            let status = theming::current_status_with(&overrides).map_err(failure)?;
+            if json {
+                let mut value = serde_json::to_value(&snapshot).map_err(invalid)?;
+                let object = value
+                    .as_object_mut()
+                    .ok_or_else(|| invalid("theming snapshot is not an object"))?;
+                let targets = serde_json::to_value(&status.targets).map_err(invalid)?;
+                object.insert("targets".to_owned(), targets);
+                object.insert(
+                    "show_minimize".to_owned(),
+                    serde_json::Value::Bool(status.show_minimize),
+                );
+                let rendered = serde_json::to_string_pretty(&value).map_err(invalid)?;
+                println!("{rendered}");
+            } else {
+                print_theming_snapshot(&snapshot, &status);
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        ThemingCommand::Apply {
+            config,
+            json,
+            show_minimize,
+            no_minimize,
+        } => {
+            let show_minimize = if no_minimize {
+                false
+            } else {
+                show_minimize.unwrap_or(true)
+            };
+            let overrides = theming_overrides(config.as_deref());
+            let report = theming::apply_current_with(&overrides, show_minimize).map_err(failure)?;
+            if json {
+                let rendered = serde_json::to_string_pretty(&report).map_err(invalid)?;
+                println!("{rendered}");
+            } else {
+                print_theming_report(&report);
+            }
+            let failed = report
+                .results
+                .iter()
+                .filter(|result| result.outcome == ApplyOutcome::Failed)
+                .count();
+            if failed > 0 {
+                eprintln!("dsctl: {failed} theming target(s) failed");
+                Ok(ExitCode::from(1))
+            } else {
+                Ok(ExitCode::SUCCESS)
+            }
+        }
+    }
+}
+
+fn print_theming_status(status: &ThemingStatus) {
+    println!("available: {}", status.available);
+    println!(
+        "source: {}",
+        status.source.map_or("none", theming::ThemeSource::as_str)
+    );
+    println!("show_minimize: {}", status.show_minimize);
+    print_theming_targets(status);
+}
+
+fn print_theming_targets(status: &ThemingStatus) {
+    for target in &status.targets {
+        let availability = if target.available {
+            "available"
+        } else {
+            "unavailable"
+        };
+        match &target.detail {
+            Some(detail) => println!("{}: {availability} ({detail})", target.target.as_str()),
+            None => println!("{}: {availability}", target.target.as_str()),
+        }
+    }
+}
+
+fn print_theming_snapshot(snapshot: &theming::ThemeSnapshot, status: &ThemingStatus) {
+    let colors = &snapshot.colors;
+    let fonts = &snapshot.fonts;
+    println!("source: {}", snapshot.source.as_str());
+    println!("name: {}", snapshot.name);
+    println!("dark: {}", snapshot.dark);
+    for (label, value) in [
+        ("background", &colors.background),
+        ("foreground", &colors.foreground),
+        ("primary", &colors.primary),
+        ("secondary", &colors.secondary),
+        ("surface", &colors.surface),
+        ("error", &colors.error),
+        ("success", &colors.success),
+        ("warning", &colors.warning),
+        ("outline", &colors.outline),
+        ("muted", &colors.muted),
+    ] {
+        println!("{label}: {value}");
+    }
+    println!("font_ui: {}", fonts.ui);
+    println!("font_mono: {}", fonts.mono);
+    println!("font_weight: {}", fonts.weight);
+    println!("scale: {}", fonts.scale);
+    if let Some(radius) = snapshot.corner_radius {
+        println!("corner_radius: {radius}");
+    }
+    if !snapshot.workspace_colors.is_empty() {
+        println!("workspace_colors: {}", snapshot.workspace_colors.join(", "));
+    }
+    if !snapshot.special_workspace_colors.is_empty() {
+        println!(
+            "special_workspace_colors: {}",
+            snapshot.special_workspace_colors.join(", ")
+        );
+    }
+    println!("show_minimize: {}", status.show_minimize);
+    print_theming_targets(status);
+}
+
+fn print_theming_report(report: &ThemeApplyReport) {
+    for result in &report.results {
+        let outcome = match result.outcome {
+            ApplyOutcome::Written => "written",
+            ApplyOutcome::Skipped => "skipped",
+            ApplyOutcome::Failed => "failed",
+        };
+        match &result.detail {
+            Some(detail) => println!("{}: {outcome} ({detail})", result.target.as_str()),
+            None => println!("{}: {outcome}", result.target.as_str()),
+        }
+    }
 }
 
 fn validate_component(

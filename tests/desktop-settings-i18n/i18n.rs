@@ -307,6 +307,96 @@ fn niri_layout_override_keys_exist_in_both_locales() {
 }
 
 #[test]
+fn theming_keys_exist_in_both_locales() {
+    let targets = [
+        "gtk3",
+        "gtk4",
+        "gtk2",
+        "qt5",
+        "qt6",
+        "kde",
+        "flatpak",
+        "cosmic",
+        "environment",
+        "portal",
+        "firefox",
+        "vscodium",
+        "alacritty",
+        "kitty",
+        "ghostty",
+        "foot",
+        "wezterm",
+        "cava",
+        "electron",
+        "galculator",
+    ];
+    let keys = vec![
+        "nav-theming",
+        "theming-title",
+        "theming-subtitle",
+        "theming-reload",
+        "theming-apply",
+        "theming-apply-pending",
+        "theming-config",
+        "theming-inactive",
+        "theming-inactive-detail",
+        "theming-palette",
+        "theming-source",
+        "theming-mode",
+        "theming-mode-dark",
+        "theming-mode-light",
+        "theming-color-background",
+        "theming-color-foreground",
+        "theming-color-primary",
+        "theming-color-secondary",
+        "theming-color-surface",
+        "theming-color-error",
+        "theming-color-success",
+        "theming-color-warning",
+        "theming-color-outline",
+        "theming-color-muted",
+        "theming-fonts",
+        "theming-font-ui",
+        "theming-font-mono",
+        "theming-font-weight",
+        "theming-font-scale",
+        "theming-font-unset",
+        "theming-radius",
+        "theming-workspace-colors",
+        "theming-special-workspace-colors",
+        "theming-show-minimize",
+        "theming-show-minimize-hint",
+        "theming-targets",
+        "theming-target-available",
+        "theming-target-unavailable",
+        "theming-report",
+        "theming-report-written",
+        "theming-report-skipped",
+        "theming-report-failed",
+        "theming-apply-success",
+        "theming-apply-partial",
+        "theming-apply-failed",
+        "theming-invalid-colors",
+        "theming-home-missing",
+        "theming-worker-failed",
+        "confirm-theming",
+        "confirm-theming-action",
+    ];
+    assert_keys_in_both_locales(&keys);
+    for locale in [Locale::EnUs, Locale::ItIt] {
+        let translator = Translator::new(locale).expect("load catalog");
+        for target in targets {
+            let key = format!("theming-target-{target}");
+            assert!(
+                translator.try_text(&key).is_some(),
+                "missing {key} in {}",
+                locale.tag()
+            );
+        }
+    }
+}
+
+#[test]
 fn niri_recent_window_bind_keys_exist_in_both_locales() {
     let keys = [
         "niri-recent-binds",

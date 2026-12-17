@@ -20,6 +20,7 @@ The goal is to move every `partial` row to `complete`, one release at a time.
 | Raffi | current | partial | [raffi.md](raffi.md) |
 | awww | current | action-only | [awww.md](awww.md) |
 | XDG defaults | mimeapps spec | complete | [applications.md](applications.md) |
+| theming | ashell `[appearance]` palette | partial (core+GUI/CLI complete; COSMIC deferred, Wezterm report-only by design) | [theming.md](theming.md) |
 
 Dependency duplicate audit: [dependency-duplicates.md](dependency-duplicates.md).
 

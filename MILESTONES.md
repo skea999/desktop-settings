@@ -1,3 +1,18 @@
+## 2026-12-17 — v0.65.0 — Ashell-sourced uniform theming
+
+- Ported Ursine theming backend into core using Ashell `[appearance]` as the
+  color/font source: palette extraction, defaults, validation, dark/light,
+  target detection, atomic marker-protected writers for GTK3/4/2, Qt5/6,
+  KDE, Flatpak, environment.d, Firefox, VSCodium/Code, terminals, Cava,
+  Electron, and galculator; Wezterm report-only; COSMIC unavailable/skipped
+  due disallowed git-only crates.
+- Added `dsctl theming status|show|apply` CLI parity and GUI Theming section
+  with swatches, target status, show-minimize toggle, confirmation-gated
+  apply/report and i18n. Desktop-settings GUI now builds a global custom iced
+  theme from Ashell colors across all windows and updates on reload/apply.
+- Tests for palette mapping/defaults/invalid values, writers, CLI, GUI,
+  global theme, i18n; docs/coverage/theming.md and attribution updated.
+
 ## 2026-12-17 — v0.64.2
 
 - Alejandra-formatted flake.nix inline tooling list; Nix lint clean.
@@ -32,6 +47,19 @@
   static-pie binaries; verify.sh asserts musl 1.2.6 and rejects 1.2.3.
 
 # Milestones
+
+## 2026-12-17 — Unreleased — theming phase 2
+
+- Exposed uniform theming in `dsctl theming status|show|apply` (JSON,
+  `--config` override, minimize toggle/no-minimize alias, per-target reports,
+  exit 2 palette/config errors and exit 1 target failures) and the GUI Theming
+  section (inactive/error state, palette swatches/fonts/dark/targets, reload,
+  confirmation-gated worker Apply, reports, en-US/it-IT keys).
+- Global GUI iced theme from Ashell snapshot colors with derived readable
+  palette and `Theme::Dark` fallback; refreshes on load/reload/successful
+  Ashell Apply while ignoring drafts until applied.
+- Recorded intentional COSMIC unavailable/COSMIC+Wezterm limits, Ursine ISC
+  attribution, and docs/coverage/CHANGELOG/state updates.
 
 ## 2026-12-16 — v0.63.0 — async GUI and remaining performance pass
 

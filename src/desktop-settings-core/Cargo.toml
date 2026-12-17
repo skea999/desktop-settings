@@ -55,8 +55,10 @@ desktop-settings-model.workspace = true
 libc.workspace = true
 rustix.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 toml.workspace = true
+toml_edit.workspace = true
 
 [lints]
 workspace = true
@@ -68,3 +70,7 @@ path = "../../tests/desktop-settings-core/applications.rs"
 [[test]]
 name = "wallpaper"
 path = "../../tests/desktop-settings-core/wallpaper.rs"
+
+[[test]]
+name = "theming"
+path = "../../tests/desktop-settings-core/theming.rs"

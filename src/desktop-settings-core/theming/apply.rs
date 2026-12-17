@@ -1,0 +1,578 @@
+//! Propagation writers: one pass over every target, each result reported.
+
+use std::path::{Path, PathBuf};
+
+use super::apps;
+use super::color::{contrast_on, mix, without_alpha};
+use super::cosmic;
+use super::write::{
+    merge_filesystems, merge_ini, mkdir_under_home, read_under_home, write_under_home,
+};
+use super::{
+    ApplyOutcome, TargetResult, TargetStatus, ThemeApplyReport, ThemeSnapshot, ThemingError,
+    ThemingTarget, target_statuses_with,
+};
+
+/// Marker line: files we own carry it so a hand-edited file is never stomped.
+pub(super) const MARKER: &str = "# Written by desktop-settings (uniform theming)";
+
+/// CSS files need a real `/* … */` comment: a leading `#` line is parsed as
+/// an id selector and GTK discards the whole stylesheet.
+pub(super) const CSS_MARKER: &str = "/* Written by desktop-settings (uniform theming) */";
+pub(super) const BEGIN: &str = "# desktop-settings-theme begin";
+pub(super) const END: &str = "# desktop-settings-theme end";
+
+pub(super) fn run_blocking(
+    home: &Path,
+    snapshot: &ThemeSnapshot,
+    show_minimize: bool,
+    exists: &dyn Fn(&str) -> bool,
+) -> ThemeApplyReport {
+    let statuses = target_statuses_with(home, exists);
+    let mut results = Vec::with_capacity(statuses.len());
+    for status in &statuses {
+        results.push(write_target(
+            status,
+            home,
+            show_minimize,
+            snapshot,
+            &statuses,
+        ));
+    }
+    ThemeApplyReport { results }
+}
+
+/// What one writer did: `Wrote` (files changed) or `Kept` (nothing touched —
+/// foreign content preserved, tool absent, or derivation-only target).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Applied {
+    Wrote(String),
+    Kept(String),
+}
+
+fn write_target(
+    status: &TargetStatus,
+    home: &Path,
+    show_minimize: bool,
+    snap: &ThemeSnapshot,
+    statuses: &[TargetStatus],
+) -> TargetResult {
+    let target = status.target;
+    if !status.available {
+        return TargetResult {
+            target,
+            outcome: ApplyOutcome::Skipped,
+            detail: status.detail.clone(),
+        };
+    }
+    if target == ThemingTarget::Cosmic {
+        return cosmic::skipped();
+    }
+    let outcome = match target {
+        ThemingTarget::Gtk3 => gtk_settings(home, show_minimize, snap, "gtk-3.0"),
+        ThemingTarget::Gtk4 => gtk_settings(home, show_minimize, snap, "gtk-4.0"),
+        ThemingTarget::Gtk2 => gtk2(home, snap),
+        ThemingTarget::Qt5 => qtct(home, snap, "qt5ct"),
+        ThemingTarget::Qt6 => qtct(home, snap, "qt6ct"),
+        ThemingTarget::Kde => kde(home, show_minimize, snap),
+        ThemingTarget::Flatpak => flatpak(home),
+        ThemingTarget::Cosmic => unreachable!("cosmic handled above"),
+        ThemingTarget::Environment => environment(home, snap, statuses),
+        ThemingTarget::Portal => Ok(Applied::Kept(
+            "settings portal derives color/font from the GTK/Qt/KDE layers".to_string(),
+        )),
+        ThemingTarget::Electron
+        | ThemingTarget::Firefox
+        | ThemingTarget::Vscodium
+        | ThemingTarget::Alacritty
+        | ThemingTarget::Kitty
+        | ThemingTarget::Ghostty
+        | ThemingTarget::Foot
+        | ThemingTarget::Wezterm
+        | ThemingTarget::Cava
+        | ThemingTarget::Galculator => apps::write_target(target, home, snap),
+    };
+    match outcome {
+        Ok(Applied::Wrote(detail)) => TargetResult {
+            target,
+            outcome: ApplyOutcome::Written,
+            detail: Some(detail),
+        },
+        Ok(Applied::Kept(detail)) => TargetResult {
+            target,
+            outcome: ApplyOutcome::Skipped,
+            detail: Some(detail),
+        },
+        Err(error) => TargetResult {
+            target,
+            outcome: ApplyOutcome::Failed,
+            detail: Some(error.to_string()),
+        },
+    }
+}
+
+/// Every config-directory target starts the same way: resolve
+/// `~/.config/<dir>` and create it.
+fn config_dir(home: &Path, dir_name: &str) -> Result<PathBuf, ThemingError> {
+    let dir = home.join(".config").join(dir_name);
+    mkdir_under_home(home, &dir)?;
+    Ok(dir)
+}
+
+/// GTK3/GTK4: `settings.ini` (theme/font/icon/cursor) + colors CSS.
+/// An existing `gtk.css` without our marker (shell or hand-written) is never
+/// clobbered.
+fn gtk_settings(
+    home: &Path,
+    show_minimize: bool,
+    snap: &ThemeSnapshot,
+    dir_name: &str,
+) -> Result<Applied, ThemingError> {
+    let dir = config_dir(home, dir_name)?;
+
+    // adw-gtk3-dark consumes the window_*/accent_* names our CSS overrides.
+    let gtk3_theme =
+        if dir_name == "gtk-3.0" && Path::new("/usr/share/themes/adw-gtk3-dark/gtk-3.0").is_dir() {
+            "adw-gtk3-dark"
+        } else {
+            "Adwaita"
+        };
+    let mut updates: Vec<(&str, String)> = vec![
+        ("gtk-theme-name", gtk3_theme.to_string()),
+        (
+            "gtk-decoration-layout",
+            if show_minimize {
+                ":minimize,maximize,close".to_string()
+            } else {
+                ":maximize,close".to_string()
+            },
+        ),
+    ];
+    // Empty family = "leave fonts as configured" (Ashell exposes none by default).
+    if !snap.fonts.ui.is_empty() {
+        let font = format!("{} {}", snap.fonts.ui, font_point(snap.fonts.scale));
+        updates.push(("gtk-font-name", font));
+    }
+    if let Some(icon) = &snap.icon_theme {
+        updates.push(("gtk-icon-theme-name", icon.clone()));
+    }
+    if let Some(cursor) = &snap.cursor {
+        updates.push(("gtk-cursor-theme-name", cursor.name.clone()));
+        updates.push(("gtk-cursor-size", cursor.size.to_string()));
+    }
+    let updates: Vec<(&str, &str)> = updates
+        .iter()
+        .map(|(key, value)| (*key, value.as_str()))
+        .collect();
+    let ini_path = dir.join("settings.ini");
+    let existing_ini = read_under_home(home, &ini_path)?;
+    let merged = merge_ini(&existing_ini, "Settings", &updates);
+    write_under_home(home, &ini_path, merged.as_bytes())?;
+
+    let css_path = dir.join("gtk.css");
+    let gtk4 = dir_name == "gtk-4.0";
+    let existing_css = read_under_home(home, &css_path)?;
+    let note = if !existing_css.trim().is_empty() && !existing_css.contains(CSS_MARKER) {
+        "settings.ini written; custom gtk.css preserved (no marker)".to_string()
+    } else {
+        let css_body = gtk_css(snap, gtk4);
+        write_under_home(home, &css_path, css_body.as_bytes())?;
+        "settings.ini + gtk.css written".to_string()
+    };
+    Ok(Applied::Wrote(note))
+}
+
+/// Point size for propagated fonts: scaled 11pt, clamped to sane bounds.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // clamped 6..=32
+fn font_point(scale: f64) -> u32 {
+    (11.0 * scale).round().clamp(6.0, 32.0) as u32
+}
+
+/// Generated CSS: palette variables (shared by GTK3/GTK4) plus the uniform
+/// window-control restyle for the toolkit of this directory (`gtk4` selects
+/// the `windowcontrols` element, GTK3 the `.titlebutton` classes).
+fn gtk_css(snap: &ThemeSnapshot, gtk4: bool) -> String {
+    let c = &snap.colors;
+    let on_primary = contrast_on(&c.primary);
+    let on_error = contrast_on(&c.error);
+    let muted = c.muted.as_str();
+    let dark_word = if snap.dark { "dark" } else { "light" };
+    let mut lines = vec![
+        CSS_MARKER.to_string(),
+        format!("/* Palette source: {} */", snap.source.as_str()),
+        format!("@define-color theme_bg_color {};", c.background),
+        format!("@define-color theme_fg_color {};", c.foreground),
+        format!("@define-color theme_base_color {};", c.surface),
+        format!("@define-color theme_text_color {};", c.foreground),
+        format!("@define-color theme_selected_bg_color {};", c.primary),
+        format!("@define-color theme_selected_fg_color {on_primary};"),
+        format!("@define-color theme_unfocused_bg_color {};", c.background),
+        format!("@define-color theme_unfocused_fg_color {muted};"),
+        format!("@define-color theme_unfocused_base_color {};", c.surface),
+        format!("@define-color theme_unfocused_text_color {muted};"),
+        format!(
+            "@define-color theme_unfocused_selected_bg_color {};",
+            c.outline
+        ),
+        format!(
+            "@define-color theme_unfocused_selected_fg_color {};",
+            c.foreground
+        ),
+        format!("@define-color borders {};", c.outline),
+        format!("@define-color error_color {};", c.error),
+        format!("@define-color warning_color {};", c.warning),
+        format!("@define-color success_color {};", c.success),
+        format!("@define-color window_bg_color {};", c.background),
+        format!("@define-color window_fg_color {};", c.foreground),
+        format!("@define-color view_bg_color {};", c.surface),
+        format!("@define-color view_fg_color {};", c.foreground),
+        format!("@define-color headerbar_bg_color {};", c.background),
+        format!("@define-color headerbar_fg_color {};", c.foreground),
+        format!("@define-color sidebar_bg_color {};", c.surface),
+        format!("@define-color sidebar_fg_color {};", c.foreground),
+        format!("@define-color card_bg_color {};", c.surface),
+        format!("@define-color card_fg_color {};", c.foreground),
+        format!("@define-color dialog_bg_color {};", c.surface),
+        format!("@define-color dialog_fg_color {};", c.foreground),
+        format!("@define-color popover_bg_color {};", c.surface),
+        format!("@define-color popover_fg_color {};", c.foreground),
+        format!("@define-color accent_bg_color {};", c.primary),
+        format!("@define-color accent_fg_color {on_primary};"),
+        format!("@define-color destructive_bg_color {};", c.error),
+        format!("@define-color destructive_fg_color {on_error};"),
+        format!("@define-color error_bg_color {};", c.error),
+        format!("@define-color error_fg_color {on_error};"),
+        format!("color-scheme: {dark_word};"),
+    ];
+    lines.extend(control_rules(gtk4));
+    format!("{}\n", lines.join("\n"))
+}
+
+/// Uniform window-control restyle (shared by generated and wrapper CSS).
+fn control_rules(gtk4: bool) -> Vec<String> {
+    let mut lines =
+        vec!["/* Uniform window controls: same size, radius and palette alpha */".to_string()];
+    let controls = [
+        "  min-width: 24px;",
+        "  min-height: 24px;",
+        "  padding: 4px;",
+        "  border-radius: 999px;",
+        "  color: @window_fg_color;",
+        "  background-color: alpha(@window_fg_color, 0.10);",
+    ];
+    let states = [
+        (":hover", "background-color: alpha(@window_fg_color, 0.20);"),
+        (
+            ":active",
+            "background-color: alpha(@window_fg_color, 0.30);",
+        ),
+    ];
+    if gtk4 {
+        lines.push("windowcontrols > button {".to_string());
+        lines.extend(controls.iter().map(ToString::to_string));
+        lines.push("}".to_string());
+        for (state, body) in states {
+            lines.push(format!("windowcontrols > button{state} {{"));
+            lines.push(format!("  {body}"));
+            lines.push("}".to_string());
+        }
+    } else {
+        lines.push(".titlebar .titlebutton, headerbar .titlebutton {".to_string());
+        lines.extend(controls.iter().map(ToString::to_string));
+        lines.push("}".to_string());
+        for (state, body) in states {
+            lines.push(format!(".titlebar .titlebutton{state} {{"));
+            lines.push(format!("  {body}"));
+            lines.push("}".to_string());
+        }
+    }
+    lines
+}
+
+/// GTK2: one color-scheme line (guarded by our marker so hand-edited
+/// `.gtkrc-2.0` files are preserved).
+fn gtk2(home: &Path, snap: &ThemeSnapshot) -> Result<Applied, ThemingError> {
+    let path = home.join(".gtkrc-2.0");
+    let existing = read_under_home(home, &path)?;
+    if !existing.is_empty() && !existing.contains(MARKER) {
+        return Ok(Applied::Kept(
+            "custom ~/.gtkrc-2.0 preserved (no marker)".to_string(),
+        ));
+    }
+    let c = &snap.colors;
+    let on_primary = contrast_on(&c.primary);
+    let body = format!(
+        "{MARKER}\ngtk-color-scheme = \"bg:{bg}:fg:{fg}:base:{surface}:text:{fg}:selected_bg:{primary}:selected_fg:{on_primary}\"\n",
+        bg = c.background,
+        fg = c.foreground,
+        surface = c.surface,
+        primary = c.primary,
+    );
+    let content = format!(
+        "# desktop-settings uniform theme ({})\n{body}",
+        snap.source.as_str()
+    );
+    write_under_home(home, &path, content.as_bytes())?;
+    Ok(Applied::Wrote(".gtkrc-2.0 written".to_string()))
+}
+
+/// qt5ct/qt6ct: scheme file + `color_scheme=` selection.
+fn qtct(home: &Path, snap: &ThemeSnapshot, dir_name: &str) -> Result<Applied, ThemingError> {
+    let dir = config_dir(home, dir_name)?;
+    let scheme = format!("desktop-settings-{}", snap.source.as_str());
+    let colors_path = dir.join("colors").join(format!("{scheme}.conf"));
+    let colors_dir = colors_path
+        .parent()
+        .ok_or_else(|| ThemingError::Invalid("qtct colors path has no parent".to_string()))?;
+    mkdir_under_home(home, colors_dir)?;
+    write_under_home(home, &colors_path, qtct_colors(snap).as_bytes())?;
+
+    let conf_path = dir.join(format!("{dir_name}.conf"));
+    // Never reset an icon selection the snapshot does not carry.
+    let mut updates: Vec<(&str, &str)> = vec![("color_scheme", scheme.as_str())];
+    if let Some(icon) = snap.icon_theme.as_deref() {
+        updates.push(("icon", icon));
+    }
+    let existing = read_under_home(home, &conf_path)?;
+    let merged = merge_ini(&existing, "Appearance", &updates);
+    write_under_home(home, &conf_path, merged.as_bytes())?;
+    Ok(Applied::Wrote(format!(
+        "{dir_name}: colors/{scheme}.conf selected (qtct palette best-effort)"
+    )))
+}
+
+/// qtct positional palette (`QPalette` role order, best-effort mapping).
+fn qtct_colors(snap: &ThemeSnapshot) -> String {
+    let c = &snap.colors;
+    let bg = c.background.as_str();
+    let fg = c.foreground.as_str();
+    let roles: Vec<String> = vec![
+        fg.to_string(),           // WindowText
+        bg.to_string(),           // Window
+        c.surface.clone(),        // Base
+        mix(&c.surface, bg, 0.5), // AlternateBase
+        c.surface.clone(),        // ToolTipBase
+        fg.to_string(),           // ToolTipText
+        fg.to_string(),           // Text
+        bg.to_string(),           // Button
+        contrast_on(bg),          // BrightText
+        mix(bg, fg, 0.15),        // Light
+        mix(bg, fg, 0.08),        // Midlight
+        mix(bg, fg, 0.35),        // Dark
+        mix(bg, fg, 0.25),        // Mid
+        mix(bg, fg, 0.5),         // Shadow
+        c.primary.clone(),        // Highlight
+        contrast_on(&c.primary),  // HighlightedText
+        c.primary.clone(),        // Link
+        mix(&c.primary, fg, 0.4), // LinkVisited
+        fg.to_string(),           // LinkOverrideText
+        fg.to_string(),           // ButtonText
+        mix(fg, bg, 0.5),         // PlaceholderText
+        mix(bg, fg, 0.02),        // AlternateBase (alt slot)
+        fg.to_string(),           // (extra) text
+        bg.to_string(),           // (extra) window
+        mix(bg, fg, 0.4),         // (extra) disabled body
+        fg.to_string(),           // (extra) disabled text
+    ];
+    let list = roles.join(", ");
+    format!(
+        "[ColorScheme]\nColorSchemeName=desktop-settings-{}\nactive_colors={list}\ninactive_colors={list}\ndisabled_colors={list}\n",
+        snap.source.as_str()
+    )
+}
+
+/// KDE: write our `.colors` scheme and select it in `kdeglobals` (merged).
+fn kde(home: &Path, show_minimize: bool, snap: &ThemeSnapshot) -> Result<Applied, ThemingError> {
+    let scheme = format!("desktop-settings-{}", snap.source.as_str());
+    let colors_dir = home.join(".local/share/color-schemes");
+    mkdir_under_home(home, &colors_dir)?;
+    write_under_home(
+        home,
+        &colors_dir.join(format!("{scheme}.colors")),
+        kde_colors(snap, &scheme).as_bytes(),
+    )?;
+
+    let globals = home.join(".config/kdeglobals");
+    let existing = read_under_home(home, &globals)?;
+    let mut merged = replace_section_value(&existing, "General", "ColorScheme", &scheme);
+    // Classic set on kwin titlebars (KDecoration letters: I=minimize,
+    // A=maximize, X=close); left side emptied for right-aligned uniformity.
+    merged = replace_section_value(&merged, "WM", "ButtonsOnLeft", "");
+    let right_buttons = if show_minimize { "IAX" } else { "AX" };
+    merged = replace_section_value(&merged, "WM", "ButtonsOnRight", right_buttons);
+    if let Some(icon) = &snap.icon_theme {
+        merged = replace_section_value(&merged, "Icons", "Theme", icon);
+    }
+    if let Some(cursor) = &snap.cursor {
+        merged = replace_section_value(&merged, "Mouse", "cursorTheme", &cursor.name);
+        merged = replace_section_value(&merged, "Mouse", "cursorSize", &cursor.size.to_string());
+    }
+    // Empty family = leave the configured font alone.
+    if !snap.fonts.ui.is_empty() {
+        let font = format!(
+            "{},{},-1,50,0,0,0,0,0",
+            snap.fonts.ui,
+            font_point(snap.fonts.scale)
+        );
+        merged = replace_section_value(&merged, "General", "Font", &font);
+    }
+    write_under_home(home, &globals, merged.as_bytes())?;
+    Ok(Applied::Wrote(format!(
+        "kdeglobals + color-schemes/{scheme}.colors"
+    )))
+}
+
+/// ARGB decimal (`#rrggbb` → `0xAARRGGBB`) for KDE color files.
+fn argb(hex: &str) -> u64 {
+    let normalized = without_alpha(hex);
+    let body = normalized.trim_start_matches('#');
+    let value = u64::from_str_radix(body, 16).unwrap_or(0);
+    (0xFF << 24) | value
+}
+
+fn kde_colors(snap: &ThemeSnapshot, scheme: &str) -> String {
+    let c = &snap.colors;
+    let section = |name: &str, color: &str, foreground: &str| -> String {
+        format!(
+            "[Colors:{name}]\nColor={}\nForeground={}\nAlternateBackground={}\nDecorationFocus={}\nDecorationHover={}\n",
+            argb(color),
+            argb(foreground),
+            argb(&mix(color, foreground, 0.15)),
+            argb(&c.primary),
+            argb(&c.primary),
+        )
+    };
+    format!(
+        "[General]\nColorSchemeName={scheme}\nName={scheme}\nshadeSortColumn=true\n\n{}{}{}{}{}",
+        section("Window", &c.background, &c.foreground),
+        section("View", &c.surface, &c.foreground),
+        section("Button", &c.background, &c.foreground),
+        section("Selection", &c.primary, &contrast_on(&c.primary)),
+        section("ToolTip", &c.surface, &c.foreground),
+    )
+}
+
+/// Set `key=value` inside INI `section` (created when missing).
+fn replace_section_value(existing: &str, section: &str, key: &str, value: &str) -> String {
+    let header = format!("[{section}]");
+    let updates = [(key, value)];
+    if existing.contains(&header) {
+        merge_ini(existing, section, &updates)
+    } else {
+        let mut text = existing.to_string();
+        if !text.ends_with('\n') {
+            text.push('\n');
+        }
+        if !text.trim().is_empty() {
+            text.push('\n');
+        }
+        text.push_str(&header);
+        text.push('\n');
+        text.push_str(key);
+        text.push('=');
+        text.push_str(value);
+        text.push('\n');
+        text
+    }
+}
+
+/// Flatpak: read-only mounts of the host theme config into every sandbox.
+fn flatpak(home: &Path) -> Result<Applied, ThemingError> {
+    let path = home.join(".local/share/flatpak/overrides/global");
+    let parent = path
+        .parent()
+        .ok_or_else(|| ThemingError::Invalid("flatpak override path has no parent".to_string()))?;
+    mkdir_under_home(home, parent)?;
+    let existing = read_under_home(home, &path)?;
+    let merged = merge_flatpak_context(
+        &existing,
+        &[
+            "xdg-config/gtk-3.0:ro",
+            "xdg-config/gtk-4.0:ro",
+            "xdg-config/qt5ct:ro",
+            "xdg-config/qt6ct:ro",
+        ],
+    );
+    write_under_home(home, &path, merged.as_bytes())?;
+    Ok(Applied::Wrote(
+        "flatpak overrides/global: host theme dirs mounted ro".to_string(),
+    ))
+}
+
+fn merge_flatpak_context(existing: &str, add: &[&str]) -> String {
+    let header = "[Context]";
+    let mut out: Vec<String> = Vec::new();
+    let mut in_context = false;
+    let mut merged = false;
+    for line in existing.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            if in_context && !merged {
+                out.push(format!("filesystems={}", merge_filesystems("", add)));
+                merged = true;
+            }
+            in_context = trimmed == header;
+            out.push(line.to_string());
+            continue;
+        }
+        if in_context && trimmed.starts_with("filesystems=") {
+            let current = trimmed.trim_start_matches("filesystems=");
+            out.push(format!("filesystems={}", merge_filesystems(current, add)));
+            merged = true;
+            continue;
+        }
+        out.push(line.to_string());
+    }
+    if in_context && !merged {
+        out.push(format!("filesystems={}", merge_filesystems("", add)));
+    }
+    if !in_context && !merged {
+        if !out.is_empty() {
+            out.push(String::new());
+        }
+        out.push(header.to_string());
+        out.push(format!("filesystems={}", merge_filesystems("", add)));
+    }
+    let mut text = out.join("\n");
+    if !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text
+}
+
+/// Session environment: cursor/icon/platform theme for every login.
+fn environment(
+    home: &Path,
+    snap: &ThemeSnapshot,
+    statuses: &[TargetStatus],
+) -> Result<Applied, ThemingError> {
+    let dir = home.join(".config/environment.d");
+    mkdir_under_home(home, &dir)?;
+    let available = |target: ThemingTarget| -> bool {
+        statuses
+            .iter()
+            .any(|status| status.target == target && status.available)
+    };
+    let mut lines = vec![MARKER.to_string()];
+    if let Some(cursor) = &snap.cursor {
+        lines.push(format!("XCURSOR_THEME={}", cursor.name));
+        lines.push(format!("XCURSOR_SIZE={}", cursor.size));
+    }
+    if let Some(icon) = &snap.icon_theme {
+        lines.push(format!("ICON_THEME={icon}"));
+    }
+    if available(ThemingTarget::Qt6) {
+        lines.push("QT_QPA_PLATFORMTHEME=qt6ct".to_string());
+    } else if available(ThemingTarget::Qt5) {
+        lines.push("QT_QPA_PLATFORMTHEME=qt5ct".to_string());
+    }
+    let content = format!("{}\n", lines.join("\n"));
+    write_under_home(
+        home,
+        &dir.join("95-desktop-settings-theme.conf"),
+        content.as_bytes(),
+    )?;
+    Ok(Applied::Wrote(
+        "environment.d/95-desktop-settings-theme.conf written (relogin to apply)".to_string(),
+    ))
+}

@@ -7245,3 +7245,344 @@ fn invalid_form_validation_and_stale_completion_never_display_valid() {
     );
     assert_eq!(validation_calls(&marker), 1);
 }
+
+const THEMING_SOURCE: &[u8] = br##"[appearance]
+background_color = "#101010"
+primary_color = "#112233"
+success_color = "#223344"
+warning_color = "#334455"
+danger_color = "#445566"
+text_color = "#f0f0f0"
+font_name = "Noto Sans"
+"##;
+
+fn theming_detection() -> Detection {
+    Detection {
+        ashell: Some(PathBuf::from("/bin/ashell")),
+        ashell_validate: Some(validator()),
+        ..Detection::default()
+    }
+}
+
+fn theming_app(name: &str, source: &[u8]) -> (App, PathBuf, PathBuf) {
+    let home = temp_root(&format!("theming-{name}"));
+    let config = home.join(".config/ashell/config.toml");
+    std::fs::create_dir_all(config.parent().unwrap()).expect("create ashell config dir");
+    std::fs::write(&config, source).expect("write theming config");
+    let mut args = args();
+    args.ashell_config = Some(config.clone());
+    let mut app = App::for_test(args, theming_detection());
+    app.set_theming_home_for_test(home.clone());
+    (app, home, config)
+}
+
+#[test]
+fn theming_section_visibility_and_inactive_state() {
+    let mut app = app_with(Detection::default());
+    let _ = app.update(Message::OpenTheming);
+    assert_eq!(app.section(), Section::Overview);
+
+    let home = temp_root("theming-missing");
+    let missing = home.join(".config/ashell/config.toml");
+    let mut args = args();
+    args.ashell_config = Some(missing);
+    let mut app = App::for_test(args, theming_detection());
+    app.set_theming_home_for_test(home);
+    let _ = app.update(Message::OpenTheming);
+    assert_eq!(app.section(), Section::Theming);
+    let status = app.theming_status().expect("theming status");
+    assert!(!status.available);
+    assert!(app.theming_snapshot().is_none());
+    assert_eq!(app.current_theme(), iced::Theme::Dark);
+    app.render_content_for_test();
+
+    app.set_detection(Detection::default());
+    assert_eq!(app.section(), Section::Overview);
+}
+
+#[test]
+fn theming_snapshot_palette_and_global_theme() {
+    let (mut app, _home, _config) = theming_app("palette", THEMING_SOURCE);
+    let _ = app.update(Message::OpenTheming);
+    assert_eq!(app.section(), Section::Theming);
+    let snapshot = app.theming_snapshot().expect("theming snapshot");
+    assert!(snapshot.dark);
+    assert_eq!(snapshot.colors.primary, "#112233");
+    assert_eq!(snapshot.fonts.ui, "Noto Sans");
+    let status = app.theming_status().expect("theming status");
+    assert!(status.available);
+    assert_eq!(status.targets.len(), 20);
+    assert!(app.theming_show_minimize());
+
+    let theme = app.current_theme();
+    assert!(matches!(theme, iced::Theme::Custom(_)));
+    let palette = theme.palette();
+    assert_eq!(palette.background, iced::Color::from_rgb8(0x10, 0x10, 0x10));
+    assert_eq!(palette.text, iced::Color::from_rgb8(0xf0, 0xf0, 0xf0));
+    assert_eq!(palette.primary, iced::Color::from_rgb8(0x11, 0x22, 0x33));
+    assert_eq!(palette.success, iced::Color::from_rgb8(0x22, 0x33, 0x44));
+    assert_eq!(palette.warning, iced::Color::from_rgb8(0x33, 0x44, 0x55));
+    assert_eq!(palette.danger, iced::Color::from_rgb8(0x44, 0x55, 0x66));
+    app.render_content_for_test();
+}
+
+#[test]
+fn theming_apply_requires_confirmation_and_writes_after_confirm() {
+    use desktop_settings_core::theming::{ApplyOutcome, ThemingTarget};
+
+    let (mut app, home, config) = theming_app("confirm", THEMING_SOURCE);
+    let before = std::fs::read(&config).expect("read config before");
+    let _ = app.update(Message::OpenTheming);
+    let settings_ini = home.join(".config/gtk-3.0/settings.ini");
+    assert!(!settings_ini.exists());
+
+    let _ = app.update(Message::ApplyTheming);
+    assert!(
+        !settings_ini.exists(),
+        "ApplyTheming must only open confirmation"
+    );
+    let confirm = confirm_window(&mut app, ConfirmKind::ApplyTheming);
+    assert!(
+        !settings_ini.exists(),
+        "opening confirmation must not write"
+    );
+    let _ = app.update(Message::Confirm(confirm));
+
+    assert!(!app.theming_pending());
+    assert!(settings_ini.is_file(), "confirm must run the writer");
+    let report = app.theming_report().expect("apply report");
+    let gtk3 = report
+        .results
+        .iter()
+        .find(|result| result.target == ThemingTarget::Gtk3)
+        .expect("gtk3 result");
+    assert_eq!(gtk3.outcome, ApplyOutcome::Written);
+    assert!(app.theming_notice().is_some());
+    assert!(app.theming_error().is_none());
+    assert_eq!(std::fs::read(&config).expect("read config after"), before);
+    assert!(
+        std::fs::read_to_string(&settings_ini)
+            .expect("read gtk3 settings")
+            .contains("gtk-decoration-layout=:minimize,maximize,close")
+    );
+    app.render_content_for_test();
+}
+
+#[test]
+fn theming_show_minimize_toggle_reaches_gtk_layout() {
+    let (mut app, home, _config) = theming_app("minimize", THEMING_SOURCE);
+    let _ = app.update(Message::OpenTheming);
+    assert!(app.theming_show_minimize());
+    let _ = app.update(Message::ThemingShowMinimize(false));
+    assert!(!app.theming_show_minimize());
+    let confirm = confirm_window(&mut app, ConfirmKind::ApplyTheming);
+    let _ = app.update(Message::Confirm(confirm));
+    let settings_ini = home.join(".config/gtk-3.0/settings.ini");
+    let text = std::fs::read_to_string(&settings_ini).expect("read gtk3 settings off");
+    assert!(
+        text.contains("gtk-decoration-layout=:maximize,close"),
+        "{text}"
+    );
+    assert!(!text.contains(":minimize"));
+    assert!(!app.theming_show_minimize());
+    assert!(
+        app.theming_status()
+            .is_some_and(|status| !status.show_minimize)
+    );
+
+    let _ = app.update(Message::ThemingShowMinimize(true));
+    let confirm = confirm_window(&mut app, ConfirmKind::ApplyTheming);
+    let _ = app.update(Message::Confirm(confirm));
+    assert!(
+        std::fs::read_to_string(&settings_ini)
+            .expect("read gtk3 settings on")
+            .contains("gtk-decoration-layout=:minimize,maximize,close")
+    );
+    assert!(app.theming_show_minimize());
+}
+
+#[test]
+fn theming_apply_errors_and_target_failure_report() {
+    use desktop_settings_core::theming::{ApplyOutcome, ThemingTarget};
+
+    let (mut app, home, _config) = theming_app(
+        "invalid-colors",
+        b"[appearance]\nprimary_color = \"zzzzzz\"\n",
+    );
+    let _ = app.update(Message::OpenTheming);
+    assert!(
+        app.theming_error()
+            .is_some_and(|error| error.contains("hex"))
+    );
+    assert!(app.theming_snapshot().is_none());
+    assert_eq!(app.current_theme(), iced::Theme::Dark);
+    let confirm = confirm_window(&mut app, ConfirmKind::ApplyTheming);
+    let _ = app.update(Message::Confirm(confirm));
+    assert!(app.theming_report().is_none());
+    assert!(
+        app.theming_error()
+            .is_some_and(|error| error.contains("hex"))
+    );
+    assert!(!home.join(".config/gtk-3.0/settings.ini").exists());
+
+    let (mut app, home, _config) = theming_app("target-failure", THEMING_SOURCE);
+    let vscodium = home.join(".config/VSCodium/User/settings.json");
+    std::fs::create_dir_all(vscodium.parent().unwrap()).expect("create vscodium dir");
+    std::fs::write(&vscodium, "{broken").expect("write broken settings");
+    let _ = app.update(Message::OpenTheming);
+    let confirm = confirm_window(&mut app, ConfirmKind::ApplyTheming);
+    let _ = app.update(Message::Confirm(confirm));
+    let report = app.theming_report().expect("report");
+    let failed = report
+        .results
+        .iter()
+        .find(|result| result.target == ThemingTarget::Vscodium)
+        .expect("vscodium result");
+    assert_eq!(failed.outcome, ApplyOutcome::Failed);
+    assert!(
+        app.theming_error().is_some(),
+        "partial failure must surface"
+    );
+    assert!(app.theming_notice().is_none());
+    assert!(matches!(app.current_theme(), iced::Theme::Custom(_)));
+    assert!(home.join(".config/gtk-3.0/settings.ini").is_file());
+    app.render_content_for_test();
+}
+
+#[test]
+fn theming_theme_updates_on_reload_and_applied_ashell_only() {
+    let (mut app, _home, config) = theming_app("reload-theme", THEMING_SOURCE);
+    let _ = app.update(Message::OpenTheming);
+    assert_eq!(
+        app.current_theme().palette().primary,
+        iced::Color::from_rgb8(0x11, 0x22, 0x33)
+    );
+
+    let changed = br##"[appearance]
+primary_color = "#aa0000"
+"##;
+    std::fs::write(&config, changed).expect("write changed config");
+    let _ = app.update(Message::ReloadTheming);
+    assert_eq!(
+        app.theming_snapshot().expect("snapshot").colors.primary,
+        "#aa0000"
+    );
+    assert_eq!(
+        app.current_theme().palette().primary,
+        iced::Color::from_rgb8(0xaa, 0x00, 0x00)
+    );
+
+    let _ = app.update(Message::SelectComponent(Component::Ashell));
+    app.set_draft(
+        Component::Ashell,
+        br##"[appearance]
+primary_color = "#00ff00"
+"##
+        .to_vec(),
+    );
+    assert_eq!(
+        app.current_theme().palette().primary,
+        iced::Color::from_rgb8(0xaa, 0x00, 0x00),
+        "draft must not change the theme before Apply"
+    );
+    let _ = app.update(Message::ReloadTheming);
+    assert_eq!(
+        app.current_theme().palette().primary,
+        iced::Color::from_rgb8(0xaa, 0x00, 0x00),
+        "ReloadTheming must read disk, not the draft"
+    );
+
+    let _ = app.update(Message::Apply(Component::Ashell));
+    assert!(
+        std::fs::read_to_string(&config)
+            .expect("read applied config")
+            .contains("#00ff00")
+    );
+    assert_eq!(
+        app.current_theme().palette().primary,
+        iced::Color::from_rgb8(0x00, 0xff, 0x00)
+    );
+
+    std::fs::write(
+        &config,
+        br##"[appearance]
+primary_color = "#123456"
+"##,
+    )
+    .expect("write external config");
+    let _ = app.update(Message::Reload(Component::Ashell));
+    assert_eq!(
+        app.current_theme().palette().primary,
+        iced::Color::from_rgb8(0x12, 0x34, 0x56)
+    );
+
+    std::fs::remove_file(&config).expect("remove config");
+    let _ = app.update(Message::ReloadTheming);
+    assert!(app.theming_snapshot().is_none());
+    assert!(app.theming_status().is_some_and(|status| !status.available));
+    assert_eq!(app.current_theme(), iced::Theme::Dark);
+}
+
+#[test]
+fn theming_apply_reads_persisted_ashell_config_not_draft() {
+    let (mut app, home, config) = theming_app("disk-not-draft", THEMING_SOURCE);
+    let _ = app.update(Message::SelectComponent(Component::Ashell));
+    app.set_draft(
+        Component::Ashell,
+        br##"[appearance]
+primary_color = "#ff0000"
+"##
+        .to_vec(),
+    );
+    let _ = app.update(Message::OpenTheming);
+    let confirm = confirm_window(&mut app, ConfirmKind::ApplyTheming);
+    let _ = app.update(Message::Confirm(confirm));
+    let css = std::fs::read_to_string(home.join(".config/gtk-3.0/gtk.css")).expect("read gtk css");
+    assert!(css.contains("#112233"), "persisted color missing:\n{css}");
+    assert!(!css.contains("#ff0000"), "draft color leaked:\n{css}");
+    assert_eq!(
+        app.theming_snapshot().expect("snapshot").colors.primary,
+        "#112233"
+    );
+    assert_eq!(
+        app.current_theme().palette().primary,
+        iced::Color::from_rgb8(0x11, 0x22, 0x33)
+    );
+    assert!(
+        std::fs::read_to_string(&config)
+            .expect("read config")
+            .contains("#112233")
+    );
+}
+
+#[test]
+fn theming_deferred_apply_runs_only_when_driven() {
+    let home = temp_root("theming-deferred");
+    let config = home.join(".config/ashell/config.toml");
+    std::fs::create_dir_all(config.parent().unwrap()).expect("create config dir");
+    std::fs::write(&config, THEMING_SOURCE).expect("write config");
+    let mut args = args();
+    args.ashell_config = Some(config);
+    let mut app = App::for_test_deferred(args, theming_detection());
+    app.set_theming_home_for_test(home.clone());
+    let _ = app.update(Message::OpenTheming);
+    let confirm = confirm_window(&mut app, ConfirmKind::ApplyTheming);
+    let _ = app.update(Message::Confirm(confirm));
+    assert!(app.theming_pending());
+    assert!(app.has_pending_work());
+    let settings_ini = home.join(".config/gtk-3.0/settings.ini");
+    assert!(!settings_ini.exists());
+
+    let _ = app.update(Message::ThemingApplyFinished {
+        id: u64::MAX,
+        result: Err("stale".to_owned()),
+    });
+    assert!(app.theming_pending(), "stale result must be ignored");
+    assert!(app.theming_error().is_none());
+
+    assert!(app.run_next_operation());
+    assert!(!app.theming_pending());
+    assert!(!app.has_pending_work());
+    assert!(settings_ini.is_file());
+    assert!(app.theming_report().is_some());
+}

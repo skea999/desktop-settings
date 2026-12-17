@@ -7003,6 +7003,459 @@ fn greetd_and_regreet_strict_validation_rejects_invalid_configs() {
     );
 }
 
+fn theming_case(name: &str) -> (PathBuf, PathBuf) {
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("theming-cli")
+        .join(format!("{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let home = root.join("home");
+    fs::create_dir_all(&home).expect("create theming home");
+    let config = home.join(".config/ashell/config.toml");
+    fs::create_dir_all(config.parent().unwrap()).expect("create ashell config dir");
+    fs::copy(
+        fixture("desktop-settings-core/fixtures/ashell-appearance-simple.toml"),
+        &config,
+    )
+    .expect("copy theming fixture");
+    for dir in [
+        ".config/qt5ct",
+        ".config/qt6ct",
+        ".config/VSCodium/User",
+        ".config/alacritty",
+        ".config/kitty",
+        ".config/ghostty",
+        ".config/foot",
+        ".config/wezterm",
+        ".config/cava",
+        ".config/galculator",
+        ".config/xdg-desktop-portal",
+        ".mozilla/firefox/abc.default",
+    ] {
+        fs::create_dir_all(home.join(dir)).expect("create target dir");
+    }
+    fs::write(home.join(".config/kdeglobals"), "[General]\nKeep=1\n").expect("write kdeglobals");
+    fs::write(
+        home.join(".config/VSCodium/User/settings.json"),
+        "{\n  // keep\n  \"files.autoSave\": \"afterDelay\",\n}\n",
+    )
+    .expect("write vscodium settings");
+    fs::write(
+        home.join(".config/alacritty/alacritty.toml"),
+        "[window]\nopacity = 0.9\n",
+    )
+    .expect("write alacritty");
+    fs::write(home.join(".config/kitty/kitty.conf"), "font_size 12\n").expect("write kitty");
+    fs::write(
+        home.join(".config/foot/foot.ini"),
+        "[main]\nfont = monospace\n",
+    )
+    .expect("write foot");
+    fs::write(
+        home.join(".config/galculator/galculator.conf"),
+        "[general]\nmode=0\n",
+    )
+    .expect("write galculator");
+    fs::write(home.join(".config/electron-flags.conf"), "--disable-gpu\n")
+        .expect("write electron flags");
+    fs::write(
+        home.join(".mozilla/firefox/profiles.ini"),
+        "[Profile0]\nName=default\nPath=abc.default\nIsRelative=1\n",
+    )
+    .expect("write firefox profiles");
+    (home, config)
+}
+
+fn run_theming(args: &[&str], home: &std::path::Path) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_dsctl"))
+        .args(args)
+        .env("PATH", fake_bin())
+        .env("HOME", home)
+        .env("XDG_CONFIG_HOME", home.join(".config"))
+        .env_remove("LC_ALL")
+        .env("LC_MESSAGES", "en-US")
+        .env("LANG", "en-US")
+        .output()
+        .expect("run dsctl theming")
+}
+
+fn json_output(output: &Output) -> serde_json::Value {
+    serde_json::from_slice(&output.stdout).expect("parse JSON output")
+}
+
+#[test]
+fn theming_status_json_reports_availability_targets_and_toggle() {
+    let (home, config) = theming_case("status-json");
+    let output = run_theming(
+        &[
+            "theming",
+            "status",
+            "--json",
+            "--config",
+            config.to_str().unwrap(),
+        ],
+        &home,
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    let value = json_output(&output);
+    assert_eq!(value["available"], true);
+    assert_eq!(value["source"], "ashell");
+    assert_eq!(value["show_minimize"], true);
+    let targets = value["targets"].as_array().expect("targets array");
+    assert_eq!(targets.len(), 20);
+    let gtk3 = targets
+        .iter()
+        .find(|target| target["target"] == "gtk3")
+        .expect("gtk3 target");
+    assert_eq!(gtk3["available"], true);
+    let cosmic = targets
+        .iter()
+        .find(|target| target["target"] == "cosmic")
+        .expect("cosmic target");
+    assert_eq!(cosmic["available"], false);
+
+    let default_output = run_theming(&["theming", "status", "--json"], &home);
+    assert!(
+        default_output.status.success(),
+        "{}",
+        stderr(&default_output)
+    );
+    assert_eq!(json_output(&default_output)["available"], true);
+
+    let human = run_theming(&["theming", "status"], &home);
+    assert!(human.status.success(), "{}", stderr(&human));
+    let text = stdout(&human);
+    assert!(text.contains("available: true"), "{text}");
+    assert!(text.contains("show_minimize: true"), "{text}");
+    assert!(text.contains("gtk3: available"), "{text}");
+}
+
+#[test]
+fn theming_show_json_reports_palette_fonts_dark_and_targets() {
+    let (home, config) = theming_case("show-json");
+    let output = run_theming(
+        &[
+            "theming",
+            "show",
+            "--json",
+            "--config",
+            config.to_str().unwrap(),
+        ],
+        &home,
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    let value = json_output(&output);
+    assert_eq!(value["source"], "ashell");
+    assert_eq!(value["name"], "ashell");
+    assert_eq!(value["dark"], true);
+    assert_eq!(value["colors"]["primary"], "#112233");
+    assert_eq!(value["colors"]["foreground"], "#f0f0f0");
+    assert_eq!(value["colors"]["error"], "#445566");
+    assert_eq!(value["fonts"]["ui"], "Noto Sans");
+    assert_eq!(value["fonts"]["weight"], 600);
+    assert_eq!(value["show_minimize"], true);
+    let targets = value["targets"].as_array().expect("targets array");
+    assert!(
+        targets
+            .iter()
+            .any(|target| target["target"] == "gtk3" && target["available"] == true)
+    );
+
+    let human = run_theming(
+        &["theming", "show", "--config", config.to_str().unwrap()],
+        &home,
+    );
+    assert!(human.status.success(), "{}", stderr(&human));
+    let text = stdout(&human);
+    assert!(text.contains("primary: #112233"), "{text}");
+    assert!(text.contains("font_ui: Noto Sans"), "{text}");
+    assert!(text.contains("dark: true"), "{text}");
+}
+
+#[test]
+fn theming_apply_writes_targets_under_home_and_reports_results() {
+    let (home, config) = theming_case("apply-results");
+    let before = fs::read(&config).expect("read config before");
+    let output = run_theming(
+        &[
+            "theming",
+            "apply",
+            "--json",
+            "--config",
+            config.to_str().unwrap(),
+        ],
+        &home,
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    let value = json_output(&output);
+    let results = value["results"].as_array().expect("results array");
+    assert_eq!(results.len(), 20);
+    let outcome = |name: &str| {
+        results
+            .iter()
+            .find(|result| result["target"] == name)
+            .and_then(|result| result["outcome"].as_str())
+            .unwrap_or("missing")
+    };
+    assert_eq!(outcome("gtk3"), "written");
+    assert_eq!(outcome("gtk4"), "written");
+    assert_eq!(outcome("gtk2"), "written");
+    assert_eq!(outcome("qt5"), "written");
+    assert_eq!(outcome("qt6"), "written");
+    assert_eq!(outcome("kde"), "written");
+    assert_eq!(outcome("environment"), "written");
+    assert_eq!(outcome("vscodium"), "written");
+    assert_eq!(outcome("cosmic"), "skipped");
+    assert_eq!(outcome("wezterm"), "skipped");
+
+    for file in [
+        ".config/gtk-3.0/settings.ini",
+        ".config/gtk-3.0/gtk.css",
+        ".config/gtk-4.0/settings.ini",
+        ".config/gtk-4.0/gtk.css",
+        ".gtkrc-2.0",
+        ".config/qt5ct/colors/desktop-settings-ashell.conf",
+        ".config/qt6ct/colors/desktop-settings-ashell.conf",
+        ".local/share/color-schemes/desktop-settings-ashell.colors",
+        ".config/environment.d/95-desktop-settings-theme.conf",
+        ".config/VSCodium/User/settings.json",
+    ] {
+        assert!(home.join(file).is_file(), "missing {file}");
+    }
+    let gtk3_css = fs::read_to_string(home.join(".config/gtk-3.0/gtk.css")).expect("read gtk3 css");
+    assert!(gtk3_css.contains("#112233"), "{gtk3_css}");
+    assert_eq!(fs::read(&config).expect("read config after"), before);
+
+    let human = run_theming(
+        &["theming", "apply", "--config", config.to_str().unwrap()],
+        &home,
+    );
+    assert!(human.status.success(), "{}", stderr(&human));
+    let text = stdout(&human);
+    assert!(text.contains("gtk3: written"), "{text}");
+    assert!(text.contains("cosmic: skipped"), "{text}");
+}
+
+#[test]
+fn theming_apply_show_minimize_toggle_changes_decorations() {
+    let (home, config) = theming_case("minimize");
+    let config_arg = config.to_str().unwrap();
+
+    let on = run_theming(
+        &[
+            "theming",
+            "apply",
+            "--config",
+            config_arg,
+            "--show-minimize",
+            "true",
+        ],
+        &home,
+    );
+    assert!(on.status.success(), "{}", stderr(&on));
+    let gtk3 = home.join(".config/gtk-3.0/settings.ini");
+    let kde = home.join(".config/kdeglobals");
+    assert!(
+        fs::read_to_string(&gtk3)
+            .expect("read gtk3")
+            .contains("gtk-decoration-layout=:minimize,maximize,close")
+    );
+    assert!(
+        fs::read_to_string(&kde)
+            .expect("read kde")
+            .contains("ButtonsOnRight=IAX")
+    );
+    let status = run_theming(
+        &["theming", "status", "--json", "--config", config_arg],
+        &home,
+    );
+    assert_eq!(json_output(&status)["show_minimize"], true);
+
+    let off = run_theming(
+        &[
+            "theming",
+            "apply",
+            "--config",
+            config_arg,
+            "--show-minimize",
+            "false",
+        ],
+        &home,
+    );
+    assert!(off.status.success(), "{}", stderr(&off));
+    let gtk3_text = fs::read_to_string(&gtk3).expect("read gtk3 off");
+    assert!(
+        gtk3_text.contains("gtk-decoration-layout=:maximize,close"),
+        "{gtk3_text}"
+    );
+    assert!(!gtk3_text.contains(":minimize"));
+    let kde_text = fs::read_to_string(&kde).expect("read kde off");
+    assert!(kde_text.contains("ButtonsOnRight=AX"), "{kde_text}");
+    assert!(kde_text.contains("ButtonsOnLeft=\n"), "{kde_text}");
+    let status = run_theming(
+        &["theming", "status", "--json", "--config", config_arg],
+        &home,
+    );
+    assert_eq!(json_output(&status)["show_minimize"], false);
+
+    let alias_on = run_theming(
+        &[
+            "theming",
+            "apply",
+            "--config",
+            config_arg,
+            "--show-minimize",
+            "true",
+        ],
+        &home,
+    );
+    assert!(alias_on.status.success(), "{}", stderr(&alias_on));
+    let alias_off = run_theming(
+        &["theming", "apply", "--config", config_arg, "--no-minimize"],
+        &home,
+    );
+    assert!(alias_off.status.success(), "{}", stderr(&alias_off));
+    assert!(
+        fs::read_to_string(&gtk3)
+            .expect("read gtk3 alias")
+            .contains("gtk-decoration-layout=:maximize,close")
+    );
+}
+
+#[test]
+fn theming_invalid_colors_and_missing_config_exit_two() {
+    let (home, config) = theming_case("invalid");
+    fs::write(&config, "[appearance]\nprimary_color = \"zzzzzz\"\n")
+        .expect("write invalid palette");
+    for args in [
+        vec!["theming", "show", "--config", config.to_str().unwrap()],
+        vec!["theming", "apply", "--config", config.to_str().unwrap()],
+    ] {
+        let output = run_theming(&args, &home);
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "{}: {}",
+            args[1],
+            stderr(&output)
+        );
+        assert!(
+            stderr(&output).contains("hex") || stderr(&output).contains("invalid"),
+            "{}",
+            stderr(&output)
+        );
+    }
+    assert!(!home.join(".config/gtk-3.0/settings.ini").exists());
+
+    let missing = home.join(".config/ashell/missing.toml");
+    let status = run_theming(
+        &[
+            "theming",
+            "status",
+            "--json",
+            "--config",
+            missing.to_str().unwrap(),
+        ],
+        &home,
+    );
+    assert!(status.status.success(), "{}", stderr(&status));
+    let value = json_output(&status);
+    assert_eq!(value["available"], false);
+    assert!(value["targets"].as_array().expect("targets").is_empty());
+    let show = run_theming(
+        &["theming", "show", "--config", missing.to_str().unwrap()],
+        &home,
+    );
+    assert_eq!(show.status.code(), Some(2));
+    assert!(stderr(&show).contains("not found"), "{}", stderr(&show));
+    let apply = run_theming(
+        &["theming", "apply", "--config", missing.to_str().unwrap()],
+        &home,
+    );
+    assert_eq!(apply.status.code(), Some(2));
+}
+
+#[cfg(unix)]
+#[test]
+fn theming_target_failure_exits_one_and_never_writes_outside_home() {
+    use std::os::unix::fs::symlink;
+
+    let (home, config) = theming_case("symlink-failure");
+    let root = home.parent().expect("root");
+    let outside = root.join("outside");
+    fs::create_dir_all(outside.join("cava")).expect("create outside cava");
+    fs::remove_dir_all(home.join(".config/cava")).expect("remove cava dir");
+    symlink(outside.join("cava"), home.join(".config/cava")).expect("symlink cava");
+    let output = run_theming(
+        &[
+            "theming",
+            "apply",
+            "--json",
+            "--config",
+            config.to_str().unwrap(),
+        ],
+        &home,
+    );
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let value = json_output(&output);
+    let cava = value["results"]
+        .as_array()
+        .expect("results")
+        .iter()
+        .find(|result| result["target"] == "cava")
+        .expect("cava result");
+    assert_eq!(cava["outcome"], "failed");
+    assert!(
+        cava["detail"]
+            .as_str()
+            .unwrap_or("")
+            .contains("symlinked theming path"),
+        "{cava}"
+    );
+    let outside_entries: Vec<_> = fs::read_dir(outside.join("cava"))
+        .expect("read outside cava")
+        .flatten()
+        .collect();
+    assert!(outside_entries.is_empty(), "wrote outside home");
+    assert!(home.join(".config/gtk-3.0/settings.ini").is_file());
+    assert!(stderr(&output).contains("1 theming target(s) failed"));
+}
+
+#[test]
+fn theming_commands_expose_cli_gui_parity_and_reject_root_home() {
+    let help = run(&["theming", "--help"]);
+    assert!(help.status.success(), "{}", stderr(&help));
+    let text = stdout(&help);
+    for expected in ["status", "show", "apply"] {
+        assert!(text.contains(expected), "missing {expected}:\n{text}");
+    }
+    let apply_help = run(&["theming", "apply", "--help"]);
+    assert!(apply_help.status.success(), "{}", stderr(&apply_help));
+    let apply_text = stdout(&apply_help);
+    for expected in ["--show-minimize", "--no-minimize", "--json", "--config"] {
+        assert!(
+            apply_text.contains(expected),
+            "missing {expected}:\n{apply_text}"
+        );
+    }
+
+    let home = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("theming-root-home")
+        .join(std::process::id().to_string());
+    fs::create_dir_all(&home).expect("create root-home config dir");
+    let output = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+        .args(["theming", "status", "--json"])
+        .env("PATH", fake_bin())
+        .env("HOME", "/")
+        .env("XDG_CONFIG_HOME", &home)
+        .env_remove("LC_ALL")
+        .env("LC_MESSAGES", "en-US")
+        .env("LANG", "en-US")
+        .output()
+        .expect("run dsctl with root home");
+    assert_eq!(output.status.code(), Some(2));
+    assert!(stderr(&output).contains("/"), "{}", stderr(&output));
+}
+
 #[test]
 fn stasis_rejects_injected_reserved_duplicate_and_empty_actions_and_profiles() {
     let path = temp_config(

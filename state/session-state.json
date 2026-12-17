@@ -1,11 +1,11 @@
 {
   "goal": "desktop-settings: a daemon-free Rust/iced GUI that edits ashell and Niri configuration with lossless writes, blocking validation, and explicit Apply.",
-  "status": "release-0.64.2",
+  "status": "release-0.65.0",
   "repository": "https://github.com/skea999/desktop-settings",
   "active_goals": [
-    "Phases 1-11 complete; Phase 9 upstream follow-up backlogged.",
-    "v0.64.2 released: round-3 security/correctness/compliance/performance fixes and complete performance backlog implementation.",
-    "All declared integration groups implemented for ashell, Niri managed subset, greetd, ReGreet, Veila, Stasis, Raffi, awww, and XDG defaults."
+    "Phases 1-12 complete; Phase 9 upstream follow-up backlogged.",
+    "v0.65.0 released: Ashell-sourced uniform theming core, CLI, GUI section, and global GUI theme.",
+    "All declared integration groups implemented for ashell, Niri managed subset, greetd, ReGreet, Veila, Stasis, Raffi, awww, XDG defaults, and theming."
   ],
   "decisions": [
     "Repository: public github.com/skea999/desktop-settings, current folder is project root.",
@@ -38,6 +38,7 @@
     "Test layout: crate roots keep compiled code only. All tests and fixtures live in the workspace tests/ tree, wired per crate with explicit [[test]] entries (Ursine pattern). No #[cfg(test)] modules in crate roots.",
     "CLI parity: every GUI capability has a headless dsctl equivalent; add both in the same change (DS-077).",
     "CLI parity is per item: every GUI list editor exposes dsctl add/update/delete/move commands. Whole-document apply --data is bulk/recovery only, never sufficient for list parity (ADR 0005).",
+    "Uniform theming (phase 2): core theming snapshot/status/apply wrappers accept PathOverrides and validate a non-root absolute HOME; GUI uses ConfigPaths --ashell-config override, confirm-gated worker Apply, disk-only reads, en-US/it-IT keys, and maps snapshot colors to iced Theme::custom with Theme::Dark fallback; dsctl theming status/show/apply adds --json, --show-minimize/--no-minimize, exit 2 parse/config errors and exit 1 target failures; COSMIC unavailable and Wezterm report-only intentional; Ursine ISC attribution retained in NOTICE/UPSTREAM.toml.",
     "Niri layout overrides reuse NiriLayoutPart model/validation/applier for outputs and named workspaces; workspace overrides reject insert-hint and empty-workspace-above-first; CLI exposes item JSON and nested outputs.<name>.layout / workspaces.<name>.layout scalar paths; GUI renders all layout-part fields with clear-override actions.",
     "Niri recent-windows binds use Option<Vec<NiriRecentWindowBind>> so absence preserves upstream defaults and Some(empty) models an explicit binds {} block; CLI per-item kind recent-windows-binds and GUI list editor cover key/action/scope/filter/allow-inhibiting/title; unsupported standard bind props and unknown bind forms stay unmanaged or are rejected clearly.",
     "CI image installs Rust under /opt/rustup and /opt/cargo and runs as non-root builder; Makefile and GitHub CI/release/upstream workflows pass host UID/GID and RUSTUP_HOME=/opt/rustup with read-only rootfs/mounts, cap-drop ALL, no-new-privileges; upstream.yml builds the CI image instead of runtime apk add."
@@ -55,7 +56,7 @@
     "The upstream ashell validate command does not exist yet."
   ],
   "next_actions": [
-    "Historical PII rewrite confirmation; Raffi launchers and remaining Niri preserved-only groups deferred; detached GPG/cosign signing and full license texts could be added later."
+    "Remaining: historical PII rewrite confirmation, Raffi launchers, Niri preserved-only groups, COSMIC theming direct writer if allowed, Wezterm user-managed colors, detached signing/full license texts."
   ],
   "upstream": {
     "ashell": {

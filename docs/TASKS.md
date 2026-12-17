@@ -1,7 +1,7 @@
 # desktop-settings — Implementation Plan
 
-**Status:** Phases 0–8 and 10–11 complete; Phase 9 backlogged
-**Updated:** 2026-12-16
+**Status:** Phases 0–8 and 10–11 complete; Phase 12 complete (GUI/CLI/global theme; COSMIC writer deferred by design, Wezterm report-only); Phase 9 backlogged
+**Updated:** 2026-12-17
 **Spec:** [`docs/PROJECT.md`](PROJECT.md)
 
 ## How to use this plan
@@ -277,6 +277,42 @@ cover the same operations; tests pass in the container gate.
   uid 0 before trusting `PKEXEC_UID`.
 - [x] Fixed root-owned helper path `/usr/libexec/desktop-settings-privileged`
   with a polkit action policy; unsafe or missing installs fail closed.
+
+## Phase 12 — Theming
+
+- [x] **T12.1** Add `desktop-settings-core::theming` with public typed
+  snapshot/status/colors/fonts/target availability/apply report types and the
+  Ashell `[appearance]` palette source (Simple/Complete colors, Ashell
+  defaults, fonts/weights/scale, radius tokens, dark detection, derived
+  secondary/surface/outline/muted colors, invalid hex and control-label
+  rejection).
+- [x] **T12.2** Port Ursine propagation writers for GTK3/GTK4/GTK2, Qt5/Qt6,
+  KDE, Flatpak, environment.d, Portal, Firefox, VSCodium, Alacritty, Kitty,
+  Ghostty, Foot, Wezterm (report-only), Cava, Electron, and galculator with
+  marker protection, atomic writes, backup rotation, home containment and
+  symlink rejection, three-button minimize toggle, and per-target reports.
+- [x] **T12.3** Add theming fixtures/tests under
+  `tests/desktop-settings-core/`, attribution in NOTICE/UPSTREAM.toml, and the
+  initial `docs/coverage/theming.md`.
+- [x] **T12.4** GUI and CLI parity (phase 2): `dsctl theming status|show|apply`
+  with JSON, config override, minimize toggle, exit-code/report semantics; GUI
+  Theming section with inactive/error state, palette/fonts/targets rendering,
+  confirmation-gated worker Apply, per-target reports, reload, en-US/it-IT
+  keys, and the global iced custom theme derived from Ashell colors with
+  `Theme::Dark` fallback and reload/apply refresh.
+- [x] **T12.5** COSMIC writer deferred by design: `cosmic-config` and
+  `cosmic-theme` are git-only dependencies disallowed by `deny.toml`; the
+  target reports unavailable/skipped with an explicit detail and writes
+  nothing.
+- [x] **T12.6** Wezterm intentionally report-only: `wezterm.lua` has no safe
+  merge point; the target reports skipped with the Ursine-matching detail.
+  Core/CLI/GUI tests and docs record the attribution and intentional limits.
+
+**Verification:** core, CLI, GUI, and i18n theming tests pass in the container
+gate; the Ashell config stays read-only; failed targets leave files untouched;
+the GUI theme uses the custom Ashell palette and falls back to dark when
+unavailable/invalid; CLI and GUI expose the same status/show/apply/minimize
+capabilities.
 
 ## Raffi decisions
 

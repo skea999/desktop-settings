@@ -2,6 +2,41 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.65.0] — 2026-12-17
+
+### Added
+
+- Core uniform theming backend (`desktop-settings-core::theming`) adapted from
+  Ursine: reads the Ashell `[appearance]` colors, fonts, weights, scale, and
+  radius tokens (with Ashell defaults, dark/light detection, derived
+  secondary/surface/outline/muted colors, and invalid-value rejection) into
+  typed snapshot/status/report types. Propagates to GTK3/4/2, Qt5/6, KDE,
+  Flatpak, environment.d, Firefox, VSCodium, Alacritty, Kitty, Ghostty, Foot,
+  Cava, Electron, and galculator with marker-protected atomic writes, backup
+  rotation, home containment and symlink rejection, per-target results, and
+  the three-button minimize toggle. Wezterm stays report-only (no safe merge
+  point); COSMIC reports unavailable/skipped because cosmic-config and
+  cosmic-theme are git-only dependencies disallowed by `deny.toml`. Ashell
+  config remains read-only; GUI and CLI parity are added below.
+- CLI theming parity: `dsctl theming status|show|apply` with optional
+  `--config` Ashell override, `--json` output, `--show-minimize true|false`
+  and `--no-minimize` alias, per-target reports, exit `2` for palette/parse/
+  config/HOME errors, exit `1` when target results fail, and validated
+  non-root HOME confinement. The Ashell config stays read-only.
+- GUI Theming section visible with the Ashell component: inactive/missing
+  config state, palette swatches and values, fonts, dark/light mode, target
+  availability rows, Show minimize toggle, Reload, confirmation-gated worker
+  Apply with pending/stale handling and per-target reports, and en-US/it-IT
+  catalog keys/tests. Loading, Reload, Ashell Reload, and successful Ashell
+  Apply refresh from the persisted file (drafts are ignored until applied).
+- Global GUI theme from Ashell colors: core snapshot colors convert to an iced
+  custom `Palette` (`background`, `text`, `primary`, `success`, `warning`,
+  `danger`) applied through `App::theme` to every window and widget, with
+  derived extended colors keeping sidebar/button styles readable and
+  `Theme::Dark` fallback when unavailable/invalid. Docs, NOTICE, and
+  UPSTREAM.toml record the Ursine attribution plus intentional COSMIC
+  unavailable and Wezterm report-only limits.
+
 ## [0.64.2] — 2026-12-17
 
 ### Fixed

@@ -5,9 +5,10 @@ A native settings application for **ashell**, **Niri**, **greetd**,
 **awww**, written in Rust with iced. It edits configuration files directly.
 No daemon, no IPC, no background service.
 
-**Status:** alpha; v0.64.2 released. The Ashell editor, Niri managed subset,
+**Status:** alpha; v0.65.0 released. The Ashell editor, Niri managed subset,
 greetd, ReGreet, Veila, Stasis, and Raffi config-subset editors, plus the awww
-wallpaper picker, validation/apply pipeline, CLI, i18n, packaging, and release
+wallpaper picker, uniform theming from the Ashell palette (GUI + CLI), global
+GUI theme, validation/apply pipeline, CLI, i18n, packaging, and release
 automation are implemented. Niri and Raffi still have explicitly deferred
 coverage documented in `docs/coverage/`.
 
@@ -29,6 +30,18 @@ coverage documented in `docs/coverage/`.
   `swww img`) `spawn-at-startup` entry so the choice survives login. The
   picker creates the entry when missing and can remove the wallpaper and
   daemon startup entries again.
+- Uniform theming adapted from Ursine (ISC): reads the read-only Ashell
+  `[appearance]` palette and applies it to GTK3/4/2, Qt5/6, KDE, Flatpak,
+  environment.d, Firefox, VSCodium/Code, Alacritty, Kitty, Ghostty, Foot,
+  Cava, Electron, and galculator with marker-protected atomic writes, backups,
+  home containment, a three-button minimize toggle, and per-target reports.
+  The GUI Theming section shows swatches/palette/fonts/targets, gates Apply
+  behind confirmation, runs writes off the UI thread, and themes the whole GUI
+  with the Ashell palette (falling back to `Theme::Dark`). COSMIC reports
+  unavailable/skipped because `cosmic-config`/`cosmic-theme` are git-only
+  dependencies disallowed by `deny.toml`; Wezterm is intentionally report-only
+  because `wezterm.lua` has no safe merge point. The Ashell config is never
+  modified. See `docs/coverage/theming.md`.
 - Sections are hidden when their required binaries are absent: `ashell` plus
   `ashell-validate`, `niri`, `greetd`, `regreet`, `veila`, `stasis`, or
   `raffi`. `awww` additionally requires `niri`.
@@ -38,8 +51,10 @@ coverage documented in `docs/coverage/`.
 - Main window plus child windows for confirmations and long lists.
 - English and Italian interface, ready for more translations.
 - Headless `dsctl` with `detect`, `show`, `validate`, `set`, `apply`, `reset`,
-  `preferences`, `about`, and per-item `item` commands; every GUI capability
-  has a CLI equivalent.
+  `preferences`, `about`, per-item `item`, and `theming status|show|apply`
+  commands; every GUI capability has a CLI equivalent. `dsctl theming apply`
+  prints per-target results and exit `1` on target failures or `2` on
+  palette/parse/config errors.
 
 ## Stack
 
@@ -141,4 +156,6 @@ The final command must report `root:root 755` for
 GPL-3.0-or-later. See [LICENSE](LICENSE).
 
 Ashell and Niri parser sources retain their upstream copyright and GPL
-attribution.
+attribution. The uniform theming backend in `desktop-settings-core` and its
+palette/theme integration are adapted from Ursine's theming module (ISC); see
+[NOTICE](NOTICE) and [UPSTREAM.toml](UPSTREAM.toml).

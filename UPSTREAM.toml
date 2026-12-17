@@ -10,6 +10,27 @@ source = "src/config.rs"
 sha256 = "925b119227c1a0db44cf49a6547b53c44997ee44fbdd1e9a3b254c0b8973a2e7"
 parser = "src/ashell-validate/config.rs"
 
+[ursine]
+repository = "https://github.com/skea999/ursine"
+version = "0.51.0-dev"
+commit = "6342c57093421752a5cbb36aea62d046393c08e2"
+license = "ISC"
+license_file = "LICENSE"
+license_sha256 = "db0733d42deda4f591b9443f23a1db652a6b97f043f426bd841bf0473f3e4522"
+source = "src/ursine-core/src/modules/theming"
+spec = "docs/specs/SPEC-theming.md"
+spec_sha256 = "05ea1d2bb39ae197fae051e2d41d5ca38ae6b404fdac0838f9cf38772cb4f46e"
+adapted = "src/desktop-settings-core/theming"
+policy = "theming backend adapted from Ursine; palette source replaced with Ashell [appearance]; current-user home writes; GUI/CLI exposed over the typed core API; cosmic-config target skipped (git-only crates disallowed by deny.toml)"
+source_files = [
+  { path = "src/ursine-core/src/modules/theming/apply.rs", sha256 = "35e769c20ab752d36e66a36d0f2bf851676212b9ffbcca5e5262c0df0fe6df49" },
+  { path = "src/ursine-core/src/modules/theming/apps.rs", sha256 = "0e6122919601cc025648a00ed1d4eeaba28d4caf4146ca82887b4fb316081149" },
+  { path = "src/ursine-core/src/modules/theming/color.rs", sha256 = "4ceeedf333d29a244a0542f0b13781364cd562a91645ae030ba2916ecb172aea" },
+  { path = "src/ursine-core/src/modules/theming/cosmic.rs", sha256 = "1c62693e09fd9f8bf2d49f36a363aeb18df013a6cd62216d8563128b503e705b" },
+  { path = "src/ursine-core/src/modules/theming/mod.rs", sha256 = "906b5c511bc40919acd22b88efeb48a9fad3069a34938d633f247797382a95e1" },
+  { path = "src/ursine-core/src/modules/theming/write.rs", sha256 = "b06f4f6dffae5f846067e839745161d82b4b22934af0010e4ec4d3431b350407" },
+]
+
 [niri]
 repository = "https://github.com/niri-wm/niri"
 tag = "v25.11"

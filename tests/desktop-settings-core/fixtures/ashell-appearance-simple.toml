@@ -1,0 +1,12 @@
+[appearance]
+font_name = "Noto Sans"
+font_weight = "semibold"
+scale_factor = 1.25
+background_color = "#050607"
+primary_color = "#112233"
+success_color = "#223344"
+warning_color = "#334455"
+danger_color = "#445566"
+text_color = "#f0f0f0"
+workspace_colors = [ "#112233", { base = "#223344", text = "#ffffff" } ]
+special_workspace_colors = [ "#aabbcc" ]
