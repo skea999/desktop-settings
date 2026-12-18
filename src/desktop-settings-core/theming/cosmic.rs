@@ -8,12 +8,10 @@
 //! so this module renders the same schema by hand with `ColorRepr`-valid
 //! eight-digit hex strings (`#rrggbbaa`).
 
-use std::path::Path;
-
 use super::apply::Applied;
 use super::color::{contrast_on, mix, normalize_hex};
 use super::write::{mkdir_under_home, read_under_home, write_under_home};
-use super::{ThemeSnapshot, ThemingError};
+use super::{ThemeRoots, ThemeSnapshot, ThemingError};
 
 const DARK_ID: &str = "com.system76.CosmicTheme.Dark";
 const LIGHT_ID: &str = "com.system76.CosmicTheme.Light";
@@ -402,28 +400,40 @@ fn theme_fields(snap: &ThemeSnapshot, dark_theme: bool) -> Vec<(&'static str, Ro
 }
 
 /// Write Dark, Light, then Mode (`auto_switch` then `is_dark` last).
-pub(super) fn write(home: &Path, snap: &ThemeSnapshot) -> Result<Applied, ThemingError> {
-    let cosmic = home.join(".config/cosmic");
+pub(super) fn write(roots: &ThemeRoots, snap: &ThemeSnapshot) -> Result<Applied, ThemingError> {
+    let cosmic = roots.config_home.join("cosmic");
     for (id, dark_theme) in [(DARK_ID, true), (LIGHT_ID, false)] {
         let dir = cosmic.join(id).join("v2");
-        mkdir_under_home(home, &dir)?;
+        mkdir_under_home(&roots.config_home, &dir)?;
         for (field, value) in theme_fields(snap, dark_theme) {
-            write_under_home(home, &dir.join(field), value.render(0).as_bytes())?;
+            write_under_home(
+                &roots.config_home,
+                &dir.join(field),
+                value.render(0).as_bytes(),
+            )?;
         }
     }
 
     let mode_dir = cosmic.join(MODE_ID).join("v1");
-    mkdir_under_home(home, &mode_dir)?;
-    let existing_auto_switch = read_under_home(home, &mode_dir.join("auto_switch"))?;
+    mkdir_under_home(&roots.config_home, &mode_dir)?;
+    let existing_auto_switch = read_under_home(&roots.config_home, &mode_dir.join("auto_switch"))?;
     let auto_switch = match existing_auto_switch.trim() {
         "true" => true,
         "false" => false,
         _ => false,
     };
     let auto_text = if auto_switch { "true" } else { "false" };
-    write_under_home(home, &mode_dir.join("auto_switch"), auto_text.as_bytes())?;
+    write_under_home(
+        &roots.config_home,
+        &mode_dir.join("auto_switch"),
+        auto_text.as_bytes(),
+    )?;
     let dark_text = if snap.dark { "true" } else { "false" };
-    write_under_home(home, &mode_dir.join("is_dark"), dark_text.as_bytes())?;
+    write_under_home(
+        &roots.config_home,
+        &mode_dir.join("is_dark"),
+        dark_text.as_bytes(),
+    )?;
     Ok(Applied::Wrote(
         "CosmicTheme.Dark + Light + Mode.is_dark".to_string(),
     ))

@@ -124,6 +124,7 @@ pub fn discover_in(data_home: Option<&Path>, data_dirs: &[PathBuf]) -> Vec<Deskt
 #[derive(Default)]
 struct ScanState {
     found: BTreeMap<String, DesktopApp>,
+    seen: HashSet<String>,
     visited: HashSet<(u64, u64)>,
     entries: usize,
 }
@@ -180,11 +181,18 @@ fn scan_dir(root: &Path, directory: &Path, state: &mut ScanState, depth: usize) 
         let id = relative
             .to_string_lossy()
             .replace(std::path::MAIN_SEPARATOR, "-");
-        if state.found.contains_key(&id) {
+        if state.seen.contains(&id) {
             continue;
         }
-        if let Some(app) = parse_entry(&path, id) {
-            state.found.insert(app.id.clone(), app);
+        match parse_entry(&path, id.clone()) {
+            ParsedEntry::Application(app) => {
+                state.seen.insert(id);
+                state.found.insert(app.id.clone(), app);
+            }
+            ParsedEntry::Shadow => {
+                state.seen.insert(id);
+            }
+            ParsedEntry::Ignore => {}
         }
     }
 }
@@ -217,15 +225,26 @@ fn mark_dev_ino(dev: u64, ino: u64, state: &mut ScanState) -> bool {
     }
 }
 
-fn parse_entry(path: &Path, id: String) -> Option<DesktopApp> {
-    let bytes = guard::read_optional(path).ok().flatten()?;
-    let source = String::from_utf8(bytes).ok()?;
+enum ParsedEntry {
+    Application(DesktopApp),
+    Shadow,
+    Ignore,
+}
+
+fn parse_entry(path: &Path, id: String) -> ParsedEntry {
+    let Ok(Some(bytes)) = guard::read_optional(path) else {
+        return ParsedEntry::Shadow;
+    };
+    let Ok(source) = String::from_utf8(bytes) else {
+        return ParsedEntry::Shadow;
+    };
     let mut name = None;
     let mut localized = None;
     let mut mime_types = Vec::new();
     let mut no_display = false;
     let mut hidden = false;
-    let mut application = true;
+    let mut type_seen = false;
+    let mut application = false;
     let mut in_entry = false;
     for line in source.lines() {
         let trimmed = line.trim();
@@ -253,15 +272,24 @@ fn parse_entry(path: &Path, id: String) -> Option<DesktopApp> {
             }
             "NoDisplay" => no_display = value == "true",
             "Hidden" => hidden = value == "true",
-            "Type" => application = value == "Application",
+            "Type" => {
+                type_seen = true;
+                application = value == "Application";
+            }
             _ => {}
         }
     }
-    if no_display || hidden || !application {
-        return None;
+    if !type_seen {
+        // A missing Type is invalid and must not mask a lower-priority entry.
+        return ParsedEntry::Ignore;
     }
-    let name = name.or(localized)?;
-    Some(DesktopApp {
+    if no_display || hidden || !application {
+        return ParsedEntry::Shadow;
+    }
+    let Some(name) = name.or(localized) else {
+        return ParsedEntry::Shadow;
+    };
+    ParsedEntry::Application(DesktopApp {
         id,
         name,
         mime_types,

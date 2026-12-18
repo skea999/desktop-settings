@@ -5,6 +5,7 @@ use std::env;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::Duration;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use desktop_settings_core::applications::{self, DesktopApp};
@@ -14,6 +15,7 @@ use desktop_settings_core::fs::guard;
 use desktop_settings_core::paths::{ConfigPaths, PathOverrides, validate_home_path};
 use desktop_settings_core::prefs::Preferences;
 use desktop_settings_core::privilege::{self, PrivilegedComponent};
+use desktop_settings_core::subprocess::{self, Limits};
 use desktop_settings_core::system_config::{self, Feature, SYSTEM_CONFIG_PATH};
 use desktop_settings_core::theming::{self, ApplyOutcome, ThemeApplyReport, ThemingStatus};
 use desktop_settings_core::validate::{
@@ -41,6 +43,9 @@ use desktop_settings_model::veila::{
     WeatherTemperatureVisual, WeatherVisual,
 };
 use toml_edit::{DocumentMut, InlineTable, Item, Table, TableLike, Value};
+
+const NIRI_VERSION_TIMEOUT: Duration = Duration::from_secs(2);
+const NIRI_VERSION_OUTPUT_LIMIT: usize = 8 * 1024;
 
 /// Headless operations for desktop-settings.
 #[derive(Debug, Parser)]
@@ -671,7 +676,7 @@ fn detect(explicit: Option<&str>, settings_path: &Path) -> Result<ExitCode, CliE
     let translator = Translator::new(locale).map_err(failure)?;
     let detection = Detection::detect_with_settings(settings_path);
     if let Some(error) = detection.system_config_error() {
-        eprintln!("dsctl: warning: {error}; using default features");
+        eprintln!("dsctl: warning: {error}; gated features disabled");
     }
     print_detection(&detection, &translator);
     Ok(ExitCode::SUCCESS)
@@ -775,30 +780,15 @@ fn print_values(
     settings_path: &Path,
 ) -> Result<ExitCode, CliError> {
     let detection = Detection::detect_with_settings(settings_path);
-    require_component_enabled(component, &detection)?;
-    if matches!(
-        component,
-        ComponentArg::Ashell | ComponentArg::Niri | ComponentArg::Veila | ComponentArg::Stasis
-    ) {
-        require_component_available(component, &detection)?;
-    }
-    let paths = resolve_paths(component, config)?;
-    let path = match component {
-        ComponentArg::Ashell => &paths.ashell,
-        ComponentArg::Niri => &paths.niri,
-        ComponentArg::Greetd => &paths.greetd,
-        ComponentArg::Regreet => &paths.regreet,
-        ComponentArg::Veila => &paths.veila,
-        ComponentArg::Stasis => &paths.stasis,
-        ComponentArg::Raffi => &paths.raffi,
-    };
-    let source = read_text(path)?;
+    require_component_available(component, &detection)?;
+    let path = config_path(component, config)?;
+    let source = read_text(&path)?;
     match component {
         ComponentArg::Veila => {
             let validator = detection
                 .veila_validate
                 .ok_or_else(|| failure("veila-validate not found on PATH"))?;
-            let report = validate::validate_veila_file(&validator, path)
+            let report = validate::validate_veila_file(&validator, &path)
                 .map_err(|error| failure(error.to_string()))?;
             if !report.is_valid() {
                 print_report(&report);
@@ -809,7 +799,7 @@ fn print_values(
             let validator = detection
                 .stasis_validate
                 .ok_or_else(|| failure("stasis-validate not found on PATH"))?;
-            let report = validate::validate_stasis_file(&validator, path)
+            let report = validate::validate_stasis_file(&validator, &path)
                 .map_err(|error| failure(error.to_string()))?;
             if !report.is_valid() {
                 print_report(&report);
@@ -934,12 +924,16 @@ fn theming_command(command: ThemingCommand, settings_path: &Path) -> Result<Exit
             show_minimize,
             no_minimize,
         } => {
+            let overrides = theming_overrides(config.as_deref());
             let show_minimize = if no_minimize {
                 false
+            } else if let Some(show_minimize) = show_minimize {
+                show_minimize
             } else {
-                show_minimize.unwrap_or(true)
+                theming::current_status_with(&overrides)
+                    .map_err(failure)?
+                    .show_minimize
             };
-            let overrides = theming_overrides(config.as_deref());
             let report = theming::apply_current_with(&overrides, show_minimize).map_err(failure)?;
             if json {
                 let rendered = serde_json::to_string_pretty(&report).map_err(invalid)?;
@@ -1047,7 +1041,7 @@ fn validate_component(
     settings_path: &Path,
 ) -> Result<ExitCode, CliError> {
     let detection = Detection::detect_with_settings(settings_path);
-    require_component_enabled(component, &detection)?;
+    require_component_available(component, &detection)?;
     let report = if let Some(data) = data {
         validate_bytes(component, data.as_bytes(), config, &detection).map_err(failure)?
     } else {
@@ -1072,7 +1066,7 @@ fn set_component(
     settings_path: &Path,
 ) -> Result<ExitCode, CliError> {
     let detection = Detection::detect_with_settings(settings_path);
-    require_component_enabled(component, &detection)?;
+    require_component_available(component, &detection)?;
     let (config_path, original, source) = load_source(component, config)?;
     let proposed = match component {
         ComponentArg::Ashell | ComponentArg::Greetd | ComponentArg::Regreet => {
@@ -1090,7 +1084,20 @@ fn set_component(
                 return Err(failure("empty TOML path"));
             }
             set_path(document.as_table_mut(), false, &parts, value)?;
-            document.to_string().into_bytes()
+            let rendered = document.to_string();
+            match component {
+                ComponentArg::Ashell => reject_new_unknown_toml_paths::<AshellValues>(
+                    &source, &rendered, "ashell", path,
+                )?,
+                ComponentArg::Greetd => reject_new_unknown_toml_paths::<GreetdValues>(
+                    &source, &rendered, "greetd", path,
+                )?,
+                ComponentArg::Regreet => reject_new_unknown_toml_paths::<RegreetValues>(
+                    &source, &rendered, "ReGreet", path,
+                )?,
+                _ => {}
+            }
+            rendered.into_bytes()
         }
         ComponentArg::Veila => {
             let config = VeilaConfig::parse(source).map_err(failure)?;
@@ -1125,7 +1132,7 @@ fn set_component(
             }) {
                 return Err(failure("raffi path contains invalid characters"));
             }
-            let config = RaffiConfig::parse(source.clone()).map_err(failure)?;
+            let config = parse_raffi_baseline(source.clone())?;
             if let Some(rest) = path.strip_prefix("addons.") {
                 let name = rest
                     .strip_suffix(".enabled")
@@ -1136,8 +1143,8 @@ fn set_component(
                 let enabled = value
                     .parse::<bool>()
                     .map_err(|_| failure("addon enabled needs true or false"))?;
-                let rendered =
-                    raffi::addons::set_addon_enabled(&source, name, enabled).map_err(failure)?;
+                let rendered = raffi::addons::set_addon_enabled(config.source(), name, enabled)
+                    .map_err(failure)?;
                 RaffiConfig::parse(rendered.clone()).map_err(failure)?;
                 rendered.into_bytes()
             } else {
@@ -1158,6 +1165,86 @@ fn set_component(
         overwrite,
         &detection,
     )
+}
+
+fn parse_greetd_baseline(source: String) -> Result<GreetdConfig, CliError> {
+    if source.trim().is_empty() {
+        GreetdConfig::parse_unvalidated(source).map_err(failure)
+    } else {
+        GreetdConfig::parse(source).map_err(failure)
+    }
+}
+
+fn parse_regreet_baseline(source: String) -> Result<RegreetConfig, CliError> {
+    if source.trim().is_empty() {
+        RegreetConfig::parse_unvalidated(source).map_err(failure)
+    } else {
+        RegreetConfig::parse(source).map_err(failure)
+    }
+}
+
+fn parse_raffi_baseline(source: String) -> Result<RaffiConfig, CliError> {
+    if source.trim().is_empty() {
+        RaffiConfig::parse("general:\n").map_err(failure)
+    } else {
+        RaffiConfig::parse(source).map_err(failure)
+    }
+}
+
+fn toml_ignored_paths<T>(source: &str, label: &str) -> Result<Vec<String>, CliError>
+where
+    T: serde::de::DeserializeOwned,
+{
+    let de = toml::Deserializer::parse(source)
+        .map_err(|error| failure(format!("invalid {label} config: {error}")))?;
+    let mut ignored = Vec::new();
+    let parsed: Result<T, _> = serde_ignored::deserialize(de, |ignored_path| {
+        ignored.push(clean_ignored_path(&ignored_path.to_string()));
+    });
+    parsed.map_err(|error| failure(format!("invalid {label} config: {error}")))?;
+    Ok(ignored)
+}
+
+fn reject_new_unknown_toml_paths<T>(
+    source: &str,
+    proposed: &str,
+    label: &str,
+    path: &str,
+) -> Result<(), CliError>
+where
+    T: serde::de::DeserializeOwned,
+{
+    let before = toml_ignored_paths::<T>(source, label)?;
+    let after = toml_ignored_paths::<T>(proposed, label)?;
+    let requested = path
+        .split('.')
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(".");
+    // Existing ignored keys are allowed only when untouched: reject edits that
+    // target an ignored key, its child, or a parent table that owns it.
+    for unknown in before.iter().chain(after.iter()) {
+        if unknown.is_empty() {
+            continue;
+        }
+        if unknown == &requested
+            || requested.starts_with(&format!("{unknown}."))
+            || unknown.starts_with(&format!("{requested}."))
+        {
+            return Err(failure(format!(
+                "unsupported {label} path: {path} (unknown {unknown})"
+            )));
+        }
+    }
+    for unknown in after {
+        if unknown.is_empty() || before.iter().any(|existing| existing == &unknown) {
+            continue;
+        }
+        return Err(failure(format!(
+            "unsupported {label} path: {path} (unknown {unknown})"
+        )));
+    }
+    Ok(())
 }
 
 fn set_raffi_value(values: &mut RaffiValues, path: &str, value: &str) -> Result<(), CliError> {
@@ -2142,8 +2229,8 @@ where
 ///
 /// Objects merge recursively so partial documents keep untouched fields, but
 /// an explicitly supplied empty object clears that map/object. Map-valued
-/// component fields (`stasis` profiles, ReGreet env, Ashell icon/label maps)
-/// are replaced wholesale so entries can also be deleted.
+/// component fields (`stasis` profiles, ReGreet env, Ashell keyboard-layout
+/// labels) are replaced wholesale so entries can also be deleted.
 fn merge_apply_json(
     component: ComponentArg,
     base: &mut serde_json::Value,
@@ -2177,8 +2264,7 @@ fn is_map_field(component: ComponentArg, path: &[&str]) -> bool {
         (component, path),
         (ComponentArg::Stasis, ["profiles"])
             | (ComponentArg::Regreet, ["env"])
-            | (ComponentArg::Ashell, ["appearance", "icons"])
-            | (ComponentArg::Ashell, ["workspace", "labels"])
+            | (ComponentArg::Ashell, ["keyboard_layout", "labels"])
     )
 }
 
@@ -2363,6 +2449,23 @@ fn merge_json(base: &mut serde_json::Value, patch: &serde_json::Value) {
     *base = patch.clone();
 }
 
+fn merge_custom_module_json(base: &mut serde_json::Value, patch: &serde_json::Value) {
+    if let (serde_json::Value::Object(base), serde_json::Value::Object(patch)) = (&mut *base, patch)
+    {
+        for (key, value) in patch {
+            if key == "icons" {
+                base.insert(key.clone(), value.clone());
+            } else if let Some(existing) = base.get_mut(key) {
+                merge_json(existing, value);
+            } else {
+                base.insert(key.clone(), value.clone());
+            }
+        }
+        return;
+    }
+    *base = patch.clone();
+}
+
 #[allow(clippy::too_many_arguments)]
 fn item_command(
     component: ComponentArg,
@@ -2381,7 +2484,7 @@ fn item_command(
     settings_path: &Path,
 ) -> Result<ExitCode, CliError> {
     let detection = Detection::detect_with_settings(settings_path);
-    require_component_enabled(component, &detection)?;
+    require_component_available(component, &detection)?;
     if !clear.is_empty() && action != ItemAction::Update {
         return Err(failure("--clear is only available for item update"));
     }
@@ -2409,12 +2512,12 @@ fn item_command(
                 .map_err(|error| failure(format!("cannot serialize niri values: {error}")))?
         }
         ComponentArg::Greetd => {
-            let baseline = GreetdConfig::parse(source.clone()).map_err(failure)?;
+            let baseline = parse_greetd_baseline(source.clone())?;
             serde_json::to_value(baseline.values())
                 .map_err(|error| failure(format!("cannot serialize greetd values: {error}")))?
         }
         ComponentArg::Regreet => {
-            let baseline = RegreetConfig::parse(source.clone()).map_err(failure)?;
+            let baseline = parse_regreet_baseline(source.clone())?;
             serde_json::to_value(baseline.values())
                 .map_err(|error| failure(format!("cannot serialize ReGreet values: {error}")))?
         }
@@ -2429,7 +2532,7 @@ fn item_command(
                 .map_err(|error| failure(format!("cannot serialize Stasis values: {error}")))?
         }
         ComponentArg::Raffi => {
-            let baseline = RaffiConfig::parse(source.clone()).map_err(failure)?;
+            let baseline = parse_raffi_baseline(source.clone())?;
             serde_json::to_value(baseline.values())
                 .map_err(|error| failure(format!("cannot serialize Raffi values: {error}")))?
         }
@@ -2466,14 +2569,14 @@ fn item_command(
         }
         ComponentArg::Greetd => {
             let values: GreetdValues = deserialize_strict(root, "greetd item")?;
-            let baseline = GreetdConfig::parse(source).map_err(failure)?;
+            let baseline = parse_greetd_baseline(source)?;
             greetd::apply::apply(&baseline, &values)
                 .map_err(failure)?
                 .into_bytes()
         }
         ComponentArg::Regreet => {
             let values: RegreetValues = deserialize_strict(root, "ReGreet item")?;
-            let baseline = RegreetConfig::parse(source).map_err(failure)?;
+            let baseline = parse_regreet_baseline(source)?;
             regreet::apply::apply(&baseline, &values)
                 .map_err(failure)?
                 .into_bytes()
@@ -2494,7 +2597,7 @@ fn item_command(
         }
         ComponentArg::Raffi => {
             let values: RaffiValues = deserialize_strict(root, "Raffi item")?;
-            let baseline = RaffiConfig::parse(source).map_err(failure)?;
+            let baseline = parse_raffi_baseline(source)?;
             raffi::apply::apply(&baseline, &values)
                 .map_err(failure)?
                 .into_bytes()
@@ -2728,12 +2831,52 @@ fn mutate_item_array(
 ) -> Result<(), CliError> {
     match action {
         ItemAction::Add => {
-            let mut item = parse_item_for(kind, data)?;
-            if kind.is_stasis_action_blocks()
-                && item.get("name").is_none()
-                && let Some(key) = key
+            let mut item = if data.is_none()
+                && key.is_some()
+                && (kind.is_string_list() || kind.is_ashell_module_list())
             {
-                item["name"] = serde_json::Value::String(key.to_owned());
+                serde_json::Value::String(key.unwrap_or_default().to_owned())
+            } else if data.is_none() && key.is_some() && item_key_field(kind).is_some() {
+                serde_json::json!({})
+            } else {
+                parse_item_for(kind, data)?
+            };
+            if kind.is_string_list()
+                && let (Some(key), serde_json::Value::String(text)) = (key, &item)
+                && text != key
+            {
+                return Err(failure(format!(
+                    "{} item does not match --key",
+                    kind.label()
+                )));
+            }
+            if let (Some(key), Some(field)) = (key, item_key_field(kind))
+                && let Some(object) = item.as_object_mut()
+            {
+                match object.get(field).and_then(serde_json::Value::as_str) {
+                    Some(existing) if existing == key => {}
+                    Some(existing) if existing.trim().is_empty() => {
+                        object.insert(field.to_owned(), serde_json::Value::String(key.to_owned()));
+                    }
+                    Some(_) => {
+                        return Err(failure(format!(
+                            "{} --key {key} does not match item {field}",
+                            kind.label()
+                        )));
+                    }
+                    None => {
+                        object.insert(field.to_owned(), serde_json::Value::String(key.to_owned()));
+                    }
+                }
+            }
+            if let Some(key) = key
+                && item_identity(kind, &item).is_some()
+                && !item_matches_key(kind, &item, key)
+            {
+                return Err(failure(format!(
+                    "{} item does not match --key",
+                    kind.label()
+                )));
             }
             let items = item_array_at(root, path, kind)?;
             if kind.is_number_list() && item.is_array() {
@@ -2784,6 +2927,9 @@ fn mutate_item_array(
                 } else {
                     merge_json(&mut items[position], &patch);
                 }
+            } else if kind == ItemKind::CustomModules {
+                merge_custom_module_json(&mut items[position], &patch);
+                clear_json_keys(&mut items[position], clear)?;
             } else {
                 merge_json(&mut items[position], &patch);
                 clear_json_keys(&mut items[position], clear)?;
@@ -2875,6 +3021,14 @@ fn mutate_env(
                 return Err(failure(format!("{key} not found")));
             }
             let item = parse_item(data)?;
+            if let Some(extra) = item
+                .as_object()
+                .and_then(|object| object.keys().find(|field| field.as_str() != "value"))
+            {
+                return Err(failure(format!(
+                    "environment item data only accepts \"value\" (unexpected {extra})"
+                )));
+            }
             let value = item
                 .get("value")
                 .and_then(serde_json::Value::as_str)
@@ -2967,6 +3121,9 @@ fn mutate_profiles(
         }
         ItemAction::Rename => {
             let new_name = parse_profile_rename(data)?;
+            if !profiles.contains_key(key) {
+                return Err(failure(format!("{key} not found")));
+            }
             if new_name == key {
                 return Ok(());
             }
@@ -3607,6 +3764,27 @@ fn mutate_output_array(
     Ok(())
 }
 
+fn item_key_field(kind: ItemKind) -> Option<&'static str> {
+    match kind {
+        ItemKind::Binds | ItemKind::RecentWindowsBinds => Some("key"),
+        ItemKind::LayerRules => Some("namespace"),
+        ItemKind::WindowRules => Some("app_id"),
+        ItemKind::Workspaces
+        | ItemKind::Environment
+        | ItemKind::Outputs
+        | ItemKind::CustomModules
+        | ItemKind::CustomButtons
+        | ItemKind::WebSearch
+        | ItemKind::BackgroundOutputs
+        | ItemKind::VisualsBackdrop
+        | ItemKind::VisualsLayer
+        | ItemKind::ActionBlocks
+        | ItemKind::AcActionBlocks
+        | ItemKind::BatteryActionBlocks => Some("name"),
+        _ => None,
+    }
+}
+
 fn parse_modeline_add(data: Option<&str>) -> Result<Vec<String>, CliError> {
     let value = parse_item_json(data)?;
     let tokens: Vec<String> = match value {
@@ -3905,10 +4083,7 @@ impl ItemKind {
     }
 
     fn requires_name(self) -> bool {
-        matches!(
-            self,
-            Self::BackgroundOutputs | Self::VisualsBackdrop | Self::VisualsLayer
-        )
+        matches!(self, Self::BackgroundOutputs)
     }
 
     fn is_stasis_action_blocks(self) -> bool {
@@ -4060,7 +4235,7 @@ fn apply_values(
     settings_path: &Path,
 ) -> Result<ExitCode, CliError> {
     let detection = Detection::detect_with_settings(settings_path);
-    require_component_enabled(component, &detection)?;
+    require_component_available(component, &detection)?;
     let (target_path, before, text) = load_source(component, config)?;
     let next = match component {
         ComponentArg::Ashell => {
@@ -4078,14 +4253,14 @@ fn apply_values(
                 .into_bytes()
         }
         ComponentArg::Greetd => {
-            let baseline = GreetdConfig::parse(text).map_err(failure)?;
+            let baseline = parse_greetd_baseline(text)?;
             let values: GreetdValues = merge_values(baseline.values(), data, "greetd", component)?;
             greetd::apply::apply(&baseline, &values)
                 .map_err(failure)?
                 .into_bytes()
         }
         ComponentArg::Regreet => {
-            let baseline = RegreetConfig::parse(text).map_err(failure)?;
+            let baseline = parse_regreet_baseline(text)?;
             let values: RegreetValues =
                 merge_values(baseline.values(), data, "ReGreet", component)?;
             regreet::apply::apply(&baseline, &values)
@@ -4107,7 +4282,7 @@ fn apply_values(
                 .into_bytes()
         }
         ComponentArg::Raffi => {
-            let baseline = RaffiConfig::parse(text).map_err(failure)?;
+            let baseline = parse_raffi_baseline(text)?;
             let values: RaffiValues = merge_values(baseline.values(), data, "Raffi", component)?;
             raffi::apply::apply(&baseline, &values)
                 .map_err(failure)?
@@ -4131,7 +4306,7 @@ fn reset_component(
     settings_path: &Path,
 ) -> Result<ExitCode, CliError> {
     let detection = Detection::detect_with_settings(settings_path);
-    require_component_enabled(component, &detection)?;
+    require_component_available(component, &detection)?;
     if component != ComponentArg::Ashell {
         return Err(failure(
             "reset is only available for ashell; other configs are never emptied",
@@ -4203,8 +4378,7 @@ fn apply_proposed_checked(
         return Ok(ApplyProposed::ValidationRejected);
     }
     if let Some(privileged) = privileged_component(component)
-        && let Some(parent) = path.parent()
-        && !privilege::directory_writable(parent)
+        && !target_can_be_written_directly(component, path)
     {
         let outcome = privilege::apply_with_pkexec(privileged, path, original, proposed, overwrite)
             .map_err(failure)?;
@@ -4344,6 +4518,39 @@ fn privileged_component(component: ComponentArg) -> Option<PrivilegedComponent> 
         ComponentArg::Regreet => Some(PrivilegedComponent::Regreet),
         _ => None,
     }
+}
+
+fn target_can_be_written_directly(component: ComponentArg, path: &Path) -> bool {
+    let Some(parent) = path.parent() else {
+        return false;
+    };
+    if is_fixed_privileged_target(component, path) || parent.exists() {
+        return privilege::directory_writable(parent);
+    }
+    let mut ancestor = if parent.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        parent
+    };
+    loop {
+        if ancestor.exists() {
+            return ancestor.is_dir() && privilege::directory_writable(ancestor);
+        }
+        match ancestor.parent() {
+            Some(next) if !next.as_os_str().is_empty() => ancestor = next,
+            Some(_) => return privilege::directory_writable(Path::new(".")),
+            None => return false,
+        }
+    }
+}
+
+fn is_fixed_privileged_target(component: ComponentArg, path: &Path) -> bool {
+    let fixed = match component {
+        ComponentArg::Greetd => Path::new("/etc/greetd/config.toml"),
+        ComponentArg::Regreet => Path::new("/etc/greetd/regreet.toml"),
+        _ => return false,
+    };
+    path == fixed
 }
 
 fn privileged_apply(
@@ -4649,7 +4856,9 @@ fn print_about(settings_path: &Path) {
     println!("stasis schema: {STASIS_SCHEMA_VERSION}");
     println!("niri target: {NIRI_TARGET_VERSION}");
     let detection = Detection::detect_with_settings(settings_path);
-    if let Some(version) = niri_version(&detection) {
+    if detection.is_available(Component::Niri)
+        && let Some(version) = niri_version(&detection)
+    {
         println!("niri version: {version}");
         if !version.starts_with("25.11") {
             eprintln!("dsctl: warning: niri {version} is outside the supported 25.11.x range");
@@ -4677,16 +4886,28 @@ fn print_about(settings_path: &Path) {
 
 fn niri_version(detection: &Detection) -> Option<String> {
     let niri = detection.niri.as_deref()?;
-    let output = std::process::Command::new(niri)
-        .arg("--version")
-        .output()
-        .ok()?;
-    let text = String::from_utf8_lossy(&output.stdout);
+    let mut command = std::process::Command::new(niri);
+    command.arg("--version");
+    let captured = subprocess::run(
+        &mut command,
+        Limits {
+            timeout: NIRI_VERSION_TIMEOUT,
+            output_limit: NIRI_VERSION_OUTPUT_LIMIT,
+        },
+    )
+    .ok()?;
+    if !captured.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&captured.stdout);
     text.split_whitespace().nth(1).map(str::to_owned)
 }
 
 fn config_path(component: ComponentArg, config: Option<&Path>) -> Result<PathBuf, CliError> {
-    let paths = resolve_paths(component, config)?;
+    if let Some(path) = config {
+        return Ok(path.to_path_buf());
+    }
+    let paths = ConfigPaths::resolve(&PathOverrides::default()).map_err(failure)?;
     Ok(match component {
         ComponentArg::Ashell => paths.ashell,
         ComponentArg::Niri => paths.niri,
@@ -4714,82 +4935,6 @@ fn print_report(report: &ValidationReport) {
     if report.truncated {
         eprintln!("dsctl: validator output was truncated");
     }
-}
-
-fn resolve_paths(component: ComponentArg, config: Option<&Path>) -> Result<ConfigPaths, CliError> {
-    let overrides = match component {
-        ComponentArg::Ashell => PathOverrides {
-            ashell: config.map(Path::to_path_buf),
-            niri: None,
-            greetd: None,
-            regreet: None,
-            veila: None,
-            stasis: None,
-            raffi: None,
-            settings_config: None,
-        },
-        ComponentArg::Niri => PathOverrides {
-            ashell: None,
-            niri: config.map(Path::to_path_buf),
-            greetd: None,
-            regreet: None,
-            veila: None,
-            stasis: None,
-            raffi: None,
-            settings_config: None,
-        },
-        ComponentArg::Greetd => PathOverrides {
-            ashell: None,
-            niri: None,
-            greetd: config.map(Path::to_path_buf),
-            regreet: None,
-            veila: None,
-            stasis: None,
-            raffi: None,
-            settings_config: None,
-        },
-        ComponentArg::Regreet => PathOverrides {
-            ashell: None,
-            niri: None,
-            greetd: None,
-            regreet: config.map(Path::to_path_buf),
-            veila: None,
-            stasis: None,
-            raffi: None,
-            settings_config: None,
-        },
-        ComponentArg::Veila => PathOverrides {
-            ashell: None,
-            niri: None,
-            greetd: None,
-            regreet: None,
-            veila: config.map(Path::to_path_buf),
-            stasis: None,
-            raffi: None,
-            settings_config: None,
-        },
-        ComponentArg::Stasis => PathOverrides {
-            ashell: None,
-            niri: None,
-            greetd: None,
-            regreet: None,
-            veila: None,
-            stasis: config.map(Path::to_path_buf),
-            raffi: None,
-            settings_config: None,
-        },
-        ComponentArg::Raffi => PathOverrides {
-            ashell: None,
-            niri: None,
-            greetd: None,
-            regreet: None,
-            veila: None,
-            stasis: None,
-            raffi: config.map(Path::to_path_buf),
-            settings_config: None,
-        },
-    };
-    ConfigPaths::resolve(&overrides).map_err(failure)
 }
 
 fn read_text(path: &Path) -> Result<String, CliError> {

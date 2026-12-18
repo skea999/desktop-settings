@@ -3,6 +3,38 @@
 
 use serde::{Deserialize, Serialize};
 
+/// Maximum number of findings retained per report list.
+pub(crate) const MAX_REPORT_ITEMS: usize = 200;
+
+/// Marker appended when findings are omitted.
+pub(crate) const TRUNCATION_MESSAGE: &str = "additional issues omitted; report truncated";
+
+/// Add a finding while keeping report lists bounded.
+pub(crate) fn push_capped(errors: &mut Vec<ValidationIssue>, issue: ValidationIssue) {
+    if errors.len() < MAX_REPORT_ITEMS {
+        errors.push(issue);
+    } else if errors.len() == MAX_REPORT_ITEMS {
+        errors.push(ValidationIssue::new(TRUNCATION_MESSAGE));
+    }
+}
+
+fn cap_issues(findings: Vec<ValidationIssue>) -> Vec<ValidationIssue> {
+    let mut kept = Vec::new();
+    let mut overflow = false;
+    for finding in findings {
+        if kept.len() < MAX_REPORT_ITEMS {
+            kept.push(finding);
+        } else {
+            overflow = true;
+            break;
+        }
+    }
+    if overflow {
+        kept.push(ValidationIssue::new(TRUNCATION_MESSAGE));
+    }
+    kept
+}
+
 /// One validation finding.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ValidationIssue {
@@ -48,10 +80,12 @@ impl ValidationReport {
     /// Build a report from errors and warnings.
     #[must_use]
     pub fn from_issues(errors: Vec<ValidationIssue>, warnings: Vec<ValidationIssue>) -> Self {
+        let errors = cap_issues(errors);
+        let valid = errors.is_empty();
         Self {
-            valid: errors.is_empty(),
+            valid,
             errors,
-            warnings,
+            warnings: cap_issues(warnings),
         }
     }
 

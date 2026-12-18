@@ -99,6 +99,26 @@ fn json_report_is_machine_readable() {
 }
 
 #[test]
+fn truncated_warning_list_still_emits_valid_json() {
+    let mut source = String::new();
+    for index in 0..300 {
+        source.push_str(&format!("unknown_key_{index} = {index}\n"));
+    }
+    let path = fixture("truncated-json.toml", source.as_bytes());
+    let output = run(&[path.as_os_str(), OsStr::new("--json")]);
+    assert_eq!(output.status.code(), Some(0));
+    let report = serde_json::from_slice::<serde_json::Value>(&output.stdout).expect("report json");
+    assert_eq!(report["valid"], true);
+    let warnings = report["warnings"].as_array().expect("warnings array");
+    assert_eq!(warnings.len(), 201);
+    assert!(
+        warnings[200]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("truncated"))
+    );
+}
+
+#[test]
 fn json_report_marks_invalid_config() {
     let path = fixture("json-invalid.toml", b"position = [\n");
 

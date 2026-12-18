@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::fs::guard;
 use crate::paths::{ConfigPaths, PathError, PathOverrides};
-use color::{normalize_hex, sane_label};
+use color::{mix, normalize_hex, sane_label};
 
 mod apply;
 mod apps;
@@ -178,6 +178,85 @@ fn default_show_minimize() -> bool {
     true
 }
 
+/// Resolved filesystem roots for theming probes and writes.
+///
+/// `config_home`/`data_home` follow XDG: an absolute non-empty
+/// `XDG_CONFIG_HOME`/`XDG_DATA_HOME` wins; otherwise `home/.config` and
+/// `home/.local/share`. Every write is confined to the root that owns it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThemeRoots {
+    pub home: PathBuf,
+    pub config_home: PathBuf,
+    pub data_home: PathBuf,
+    /// Explicit WezTerm config path from `WEZTERM_CONFIG_FILE` (preserved,
+    /// never written).
+    pub wezterm_config_file: Option<PathBuf>,
+}
+
+impl ThemeRoots {
+    /// Resolve and validate roots from explicit values (no process env).
+    pub fn resolve(
+        home: &Path,
+        xdg_config_home: Option<&Path>,
+        xdg_data_home: Option<&Path>,
+        wezterm_config_file: Option<&Path>,
+    ) -> Result<Self, ThemingError> {
+        let home = home.to_path_buf();
+        crate::paths::validate_home_path(&home).map_err(ThemingError::Invalid)?;
+        let config_home = resolve_xdg_dir(xdg_config_home, &home, ".config");
+        let data_home = resolve_xdg_dir(xdg_data_home, &home, ".local/share");
+        crate::paths::validate_home_path(&config_home)
+            .map_err(|error| ThemingError::Invalid(format!("config root: {error}")))?;
+        crate::paths::validate_home_path(&data_home)
+            .map_err(|error| ThemingError::Invalid(format!("data root: {error}")))?;
+        let wezterm_config_file = wezterm_config_file
+            .filter(|path| !path.as_os_str().is_empty())
+            .map(Path::to_path_buf);
+        Ok(Self {
+            home,
+            config_home,
+            data_home,
+            wezterm_config_file,
+        })
+    }
+
+    fn fallback(home: &Path) -> Self {
+        let home = home.to_path_buf();
+        let config_home = home.join(".config");
+        let data_home = home.join(".local/share");
+        Self {
+            home,
+            config_home,
+            data_home,
+            wezterm_config_file: None,
+        }
+    }
+
+    /// Resolve roots from the real process environment.
+    pub fn from_env(home: &Path) -> Result<Self, ThemingError> {
+        let config = env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
+        let data = env::var_os("XDG_DATA_HOME").map(PathBuf::from);
+        let wezterm = env::var_os("WEZTERM_CONFIG_FILE").map(PathBuf::from);
+        Self::resolve(home, config.as_deref(), data.as_deref(), wezterm.as_deref())
+    }
+
+    fn validate(&self) -> Result<(), ThemingError> {
+        crate::paths::validate_home_path(&self.home).map_err(ThemingError::Invalid)?;
+        crate::paths::validate_home_path(&self.config_home)
+            .map_err(|error| ThemingError::Invalid(format!("config root: {error}")))?;
+        crate::paths::validate_home_path(&self.data_home)
+            .map_err(|error| ThemingError::Invalid(format!("data root: {error}")))?;
+        Ok(())
+    }
+}
+
+fn resolve_xdg_dir(value: Option<&Path>, home: &Path, fallback: &str) -> PathBuf {
+    match value {
+        Some(path) if path.is_absolute() && !path.as_os_str().is_empty() => path.to_path_buf(),
+        _ => home.join(fallback),
+    }
+}
+
 /// Palette shared by every toolkit (`#rrggbb`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ThemeColors {
@@ -296,70 +375,136 @@ pub fn snapshot_in(ashell_config: &Path) -> Result<ThemeSnapshot, ThemingError> 
 /// resolved Ashell config path. The Ashell config is only checked for
 /// existence here; status never writes anything.
 pub fn status_in(home: &Path, ashell_config: &Path) -> ThemingStatus {
-    status_in_with(home, ashell_config, &system_exists)
+    match ThemeRoots::from_env(home) {
+        Ok(roots) => status_in_with_roots(&roots, ashell_config, &system_exists),
+        Err(_) => unavailable_status(),
+    }
+}
+
+fn unavailable_status() -> ThemingStatus {
+    ThemingStatus {
+        available: false,
+        source: None,
+        targets: Vec::new(),
+        show_minimize: true,
+    }
+}
+
+fn unavailable_target_statuses(error: &ThemingError) -> Vec<TargetStatus> {
+    let detail = format!("invalid theming roots: {error}");
+    ThemingTarget::ALL
+        .iter()
+        .map(|target| TargetStatus::unavailable(*target, detail.clone()))
+        .collect()
 }
 
 /// Test seam for [`status_in`]: `exists` decides system tool/file probes.
+///
+/// Deterministic: roots are always `home/.config` and `home/.local/share`;
+/// process environment is only read by [`ThemeRoots::from_env`] wrappers.
 #[doc(hidden)]
 pub fn status_in_with(
     home: &Path,
     ashell_config: &Path,
     exists: &dyn Fn(&str) -> bool,
 ) -> ThemingStatus {
+    let roots = ThemeRoots::fallback(home);
+    status_in_with_roots(&roots, ashell_config, exists)
+}
+
+/// Root-aware status wrapper using real filesystem probes.
+pub fn status_in_roots(roots: &ThemeRoots, ashell_config: &Path) -> ThemingStatus {
+    status_in_with_roots(roots, ashell_config, &system_exists)
+}
+
+/// Root-aware status test seam.
+#[doc(hidden)]
+pub fn status_in_with_roots(
+    roots: &ThemeRoots,
+    ashell_config: &Path,
+    exists: &dyn Fn(&str) -> bool,
+) -> ThemingStatus {
+    if roots.validate().is_err() {
+        return unavailable_status();
+    }
     let available = ashell_config.is_file();
     let source = available.then_some(ThemeSource::Ashell);
     ThemingStatus {
         available,
         source,
         targets: if available {
-            target_statuses_with(home, exists)
+            target_statuses_with_roots(roots, exists)
         } else {
             Vec::new()
         },
-        show_minimize: baseline_show_minimize(home),
+        show_minimize: baseline_show_minimize(roots),
     }
 }
 
 /// Per-target availability for `home` using real filesystem probes.
 pub fn target_statuses_in(home: &Path) -> Vec<TargetStatus> {
-    target_statuses_with(home, &system_exists)
+    match ThemeRoots::from_env(home) {
+        Ok(roots) => target_statuses_with_roots(&roots, &system_exists),
+        Err(error) => unavailable_target_statuses(&error),
+    }
 }
 
-/// True when `qt5ct`/`qt6ct` is installed or already configured for `home`.
-pub(super) fn qtct_ready(home: &Path, exists: &dyn Fn(&str) -> bool, dir_name: &str) -> bool {
+/// True when `qt5ct`/`qt6ct` is installed or already configured for `roots`.
+pub(super) fn qtct_ready(
+    roots: &ThemeRoots,
+    exists: &dyn Fn(&str) -> bool,
+    dir_name: &str,
+) -> bool {
     exists(&format!("/usr/bin/{dir_name}"))
         || exists(&format!("/usr/local/bin/{dir_name}"))
-        || home.join(".config").join(dir_name).is_dir()
+        || roots.config_home.join(dir_name).is_dir()
 }
 
 /// Per-target availability with an injectable system-path probe (test seam).
+///
+/// Deterministic: roots are always `home/.config` and `home/.local/share`.
 #[doc(hidden)]
 pub fn target_statuses_with(home: &Path, exists: &dyn Fn(&str) -> bool) -> Vec<TargetStatus> {
-    let has = |rel: &str| home.join(rel).exists();
-    let firefox = has(".mozilla/firefox/profiles.ini")
-        || has(".var/app/org.mozilla.firefox/.mozilla/firefox/profiles.ini")
-        || has(".thunderbird/profiles.ini")
-        || has(".var/app/org.mozilla.Thunderbird/.thunderbird/profiles.ini");
+    let roots = ThemeRoots::fallback(home);
+    target_statuses_with_roots(&roots, exists)
+}
+
+/// Root-aware per-target availability probe seam.
+#[doc(hidden)]
+pub fn target_statuses_with_roots(
+    roots: &ThemeRoots,
+    exists: &dyn Fn(&str) -> bool,
+) -> Vec<TargetStatus> {
+    if let Err(error) = roots.validate() {
+        return unavailable_target_statuses(&error);
+    }
+    let has_config = |rel: &str| roots.config_home.join(rel).exists();
+    let has_data = |rel: &str| roots.data_home.join(rel).exists();
+    let has_home = |rel: &str| roots.home.join(rel).exists();
+    let firefox = has_home(".mozilla/firefox/profiles.ini")
+        || has_home(".var/app/org.mozilla.firefox/.mozilla/firefox/profiles.ini")
+        || has_home(".thunderbird/profiles.ini")
+        || has_home(".var/app/org.mozilla.Thunderbird/.thunderbird/profiles.ini");
     let mut statuses = vec![
         TargetStatus::available(ThemingTarget::Gtk3, "settings.ini + gtk.css"),
         TargetStatus::available(ThemingTarget::Gtk4, "settings.ini + gtk.css"),
         TargetStatus::available(ThemingTarget::Gtk2, "~/.gtkrc-2.0"),
-        if qtct_ready(home, exists, "qt5ct") {
+        if qtct_ready(roots, exists, "qt5ct") {
             TargetStatus::available(ThemingTarget::Qt5, "~/.config/qt5ct")
         } else {
             TargetStatus::unavailable(ThemingTarget::Qt5, "qt5ct not installed")
         },
-        if qtct_ready(home, exists, "qt6ct") || has(".config/obs-studio") {
+        if qtct_ready(roots, exists, "qt6ct") || has_config("obs-studio") {
             TargetStatus::available(ThemingTarget::Qt6, "~/.config/qt6ct + OBS Studio themes")
         } else {
             TargetStatus::unavailable(ThemingTarget::Qt6, "qt6ct not installed")
         },
         if exists("/usr/bin/kwriteconfig5")
             || exists("/usr/bin/kwriteconfig6")
-            || has(".config/kdeglobals")
-            || has(".local/share/color-schemes")
-            || has(".local/share/konsole")
-            || has(".config/konsolerc")
+            || has_config("kdeglobals")
+            || has_data("color-schemes")
+            || has_data("konsole")
+            || has_config("konsolerc")
         {
             TargetStatus::available(ThemingTarget::Kde, "kdeglobals + color scheme + Konsole")
         } else {
@@ -375,7 +520,7 @@ pub fn target_statuses_with(home: &Path, exists: &dyn Fn(&str) -> bool) -> Vec<T
             "~/.config/cosmic (RON themes + mode)",
         ),
         TargetStatus::available(ThemingTarget::Environment, "~/.config/environment.d"),
-        if has(".config/xdg-desktop-portal") || exists("/usr/share/xdg-desktop-portal") {
+        if has_config("xdg-desktop-portal") || exists("/usr/share/xdg-desktop-portal") {
             TargetStatus::available(ThemingTarget::Portal, "settings portal reads GTK/Qt config")
         } else {
             TargetStatus::unavailable(ThemingTarget::Portal, "no xdg portal")
@@ -391,14 +536,14 @@ pub fn target_statuses_with(home: &Path, exists: &dyn Fn(&str) -> bool) -> Vec<T
                 "no Firefox profile (or Thunderbird profile) yet",
             )
         },
-        if has(".config/VSCodium") {
+        if has_config("VSCodium") {
             TargetStatus::available(ThemingTarget::Vscodium, "User/settings.json")
-        } else if has(".config/Code") {
+        } else if has_config("Code") {
             TargetStatus::available(ThemingTarget::Vscodium, "Code User/settings.json")
         } else {
             TargetStatus::unavailable(ThemingTarget::Vscodium, "VSCode family not configured")
         },
-        if has(".config/alacritty")
+        if has_config("alacritty")
             || exists("/usr/bin/alacritty")
             || exists("/usr/local/bin/alacritty")
         {
@@ -406,33 +551,40 @@ pub fn target_statuses_with(home: &Path, exists: &dyn Fn(&str) -> bool) -> Vec<T
         } else {
             TargetStatus::unavailable(ThemingTarget::Alacritty, "alacritty not installed")
         },
-        if has(".config/kitty") || exists("/usr/bin/kitty") {
+        if has_config("kitty") || exists("/usr/bin/kitty") {
             TargetStatus::available(ThemingTarget::Kitty, "kitty.conf")
         } else {
             TargetStatus::unavailable(ThemingTarget::Kitty, "kitty not installed")
         },
-        if has(".config/ghostty") || exists("/usr/bin/ghostty") {
+        if has_config("ghostty") || exists("/usr/bin/ghostty") {
             TargetStatus::available(ThemingTarget::Ghostty, "ghostty config")
         } else {
             TargetStatus::unavailable(ThemingTarget::Ghostty, "ghostty not installed")
         },
-        if has(".config/foot") || exists("/usr/bin/foot") {
+        if has_config("foot") || exists("/usr/bin/foot") {
             TargetStatus::available(ThemingTarget::Foot, "foot.ini")
         } else {
             TargetStatus::unavailable(ThemingTarget::Foot, "foot not installed")
         },
-        if has(".config/wezterm") || has(".wezterm.lua") || exists("/usr/bin/wezterm") {
+        if has_config("wezterm")
+            || has_home(".wezterm.lua")
+            || roots
+                .wezterm_config_file
+                .as_ref()
+                .is_some_and(|path| path.exists())
+            || exists("/usr/bin/wezterm")
+        {
             TargetStatus::available(ThemingTarget::Wezterm, "wezterm.lua")
         } else {
             TargetStatus::unavailable(ThemingTarget::Wezterm, "wezterm not installed")
         },
-        if has(".config/cava/config") || has(".config/cava") {
+        if has_config("cava/config") || has_config("cava") {
             TargetStatus::available(ThemingTarget::Cava, "cava config [color]")
         } else {
             TargetStatus::unavailable(ThemingTarget::Cava, "cava not configured")
         },
-        if has(".config/electron-flags.conf")
-            || has(".var/app/com.logseq.Logseq")
+        if has_config("electron-flags.conf")
+            || has_home(".var/app/com.logseq.Logseq")
             || exists("/usr/bin/electron")
             || exists("/usr/bin/electron30")
             || exists("/usr/bin/electron28")
@@ -441,14 +593,14 @@ pub fn target_statuses_with(home: &Path, exists: &dyn Fn(&str) -> bool) -> Vec<T
         } else {
             TargetStatus::unavailable(ThemingTarget::Electron, "no Electron app detected")
         },
-        if exists("/usr/bin/galculator") || has(".config/galculator/galculator.conf") {
+        if exists("/usr/bin/galculator") || has_config("galculator/galculator.conf") {
             TargetStatus::available(ThemingTarget::Galculator, "galculator display colors")
         } else {
             TargetStatus::unavailable(ThemingTarget::Galculator, "galculator not installed")
         },
         {
-            let native = has(libreoffice::PROFILE_DIRS[0]);
-            let flatpak = has(libreoffice::PROFILE_DIRS[1]);
+            let native = libreoffice::native_profile_dir(roots).is_dir();
+            let flatpak = libreoffice::flatpak_profile_dir(roots).is_dir();
             if native && flatpak {
                 TargetStatus::available(
                     ThemingTarget::Libreoffice,
@@ -528,9 +680,16 @@ pub fn normalize_snapshot(snapshot: &ThemeSnapshot) -> Result<ThemeSnapshot, The
             "invalid theme name label".to_string(),
         ));
     }
+    let background = normalize_color(&snapshot.colors.background, "colors.background")?;
+    let foreground = normalize_color(&snapshot.colors.foreground, "colors.foreground")?;
+    let muted = if snapshot.colors.muted.is_empty() {
+        mix(&background, &foreground, 0.55)
+    } else {
+        normalize_color(&snapshot.colors.muted, "colors.muted")?
+    };
     let colors = ThemeColors {
-        background: normalize_color(&snapshot.colors.background, "colors.background")?,
-        foreground: normalize_color(&snapshot.colors.foreground, "colors.foreground")?,
+        background,
+        foreground,
         primary: normalize_color(&snapshot.colors.primary, "colors.primary")?,
         secondary: normalize_color(&snapshot.colors.secondary, "colors.secondary")?,
         surface: normalize_color(&snapshot.colors.surface, "colors.surface")?,
@@ -538,7 +697,7 @@ pub fn normalize_snapshot(snapshot: &ThemeSnapshot) -> Result<ThemeSnapshot, The
         success: normalize_color(&snapshot.colors.success, "colors.success")?,
         warning: normalize_color(&snapshot.colors.warning, "colors.warning")?,
         outline: normalize_color(&snapshot.colors.outline, "colors.outline")?,
-        muted: normalize_color(&snapshot.colors.muted, "colors.muted")?,
+        muted,
     };
     if !(1..=1000).contains(&snapshot.fonts.weight) {
         return Err(ThemingError::Invalid("invalid fonts.weight".to_string()));
@@ -609,10 +768,14 @@ pub fn apply_in(
     ashell_config: &Path,
     show_minimize: bool,
 ) -> Result<ThemeApplyReport, ThemingError> {
-    apply_in_with(home, ashell_config, show_minimize, &system_exists)
+    let roots = ThemeRoots::from_env(home)?;
+    apply_in_with_roots(&roots, ashell_config, show_minimize, &system_exists)
 }
 
 /// Apply with an injectable system-path probe (test seam).
+///
+/// Deterministic: roots are always `home/.config` and `home/.local/share`;
+/// process environment is only read by [`ThemeRoots::from_env`] wrappers.
 #[doc(hidden)]
 pub fn apply_in_with(
     home: &Path,
@@ -620,8 +783,21 @@ pub fn apply_in_with(
     show_minimize: bool,
     exists: &dyn Fn(&str) -> bool,
 ) -> Result<ThemeApplyReport, ThemingError> {
-    let snapshot = normalize_snapshot(&snapshot_in(ashell_config)?)?;
-    apply_snapshot_with(home, &snapshot, show_minimize, exists)
+    let roots = ThemeRoots::resolve(home, None, None, None)?;
+    apply_in_with_roots(&roots, ashell_config, show_minimize, exists)
+}
+
+/// Root-aware apply with an injectable system-path probe (test seam).
+#[doc(hidden)]
+pub fn apply_in_with_roots(
+    roots: &ThemeRoots,
+    ashell_config: &Path,
+    show_minimize: bool,
+    exists: &dyn Fn(&str) -> bool,
+) -> Result<ThemeApplyReport, ThemingError> {
+    roots.validate()?;
+    let snapshot = snapshot_in(ashell_config)?;
+    apply_snapshot_with_roots(roots, &snapshot, show_minimize, exists)
 }
 
 /// Apply a pre-built snapshot into `home` using real probes.
@@ -630,7 +806,8 @@ pub fn apply_snapshot_in(
     snapshot: &ThemeSnapshot,
     show_minimize: bool,
 ) -> Result<ThemeApplyReport, ThemingError> {
-    apply_snapshot_with(home, snapshot, show_minimize, &system_exists)
+    let roots = ThemeRoots::from_env(home)?;
+    apply_snapshot_with_roots(&roots, snapshot, show_minimize, &system_exists)
 }
 
 /// Apply a pre-built snapshot with an injectable system-path probe.
@@ -641,8 +818,21 @@ pub fn apply_snapshot_with(
     show_minimize: bool,
     exists: &dyn Fn(&str) -> bool,
 ) -> Result<ThemeApplyReport, ThemingError> {
+    let roots = ThemeRoots::resolve(home, None, None, None)?;
+    apply_snapshot_with_roots(&roots, snapshot, show_minimize, exists)
+}
+
+/// Root-aware apply of a pre-built snapshot with an injectable probe seam.
+#[doc(hidden)]
+pub fn apply_snapshot_with_roots(
+    roots: &ThemeRoots,
+    snapshot: &ThemeSnapshot,
+    show_minimize: bool,
+    exists: &dyn Fn(&str) -> bool,
+) -> Result<ThemeApplyReport, ThemingError> {
+    roots.validate()?;
     let snapshot = normalize_snapshot(snapshot)?;
-    Ok(apply::run_blocking(home, &snapshot, show_minimize, exists))
+    Ok(apply::run_blocking(roots, &snapshot, show_minimize, exists))
 }
 
 /// Lua single-quoted string escaping, exposed for tests.
@@ -687,6 +877,7 @@ pub fn current_paths() -> Result<(PathBuf, PathBuf), ThemingError> {
 /// Resolve the current user's home and Ashell config path with overrides.
 pub fn current_paths_with(overrides: &PathOverrides) -> Result<(PathBuf, PathBuf), ThemingError> {
     let home = user_home()?;
+    let _roots = ThemeRoots::from_env(&home)?;
     let paths = ConfigPaths::resolve(overrides)?;
     Ok((home, paths.ashell))
 }
@@ -698,8 +889,10 @@ pub fn current_status() -> Result<ThemingStatus, ThemingError> {
 
 /// Status wrapper with Ashell config path overrides.
 pub fn current_status_with(overrides: &PathOverrides) -> Result<ThemingStatus, ThemingError> {
-    let (home, ashell) = current_paths_with(overrides)?;
-    Ok(status_in(&home, &ashell))
+    let home = user_home()?;
+    let roots = ThemeRoots::from_env(&home)?;
+    let paths = ConfigPaths::resolve(overrides)?;
+    Ok(status_in_with_roots(&roots, &paths.ashell, &system_exists))
 }
 
 /// Snapshot wrapper for the real user using core path resolution.
@@ -709,8 +902,10 @@ pub fn current_snapshot() -> Result<ThemeSnapshot, ThemingError> {
 
 /// Snapshot wrapper with Ashell config path overrides.
 pub fn current_snapshot_with(overrides: &PathOverrides) -> Result<ThemeSnapshot, ThemingError> {
-    let (_home, ashell) = current_paths_with(overrides)?;
-    snapshot_in(&ashell)
+    let home = user_home()?;
+    let _roots = ThemeRoots::from_env(&home)?;
+    let paths = ConfigPaths::resolve(overrides)?;
+    snapshot_in(&paths.ashell)
 }
 
 /// Apply wrapper for the real user using core path resolution.
@@ -723,8 +918,10 @@ pub fn apply_current_with(
     overrides: &PathOverrides,
     show_minimize: bool,
 ) -> Result<ThemeApplyReport, ThemingError> {
-    let (home, ashell) = current_paths_with(overrides)?;
-    apply_in(&home, &ashell, show_minimize)
+    let home = user_home()?;
+    let roots = ThemeRoots::from_env(&home)?;
+    let paths = ConfigPaths::resolve(overrides)?;
+    apply_in_with_roots(&roots, &paths.ashell, show_minimize, &system_exists)
 }
 
 fn read_ashell_source(ashell_config: &Path) -> Result<String, ThemingError> {
@@ -745,12 +942,10 @@ fn read_ashell_source(ashell_config: &Path) -> Result<String, ThemingError> {
 
 /// Current state of the minimize toggle: read back from the written
 /// settings.ini (our source of truth); absent key = trio on.
-fn baseline_show_minimize(home: &Path) -> bool {
-    for rel in [
-        ".config/gtk-4.0/settings.ini",
-        ".config/gtk-3.0/settings.ini",
-    ] {
-        let text = write::read_under_home(home, &home.join(rel)).unwrap_or_default();
+fn baseline_show_minimize(roots: &ThemeRoots) -> bool {
+    for dir in ["gtk-4.0", "gtk-3.0"] {
+        let path = roots.config_home.join(dir).join("settings.ini");
+        let text = write::read_under_home(&roots.config_home, &path).unwrap_or_default();
         if let Some(line) = text
             .lines()
             .find(|line| line.starts_with("gtk-decoration-layout="))

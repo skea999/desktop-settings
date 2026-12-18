@@ -1,6 +1,6 @@
 # Default Applications — Specification
 
-Status: approved design, implementation in progress.
+Status: implemented.
 Audience: implementers and reviewers of the Applications tab.
 Scope: user-level XDG default-application associations.
 
@@ -95,8 +95,11 @@ not declare the key.
 
 ### 6.1 Visibility
 
-The Applications tab is visible only when `niri` is detected. It shares the
-existing Niri-gated behavior and does not require any other binary.
+The Applications tab is visible only when `niri` is on `PATH` and both
+`features.applications` and `features.niri` are enabled (both default true).
+It shares the existing Niri-gated behavior and does not require any other
+binary. `dsctl apps` enforces the same gate and refuses with a clear message
+when disabled.
 
 ### 6.2 Common view
 
@@ -176,10 +179,12 @@ Rules:
 
 - `--role` and `--type` are mutually exclusive and one is required for
   `show`, `set`, and `reset`.
+- The feature gate from section 6.1 applies to every `dsctl apps` command.
 - `set` rejects an uninstalled desktop ID with a non-zero exit.
 - `reset` removes only user-file keys; system defaults become effective
   again.
-- `show` prints `key=value` lines; an unset key prints an empty value.
+- `show` prints `key=value` lines for a role; for a single `--type` it prints
+  only the value; an unset key prints an empty value.
 - The CLI writes through the same validate → backup → atomic pipeline as the
   GUI.
 - The command uses `$XDG_CONFIG_HOME`; tests isolate it with `HOME` and
@@ -196,8 +201,8 @@ Rules:
   sections.
 - Validation: reject missing IDs, path separators, and `..`.
 - CLI: list, show, set, reset by role and by type, uninstalled ID failure.
-- GUI: niri-gated visibility, role write, role reset, advanced write/unset,
-  external-change error.
+- GUI: `niri` plus `features.applications` gated visibility, role write, role
+  reset, advanced write/unset, external-change error.
 - i18n: every GUI key exists in both catalogs.
 
 ## 11. Security and safety
@@ -211,8 +216,10 @@ Rules:
 
 ## 12. Acceptance criteria
 
-1. With `niri` absent, the Applications tab is not shown.
-2. With `niri` present, the tab shows the common roles and the advanced view.
+1. With `niri` absent or `features.applications` disabled, the Applications
+   tab is not shown.
+2. With `niri` present and both features enabled, the tab shows the common
+   roles and the advanced view.
 3. Choosing a browser writes all three browser MIME keys in one atomic apply.
 4. Resetting a role removes only that role's keys.
 5. Setting one advanced type changes only that key.

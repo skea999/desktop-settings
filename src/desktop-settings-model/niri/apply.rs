@@ -77,7 +77,12 @@ fn apply_inner(
         );
     }
     if values.debug != config.values.debug {
-        apply_debug(&mut document, &config.values.debug, &values.debug);
+        apply_debug(
+            &mut document,
+            &config.values.debug,
+            &values.debug,
+            full_state,
+        );
     }
     if values.window_rules != config.values.window_rules {
         apply_window_rules(
@@ -530,6 +535,7 @@ fn apply_layout_part_children(
             children,
             "preset-column-widths",
             desired.preset_column_widths.as_deref(),
+            full_state,
         );
     }
     if desired.default_column_width != current.default_column_width {
@@ -538,6 +544,7 @@ fn apply_layout_part_children(
             "default-column-width",
             current.default_column_width.as_ref(),
             desired.default_column_width.as_ref(),
+            full_state,
         );
     }
     if desired.preset_window_heights != current.preset_window_heights {
@@ -545,6 +552,7 @@ fn apply_layout_part_children(
             children,
             "preset-window-heights",
             desired.preset_window_heights.as_deref(),
+            full_state,
         );
     }
     apply_string_scalar(
@@ -945,7 +953,12 @@ fn apply_layout_insert_hint(
     );
 }
 
-fn apply_preset_sizes(children: &mut KdlDocument, name: &str, sizes: Option<&[String]>) {
+fn apply_preset_sizes(
+    children: &mut KdlDocument,
+    name: &str,
+    sizes: Option<&[String]>,
+    full_state: bool,
+) {
     match sizes {
         Some(sizes) => {
             let group = ensure_child(children, name);
@@ -965,7 +978,8 @@ fn apply_preset_sizes(children: &mut KdlDocument, name: &str, sizes: Option<&[St
                 },
             );
         }
-        None => remove_child_preserving_comments(children, name),
+        None if full_state => remove_child_preserving_comments(children, name),
+        None => {}
     }
 }
 
@@ -1189,6 +1203,7 @@ fn apply_animation(
         current.off,
         full_state,
     );
+    let easing_explicit = desired.duration_ms.is_some() || desired.curve.is_some();
     if current.spring != desired.spring {
         match &desired.spring {
             Some(spring) => {
@@ -1198,7 +1213,10 @@ fn apply_animation(
                 let old = current.spring.clone().unwrap_or_default();
                 update_spring_node(node, &old, spring);
             }
-            None => remove_path(document, &["animations", group, "spring"]),
+            None if full_state || easing_explicit => {
+                remove_path(document, &["animations", group, "spring"]);
+            }
+            None => {}
         }
     }
     if desired.spring.is_none() {
@@ -1615,16 +1633,28 @@ fn apply_recent_window_binds(
         }
     }
     let mut used = vec![false; managed.len()];
+    let mut managed_by_identity: HashMap<String, VecDeque<usize>> = HashMap::new();
+    for (index, node) in managed.iter().enumerate() {
+        if let Some(node) = node {
+            let identity = recent_window_key_identity(node.name().value())
+                .unwrap_or_else(|_| node.name().value().to_owned());
+            managed_by_identity
+                .entry(identity)
+                .or_default()
+                .push_back(index);
+        }
+    }
+    let mut remaining: VecDeque<usize> = (0..managed.len()).collect();
     let mut output = Vec::with_capacity(desired_binds.len());
     for bind in desired_binds {
-        let exact = managed.iter().enumerate().find_map(|(index, node)| {
-            (!used[index]
-                && node
-                    .as_ref()
-                    .is_some_and(|node| node.name().value() == bind.key))
-            .then_some(index)
+        let identity = recent_window_key_identity(&bind.key).unwrap_or_else(|_| bind.key.clone());
+        let exact = pop_unused_index(&mut managed_by_identity, identity.as_str(), &used);
+        let selected = exact.or_else(|| {
+            while remaining.front().is_some_and(|index| used[*index]) {
+                remaining.pop_front();
+            }
+            remaining.pop_front()
         });
-        let selected = exact.or_else(|| (0..managed.len()).find(|&index| !used[index]));
         let node = if let Some(index) = selected {
             used[index] = true;
             let mut node = managed[index].take().expect("unused bind node");
@@ -1755,6 +1785,7 @@ fn apply_switch_events(document: &mut KdlDocument, desired: &NiriSwitchEvents) {
     let root = ensure_node(document, "switch-events");
     let children = root.ensure_children();
     let event_names = ["lid-open", "lid-close", "tablet-mode-on", "tablet-mode-off"];
+    let event_name_set: HashSet<&str> = event_names.iter().copied().collect();
     let commands: [(&str, &Option<Vec<String>>); 4] = [
         ("lid-open", &desired.lid_open),
         ("lid-close", &desired.lid_close),
@@ -1762,14 +1793,15 @@ fn apply_switch_events(document: &mut KdlDocument, desired: &NiriSwitchEvents) {
         ("tablet-mode-off", &desired.tablet_mode_off),
     ];
     let mut order: Vec<&str> = Vec::new();
+    let mut seen_names: HashSet<&str> = HashSet::new();
     for node in children.nodes() {
         let name = node.name().value();
-        if event_names.contains(&name) && !order.contains(&name) {
+        if event_name_set.contains(name) && seen_names.insert(name) {
             order.push(name);
         }
     }
     for (name, _) in commands {
-        if !order.contains(&name) {
+        if seen_names.insert(name) {
             order.push(name);
         }
     }
@@ -1790,7 +1822,7 @@ fn apply_switch_events(document: &mut KdlDocument, desired: &NiriSwitchEvents) {
     }
     reconcile_managed_nodes(
         children,
-        |node| event_names.contains(&node.name().value()),
+        |node| event_name_set.contains(node.name().value()),
         desired_nodes,
         switch_event_key,
         |node| Some(node.name().value().to_owned()),
@@ -1844,16 +1876,20 @@ fn update_switch_event_node(node: &mut KdlNode, prototype: &KdlNode) {
 }
 
 fn apply_outputs(document: &mut KdlDocument, current: &[NiriOutput], desired: &[NiriOutput]) {
-    let names: Vec<&str> = desired.iter().map(|output| output.name.as_str()).collect();
+    let names: HashSet<&str> = desired.iter().map(|output| output.name.as_str()).collect();
     document.nodes_mut().retain(|node| {
         if node.name().value() != "output" {
             return true;
         }
-        positional_string(node).is_none_or(|name| names.contains(&name.as_str()))
+        positional_string(node).is_none_or(|name| names.contains(name.as_str()))
     });
+    let mut current_by_name: HashMap<&str, &NiriOutput> = HashMap::new();
+    for item in current {
+        current_by_name.entry(item.name.as_str()).or_insert(item);
+    }
 
     for output in desired {
-        let previous = current.iter().find(|item| item.name == output.name);
+        let previous = current_by_name.get(output.name.as_str()).copied();
         let node = ensure_output(document, &output.name);
         if previous.map_or(
             output.mode.is_some() || output.mode_custom.is_some(),
@@ -2082,12 +2118,16 @@ fn set_vrr(node: &mut KdlNode, vrr: NiriVrr) {
 fn apply_environment(document: &mut KdlDocument, current: &[NiriEnvVar], desired: &[NiriEnvVar]) {
     let root = ensure_node(document, "environment");
     let children = root.ensure_children();
-    let names: Vec<&str> = desired.iter().map(|item| item.name.as_str()).collect();
+    let names: HashSet<&str> = desired.iter().map(|item| item.name.as_str()).collect();
     children
         .nodes_mut()
-        .retain(|node| names.contains(&node.name().value()));
+        .retain(|node| names.contains(node.name().value()));
+    let mut current_by_name: HashMap<&str, &NiriEnvVar> = HashMap::new();
+    for item in current {
+        current_by_name.entry(item.name.as_str()).or_insert(item);
+    }
     for variable in desired {
-        let previous = current.iter().find(|item| item.name == variable.name);
+        let previous = current_by_name.get(variable.name.as_str()).copied();
         let node = ensure_child(children, &variable.name);
         if previous.is_none_or(|item| item.value != variable.value) {
             set_arg(node, KdlValue::String(variable.value.clone()));
@@ -2138,13 +2178,18 @@ fn apply_keybinds(document: &mut KdlDocument, current: &[NiriKeybind], desired: 
     let root = ensure_node(document, "binds");
     let children = root.ensure_children();
     let desired_keys: HashSet<&str> = desired.iter().map(|bind| bind.key.as_str()).collect();
+    let current_keys: HashSet<&str> = current.iter().map(|bind| bind.key.as_str()).collect();
+    let mut current_by_key: HashMap<&str, &NiriKeybind> = HashMap::new();
+    for bind in current {
+        current_by_key.entry(bind.key.as_str()).or_insert(bind);
+    }
     let mut existing: HashMap<String, VecDeque<KdlNode>> = HashMap::new();
     let mut other = Vec::new();
     for node in std::mem::take(children.nodes_mut()) {
-        let name = node.name().value().to_owned();
-        if desired_keys.contains(name.as_str()) {
+        if desired_keys.contains(node.name().value()) {
+            let name = node.name().value().to_owned();
             existing.entry(name).or_default().push_back(node);
-        } else if current.iter().any(|bind| bind.key == name) {
+        } else if current_keys.contains(node.name().value()) {
             continue;
         } else {
             other.push(node);
@@ -2152,8 +2197,11 @@ fn apply_keybinds(document: &mut KdlDocument, current: &[NiriKeybind], desired: 
     }
     let mut rebuilt = other;
     for bind in desired {
-        let current_bind = current.iter().find(|existing| existing.key == bind.key);
-        let mut node = match existing.get_mut(&bind.key).and_then(VecDeque::pop_front) {
+        let current_bind = current_by_key.get(bind.key.as_str()).copied();
+        let mut node = match existing
+            .get_mut(bind.key.as_str())
+            .and_then(VecDeque::pop_front)
+        {
             Some(node) => node,
             None => new_node(bind.key.as_str()),
         };
@@ -2454,38 +2502,29 @@ fn reconcile_managed_nodes(
             unmanaged.push(node);
         }
     }
-    let mut queues: HashMap<String, VecDeque<usize>> = HashMap::new();
+    let mut exact_queues: HashMap<String, VecDeque<usize>> = HashMap::new();
+    let mut fallback_queues: HashMap<String, VecDeque<usize>> = HashMap::new();
     for (index, node) in existing.iter().enumerate() {
-        if let Some(node) = node
-            && let Some(key) = exact_key(node)
-        {
-            queues.entry(key).or_default().push_back(index);
+        if let Some(node) = node {
+            if let Some(key) = exact_key(node) {
+                exact_queues.entry(key).or_default().push_back(index);
+            }
+            if let Some(key) = fallback_key(node) {
+                fallback_queues.entry(key).or_default().push_back(index);
+            }
         }
     }
     let mut used = vec![false; existing.len()];
     let mut output = Vec::with_capacity(desired.len());
     for prototype in desired {
-        let exact_index = exact_key(&prototype).and_then(|key| {
-            let queue = queues.get_mut(&key)?;
-            while queue.front().is_some_and(|index| used[*index]) {
-                queue.pop_front();
-            }
-            queue.pop_front()
-        });
+        let exact_index =
+            exact_key(&prototype).and_then(|key| pop_unused_index(&mut exact_queues, &key, &used));
         let node = if let Some(index) = exact_index {
             used[index] = true;
             existing[index].take()
         } else {
-            let fallback = fallback_key(&prototype);
-            let candidate = fallback.as_ref().and_then(|fallback| {
-                existing.iter().enumerate().find_map(|(index, node)| {
-                    (!used[index]
-                        && node
-                            .as_ref()
-                            .is_some_and(|node| fallback_key(node).as_ref() == Some(fallback)))
-                    .then_some(index)
-                })
-            });
+            let candidate = fallback_key(&prototype)
+                .and_then(|fallback| pop_unused_index(&mut fallback_queues, &fallback, &used));
             if let Some(index) = candidate {
                 used[index] = true;
                 let mut node = existing[index].take().expect("unused candidate");
@@ -2512,6 +2551,21 @@ fn reconcile_managed_nodes(
     }
     result.extend(output_iter);
     *document.nodes_mut() = result;
+}
+
+fn pop_unused_index<K>(
+    queues: &mut HashMap<K, VecDeque<usize>>,
+    key: &str,
+    used: &[bool],
+) -> Option<usize>
+where
+    K: std::borrow::Borrow<str> + Eq + std::hash::Hash,
+{
+    let queue = queues.get_mut(key)?;
+    while queue.front().is_some_and(|index| used[*index]) {
+        queue.pop_front();
+    }
+    queue.pop_front()
 }
 
 fn ensure_node<'a>(document: &'a mut KdlDocument, name: &str) -> &'a mut KdlNode {
@@ -3259,8 +3313,13 @@ fn validate(
         check_optional_string(output.transform.as_deref(), 32, "output.transform")?;
         check_number(output.scale, 0.0, 10.0, "output.scale")?;
     }
+    let current_environment: HashSet<(&str, &str)> = current
+        .environment
+        .iter()
+        .map(|variable| (variable.name.as_str(), variable.value.as_str()))
+        .collect();
     for variable in &values.environment {
-        if !current.environment.contains(variable) {
+        if !current_environment.contains(&(variable.name.as_str(), variable.value.as_str())) {
             check_safe_identifier(&variable.name, 128, "environment name")?;
         }
         check_string(&variable.value, 4096, "environment value")?;
@@ -3275,8 +3334,36 @@ fn validate(
             check_string(argument, 4096, "spawn-at-startup argument")?;
         }
     }
+    let mut current_keybinds: HashMap<&str, Vec<&NiriKeybind>> = HashMap::new();
+    for bind in &current.keybinds {
+        current_keybinds
+            .entry(bind.key.as_str())
+            .or_default()
+            .push(bind);
+    }
+    let mut current_keybind_counts: HashMap<&str, usize> = HashMap::new();
+    for bind in &current.keybinds {
+        *current_keybind_counts.entry(bind.key.as_str()).or_default() += 1;
+    }
+    let mut desired_keybind_counts: HashMap<&str, usize> = HashMap::new();
     for bind in &values.keybinds {
-        if !current.keybinds.contains(bind) {
+        let count = desired_keybind_counts.entry(bind.key.as_str()).or_default();
+        *count += 1;
+        let allowed = current_keybind_counts
+            .get(bind.key.as_str())
+            .copied()
+            .unwrap_or(0)
+            .max(1);
+        if *count > allowed {
+            return Err(Error::Invalid(format!(
+                "duplicate keybind key `{}`",
+                bind.key
+            )));
+        }
+        let unchanged = current_keybinds
+            .get(bind.key.as_str())
+            .is_some_and(|binds| binds.contains(&bind));
+        if !unchanged {
             check_keybind(bind)?;
         }
     }
@@ -3744,7 +3831,8 @@ fn validate_gradients(
     values: &NiriValues,
     current: &NiriValues,
 ) -> Result<(), Error> {
-    let (pairs, _) = pair_window_rule_nodes(document, &current.window_rules, &values.window_rules);
+    let (pairs, _, _) =
+        pair_window_rule_nodes(document, &current.window_rules, &values.window_rules);
     for (index, rule) in values.window_rules.iter().enumerate() {
         let pair = pairs.get(index).copied().flatten();
         let current_rule = pair.map(|(current_index, _)| &current.window_rules[current_index]);
@@ -4324,6 +4412,7 @@ fn check_exclusive(off: Option<bool>, on: Option<bool>, name: &str) -> Result<()
 }
 
 fn validate_exclusivity(values: &NiriValues) -> Result<(), Error> {
+    check_exclusive(values.animations_on, values.animations_off, "animations")?;
     check_exclusive(
         values.xwayland_satellite_off,
         values.xwayland_satellite_on,
@@ -4566,7 +4655,11 @@ fn apply_tablet(
         current.left_handed,
         full_state,
     );
-    if desired.calibration_matrix != current.calibration_matrix {
+    if scalar_changed_ref(
+        desired.calibration_matrix.as_deref(),
+        current.calibration_matrix.as_deref(),
+        full_state,
+    ) {
         set_calibration_matrix(
             document,
             &["input", "tablet", "calibration-matrix"],
@@ -4608,7 +4701,11 @@ fn apply_touch(
         current.map_to_output.as_deref(),
         full_state,
     );
-    if desired.calibration_matrix != current.calibration_matrix {
+    if scalar_changed_ref(
+        desired.calibration_matrix.as_deref(),
+        current.calibration_matrix.as_deref(),
+        full_state,
+    ) {
         set_calibration_matrix(
             document,
             &["input", "touch", "calibration-matrix"],
@@ -4622,15 +4719,19 @@ fn apply_workspaces(
     current: &[NiriWorkspace],
     desired: &[NiriWorkspace],
 ) {
-    let names: Vec<&str> = desired.iter().map(|item| item.name.as_str()).collect();
+    let names: HashSet<&str> = desired.iter().map(|item| item.name.as_str()).collect();
     document.nodes_mut().retain(|node| {
         if node.name().value() != "workspace" {
             return true;
         }
-        positional_string(node).is_none_or(|name| names.contains(&name.as_str()))
+        positional_string(node).is_none_or(|name| names.contains(name.as_str()))
     });
+    let mut current_by_name: HashMap<&str, &NiriWorkspace> = HashMap::new();
+    for item in current {
+        current_by_name.entry(item.name.as_str()).or_insert(item);
+    }
     for workspace in desired {
-        let previous = current.iter().find(|item| item.name == workspace.name);
+        let previous = current_by_name.get(workspace.name.as_str()).copied();
         let node = ensure_workspace(document, &workspace.name);
         if previous.is_none_or(|item| item.open_on_output != workspace.open_on_output) {
             match &workspace.open_on_output {
@@ -4688,6 +4789,16 @@ struct RuleMatchParts {
     at_startup: Option<bool>,
 }
 
+fn single_match_node(node: &KdlNode) -> Option<&KdlNode> {
+    let mut matches = node
+        .children()?
+        .nodes()
+        .iter()
+        .filter(|child| child.name().value() == "match");
+    let first = matches.next()?;
+    matches.next().is_none().then_some(first)
+}
+
 impl RuleMatchParts {
     fn from_rule(rule: &NiriWindowRule) -> Self {
         Self {
@@ -4738,7 +4849,7 @@ impl RuleMatchParts {
     }
 
     fn from_node(node: &KdlNode, layer: bool) -> Option<Self> {
-        let match_node = node.children()?.get("match")?;
+        let match_node = single_match_node(node)?;
         let parts = Self::from_match_node(match_node, layer)?;
         if layer {
             parts.namespace.as_ref()?;
@@ -4871,15 +4982,17 @@ fn reorder_nodes_by_keys(
     for key in desired_keys {
         *desired_counts.entry(key.as_str()).or_insert(0) += 1;
     }
-    let slots: Vec<usize> = document
-        .nodes()
-        .iter()
-        .enumerate()
-        .filter(|(_, node)| {
-            key_of(node).is_some_and(|key| desired_counts.contains_key(key.as_str()))
-        })
-        .map(|(index, _)| index)
-        .collect();
+    let mut slots = Vec::new();
+    let mut slot_keys = Vec::new();
+    for (index, node) in document.nodes().iter().enumerate() {
+        let Some(key) = key_of(node) else {
+            continue;
+        };
+        if desired_counts.contains_key(key.as_str()) {
+            slots.push(index);
+            slot_keys.push(key);
+        }
+    }
     if slots.len() != desired_keys.len() {
         return;
     }
@@ -4891,13 +5004,11 @@ fn reorder_nodes_by_keys(
         ));
     }
     let mut queues: HashMap<String, VecDeque<KdlNode>> = HashMap::new();
-    for node in nodes {
-        if let Some(key) = key_of(&node) {
-            queues.entry(key).or_default().push_back(node);
-        }
+    for (node, key) in nodes.into_iter().zip(slot_keys) {
+        queues.entry(key).or_default().push_back(node);
     }
     for (&slot, key) in slots.iter().zip(desired_keys) {
-        if let Some(node) = queues.get_mut(key).and_then(VecDeque::pop_front) {
+        if let Some(node) = queues.get_mut(key.as_str()).and_then(VecDeque::pop_front) {
             document.nodes_mut()[slot] = node;
         }
     }
@@ -5064,26 +5175,31 @@ fn apply_rule_excludes(
         .iter()
         .map(|matched| match_parts_from_match(matched).key())
         .collect();
+    let mut current_by_key: HashMap<&str, VecDeque<usize>> = HashMap::new();
+    for (index, key) in current_keys.iter().enumerate() {
+        current_by_key
+            .entry(key.as_str())
+            .or_default()
+            .push_back(index);
+    }
     let mut used_current = vec![false; current.len()];
     let mut pairings: Vec<Option<usize>> = vec![None; desired.len()];
     for (desired_index, key) in desired_keys.iter().enumerate() {
         if let Some(current_index) =
-            current_keys
-                .iter()
-                .enumerate()
-                .find_map(|(index, current_key)| {
-                    (!used_current[index] && current_key == key).then_some(index)
-                })
+            pop_unused_index(&mut current_by_key, key.as_str(), &used_current)
         {
             used_current[current_index] = true;
             pairings[desired_index] = Some(current_index);
         }
     }
+    let mut remaining_current: VecDeque<usize> = (0..current.len())
+        .filter(|index| !used_current[*index])
+        .collect();
     for (desired_index, _) in desired_keys.iter().enumerate() {
         if pairings[desired_index].is_some() {
             continue;
         }
-        if let Some(current_index) = (0..current.len()).find(|&index| !used_current[index]) {
+        if let Some(current_index) = remaining_current.pop_front() {
             used_current[current_index] = true;
             pairings[desired_index] = Some(current_index);
         }
@@ -5200,8 +5316,9 @@ fn apply_rule_size_child(
     key: &str,
     current: Option<&NiriRuleSize>,
     desired: Option<&NiriRuleSize>,
+    full_state: bool,
 ) {
-    if current == desired {
+    if current == desired || (desired.is_none() && !full_state) {
         return;
     }
     let current = current.cloned().unwrap_or_default();
@@ -5655,7 +5772,7 @@ fn apply_window_rule_fields(
             desired.default_window_height.as_ref(),
         ),
     ] {
-        apply_rule_size_child(children, key, current, desired);
+        apply_rule_size_child(children, key, current, desired, true);
     }
     apply_rule_shadow_named(
         children,
@@ -5880,7 +5997,7 @@ fn managed_node_map(
     map
 }
 
-type WindowRulePairingResult = (Vec<Option<(usize, usize)>>, Vec<Option<usize>>);
+type WindowRulePairingResult = (Vec<Option<(usize, usize)>>, Vec<Option<usize>>, Vec<String>);
 
 fn pair_window_rule_nodes(
     document: &KdlDocument,
@@ -5888,31 +6005,47 @@ fn pair_window_rule_nodes(
     desired: &[NiriWindowRule],
 ) -> WindowRulePairingResult {
     let mut node_map = managed_node_map(document, "window-rule", false);
+    let current_keys: Vec<String> = current.iter().map(window_rule_key).collect();
+    let desired_keys: Vec<String> = desired.iter().map(window_rule_key).collect();
     let mut current_nodes: Vec<Option<usize>> = vec![None; current.len()];
-    for (index, rule) in current.iter().enumerate() {
-        let key = window_rule_key(rule);
-        if let Some(queue) = node_map.get_mut(&key) {
+    for (index, key) in current_keys.iter().enumerate() {
+        if let Some(queue) = node_map.get_mut(key.as_str()) {
             current_nodes[index] = queue.pop_front();
         }
     }
-    let mut current_by_key: HashMap<String, VecDeque<usize>> = HashMap::new();
-    for (index, rule) in current.iter().enumerate() {
+    let mut current_by_key: HashMap<&str, VecDeque<usize>> = HashMap::new();
+    for (index, key) in current_keys.iter().enumerate() {
         current_by_key
-            .entry(window_rule_key(rule))
+            .entry(key.as_str())
+            .or_default()
+            .push_back(index);
+    }
+    let current_main_keys: Vec<String> = current
+        .iter()
+        .map(|rule| RuleMatchParts::from_rule(rule).key())
+        .collect();
+    let mut main_counts: HashMap<&str, usize> = HashMap::new();
+    let mut main_queues: HashMap<&str, VecDeque<usize>> = HashMap::new();
+    for (index, key) in current_main_keys.iter().enumerate() {
+        *main_counts.entry(key.as_str()).or_insert(0) += 1;
+        main_queues
+            .entry(key.as_str())
             .or_default()
             .push_back(index);
     }
     let mut used_current = vec![false; current.len()];
     let mut pairings: Vec<Option<(usize, usize)>> = vec![None; desired.len()];
-    for (desired_index, rule) in desired.iter().enumerate() {
-        let key = window_rule_key(rule);
+    for (desired_index, key) in desired_keys.iter().enumerate() {
         if let Some(current_index) = current_by_key
-            .get_mut(&key)
+            .get_mut(key.as_str())
             .and_then(VecDeque::pop_front)
             .filter(|index| !used_current[*index])
             && let Some(node_index) = current_nodes[current_index]
         {
             used_current[current_index] = true;
+            if let Some(count) = main_counts.get_mut(current_main_keys[current_index].as_str()) {
+                *count = count.saturating_sub(1);
+            }
             pairings[desired_index] = Some((current_index, node_index));
         }
     }
@@ -5921,16 +6054,21 @@ fn pair_window_rule_nodes(
             continue;
         }
         let main = RuleMatchParts::from_rule(rule).key();
-        let mut matches = current.iter().enumerate().filter(|(index, current_rule)| {
-            !used_current[*index] && RuleMatchParts::from_rule(current_rule).key() == main
-        });
-        if let Some((current_index, _)) = matches.next()
-            && matches.next().is_none()
-            && let Some(node_index) = current_nodes[current_index]
-        {
-            used_current[current_index] = true;
-            pairings[desired_index] = Some((current_index, node_index));
+        if main_counts.get(main.as_str()).copied() != Some(1) {
+            continue;
         }
+        let Some(current_index) = pop_unused_index(&mut main_queues, main.as_str(), &used_current)
+        else {
+            continue;
+        };
+        let Some(node_index) = current_nodes[current_index] else {
+            continue;
+        };
+        used_current[current_index] = true;
+        if let Some(count) = main_counts.get_mut(current_main_keys[current_index].as_str()) {
+            *count = count.saturating_sub(1);
+        }
+        pairings[desired_index] = Some((current_index, node_index));
     }
     let mut remaining_current: VecDeque<usize> = (0..current.len())
         .filter(|index| !used_current[*index] && current_nodes[*index].is_some())
@@ -5945,7 +6083,7 @@ fn pair_window_rule_nodes(
             pairings[desired_index] = Some((current_index, node_index));
         }
     }
-    (pairings, current_nodes)
+    (pairings, current_nodes, desired_keys)
 }
 
 fn apply_window_rules(
@@ -5953,7 +6091,8 @@ fn apply_window_rules(
     current: &[NiriWindowRule],
     desired: &[NiriWindowRule],
 ) {
-    let (pairings, current_nodes) = pair_window_rule_nodes(document, current, desired);
+    let (pairings, current_nodes, desired_keys) =
+        pair_window_rule_nodes(document, current, desired);
     let mut used_current = vec![false; current.len()];
     for &(current_index, _) in pairings.iter().flatten() {
         used_current[current_index] = true;
@@ -5983,7 +6122,6 @@ fn apply_window_rules(
                 .push(create_window_rule_node(&desired[desired_index]));
         }
     }
-    let desired_keys: Vec<String> = desired.iter().map(window_rule_key).collect();
     reorder_managed_nodes(document, "window-rule", false, &desired_keys);
 }
 
@@ -6229,31 +6367,47 @@ fn apply_layer_rules(
     desired: &[NiriLayerRule],
 ) {
     let mut node_map = managed_node_map(document, "layer-rule", true);
+    let current_keys: Vec<String> = current.iter().map(layer_rule_key).collect();
+    let desired_keys: Vec<String> = desired.iter().map(layer_rule_key).collect();
     let mut current_nodes: Vec<Option<usize>> = vec![None; current.len()];
-    for (index, rule) in current.iter().enumerate() {
-        let key = layer_rule_key(rule);
-        if let Some(queue) = node_map.get_mut(&key) {
+    for (index, key) in current_keys.iter().enumerate() {
+        if let Some(queue) = node_map.get_mut(key.as_str()) {
             current_nodes[index] = queue.pop_front();
         }
     }
-    let mut current_by_key: HashMap<String, std::collections::VecDeque<usize>> = HashMap::new();
-    for (index, rule) in current.iter().enumerate() {
+    let mut current_by_key: HashMap<&str, VecDeque<usize>> = HashMap::new();
+    for (index, key) in current_keys.iter().enumerate() {
         current_by_key
-            .entry(layer_rule_key(rule))
+            .entry(key.as_str())
+            .or_default()
+            .push_back(index);
+    }
+    let current_main_keys: Vec<String> = current
+        .iter()
+        .map(|rule| RuleMatchParts::from_layer(rule).key())
+        .collect();
+    let mut main_counts: HashMap<&str, usize> = HashMap::new();
+    let mut main_queues: HashMap<&str, VecDeque<usize>> = HashMap::new();
+    for (index, key) in current_main_keys.iter().enumerate() {
+        *main_counts.entry(key.as_str()).or_insert(0) += 1;
+        main_queues
+            .entry(key.as_str())
             .or_default()
             .push_back(index);
     }
     let mut used_current = vec![false; current.len()];
     let mut pairings: Vec<Option<(usize, usize, usize)>> = vec![None; desired.len()];
-    for (desired_index, rule) in desired.iter().enumerate() {
-        let key = layer_rule_key(rule);
+    for (desired_index, key) in desired_keys.iter().enumerate() {
         if let Some(current_index) = current_by_key
-            .get_mut(&key)
-            .and_then(std::collections::VecDeque::pop_front)
+            .get_mut(key.as_str())
+            .and_then(VecDeque::pop_front)
             .filter(|index| !used_current[*index])
             && let Some(node_index) = current_nodes[current_index]
         {
             used_current[current_index] = true;
+            if let Some(count) = main_counts.get_mut(current_main_keys[current_index].as_str()) {
+                *count = count.saturating_sub(1);
+            }
             pairings[desired_index] = Some((desired_index, current_index, node_index));
         }
     }
@@ -6262,16 +6416,21 @@ fn apply_layer_rules(
             continue;
         }
         let main = RuleMatchParts::from_layer(rule).key();
-        let mut matches = current.iter().enumerate().filter(|(index, current_rule)| {
-            !used_current[*index] && RuleMatchParts::from_layer(current_rule).key() == main
-        });
-        if let Some((current_index, _)) = matches.next()
-            && matches.next().is_none()
-            && let Some(node_index) = current_nodes[current_index]
-        {
-            used_current[current_index] = true;
-            pairings[desired_index] = Some((desired_index, current_index, node_index));
+        if main_counts.get(main.as_str()).copied() != Some(1) {
+            continue;
         }
+        let Some(current_index) = pop_unused_index(&mut main_queues, main.as_str(), &used_current)
+        else {
+            continue;
+        };
+        let Some(node_index) = current_nodes[current_index] else {
+            continue;
+        };
+        used_current[current_index] = true;
+        if let Some(count) = main_counts.get_mut(current_main_keys[current_index].as_str()) {
+            *count = count.saturating_sub(1);
+        }
+        pairings[desired_index] = Some((desired_index, current_index, node_index));
     }
     let mut remaining_current: VecDeque<usize> = (0..current.len())
         .filter(|index| !used_current[*index] && current_nodes[*index].is_some())
@@ -6311,11 +6470,15 @@ fn apply_layer_rules(
                 .push(create_layer_rule_node(&desired[desired_index]));
         }
     }
-    let desired_keys: Vec<String> = desired.iter().map(layer_rule_key).collect();
     reorder_managed_nodes(document, "layer-rule", true, &desired_keys);
 }
 
-fn apply_debug(document: &mut KdlDocument, current: &NiriDebug, desired: &NiriDebug) {
+fn apply_debug(
+    document: &mut KdlDocument,
+    current: &NiriDebug,
+    desired: &NiriDebug,
+    full_state: bool,
+) {
     for (old, new, path) in [
         (
             current.preview_render.as_deref(),
@@ -6328,14 +6491,11 @@ fn apply_debug(document: &mut KdlDocument, current: &NiriDebug, desired: &NiriDe
             ["debug", "render-drm-device"],
         ),
     ] {
-        if old != new {
-            match new {
-                Some(value) => set_string(document, &path, value),
-                None => remove_path(document, &path),
-            }
-        }
+        apply_string_scalar(document, &path, new, old, full_state);
     }
-    if current.ignored_drm_devices != desired.ignored_drm_devices {
+    if current.ignored_drm_devices != desired.ignored_drm_devices
+        && (full_state || !desired.ignored_drm_devices.is_empty())
+    {
         let debug = ensure_node(document, "debug");
         let children = debug.ensure_children();
         let prototypes: Vec<KdlNode> = desired
@@ -6451,9 +6611,7 @@ fn apply_debug(document: &mut KdlDocument, current: &NiriDebug, desired: &NiriDe
             desired.skip_cursor_only_updates_during_vrr,
         ),
     ] {
-        if old != new {
-            set_flag(document, &["debug", key], new == Some(true));
-        }
+        apply_flag_scalar(document, &["debug", key], new, old, full_state);
     }
 }
 

@@ -628,7 +628,7 @@ fn profile_names_use_the_shared_validator() {
     assert!(!desktop_settings_model::stasis::valid_profile_name(
         "bad name"
     ));
-    for reserved in ["ac", "battery", "end", "bad:name", "bad\nname"] {
+    for reserved in ["ac", "battery", "end", "default", "bad:name", "bad\nname"] {
         assert!(
             !desktop_settings_model::stasis::valid_profile_name(reserved),
             "{reserved:?} must be reserved"
@@ -655,7 +655,7 @@ fn profile_names_use_the_shared_validator() {
 fn apply_rejects_reserved_duplicate_and_fieldless_actions_and_empty_profiles() {
     let source = "default:\n  monitor_games true\nend\n";
     let config = StasisConfig::parse(source).expect("parse base");
-    for bad_name in ["ac", "battery", "end", "bad:name", "bad\nname"] {
+    for bad_name in ["ac", "battery", "end", "default", "bad:name", "bad\nname"] {
         let mut values = config.values().clone();
         values.default.actions.push(StasisAction {
             name: bad_name.to_owned(),
@@ -747,4 +747,428 @@ fn regex_trailing_backslash_is_rejected_and_render_round_trips() {
         reparsed.values().default.game_blacklist,
         valid.default.game_blacklist
     );
+}
+
+#[test]
+fn renaming_first_action_keeps_order_and_inline_comments() {
+    let source = "default: # keep default header\n  startup: # keep first action\n    timeout 0 # keep timeout\n    command \"old\"\n  end # keep first end\n  lock_screen:\n    timeout 300\n    command \"lock\"\n  end\nend # keep default end\n";
+    let config = StasisConfig::parse(source).expect("parse commented actions");
+    let mut values = config.values().clone();
+    values.default.actions[0].name = "early_dpms".to_owned();
+    values.default.actions[0].command = Some("new".to_owned());
+
+    let rendered = apply(&config, &values).expect("rename first action");
+
+    assert!(
+        rendered.contains("early_dpms: # keep first action"),
+        "{rendered}"
+    );
+    assert!(rendered.contains("end # keep first end"), "{rendered}");
+    assert!(rendered.contains("command \"new\""), "{rendered}");
+    let early = rendered.find("early_dpms:").expect("renamed action");
+    let lock = rendered.find("lock_screen:").expect("second action");
+    assert!(
+        early < lock,
+        "renamed action moved after sibling: {rendered}"
+    );
+    let reparsed = StasisConfig::parse(&rendered).expect("reparse renamed action");
+    let actions = &reparsed.values().default.actions;
+    assert_eq!(actions.len(), 2);
+    assert_eq!(actions[0].name, "early_dpms");
+    assert_eq!(actions[0].command.as_deref(), Some("new"));
+    assert_eq!(actions[1].name, "lock_screen");
+}
+
+#[test]
+fn profile_rename_preserves_header_and_end_comments() {
+    let source = "default: # base\n  monitor_games true\nend # base end\n\ngaming: # profile\n  mode \"overlay\" # mode comment\nend # profile end\n";
+    let config = StasisConfig::parse(source).expect("parse commented profile");
+    let mut values = config.values().clone();
+    values.default.monitor_games = Some(false);
+    let profile = values.profiles.remove("gaming").expect("gaming profile");
+    values.profiles.insert("travel".to_owned(), profile);
+
+    let rendered = apply(&config, &values).expect("rename commented profile");
+
+    for marker in [
+        "default: # base",
+        "end # base end",
+        "travel: # profile",
+        "mode \"overlay\" # mode comment",
+        "end # profile end",
+        "monitor_games false",
+    ] {
+        assert!(rendered.contains(marker), "missing {marker:?}: {rendered}");
+    }
+    let reparsed = StasisConfig::parse(&rendered).expect("reparse commented profile");
+    assert_eq!(
+        reparsed
+            .values()
+            .profiles
+            .get("travel")
+            .and_then(|profile| profile.mode.as_deref()),
+        Some("overlay")
+    );
+}
+
+#[test]
+fn stasis_strings_support_single_quotes_and_stasis_escapes() {
+    let source = concat!(
+        "default:\n",
+        "  pre_suspend_command 'single \\$ \\{ \\} \\' \\q'\n",
+        "  lid_close_action \"\\$HOME \\{x\\}\"\n",
+        "  game_blacklist [ 'pat\\$' \"\\{re\\}\" ]\n",
+        "end\n",
+    );
+    let config = StasisConfig::parse(source).expect("parse Stasis strings");
+    assert_eq!(
+        config.values().default.pre_suspend_command.as_deref(),
+        Some("single $ { } ' q")
+    );
+    assert_eq!(
+        config.values().default.lid_close_action.as_deref(),
+        Some("$HOME {x}")
+    );
+    assert_eq!(
+        config.values().default.game_blacklist,
+        Some(vec![
+            StasisPattern::Literal("pat$".to_owned()),
+            StasisPattern::Literal("{re}".to_owned()),
+        ])
+    );
+
+    let mut values = config.values().clone();
+    values.default.pre_suspend_command = Some("cost $5 {a} 'q'".to_owned());
+    values.default.game_blacklist = Some(vec![
+        StasisPattern::Literal("lit${\\}".to_owned()),
+        StasisPattern::Regex(r"^a\$b$".to_owned()),
+    ]);
+    let rendered = apply(&config, &values).expect("render Stasis escapes");
+    assert!(
+        rendered.contains(r#"pre_suspend_command "cost \$5 \{a\} 'q'""#),
+        "{rendered}"
+    );
+    let reparsed = StasisConfig::parse(&rendered).expect("reparse Stasis escapes");
+    assert_eq!(reparsed.values(), &values);
+}
+
+#[test]
+fn top_level_globals_and_env_references_parse_and_round_trip() {
+    let source = include_str!("../stasis-validate/fixtures/valid-variables.rune");
+    let config = StasisConfig::parse(source).expect("parse variable fixture");
+    let actions = &config.values().default.actions;
+    assert_eq!(actions.len(), 2);
+    assert_eq!(actions[0].timeout, Some(0));
+    assert_eq!(actions[0].command.as_deref(), Some("notify-send 'Ready'"));
+    assert_eq!(actions[1].timeout, Some(17));
+    assert_eq!(
+        apply(&config, config.values()).expect("unchanged fixture"),
+        source
+    );
+
+    let mut values = config.values().clone();
+    values.default.monitor_games = Some(true);
+    let rendered = apply(&config, &values).expect("apply over globals");
+    assert!(
+        rendered.contains("notice \"notify-send 'Ready'\""),
+        "{rendered}"
+    );
+    assert!(rendered.contains("delay 17"), "{rendered}");
+    let reparsed = StasisConfig::parse(&rendered).expect("reparse globals");
+    assert_eq!(reparsed.values().default.monitor_games, Some(true));
+    assert_eq!(reparsed.values().default.actions[1].timeout, Some(17));
+}
+
+#[test]
+fn quoted_interpolation_resolves_env_and_rejects_invalid_refs() {
+    let unset = "DESKTOP_SETTINGS_STASIS_UNSET_ENV_TEST";
+    let home = std::env::var("HOME").unwrap_or_default();
+    let source =
+        format!("default:\n  lid_close_action \"home=$env.HOME unset=$env.{unset}\"\nend\n");
+    let config = StasisConfig::parse(source).expect("parse env interpolation");
+    assert_eq!(
+        config.values().default.lid_close_action,
+        Some(format!("home={home} unset="))
+    );
+
+    let bare =
+        "stage 12\ndefault:\n  startup:\n    timeout $stage\n    command $env.HOME\n  end\nend\n";
+    let config = StasisConfig::parse(bare).expect("parse bare env and variable ref");
+    let startup = &config.values().default.actions[0];
+    assert_eq!(startup.timeout, Some(12));
+    assert_eq!(startup.command.as_deref(), Some(home.as_str()));
+
+    for bad in [
+        "default:\n  pre_suspend_command \"$missing\"\nend\n",
+        "default:\n  pre_suspend_command \"bad $\"\nend\n",
+        "default:\n  startup:\n    timeout $unknown\n  end\nend\n",
+    ] {
+        assert!(
+            StasisConfig::parse(bad).is_err(),
+            "invalid reference accepted: {bad:?}"
+        );
+    }
+}
+
+#[test]
+fn optional_equals_and_float_u64_values_match_validator() {
+    let source = "notice = \"notify-send 'Ready'\"\ndelay=17\ninterval=60.0\ndefault:\n  debounce_seconds = interval\n  startup:\n    timeout=0\n    command = \"$notice\"\n  end\n  suspend:\n    timeout = $var.delay\n    notify_seconds_before = 60.0\n  end\n  dpms:\n    timeout 18446744073709551616.0\n  end\nend\n";
+    let config = StasisConfig::parse(source).expect("parse equals and float u64 values");
+    let defaults = &config.values().default;
+    assert_eq!(defaults.debounce_seconds, Some(60));
+    assert_eq!(defaults.actions[0].timeout, Some(0));
+    assert_eq!(
+        defaults.actions[0].command.as_deref(),
+        Some("notify-send 'Ready'")
+    );
+    assert_eq!(defaults.actions[1].timeout, Some(17));
+    assert_eq!(defaults.actions[1].notify_seconds_before, Some(60));
+    assert_eq!(defaults.actions[2].timeout, Some(u64::MAX));
+
+    let mut values = config.values().clone();
+    values.default.monitor_games = Some(true);
+    let rendered = apply(&config, &values).expect("apply over equals syntax");
+    let reparsed = StasisConfig::parse(&rendered).expect("reparse equals syntax");
+    assert_eq!(reparsed.values(), &values);
+
+    for bad in [
+        "default:\n  suspend:\n    timeout -1.5\n  end\nend\n",
+        "default:\n  suspend:\n    timeout -1\n  end\nend\n",
+        "default:\n  suspend:\n    timeout 184467440737095516160\n  end\nend\n",
+        "default:\n  suspend:\n    timeout 99999999999999999999999999999999999999999.0\n  end\nend\n",
+        "default:\n  suspend:\n    timeout 1.2.3\n  end\nend\n",
+        "default:\n  suspend:\n    timeout NaN\n  end\nend\n",
+        "default:\n  suspend:\n    timeout inf\n  end\nend\n",
+    ] {
+        let error = StasisConfig::parse(bad).expect_err("invalid u64 accepted");
+        assert!(matches!(error, Error::Invalid(_)), "{bad:?}: {error}");
+    }
+    for bad in [
+        "default:\n  debounce_seconds -1.5\nend\n",
+        "default:\n  debounce_seconds 184467440737095516160\nend\n",
+    ] {
+        let error = StasisConfig::parse(bad).expect_err("invalid unsigned integer accepted");
+        assert!(
+            error.to_string().contains("unsigned integer"),
+            "{bad:?}: {error}"
+        );
+    }
+}
+
+#[test]
+fn list_keys_resolve_global_array_references() {
+    let source = "apps [\n  \"mpv\"\n  r\"firefox.*\"\n]\nextra [ \"vlc\" ]\ndefault:\n  inhibit_apps apps\n  suspend_inhibit_apps $apps\n  media_blacklist $var.apps\n  suspend_inhibit_media extra\n  monitor_games true\nend\n";
+    let config = StasisConfig::parse(source).expect("parse array references");
+    let expected = Some(vec![
+        StasisPattern::Literal("mpv".to_owned()),
+        StasisPattern::Regex("firefox.*".to_owned()),
+    ]);
+    let defaults = &config.values().default;
+    assert_eq!(defaults.inhibit_apps, expected);
+    assert_eq!(defaults.suspend_inhibit_apps, expected);
+    assert_eq!(defaults.media_blacklist, expected);
+    assert_eq!(
+        defaults.suspend_inhibit_media,
+        Some(vec![StasisPattern::Literal("vlc".to_owned())])
+    );
+
+    let mut values = config.values().clone();
+    values.default.monitor_games = Some(false);
+    let rendered = apply(&config, &values).expect("apply over array references");
+    assert!(rendered.contains("inhibit_apps apps"), "{rendered}");
+    let reparsed = StasisConfig::parse(&rendered).expect("reparse array references");
+    assert_eq!(reparsed.values(), &values);
+}
+
+#[test]
+fn sys_runtime_and_var_namespaces_match_validator() {
+    let env_name = "DESKTOP_SETTINGS_STASIS_NAMESPACE_TEST";
+    let env_value = std::env::var(env_name).unwrap_or_default();
+    let os = std::env::consts::OS;
+    let expected_prefix = format!("prefix-{os}");
+    let source = format!(
+        "delay 17\ncommand_text \"true\"\ndefault:\n  pre_suspend_command \"$env.{env_name}\"\n  notification_icon \"$sys.os\"\n  startup:\n    timeout $var.delay\n    command \"prefix-$sys.os\"\n  end\n  suspend:\n    timeout 1\n    command $var.command_text\n    resume_command $runtime.resume\n  end\n  dpms:\n    timeout 1\n    command \"$runtime.a.b\"\n  end\nend\n"
+    );
+    let config = StasisConfig::parse(&source).expect("parse namespaces");
+    let defaults = &config.values().default;
+    assert_eq!(
+        defaults.pre_suspend_command.as_deref(),
+        Some(env_value.as_str())
+    );
+    assert_eq!(defaults.notification_icon.as_deref(), Some(os));
+    assert_eq!(defaults.actions[0].name, "startup");
+    assert_eq!(defaults.actions[0].timeout, Some(17));
+    assert_eq!(
+        defaults.actions[0].command.as_deref(),
+        Some(expected_prefix.as_str())
+    );
+    assert_eq!(defaults.actions[1].name, "suspend");
+    assert_eq!(defaults.actions[1].command.as_deref(), Some("true"));
+    assert_eq!(
+        defaults.actions[1].resume_command.as_deref(),
+        Some("runtime_placeholder:resume")
+    );
+    assert_eq!(
+        defaults.actions[2].command.as_deref(),
+        Some("runtime_placeholder:a.b")
+    );
+
+    let mut values = config.values().clone();
+    values.default.monitor_games = Some(true);
+    let rendered = apply(&config, &values).expect("apply over namespaces");
+    let reparsed = StasisConfig::parse(&rendered).expect("reparse namespaces");
+    assert_eq!(reparsed.values(), &values);
+
+    let bare = StasisConfig::parse("default:\n  pre_suspend_command $runtime\nend\n")
+        .expect("parse bare runtime");
+    assert_eq!(
+        bare.values().default.pre_suspend_command.as_deref(),
+        Some("runtime_placeholder:")
+    );
+    let bare_quoted = StasisConfig::parse("default:\n  pre_suspend_command \"$runtime\"\nend\n")
+        .expect("parse quoted bare runtime");
+    assert_eq!(
+        bare_quoted.values().default.pre_suspend_command.as_deref(),
+        Some("runtime_placeholder:")
+    );
+
+    for bad in [
+        "default:\n  pre_suspend_command $sys.not_a_sys_key\nend\n",
+        "default:\n  pre_suspend_command \"$sys.not_a_sys_key\"\nend\n",
+        "default:\n  pre_suspend_command $env.A.B\nend\n",
+        "default:\n  pre_suspend_command \"$env.A.B\"\nend\n",
+        "default:\n  pre_suspend_command $bogus.value\nend\n",
+        "default:\n  startup:\n    timeout 1\n    command \"$env\"\n  end\nend\n",
+    ] {
+        let error = StasisConfig::parse(bad).expect_err("invalid namespace accepted");
+        assert!(matches!(error, Error::Invalid(_)), "{bad:?}: {error}");
+    }
+}
+
+#[test]
+fn quoted_shell_punctuation_survives_inline_interpolation() {
+    let source = "default:\n  pre_suspend_command \"printf '%s' '$UNSET_SHELL_NAME.' '${UNSET_SHELL_NAME}' '$(date)' '$?' '$1' '$$' 'cost $5'\"\nend\n";
+    let config = StasisConfig::parse(source).expect("parse shell punctuation");
+    assert_eq!(
+        config.values().default.pre_suspend_command.as_deref(),
+        Some(
+            "printf '%s' '$UNSET_SHELL_NAME.' '${UNSET_SHELL_NAME}' '$(date)' '$?' '$1' '$$' 'cost $5'"
+        )
+    );
+}
+
+#[test]
+fn doubling_reference_expansion_is_rejected_within_depth_limit() {
+    let mut source = String::from("v0 \"x\"\n");
+    for index in 1..=30 {
+        let previous = index - 1;
+        source.push_str(&format!("v{index} \"$v{previous}$v{previous}\"\n"));
+    }
+    source.push_str("default:\n  pre_suspend_command $v30\nend\n");
+    let error = StasisConfig::parse(source).expect_err("doubling bomb must fail");
+    assert!(error.to_string().contains("expansion"), "{error}");
+}
+
+#[test]
+fn resolved_byte_expansion_budget_matches_validator() {
+    let payload = "x".repeat(2048);
+    let mut source = format!("big \"{payload}\"\ndefault:\n  game_blacklist [");
+    for _ in 0..1200 {
+        source.push_str(" \"$big\"");
+    }
+    source.push_str(" ]\nend\n");
+    let error = StasisConfig::parse(source).expect_err("byte expansion must fail");
+    assert!(error.to_string().contains("expansion"), "{error}");
+    assert!(error.to_string().contains("bytes"), "{error}");
+}
+
+#[test]
+fn multiline_array_edits_preserve_array_comments() {
+    let source = "default:\n  game_blacklist [ # head keep\n    \"alpha\" # item keep\n    # inner keep\n    \"beta\"\n  ] # close keep\nend\n";
+    let config = StasisConfig::parse(source).expect("parse commented multiline array");
+    assert_eq!(
+        config.values().default.game_blacklist,
+        Some(vec![
+            StasisPattern::Literal("alpha".to_owned()),
+            StasisPattern::Literal("beta".to_owned()),
+        ])
+    );
+
+    let mut values = config.values().clone();
+    values.default.game_blacklist = Some(vec![
+        StasisPattern::Regex("gamma".to_owned()),
+        StasisPattern::Literal("delta".to_owned()),
+    ]);
+    let rendered = apply(&config, &values).expect("edit commented multiline array");
+    for marker in ["# head keep", "# item keep", "# inner keep", "# close keep"] {
+        assert!(rendered.contains(marker), "missing {marker:?}: {rendered}");
+    }
+    assert!(!rendered.contains("] # close keep]"), "{rendered}");
+    let reparsed = StasisConfig::parse(&rendered).expect("reparse edited multiline array");
+    assert_eq!(
+        reparsed.values().default.game_blacklist,
+        values.default.game_blacklist
+    );
+
+    let mut removed = config.values().clone();
+    removed.default.game_blacklist = None;
+    let rendered = apply(&config, &removed).expect("remove commented multiline array");
+    for marker in ["# head keep", "# item keep", "# inner keep", "# close keep"] {
+        assert!(rendered.contains(marker), "missing {marker:?}: {rendered}");
+    }
+    let reparsed = StasisConfig::parse(&rendered).expect("reparse removed multiline array");
+    assert_eq!(reparsed.values().default.game_blacklist, None);
+}
+
+#[test]
+fn regex_literal_comments_survive_list_edits() {
+    let source = "default:\n  game_blacklist [ /don't#x/ ] # keep\nend\n";
+    let config = StasisConfig::parse(source).expect("parse regex with apostrophe and hash");
+    assert_eq!(
+        config.values().default.game_blacklist,
+        Some(vec![StasisPattern::Regex("don't#x".to_owned())])
+    );
+    let mut values = config.values().clone();
+    values.default.game_blacklist = Some(vec![StasisPattern::Literal("chess".to_owned())]);
+    let rendered = apply(&config, &values).expect("edit regex list comment");
+    assert!(
+        rendered.contains("game_blacklist [ \"chess\" ] # keep"),
+        "{rendered}"
+    );
+    let reparsed = StasisConfig::parse(&rendered).expect("reparse edited regex list");
+    assert_eq!(
+        reparsed.values().default.game_blacklist,
+        values.default.game_blacklist
+    );
+
+    let mut removed = config.values().clone();
+    removed.default.game_blacklist = None;
+    let rendered = apply(&config, &removed).expect("remove regex list comment");
+    assert!(!rendered.contains("game_blacklist"), "{rendered}");
+    assert!(rendered.contains("# keep"), "{rendered}");
+    let reparsed = StasisConfig::parse(&rendered).expect("reparse removed regex list");
+    assert_eq!(reparsed.values().default.game_blacklist, None);
+}
+
+#[test]
+fn default_is_rejected_as_an_action_block_name() {
+    assert!(!desktop_settings_model::stasis::valid_action_name(
+        "default"
+    ));
+    for source in [
+        "default:\n  default:\n    timeout 1\n  end\nend\n",
+        "default:\n  monitor_games true\nend\nwork:\n  default:\n    timeout 1\n  end\nend\n",
+    ] {
+        let error = StasisConfig::parse(source).expect_err("default action block must fail");
+        assert!(matches!(error, Error::Invalid(_)), "{source:?}: {error}");
+    }
+    let config = StasisConfig::parse("default:\n  monitor_games true\nend\n").expect("parse");
+    let mut values = config.values().clone();
+    values.default.actions.push(StasisAction {
+        name: "default".to_owned(),
+        timeout: Some(1),
+        ..StasisAction::default()
+    });
+    let error = apply(&config, &values).expect_err("default action must fail on apply");
+    assert!(matches!(error, Error::Invalid(_)), "{error}");
 }

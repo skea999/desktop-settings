@@ -3,6 +3,7 @@
   "status": "release-0.67.0",
   "repository": "https://github.com/skea999/desktop-settings",
   "active_goals": [
+    "Tagged v0.67.0 at commit 23ec569; post-release review rounds 5-6 hardening committed and pushed to main; continue round-3 review loop.",
     "Phases 1-12 complete; Phase 9 upstream follow-up backlogged.",
     "v0.67.0: YAML system feature configuration + Settings page, LibreOffice theming, full third-party license texts.",
     "All planned FeralOS alignment work complete."
@@ -11,18 +12,18 @@
     "Repository: public github.com/skea999/desktop-settings, current folder is project root.",
     "License: GPL-3.0-or-later; ashell-derived parser and ported tests in ashell-validate/tests keep upstream attribution and SPDX headers.",
     "Stack: Rust 2024, MSRV 1.89, iced 0.14, multi-window GUI, no daemon, features wgpu + tiny-skia + wayland + tokio; iced fallback renderer is automatic.",
-    "Build: Alpine 3.24 CI image, Rust 1.89.0, Niri 25.11-r2, edge repos only for tools absent from 3.24 and musl 1.2.6-r7 (not version-pinned), non-root builder UID/GID 1000. Containerfile overlays system musl 1.2.6-r7 and copies system libc/crt into rustup's self-contained sysroot; release binary is static-pie musl and scripts/verify.sh guards its musl strings.",
+    "Build: Alpine 3.24 CI image, Rust 1.89.0, pinned niri=25.11-r2 and musl/musl-dev/musl-utils=1.2.6-r7 overlay (other edge tools unversioned), non-root builder UID/GID 1000. Containerfile overlays system musl 1.2.6-r7 and copies system libc/crt into rustup's self-contained sysroot; release binaries are static-pie musl and scripts/verify.sh guards all five release binaries.",
     "Gate: full Ursine sequence in the Alpine image; container runs harden source:ro, artifacts:rw, read-only rootfs with tmpfs /tmp, cap-drop ALL, no-new-privileges; artifact dirs owner-only 0700; make fmt formats via artifacts copy.",
     "Advisory ignores: RUSTSEC-2026-0253 (lru via cryoglyph; release panic=abort mitigation), RUSTSEC-2026-0192 (ttf-parser via cosmic-text/winit; unmaintained, no patch), and target-only RUSTSEC-2024-0436 (paste via metal). Advisory checks stay report-only; Reviewed 2026-12-16, review by 2027-06-15; blocking scripts/advisory-review-check.sh gate fails after review-by.",
     "Deny license/bans/sources graph covers x86_64 and aarch64 musl; unused allowed licenses are denied; allowlist pruned to licenses in use.",
     "CI mounts the project root read-only and only artifacts/ writable; verify passes in that mode.",
     "Distribution: no daemon, IPC server, auto-save, or background watcher.",
-    "Ashell UI: full pinned tag 0.12.1 config coverage (upstream manifest version 0.12.1). Niri UI: Ursine-parity managed subset with documented deferred preserved-only groups. Veila: complete declared config groups with deferred runtime validation.",
+    "Ashell UI: full pinned tag 0.12.1 config coverage (upstream manifest version 0.12.1). Niri UI: Ursine-parity managed subset with documented deferred preserved-only groups. Veila: complete declared config groups with mandatory standalone validator. Stasis: FeralOS 1.6.3 schema plus 1.7.0 forward keys with mandatory standalone validator.",
     "Ashell upstream pin is tag 0.12.1 (commit b5302b1fa813e83036728fdfa782498041a8d545, config.rs sha256 2409b7935b55858f1f3eea009ee229ef365080c36ca567c64575e8e1d125d773); validator, typed model, GUI/CLI, fixtures, and docs are synced to the tag schema (post-tag keyboard_locks, settings.wifi_password_agent, Cover/CoverAndText, and Minimap/KeyboardLocks builtins removed; notifications history_limit is clamped but not raised to toast_limit). FeralOS ashell-config fixed to tag schema with bar surface \"solid\" and radius \"lg\", APKBUILD pkgrel 8 with refreshed sha512, and a regression fixture; no other invalid fields were found.",
-    "Component detection: Niri section needs niri on PATH; Ashell section needs ashell AND ashell-validate on PATH; config-file existence never enables a section.",
+    "Component detection: Niri section needs niri on PATH; Ashell section needs ashell AND ashell-validate on PATH; Veila needs veila AND veila-validate; Stasis needs stasis AND stasis-validate; Stasis/Veila availability requires feature enablement plus component and validator; config-file existence never enables a section.",
     "Workspace: eight crates, five binaries. desktop-settings-gui (bin desktop-settings), desktop-settings-cli (bin dsctl), ashell-validate, veila-validate, stasis-validate (standalone validator binaries; stasis-validate crate/binary GPL-3.0-only), desktop-settings-core (detection, paths, prefs, validation orchestration, backup/atomic/apply), desktop-settings-model (typed values + lossless readers/appliers), desktop-settings-i18n (Fluent).",
-    "Dependency direction: gui -> core -> model; cli -> core -> model; gui,cli -> i18n; ashell-validate standalone. No cycles. Shared versions in [workspace.dependencies], metadata in [workspace.package].",
-    "Crate roles: GUI and CLI are thin adapters over core; core is framework-agnostic and depends only on model; i18n is shared by GUI and CLI; ashell-validate stands alone and is the upstream PR candidate. Three shipped binaries, three libraries. Each crate root holds its source files directly, with no nested src/.",
+    "Dependency direction: gui -> core -> model; cli -> core -> model; gui,cli -> i18n; ashell-validate, veila-validate, and stasis-validate stand alone. No cycles. Shared versions in [workspace.dependencies], metadata in [workspace.package].",
+    "Crate roles: GUI and CLI are thin adapters over core; core is framework-agnostic and depends only on model; i18n is shared by GUI and CLI; validators stand alone (ashell-validate is the upstream PR candidate; stasis-validate is GPL-3.0-only). Five shipped binaries (desktop-settings, dsctl, ashell-validate, veila-validate, stasis-validate) and three libraries (core, model, i18n). Each crate root holds its source files directly, with no nested src/.",
     "Ashell validation: standalone ashell-validate <path> [--json] subprocess; exit 1 blocks Apply; GUI never links the validator.",
     "Niri validation: official niri validate -c, always blocking; no niri-config crate, smithay, libinput, or udev.",
     "Niri target: 25.11-r2 from Alpine 3.24; record the version and warn on other versions.",
@@ -43,7 +44,8 @@
     "CI image installs Rust under /opt/rustup and /opt/cargo and runs as non-root builder; Makefile and GitHub CI/release/upstream workflows pass host UID/GID and RUSTUP_HOME=/opt/rustup with read-only rootfs/mounts, cap-drop ALL, no-new-privileges; upstream.yml builds the CI image instead of runtime apk add.",
     "Mandatory Veila/Stasis validators: new standalone crates src/veila-validate (Veila 0.6.0 schema, theme/include layering, colors/enums/idle, --base-dir for drafts) and src/stasis-validate (FeralOS Stasis 1.6.3 schema plus 1.7.0 lid/game forward keys, strict RUNE parser, no rune-cfg dependency). Detection records both validators; visibility and validate/set/item/apply require them; core runs bounded subprocesses with private temp files; release/Nix/APKBUILD install all five binaries; docs/validators.md records extracted and deferred validators; stasis-validate crate/binary is GPL-3.0-only (separate aggregate).",
     "System feature YAML /etc/desktop-settings/config.yaml root-owned 0640 defaults all true except legacy_awww false; Settings page/CLI and pkexec helper write it; frozen env variable removed; default asset packaged in tarball/Nix/FeralOS.",
-    "Theming 21 destinations including COSMIC direct RON and LibreOffice XCU ColorScheme writer; full third-party license texts generated with dedup/SPDX fallbacks and included in release/Nix/smoke."
+    "Theming 21 destinations including COSMIC direct RON and LibreOffice XCU ColorScheme writer; full third-party license texts generated with dedup/SPDX fallbacks and included in release/Nix/smoke.",
+    "Post-release review rounds 5-6: fail-closed system feature config on present-invalid files, CLI feature+availability gates, XDG-aware validated theming roots, atomic uid/gid/mode/xattr preservation and target/parent safety checks, GUI raw-input buffers/per-window confirmations/validation dependency fingerprinting/feature gate rechecks, Stasis RUNE model-validator parity and expansion budgets, Niri partial-apply preservation and multi-match unmanaged handling, validator report caps, CI fetch-depth 0, exact workspace SBOMs, aggregate SHA256SUMS verification/idempotent publish."
   ],
   "risks": [
     "AshellValues model can drift from the ashell-validate parser; every Apply runs the binary, drift surfaces as visible rejection, and pins are checksum-verified for manual review.",
@@ -59,7 +61,13 @@
     "Veila validator tracks reference 0.6.0 while FeralOS veila package still pins 0.4.4; Stasis validator aligns with FeralOS 1.6.3 plus reference 1.7.0 lid/game keys and is GPL-3.0-only (separate binary aggregate). Recheck pins on package bumps."
   ],
   "next_actions": [
-    "Run full gate/tag v0.67.0, verify workflows, refresh FeralOS desktop-settings APKBUILD sha512/pkgver; commit local references/feralos-aports changes."
+    "Continue agent review rounds (round 3 next); after each round run the full container gate, commit, and push to origin/main until agents report no sensible findings.",
+    "Complete remaining Niri partial items in docs/coverage/niri.md (split scroll-factor forms, unknown rule predicates).",
+    "Raffi launchers remain explicitly deferred backlog.",
+    "Continue FeralOS APKBUILD updates in references/feralos-aports: src/stasis and src/desktop-settings (local commits only; ashell-config tag 0.12.1 fix is done, no push).",
+    "Open upstream proposal draft docs/upstream-proposal.md when ready.",
+    "Revisit ignored advisories (lru, ttf-parser, paste) by 2027-06-15; advisory-review-check gate is blocking.",
+    "Detached GPG/cosign signing of tags/checksums remains deferred; release artifacts have GitHub build provenance attestations."
   ],
   "upstream": {
     "ashell": {

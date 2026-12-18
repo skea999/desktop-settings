@@ -22,6 +22,15 @@ fn entry(name: &str, body: &str) -> String {
     format!("[Desktop Entry]\nType=Application\nName={name}\n{body}")
 }
 
+fn shadow_roots(name: &str) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
+    let home = fixture(name);
+    let system = home.join("system");
+    let user_apps = home.join("applications");
+    let system_apps = system.join("applications");
+    fs::create_dir_all(&system_apps).unwrap();
+    (home, system, user_apps, system_apps)
+}
+
 fn discovered_ids(home: &Path) -> Vec<String> {
     discover_in(Some(home), &[])
         .into_iter()
@@ -83,6 +92,48 @@ fn first_data_dir_wins_for_duplicate_ids() {
 
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].name, "User Browser");
+}
+
+#[test]
+fn hidden_or_unsupported_higher_priority_entries_shadow_lower_priority_ids() {
+    let (home, system, user_apps, system_apps) = shadow_roots("shadow");
+    for (id, body) in [
+        ("hidden.desktop", "Hidden=true\n"),
+        ("nodisplay.desktop", "NoDisplay=true\n"),
+        ("link.desktop", "Type=Link\n"),
+    ] {
+        fs::write(user_apps.join(id), entry("User Entry", body)).unwrap();
+        fs::write(system_apps.join(id), entry("System Entry", "")).unwrap();
+    }
+    fs::write(
+        system_apps.join("visible.desktop"),
+        entry("Visible System", ""),
+    )
+    .unwrap();
+
+    let found = discover_in(Some(&home), &[system]);
+
+    assert_eq!(
+        found.iter().map(|app| app.id.as_str()).collect::<Vec<_>>(),
+        vec!["visible.desktop"]
+    );
+}
+
+#[test]
+fn missing_type_entry_is_ignored_and_does_not_shadow_lower_entry() {
+    let (home, system, user_apps, system_apps) = shadow_roots("missing-type");
+    fs::write(
+        user_apps.join("missing.desktop"),
+        "[Desktop Entry]\nName=Missing\n",
+    )
+    .unwrap();
+    fs::write(system_apps.join("missing.desktop"), entry("Complete", "")).unwrap();
+
+    let found = discover_in(Some(&home), &[system]);
+
+    assert_eq!(found.len(), 1, "missing Type must not mask the lower entry");
+    assert_eq!(found[0].id, "missing.desktop");
+    assert_eq!(found[0].name, "Complete");
 }
 
 #[cfg(unix)]

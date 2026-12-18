@@ -10,7 +10,7 @@ use std::path::{Component, Path, PathBuf};
 
 use toml::Value;
 
-use crate::report::{ValidationIssue, ValidationReport};
+use crate::report::{ValidationIssue, ValidationReport, push_capped};
 use crate::{MAX_INCLUDE_FILES, MAX_TOTAL_INCLUDE_BYTES, read_bounded_file_nofollow, schema};
 
 const MIN_IDLE_LOCK_AFTER_SECONDS: i64 = 5;
@@ -67,7 +67,7 @@ pub(crate) fn validate_content(content: &str, config_dir: Option<&Path>) -> Vali
         match config_root(config_dir) {
             Ok(root) => Some(root),
             Err(message) => {
-                errors.push(ValidationIssue::new(message));
+                push_capped(&mut errors, ValidationIssue::new(message));
                 return ValidationReport::from_issues(errors, warnings);
             }
         }
@@ -90,7 +90,7 @@ pub(crate) fn validate_content(content: &str, config_dir: Option<&Path>) -> Vali
                     &mut total_bytes,
                     &mut layer_contents,
                 ),
-                Err(message) => errors.push(ValidationIssue::new(message)),
+                Err(message) => push_capped(&mut errors, ValidationIssue::new(message)),
             }
         }
 
@@ -105,7 +105,9 @@ pub(crate) fn validate_content(content: &str, config_dir: Option<&Path>) -> Vali
                     &mut layer_contents,
                 ),
                 Ok(None) => {}
-                Err(message) => errors.push(ValidationIssue::at(label.clone(), message)),
+                Err(message) => {
+                    push_capped(&mut errors, ValidationIssue::at(label.clone(), message))
+                }
             }
         }
     }
@@ -166,35 +168,38 @@ fn load_layer(
     let bytes = match read_bounded_file_nofollow(path) {
         Ok(bytes) => bytes,
         Err(message) => {
-            errors.push(ValidationIssue::new(message));
+            push_capped(errors, ValidationIssue::new(message));
             return None;
         }
     };
     let next_total = total_bytes.saturating_add(bytes.len() as u64);
     if next_total > MAX_TOTAL_INCLUDE_BYTES {
-        errors.push(ValidationIssue::new(format!(
-            "included configuration exceeds {MAX_TOTAL_INCLUDE_BYTES} bytes total"
-        )));
+        push_capped(
+            errors,
+            ValidationIssue::new(format!(
+                "included configuration exceeds {MAX_TOTAL_INCLUDE_BYTES} bytes total"
+            )),
+        );
         return None;
     }
     *total_bytes = next_total;
     let text = match String::from_utf8(bytes) {
         Ok(text) => text,
         Err(_) => {
-            errors.push(ValidationIssue::new(format!(
-                "{} is not valid UTF-8",
-                path.display()
-            )));
+            push_capped(
+                errors,
+                ValidationIssue::new(format!("{} is not valid UTF-8", path.display())),
+            );
             return None;
         }
     };
     let table = match parse_toml(&text) {
         Ok(table) => table,
         Err(_) => {
-            errors.push(ValidationIssue::new(format!(
-                "{}: invalid TOML syntax",
-                path.display()
-            )));
+            push_capped(
+                errors,
+                ValidationIssue::new(format!("{}: invalid TOML syntax", path.display())),
+            );
             return None;
         }
     };
@@ -211,10 +216,13 @@ fn extract_theme(
         return Ok(None);
     };
     let Some(text) = value.as_str() else {
-        errors.push(ValidationIssue::at(
-            "theme",
-            "`theme` must be a string containing only letters, digits, '-' or '_'",
-        ));
+        push_capped(
+            errors,
+            ValidationIssue::at(
+                "theme",
+                "`theme` must be a string containing only letters, digits, '-' or '_'",
+            ),
+        );
         return Err(());
     };
     let name = text.trim();
@@ -222,10 +230,10 @@ fn extract_theme(
         return Ok(None);
     }
     if !valid_theme_name(name) {
-        errors.push(ValidationIssue::at(
-            "theme",
-            format!("invalid theme name `{name}`"),
-        ));
+        push_capped(
+            errors,
+            ValidationIssue::at("theme", format!("invalid theme name `{name}`")),
+        );
         return Err(());
     }
     Ok(Some(name.to_owned()))
@@ -247,23 +255,26 @@ fn extract_includes(
         Value::String(path) => Ok(vec![("include".to_owned(), path.clone())]),
         Value::Array(items) => {
             if items.len() > MAX_INCLUDE_FILES {
-                errors.push(ValidationIssue::at(
-                    "include",
-                    format!(
-                        "too many include entries ({}, maximum {MAX_INCLUDE_FILES})",
-                        items.len()
+                push_capped(
+                    errors,
+                    ValidationIssue::at(
+                        "include",
+                        format!(
+                            "too many include entries ({}, maximum {MAX_INCLUDE_FILES})",
+                            items.len()
+                        ),
                     ),
-                ));
+                );
                 return Err(());
             }
             let mut paths = Vec::with_capacity(items.len());
             for (index, item) in items.iter().enumerate() {
                 let label = format!("include[{index}]");
                 let Some(path) = item.as_str() else {
-                    errors.push(ValidationIssue::at(
-                        label,
-                        "include entries must be strings",
-                    ));
+                    push_capped(
+                        errors,
+                        ValidationIssue::at(label, "include entries must be strings"),
+                    );
                     return Err(());
                 };
                 paths.push((label, path.to_owned()));
@@ -271,10 +282,10 @@ fn extract_includes(
             Ok(paths)
         }
         _ => {
-            errors.push(ValidationIssue::at(
-                "include",
-                "include must be a string or array of strings",
-            ));
+            push_capped(
+                errors,
+                ValidationIssue::at("include", "include must be a string or array of strings"),
+            );
             Err(())
         }
     }
@@ -305,11 +316,7 @@ fn normalize_lexical(path: &Path) -> PathBuf {
 }
 
 fn resolve_confined(candidate: &Path, root: &Path, kind: &str) -> Result<Option<PathBuf>, String> {
-    let normalized = normalize_lexical(candidate);
-    if !normalized.starts_with(root) {
-        return Err(format!("{kind} path escapes configuration root"));
-    }
-    match fs::canonicalize(&normalized) {
+    match fs::canonicalize(candidate) {
         Ok(canonical) => {
             if canonical.starts_with(root) {
                 Ok(Some(canonical))
@@ -317,7 +324,40 @@ fn resolve_confined(candidate: &Path, root: &Path, kind: &str) -> Result<Option<
                 Err(format!("{kind} path escapes configuration root"))
             }
         }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            let mut existing = candidate;
+            let canonical_existing = loop {
+                match fs::canonicalize(existing) {
+                    Ok(canonical) => break canonical,
+                    Err(parent_error) if parent_error.kind() == io::ErrorKind::NotFound => {
+                        match existing.parent() {
+                            Some(parent) if parent != existing => existing = parent,
+                            _ => {
+                                let normalized = normalize_lexical(candidate);
+                                return if normalized.starts_with(root) {
+                                    Ok(None)
+                                } else {
+                                    Err(format!("{kind} path escapes configuration root"))
+                                };
+                            }
+                        }
+                    }
+                    Err(parent_error) => {
+                        return Err(format!("cannot resolve {kind}: {parent_error}"));
+                    }
+                }
+            };
+            if !canonical_existing.starts_with(root) {
+                return Err(format!("{kind} path escapes configuration root"));
+            }
+            let missing_suffix = candidate.strip_prefix(existing).unwrap_or(candidate);
+            let resolved_missing = normalize_lexical(&canonical_existing.join(missing_suffix));
+            if resolved_missing.starts_with(root) {
+                Ok(None)
+            } else {
+                Err(format!("{kind} path escapes configuration root"))
+            }
+        }
         Err(error) => Err(format!("cannot resolve {kind}: {error}")),
     }
 }
@@ -415,10 +455,13 @@ fn check_idle_range(value: &Value, errors: &mut Vec<ValidationIssue>) {
     if (MIN_IDLE_LOCK_AFTER_SECONDS..=MAX_IDLE_LOCK_AFTER_SECONDS).contains(&seconds) {
         return;
     }
-    errors.push(ValidationIssue::at(
-        "idle.lock_after_seconds",
-        format!(
-            "`lock_after_seconds` is outside {MIN_IDLE_LOCK_AFTER_SECONDS}..={MAX_IDLE_LOCK_AFTER_SECONDS}; the idle watcher clamps it to the nearest limit"
+    push_capped(
+        errors,
+        ValidationIssue::at(
+            "idle.lock_after_seconds",
+            format!(
+                "`lock_after_seconds` is outside {MIN_IDLE_LOCK_AFTER_SECONDS}..={MAX_IDLE_LOCK_AFTER_SECONDS}; the idle watcher clamps it to the nearest limit"
+            ),
         ),
-    ));
+    );
 }

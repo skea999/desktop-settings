@@ -4,6 +4,7 @@ use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 
+use desktop_settings_core::fs::guard::MAX_CONFIG_BYTES;
 use desktop_settings_core::system_config::{
     Feature, SYSTEM_CONFIG_PATH, SystemConfig, SystemConfigApplyError, SystemConfigError,
     apply_system_config, load_file, load_file_strict, update_feature, update_features,
@@ -138,6 +139,54 @@ fn update_feature_appends_missing_key_with_existing_indent() {
     let flow_empty =
         update_feature("features: {}\n", Feature::LegacyAwww, true).expect("empty flow map");
     assert!(flow_empty.contains("legacy_awww: true"), "{flow_empty}");
+}
+
+#[test]
+fn update_feature_handles_flow_trailing_comma_and_compact_entries() {
+    let rendered =
+        update_feature("features: { ashell: true, }\n", Feature::Niri, false).expect("flow comma");
+    assert!(!rendered.contains(",,"), "{rendered}");
+    let config = SystemConfig::parse(&rendered).expect("parse flow comma");
+    assert!(config.enabled(Feature::Ashell));
+    assert!(!config.enabled(Feature::Niri));
+
+    for source in ["features: {\"ashell\":true}\n", "features: {ashell:true}\n"] {
+        let rendered = update_feature(source, Feature::Ashell, false).expect("compact flow");
+        let config = SystemConfig::parse(&rendered).expect("parse compact flow");
+        assert!(!config.enabled(Feature::Ashell), "{source} -> {rendered}");
+        assert!(rendered.contains("ashell"), "{rendered}");
+    }
+}
+
+#[test]
+fn update_feature_replaces_yaml_null_features_with_block_mapping() {
+    for source in [
+        "features: null\n",
+        "features: ~\n",
+        "features: Null # keep comment\n",
+        "features: NULL\nextra: 1\n",
+    ] {
+        let config = SystemConfig::parse(source).expect("parse null features");
+        assert_eq!(config, SystemConfig::defaults());
+
+        let rendered = update_feature(source, Feature::LegacyAwww, true).expect("update null");
+
+        let parsed = SystemConfig::parse(&rendered).expect("parse updated block");
+        assert!(parsed.enabled(Feature::LegacyAwww), "{rendered}");
+        assert!(rendered.starts_with("features:"), "{rendered}");
+        assert!(rendered.contains("  legacy_awww: true"), "{rendered}");
+        if source.contains("# keep comment") {
+            assert!(rendered.contains("# keep comment"), "{rendered}");
+        }
+        if source.contains("extra: 1") {
+            assert!(rendered.contains("extra: 1"), "{rendered}");
+        }
+    }
+
+    let rendered = update_feature("features: ~\n", Feature::Niri, false).expect("update niri");
+    let parsed = SystemConfig::parse(&rendered).expect("parse niri update");
+    assert!(!parsed.enabled(Feature::Niri));
+    assert!(rendered.contains("niri: false"), "{rendered}");
 }
 
 #[test]
@@ -288,5 +337,88 @@ fn direct_apply_creates_with_0640_backs_up_and_preserves_mode() {
         "symlink target must stay untouched"
     );
 
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn direct_apply_overwrite_replaces_external_change_with_backup_and_preserves_mode() {
+    let root = fixture_dir("apply-overwrite");
+    let path = root.join("config.yaml");
+    let staged = b"features:\n  legacy_awww: false\n";
+    let external = b"features:\n  legacy_awww: true\n";
+    let proposed = b"features:\n  niri: false\n";
+    fs::write(&path, external).expect("write external change");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).expect("chmod external");
+
+    let outcome = apply_system_config(&path, staged, proposed, true).expect("overwrite");
+
+    assert_eq!(fs::read(&path).unwrap(), proposed);
+    assert_eq!(mode(&path), 0o600);
+    let backup = outcome.backup.expect("overwrite backs up external content");
+    assert_eq!(fs::read(backup).unwrap(), external);
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn apply_system_config_rejects_oversized_proposed_and_leaves_target_untouched() {
+    let root = fixture_dir("apply-oversized");
+    let path = root.join("config.yaml");
+    let original = b"features:\n  legacy_awww: false\n";
+    fs::write(&path, original).expect("write target");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).expect("chmod target");
+    let proposed = vec![b'a'; usize::try_from(MAX_CONFIG_BYTES).expect("fits") + 1];
+
+    for overwrite in [false, true] {
+        let error = apply_system_config(&path, original, &proposed, overwrite)
+            .expect_err("oversized system config must fail");
+        assert!(
+            matches!(
+                error,
+                SystemConfigApplyError::Config(SystemConfigError::TooLarge { .. })
+            ),
+            "{error}"
+        );
+        assert_eq!(fs::read(&path).unwrap(), original);
+    }
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn direct_apply_rejects_world_writable_existing_target_and_leaves_it_untouched() {
+    let root = fixture_dir("apply-writable-target");
+    let original = b"features:\n  legacy_awww: false\n";
+    let proposed = b"features:\n  legacy_awww: true\n";
+    for (name, target_mode) in [("world", 0o666), ("group", 0o660)] {
+        let path = root.join(format!("{name}.yaml"));
+        fs::write(&path, original).expect("write target");
+        fs::set_permissions(&path, fs::Permissions::from_mode(target_mode)).expect("chmod target");
+
+        let error = apply_system_config(&path, original, proposed, false)
+            .expect_err("writable target must be rejected");
+        assert!(
+            matches!(
+                error,
+                SystemConfigApplyError::Config(SystemConfigError::Writable { .. })
+            ),
+            "{error}"
+        );
+        assert_eq!(fs::read(&path).unwrap(), original);
+        assert_eq!(mode(&path), target_mode);
+    }
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn direct_apply_creates_traversable_parent_for_system_settings() {
+    let root = fixture_dir("apply-missing-parent");
+    let directory = root.join("desktop-settings");
+    let path = directory.join("config.yaml");
+    let proposed = b"features:\n  legacy_awww: true\n";
+
+    apply_system_config(&path, b"", proposed, false).expect("create system settings");
+
+    assert_eq!(mode(&directory), 0o755);
+    assert_eq!(mode(&path), 0o640);
+    assert_eq!(fs::read(&path).unwrap(), proposed);
     let _ = fs::remove_dir_all(root);
 }

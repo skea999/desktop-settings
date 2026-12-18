@@ -1,6 +1,7 @@
 //! Lossless TOML diff/merge shared by typed models.
 
 use serde::{Serialize, de::DeserializeOwned};
+use std::collections::{HashMap, VecDeque};
 use toml_edit::{ArrayOfTables, DocumentMut, InlineTable, Item, Table, TableLike, Value};
 
 use crate::error::Error;
@@ -259,7 +260,13 @@ fn merge_item(target: &mut Item, old: &Item, desired: &Item) {
             return;
         }
     }
-    if let Item::ArrayOfTables(target_tables) = target
+    if let Item::Value(Value::Array(target_array)) = target
+        && target_array.iter().all(Value::is_inline_table)
+        && let (Some(old_tables), Some(desired_tables)) =
+            (item_table_list(old), item_table_list(desired))
+    {
+        merge_inline_table_array(target_array, &old_tables, &desired_tables);
+    } else if let Item::ArrayOfTables(target_tables) = target
         && let (Item::ArrayOfTables(old_tables), Item::ArrayOfTables(desired_tables)) =
             (old, desired)
         && target_tables.len() == old_tables.len()
@@ -267,6 +274,51 @@ fn merge_item(target: &mut Item, old: &Item, desired: &Item) {
         merge_array_of_tables(target_tables, old_tables, desired_tables);
     } else {
         replace_item(target, desired);
+    }
+}
+
+/// Return table entries for an array-of-tables or an array of inline tables.
+fn item_table_list(item: &Item) -> Option<Vec<&dyn TableLike>> {
+    match item {
+        Item::ArrayOfTables(tables) => {
+            Some(tables.iter().map(|table| table as &dyn TableLike).collect())
+        }
+        Item::Value(Value::Array(array)) => array
+            .iter()
+            .map(|value| value.as_inline_table().map(|table| table as &dyn TableLike))
+            .collect(),
+        _ => None,
+    }
+}
+
+/// Merge an inline array of tables while keeping its inline representation.
+fn merge_inline_table_array(
+    target_array: &mut toml_edit::Array,
+    old_tables: &[&dyn TableLike],
+    desired_tables: &[&dyn TableLike],
+) {
+    let pairs = pair_table_entries(old_tables, desired_tables);
+    let mut existing: Vec<Option<Value>> = target_array.iter().cloned().map(Some).collect();
+    target_array.clear();
+    for (desired_index, desired_table) in desired_tables.iter().enumerate() {
+        let value = if let Some(old_index) = pairs[desired_index] {
+            let existing_value = existing
+                .get_mut(old_index)
+                .and_then(Option::take)
+                .filter(|value| value.is_inline_table());
+            match existing_value {
+                Some(mut value) => {
+                    if let Some(target_table) = value.as_inline_table_mut() {
+                        merge_table_like(target_table, old_tables[old_index], *desired_table, true);
+                    }
+                    value
+                }
+                None => Value::InlineTable(table_to_inline(*desired_table)),
+            }
+        } else {
+            Value::InlineTable(table_to_inline(*desired_table))
+        };
+        target_array.push_formatted(value);
     }
 }
 
@@ -301,50 +353,22 @@ fn table_to_inline(table: &dyn TableLike) -> InlineTable {
 /// formatting, and unknown keys follow the entry through edits, additions,
 /// deletions, and reordering.
 fn merge_array_of_tables(target: &mut ArrayOfTables, old: &ArrayOfTables, desired: &ArrayOfTables) {
-    let mut existing: Vec<Option<Table>> = Vec::with_capacity(target.len());
-    while !target.is_empty() {
-        existing.push(Some(target.remove(0)));
-    }
+    let mut existing: Vec<Option<Table>> = target
+        .iter_mut()
+        .map(|table| Some(std::mem::take(table)))
+        .collect();
+    target.clear();
     let old_tables: Vec<&Table> = old.iter().collect();
     let desired_tables: Vec<&Table> = desired.iter().collect();
-    let mut used = vec![false; existing.len()];
-    let mut pairs: Vec<Option<usize>> = vec![None; desired_tables.len()];
-
-    for (desired_index, desired_table) in desired_tables.iter().enumerate() {
-        let Some(name) = table_identity(desired_table) else {
-            continue;
-        };
-        if let Some(old_index) = old_tables
-            .iter()
-            .enumerate()
-            .find_map(|(index, old_table)| {
-                (!used[index] && table_identity(old_table) == Some(name)).then_some(index)
-            })
-        {
-            used[old_index] = true;
-            pairs[desired_index] = Some(old_index);
-        }
-    }
-
-    for (desired_index, desired_table) in desired_tables.iter().enumerate() {
-        if pairs[desired_index].is_some() {
-            continue;
-        }
-        let preferred = if desired_index < old_tables.len()
-            && !used[desired_index]
-            && table_identity(old_tables[desired_index]) == table_identity(desired_table)
-        {
-            Some(desired_index)
-        } else {
-            (0..old_tables.len()).find(|&index| {
-                !used[index] && table_identity(old_tables[index]) == table_identity(desired_table)
-            })
-        };
-        if let Some(old_index) = preferred {
-            used[old_index] = true;
-            pairs[desired_index] = Some(old_index);
-        }
-    }
+    let old_like: Vec<&dyn TableLike> = old_tables
+        .iter()
+        .map(|table| *table as &dyn TableLike)
+        .collect();
+    let desired_like: Vec<&dyn TableLike> = desired_tables
+        .iter()
+        .map(|table| *table as &dyn TableLike)
+        .collect();
+    let pairs = pair_table_entries(&old_like, &desired_like);
 
     for (desired_index, desired_table) in desired_tables.iter().enumerate() {
         match pairs[desired_index] {
@@ -365,6 +389,81 @@ fn merge_array_of_tables(target: &mut ArrayOfTables, old: &ArrayOfTables, desire
     }
 }
 
+/// Pair desired table entries with existing entries by stable `name` identity,
+/// same-index rename, then unnamed/index fallback.
+fn pair_table_entries(
+    old_tables: &[&dyn TableLike],
+    desired_tables: &[&dyn TableLike],
+) -> Vec<Option<usize>> {
+    let old_identities: Vec<Option<&str>> = old_tables
+        .iter()
+        .map(|table| table_identity(*table))
+        .collect();
+    let mut used = vec![false; old_tables.len()];
+    let mut pairs: Vec<Option<usize>> = vec![None; desired_tables.len()];
+    let mut named_old: HashMap<&str, VecDeque<usize>> = HashMap::new();
+    let mut unnamed_old: VecDeque<usize> = VecDeque::new();
+    for (index, identity) in old_identities.iter().copied().enumerate() {
+        match identity {
+            Some(name) => named_old.entry(name).or_default().push_back(index),
+            None => unnamed_old.push_back(index),
+        }
+    }
+
+    for (desired_index, desired_table) in desired_tables.iter().enumerate() {
+        let Some(name) = table_identity(*desired_table) else {
+            continue;
+        };
+        if let Some(old_index) = named_old.get_mut(name).and_then(VecDeque::pop_front) {
+            used[old_index] = true;
+            pairs[desired_index] = Some(old_index);
+        }
+    }
+
+    for (desired_index, desired_table) in desired_tables.iter().enumerate() {
+        if pairs[desired_index].is_some() || table_identity(*desired_table).is_none() {
+            continue;
+        }
+        if desired_index < old_tables.len() && !used[desired_index] {
+            used[desired_index] = true;
+            pairs[desired_index] = Some(desired_index);
+        }
+    }
+
+    for (desired_index, desired_table) in desired_tables.iter().enumerate() {
+        if pairs[desired_index].is_some() {
+            continue;
+        }
+        let identity = table_identity(*desired_table);
+        let preferred = match identity {
+            Some(name) => named_old.get_mut(name).and_then(|queue| {
+                while queue.front().is_some_and(|index| used[*index]) {
+                    queue.pop_front();
+                }
+                queue.pop_front()
+            }),
+            None => {
+                if desired_index < old_identities.len()
+                    && !used[desired_index]
+                    && old_identities[desired_index].is_none()
+                {
+                    Some(desired_index)
+                } else {
+                    while unnamed_old.front().is_some_and(|index| used[*index]) {
+                        unnamed_old.pop_front();
+                    }
+                    unnamed_old.pop_front()
+                }
+            }
+        };
+        if let Some(old_index) = preferred {
+            used[old_index] = true;
+            pairs[desired_index] = Some(old_index);
+        }
+    }
+    pairs
+}
+
 fn clear_positions(table: &mut Table) {
     table.set_position(None);
     for (_, item) in table.iter_mut() {
@@ -380,7 +479,7 @@ fn clear_positions(table: &mut Table) {
     }
 }
 
-fn table_identity(table: &Table) -> Option<&str> {
+fn table_identity(table: &dyn TableLike) -> Option<&str> {
     table
         .get("name")
         .and_then(Item::as_value)

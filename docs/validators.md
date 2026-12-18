@@ -17,6 +17,10 @@ is provided.
 
 ### Version pins and compatibility notes
 
+- **Pin verification:** `scripts/upstream-check.sh` verifies the ashell source
+  and Niri manifest checksums from `UPSTREAM.toml` and reports their latest
+  release tags. It does not fetch or hash-check Veila or Stasis pins; verify
+  those recorded hashes manually when reviewing or updating their sources.
 - **Veila** follows the reference checkout at `0.6.0` (`bce390b5`). The
   FeralOS `veila` APKBUILD in the reference checkout still pins `0.4.4`; the
   validator tracks the upstream source tree used for schema review. Unknown
@@ -83,12 +87,23 @@ All three standalone validators share the same contract:
 - `--version` prints the crate version plus the pinned upstream schema version
   (`ashell 0.12.1`, `veila 0.6.0`, `stasis 1.6.3`).
 - JSON reports are `{"valid":bool,"errors":[{"message":...}],"warnings":[...]}`;
-  issues may include an optional dotted `path`.
+  issues may include an optional dotted `path`. Each `errors` and `warnings`
+  list keeps at most 200 findings and appends the
+  `additional issues omitted; report truncated` marker when findings are
+  omitted.
 - Subprocess orchestration in `desktop-settings-core` uses a private `0700`
   temp directory with a `0600` draft file, a fixed timeout, process-group
-  termination, and capped stdout/stderr.
-- Missing validators fail closed: the ASHELL/Veila/Stasis sections stay hidden
-  and `dsctl show|validate|set|item|apply` exits `2` without touching the target
-  file. `dsctl show` also checks component availability for Ashell, Niri,
-  Veila, and Stasis, and `dsctl theming status|show|apply` requires the Ashell
-  component (`ashell` plus `ashell-validate`) like the GUI Theming section.
+  termination, and capped stdout/stderr per stream (64 KiB default). The
+  `truncated` flag is surfaced; the CLI prints
+  `dsctl: validator output was truncated`.
+- CLI gates fail closed: every component command (`show`, `validate`, `set`,
+  `item`, `apply`, `reset`) requires the component's feature flag in
+  `/etc/desktop-settings/config.yaml` plus component availability (and the
+  mandatory validator for Ashell, Veila, and Stasis). This applies to all
+  components, including greetd, ReGreet, and Raffi. Disabled or unavailable
+  components exit `2` without touching the target file; invalid or unreadable
+  system config fails closed with all gated features disabled. Missing
+  validators fail closed: the Ashell/Veila/Stasis sections stay hidden and
+  validation/apply refuses. `dsctl theming status|show|apply` also requires
+  `features.theming` plus the Ashell component (`ashell` plus
+  `ashell-validate`). See `docs/system-settings.md`.

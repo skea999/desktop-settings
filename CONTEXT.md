@@ -13,12 +13,13 @@ _Avoid_: module, plugin, target.
 **Section**
 The navigation entry and editor for one component. A section is hidden when
 its required binaries (including a mandatory validator where applicable) are
-absent.
+absent or its system feature flag is disabled.
 _Avoid_: tab, page, screen.
 
 **Managed field**
-A Niri config value that the app exposes. The managed set is the Ursine subset,
-not the full Niri schema.
+A Niri config value that the app exposes. The managed set is documented in
+`docs/coverage/niri.md` (Ursine baseline plus additional managed groups), not
+the full Niri schema; deferred and unmanaged items are listed there.
 _Avoid_: editable field, supported field.
 
 **Upstream pin**
@@ -59,10 +60,14 @@ A separate iced window owned by the main window, used for confirmations and
 long lists.
 _Avoid_: dialog, modal, popup.
 
-**Drift report**
-The output of `scripts/upstream-check.sh` describing added, removed, or changed
-fields between the pinned parser and the latest upstream source.
-_Avoid_: diff, update.
+**Upstream pin verification**
+The output of `scripts/upstream-check.sh`: blocking sha256 checks of the
+recorded ashell source and Niri manifest pins, confirmation that the derived
+ashell parser exists, and advisory reports of the latest ashell and Niri
+release tags. It does not diff schema fields; managed fields are reviewed
+manually when a pin changes. Veila and Stasis pins in `UPSTREAM.toml` are not
+fetched or hash-checked by the script; verify them manually.
+_Avoid_: drift report, schema diff, update.
 
 **Include**
 A Niri `include` directive that loads another KDL file. The app preserves

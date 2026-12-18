@@ -15,6 +15,14 @@ fn invoke(args: &[&str]) -> Output {
     launch(VALIDATOR, args)
 }
 
+fn invoke_env(path: &std::path::Path, key: &str, value: &str) -> Output {
+    Command::new(VALIDATOR)
+        .arg(path)
+        .env(key, value)
+        .output()
+        .expect("run validator")
+}
+
 fn fixture_path(name: &str) -> PathBuf {
     fixture("stasis-validate", name)
 }
@@ -51,6 +59,30 @@ fn invalid_fixture_exits_one() {
     assert_eq!(output.status.code(), Some(1));
     assert!(stdout(&output).contains("\"valid\": false"));
     assert!(stdout(&output).contains("unknown configuration key"));
+}
+
+#[test]
+fn truncated_error_list_still_emits_valid_json() {
+    let root = scratch("truncated-json");
+    let config = root.join("many-errors.rune");
+    let mut source = String::from("default:\n");
+    for index in 0..300 {
+        source.push_str(&format!("  unknown_key_{index} true\n"));
+    }
+    source.push_str("end\n");
+    fs::write(&config, source).expect("write truncated config");
+    let output = invoke(&[config.to_str().expect("utf8"), "--json"]);
+    assert_eq!(output.status.code(), Some(1));
+    let report: serde_json::Value =
+        serde_json::from_str(&stdout(&output)).expect("parse JSON report");
+    assert_eq!(report["valid"], false);
+    let errors = report["errors"].as_array().expect("errors array");
+    assert_eq!(errors.len(), 201);
+    assert!(
+        errors[200]["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("truncated"))
+    );
 }
 
 #[test]
@@ -112,6 +144,38 @@ fn fifo_and_directory_inputs_fail_fast() {
 }
 
 #[test]
+fn repeated_large_env_interpolation_stays_within_expansion_budget() {
+    let root = scratch("env-budget");
+    let fragment = "$env.STASIS_VALIDATOR_LARGE_ENV";
+    let value = "x".repeat(64 * 1024);
+
+    let accepted = root.join("accepted.rune");
+    let mut accepted_source = String::from("default:\n  pre_suspend_command \"");
+    for _ in 0..60 {
+        accepted_source.push_str(fragment);
+    }
+    accepted_source.push_str("\"\nend\n");
+    fs::write(&accepted, accepted_source).expect("write accepted env rune");
+    let output = invoke_env(&accepted, "STASIS_VALIDATOR_LARGE_ENV", &value);
+    assert!(output.status.success(), "{}", stderr(&output));
+
+    let rejected = root.join("rejected.rune");
+    let mut rejected_source = String::from("default:\n  pre_suspend_command \"");
+    for _ in 0..70 {
+        rejected_source.push_str(fragment);
+    }
+    rejected_source.push_str("\"\nend\n");
+    fs::write(&rejected, rejected_source).expect("write rejected env rune");
+    let output = invoke_env(&rejected, "STASIS_VALIDATOR_LARGE_ENV", &value);
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let combined = format!("{}{}", stdout(&output), stderr(&output));
+    assert!(
+        combined.contains("resolved value expansion exceeds maximum of 4194304 bytes"),
+        "{combined}"
+    );
+}
+
+#[test]
 fn resolved_env_values_are_not_echoed_in_diagnostics() {
     let root = scratch("env-leak");
     let config = root.join("env.rune");
@@ -120,11 +184,11 @@ fn resolved_env_values_are_not_echoed_in_diagnostics() {
         "default:\n  debounce_seconds 5\nend\n\nwork:\n  mode $env.STASIS_VALIDATOR_SECRET_MODE\nend\n",
     )
     .expect("write env rune");
-    let output = Command::new(VALIDATOR)
-        .arg(&config)
-        .env("STASIS_VALIDATOR_SECRET_MODE", "top-secret-env-value")
-        .output()
-        .expect("run validator");
+    let output = invoke_env(
+        &config,
+        "STASIS_VALIDATOR_SECRET_MODE",
+        "top-secret-env-value",
+    );
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     let combined = format!("{}{}", stdout(&output), stderr(&output));
     assert!(
@@ -139,9 +203,28 @@ fn resolved_env_values_are_not_echoed_in_diagnostics() {
         "default:\n  startup:\n    timeout 0\n    command $env.STASIS_VALIDATOR_COMMAND\n  end\nend\n",
     )
     .expect("write valid env rune");
+    let output = invoke_env(&valid, "STASIS_VALIDATOR_COMMAND", "true");
+    assert!(output.status.success(), "{}", stderr(&output));
+    let interpolated = root.join("interpolated-env.rune");
+    fs::write(
+        &interpolated,
+        "default:\nend\n\nwork:\n  mode \"over$env.STASIS_VALIDATOR_MODE_SUFFIX\"\nend\n",
+    )
+    .expect("write interpolated env rune");
     let output = Command::new(VALIDATOR)
-        .arg(&valid)
-        .env("STASIS_VALIDATOR_COMMAND", "true")
+        .arg(&interpolated)
+        .env("STASIS_VALIDATOR_MODE_SUFFIX", "lay")
+        .output()
+        .expect("run validator");
+    assert!(output.status.success(), "{}", stderr(&output));
+    let absolute_env = root.join("absolute-env.rune");
+    fs::write(
+        &absolute_env,
+        "default:\n  pre_suspend_command \"$env.STASIS_VALIDATOR_UNSET_VALUE/hook\"\nend\n",
+    )
+    .expect("write unset env rune");
+    let output = Command::new(VALIDATOR)
+        .arg(&absolute_env)
         .output()
         .expect("run validator");
     assert!(output.status.success(), "{}", stderr(&output));

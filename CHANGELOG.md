@@ -2,6 +2,24 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [Unreleased]
+
+### Changed
+
+- Theming writes are confined to validated user-owned roots: `HOME` plus
+  absolute non-empty `XDG_CONFIG_HOME`/`XDG_DATA_HOME` overrides (defaults
+  `~/.config` and `~/.local/share`), checked per owning root.
+- Validator reports cap each `errors`/`warnings` list at 200 issues plus the
+  `additional issues omitted; report truncated` marker, and capped subprocess
+  output surfaces a truncation flag. Every `dsctl` component command (`show`,
+  `validate`, `set`, `item`, `apply`, `reset`) requires both its feature flag
+  and component/validator availability.
+- System config parsing treats empty/null YAML roots and `features: null`/`~`
+  as defaults; invalid or unreadable config fails closed with all gated features
+  disabled (`SystemConfig::disabled()`).
+- VSCodium/Code JSONC merges preserve comments, formatting, trailing commas,
+  key order, and unrelated or duplicate members.
+
 ## [0.67.0] — 2026-12-17
 
 ### Added
@@ -21,10 +39,11 @@ All notable changes to this project are documented in this file (Keep a Changelo
   applications; all default true except `legacy_awww` false). Missing files use
   safe defaults; real-path loads enforce regular/non-symlink/1 MiB/no-group-
   world-writable/root-owned semantics, explicit overrides keep the non-owner
-  checks, invalid YAML returns a clear error with defaults fallback surfaced in
-  Settings, and line-preserving updates keep comments, ordering, unknown
-  features, and nested/top-level customizations. Direct atomic/backup apply is
-  used for writable paths and the pkexec helper for `/etc`; the privileged
+  checks, invalid YAML returns a clear error and fails closed with all gated
+  features disabled (surfaced in Settings), and line-preserving updates keep
+  comments, ordering, unknown features, and nested/top-level customizations.
+  Direct atomic/backup apply is used for writable paths and the pkexec helper
+  for `/etc`; the privileged
   helper accepts `--component settings` targeting
   `/etc/desktop-settings/config.yaml`, validates YAML, allows missing-original
   creation, writes new files `0640`, preserves existing modes, and rejects

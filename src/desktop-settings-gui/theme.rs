@@ -22,6 +22,10 @@ pub fn parse_color(value: &str) -> Option<Color> {
         6 | 8 => (channel(0..2)?, channel(2..4)?, channel(4..6)?),
         _ => return None,
     };
+    if raw.len() == 8 {
+        let alpha = f32::from(channel(6..8)?) / 255.0;
+        return Some(Color::from_rgba8(r, g, b, alpha));
+    }
     Some(Color::from_rgb8(r, g, b))
 }
 

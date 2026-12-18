@@ -23,8 +23,8 @@ container:
 	docker build -t $(CONTAINER) -f ci/Containerfile .
 
 artifacts-dirs:
-	@mkdir -p artifacts artifacts/home artifacts/cargo-home
-	@chmod 700 artifacts artifacts/home artifacts/cargo-home 2>/dev/null || true
+	@mkdir -p -m 700 artifacts artifacts/home artifacts/cargo-home
+	@chmod 700 artifacts artifacts/home artifacts/cargo-home
 
 build: container artifacts-dirs
 	$(DOCKER_RUN) $(CONTAINER) sh -c 'mkdir -p "$$HOME" && git config --global --add safe.directory /work && cargo build --release --locked'

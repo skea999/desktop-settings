@@ -5,7 +5,7 @@
 
 use toml::Value;
 
-use crate::report::ValidationIssue;
+use crate::report::{ValidationIssue, push_capped};
 
 #[derive(Clone, Copy)]
 pub(crate) enum Type {
@@ -513,7 +513,7 @@ fn check_unknown_table(
                 Some(source) => format!("{source}: {path}: unknown configuration key `{key}`"),
                 None => format!("{path}: unknown configuration key `{key}`"),
             };
-            warnings.push(ValidationIssue::new(message));
+            push_capped(warnings, ValidationIssue::new(message));
             continue;
         };
         check_unknown_nested(source_label, value, rule.ty, &path, warnings);
@@ -561,10 +561,13 @@ fn validate_table_typed(
     };
     for rule in keys {
         if rule.required && !table.contains_key(rule.name) {
-            errors.push(ValidationIssue::at(
-                child_path(prefix, rule.name),
-                format!("missing required key `{}`", rule.name),
-            ));
+            push_capped(
+                errors,
+                ValidationIssue::at(
+                    child_path(prefix, rule.name),
+                    format!("missing required key `{}`", rule.name),
+                ),
+            );
         }
     }
     let position_keys = if allow_position { POSITION } else { &[] };
@@ -582,7 +585,7 @@ fn validate_value_typed(value: &Value, ty: Type, path: &str, errors: &mut Vec<Va
         Type::Any => {}
         Type::Bool => {
             if value.as_bool().is_none() {
-                errors.push(type_error(path, "boolean", value));
+                push_capped(errors, type_error(path, "boolean", value));
             }
         }
         Type::U8 => check_integer(value, path, 0, 255, errors),
@@ -592,40 +595,46 @@ fn validate_value_typed(value: &Value, ty: Type, path: &str, errors: &mut Vec<Va
         Type::U64 => check_integer(value, path, 0, i64::MAX, errors),
         Type::Str => {
             if value.as_str().is_none() {
-                errors.push(type_error(path, "string", value));
+                push_capped(errors, type_error(path, "string", value));
             }
         }
         Type::Color => {
             if let Err(message) = crate::color::validate_toml_color(value) {
-                errors.push(ValidationIssue::at(path, message));
+                push_capped(errors, ValidationIssue::at(path, message));
             }
         }
         Type::Coordinate => {
             if let Err(message) = validate_coordinate(value) {
-                errors.push(ValidationIssue::at(path, message));
+                push_capped(errors, ValidationIssue::at(path, message));
             }
         }
         Type::StrList => match value.as_array() {
             Some(items) => {
                 for (index, item) in items.iter().enumerate() {
                     if item.as_str().is_none() {
-                        errors.push(type_error(&format!("{path}[{index}]"), "string", item));
+                        push_capped(
+                            errors,
+                            type_error(&format!("{path}[{index}]"), "string", item),
+                        );
                     }
                 }
             }
-            None => errors.push(type_error(path, "array of strings", value)),
+            None => push_capped(errors, type_error(path, "array of strings", value)),
         },
         Type::Enum(allowed) => match value.as_str() {
             Some(text) if allowed.contains(&text) => {}
-            Some(_) => errors.push(ValidationIssue::at(
-                path,
-                format!("invalid value; expected one of: {}", allowed.join(", ")),
-            )),
-            None => errors.push(type_error(path, "string", value)),
+            Some(_) => push_capped(
+                errors,
+                ValidationIssue::at(
+                    path,
+                    format!("invalid value; expected one of: {}", allowed.join(", ")),
+                ),
+            ),
+            None => push_capped(errors, type_error(path, "string", value)),
         },
         Type::Table { keys, position } => match value.as_table() {
             Some(_) => validate_table_typed(value, keys, path, position, errors),
-            None => errors.push(type_error(path, "table", value)),
+            None => push_capped(errors, type_error(path, "table", value)),
         },
         Type::ArrayTable { keys, position } => match value.as_array() {
             Some(items) => {
@@ -634,11 +643,11 @@ fn validate_value_typed(value: &Value, ty: Type, path: &str, errors: &mut Vec<Va
                     if item.as_table().is_some() {
                         validate_table_typed(item, keys, &item_path, position, errors);
                     } else {
-                        errors.push(type_error(&item_path, "table", item));
+                        push_capped(errors, type_error(&item_path, "table", item));
                     }
                 }
             }
-            None => errors.push(type_error(path, "array of tables", value)),
+            None => push_capped(errors, type_error(path, "array of tables", value)),
         },
     }
 }
@@ -667,11 +676,11 @@ fn type_error(path: &str, expected: &str, value: &Value) -> ValidationIssue {
 fn check_integer(value: &Value, path: &str, min: i64, max: i64, errors: &mut Vec<ValidationIssue>) {
     match value.as_integer() {
         Some(number) if (min..=max).contains(&number) => {}
-        Some(_) => errors.push(ValidationIssue::at(
-            path,
-            format!("integer is outside {min}..={max}"),
-        )),
-        None => errors.push(type_error(path, "integer", value)),
+        Some(_) => push_capped(
+            errors,
+            ValidationIssue::at(path, format!("integer is outside {min}..={max}")),
+        ),
+        None => push_capped(errors, type_error(path, "integer", value)),
     }
 }
 

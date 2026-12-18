@@ -20,8 +20,8 @@ The goal is to move every `partial` row to `complete`, one release at a time.
 | Raffi | current | partial | [raffi.md](raffi.md) |
 | awww | current | action-only (FeralOS awww session default; legacy Niri entry opt-in) | [awww.md](awww.md) |
 | XDG defaults | mimeapps spec | complete | [applications.md](applications.md) |
-| theming | ashell `[appearance]` palette | complete (LibreOffice safe merge deferred; existing registry preserved) | [theming.md](theming.md) |
-| System feature config | `/etc/desktop-settings/config.yaml` | complete (Settings GUI + `dsctl settings` + privileged helper) | [system-settings.md](../system-settings.md) |
+| theming | ashell `[appearance]` palette | complete (XDG-root containment, JSONC-preserving VSCodium merge, COSMIC direct RON, Wezterm safe config, LibreOffice marker-owned XCU) | [theming.md](theming.md) |
+| System feature config | `/etc/desktop-settings/config.yaml` | complete (Settings GUI + `dsctl settings` + privileged helper; invalid config fails closed) | [system-settings.md](../system-settings.md) |
 
 Dependency duplicate audit: [dependency-duplicates.md](dependency-duplicates.md).
 
@@ -29,6 +29,12 @@ Runtime validation is mandatory for ashell, Veila, and Stasis through their
 standalone validator binaries (`ashell-validate`, `veila-validate`,
 `stasis-validate`); Niri uses the external `niri validate -c`. greetd, ReGreet,
 and Raffi keep local strict semantic validation in model parse/apply, CLI, GUI,
-and helper paths until upstream provides validators. Extracted and
-not-extracted validator decisions, versions, licenses, and dependencies are
-documented in [docs/validators.md](../validators.md).
+and helper paths until upstream provides validators. Standalone validator
+reports cap each `errors`/`warnings` list at 200 issues plus the
+`additional issues omitted; report truncated` marker, and capped subprocess
+output reports truncation. Every component CLI command (`show`, `validate`,
+`set`, `item`, `apply`, `reset`) requires its feature flag plus component and
+validator availability; invalid or unreadable system config fails closed with
+all gated features disabled. Extracted and not-extracted validator decisions,
+versions, licenses, and dependencies are documented in
+[docs/validators.md](../validators.md).

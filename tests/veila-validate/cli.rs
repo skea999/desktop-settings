@@ -67,6 +67,34 @@ fn invalid_fixture_exits_one() {
 }
 
 #[test]
+fn truncated_report_still_emits_valid_json() {
+    let root = temp_case("truncated-json");
+    let config = root.join("config.toml");
+    let mut source = String::new();
+    for index in 0..300 {
+        source.push_str(&format!("unknown_key_{index} = {index}\n"));
+    }
+    fs::write(&config, source).expect("write truncated config");
+    let output = run(&[config.to_str().expect("utf8"), "--json"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).expect("parse JSON");
+    assert_eq!(
+        report.get("valid").and_then(serde_json::Value::as_bool),
+        Some(true)
+    );
+    let warnings = report
+        .get("warnings")
+        .and_then(|v| v.as_array())
+        .expect("warnings");
+    assert_eq!(warnings.len(), 201);
+    let last = warnings
+        .last()
+        .and_then(|w| w.get("message"))
+        .and_then(|m| m.as_str());
+    assert!(last.is_some_and(|message| message.contains("truncated")));
+}
+
+#[test]
 fn missing_file_and_usage_errors_exit_two() {
     let missing = run(&["/nonexistent/veila/config.toml"]);
     assert_eq!(missing.status.code(), Some(2));

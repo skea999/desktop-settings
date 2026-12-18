@@ -23,6 +23,25 @@ fn empty_bin() -> PathBuf {
     path
 }
 
+fn isolated_command(program: &str) -> Command {
+    let mut command = Command::new(program);
+    for variable in [
+        "XDG_CONFIG_HOME",
+        "XDG_CONFIG_DIRS",
+        "XDG_DATA_HOME",
+        "XDG_DATA_DIRS",
+        "VEILA_ASSET_DIR",
+        "WEZTERM_CONFIG_FILE",
+        "DESKTOP_SETTINGS_LANG",
+        "LC_ALL",
+        "LC_MESSAGES",
+        "LANG",
+    ] {
+        command.env_remove(variable);
+    }
+    command
+}
+
 fn run(args: &[&str]) -> Output {
     let home = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-home");
     fs::create_dir_all(&home).expect("create home");
@@ -30,7 +49,7 @@ fn run(args: &[&str]) -> Output {
 }
 
 fn run_with_home(args: &[&str], home: &std::path::Path) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_dsctl"))
+    isolated_command(env!("CARGO_BIN_EXE_dsctl"))
         .args(args)
         .env("PATH", fake_bin())
         .env("HOME", home)
@@ -63,7 +82,7 @@ fn run_legacy(args: &[&str]) -> Output {
     let home = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-home");
     fs::create_dir_all(&home).expect("create home");
     let settings = legacy_settings_file();
-    Command::new(env!("CARGO_BIN_EXE_dsctl"))
+    isolated_command(env!("CARGO_BIN_EXE_dsctl"))
         .arg("--settings-config")
         .arg(&settings)
         .args(args)
@@ -504,6 +523,266 @@ fn stored_preference_changes_detect_language() {
 }
 
 #[test]
+fn explicit_config_path_does_not_require_home_or_xdg() {
+    let ashell = temp_config("explicit-config-ashell", b"position = \"Top\"\n");
+    let output = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+        .args(["show", "ashell", "--config", ashell.to_str().unwrap()])
+        .env("PATH", fake_bin())
+        .env_remove("HOME")
+        .env_remove("XDG_CONFIG_HOME")
+        .env_remove("LC_ALL")
+        .env("LC_MESSAGES", "en-US")
+        .env("LANG", "en-US")
+        .output()
+        .expect("run show without HOME");
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(stdout(&output).contains("position = \"Top\""));
+
+    let output = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+        .args([
+            "set",
+            "ashell",
+            "--path",
+            "position",
+            "--value",
+            "\"Bottom\"",
+            "--config",
+            ashell.to_str().unwrap(),
+        ])
+        .env("PATH", fake_bin())
+        .env_remove("HOME")
+        .env_remove("XDG_CONFIG_HOME")
+        .env_remove("LC_ALL")
+        .env("LC_MESSAGES", "en-US")
+        .env("LANG", "en-US")
+        .output()
+        .expect("run set without HOME");
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(
+        fs::read_to_string(&ashell)
+            .expect("read ashell")
+            .contains("position = \"Bottom\"")
+    );
+
+    let niri = temp_config("explicit-config-niri", b"layout {\n    gaps 8\n}\n");
+    let output = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+        .args(["validate", "niri", "--config", niri.to_str().unwrap()])
+        .env("PATH", fake_bin())
+        .env_remove("HOME")
+        .env_remove("XDG_CONFIG_HOME")
+        .env_remove("LC_ALL")
+        .env("LC_MESSAGES", "en-US")
+        .env("LANG", "en-US")
+        .output()
+        .expect("run validate without HOME");
+    assert!(output.status.success(), "{}", stderr(&output));
+}
+
+#[test]
+fn greetd_and_regreet_set_reject_unknown_paths_and_keep_existing_unknowns() {
+    let greetd = temp_config(
+        "set-greetd-unknown",
+        b"unknown_keep = 1\n[terminal]\nvt = 1\ncustom = 2\n[default_session]\ncommand = \"agreety --cmd /bin/sh\"\nuser = \"greeter\"\n",
+    );
+    let before = fs::read(&greetd).expect("read greetd before");
+    let bad = run(&[
+        "set",
+        "greetd",
+        "--path",
+        "terminal.vt_typo",
+        "--value",
+        "2",
+        "--config",
+        greetd.to_str().unwrap(),
+    ]);
+    assert_eq!(bad.status.code(), Some(2), "{}", stderr(&bad));
+    assert!(
+        stderr(&bad).contains("terminal.vt_typo"),
+        "{}",
+        stderr(&bad)
+    );
+    assert_eq!(fs::read(&greetd).expect("read greetd after bad"), before);
+    let existing = run(&[
+        "set",
+        "greetd",
+        "--path",
+        "terminal.custom",
+        "--value",
+        "3",
+        "--config",
+        greetd.to_str().unwrap(),
+    ]);
+    assert_eq!(existing.status.code(), Some(2), "{}", stderr(&existing));
+    assert!(
+        stderr(&existing).contains("terminal.custom"),
+        "{}",
+        stderr(&existing)
+    );
+    assert_eq!(
+        fs::read(&greetd).expect("read greetd after existing"),
+        before
+    );
+    let good = run(&[
+        "set",
+        "greetd",
+        "--path",
+        "terminal.vt",
+        "--value",
+        "2",
+        "--config",
+        greetd.to_str().unwrap(),
+    ]);
+    assert!(good.status.success(), "{}", stderr(&good));
+    let rendered = fs::read_to_string(&greetd).expect("read greetd after good");
+    assert!(rendered.contains("unknown_keep = 1"), "{rendered}");
+    assert!(rendered.contains("custom = 2"), "{rendered}");
+    assert!(rendered.contains("vt = 2"), "{rendered}");
+
+    let regreet = temp_config(
+        "set-regreet-unknown",
+        b"unknown_keep = 1\n[background]\npath = \"/x.png\"\nfit = \"Cover\"\ncustom = 2\n",
+    );
+    let before = fs::read(&regreet).expect("read regreet before");
+    let bad = run(&[
+        "set",
+        "regreet",
+        "--path",
+        "background.fiit",
+        "--value",
+        "\"Cover\"",
+        "--config",
+        regreet.to_str().unwrap(),
+    ]);
+    assert_eq!(bad.status.code(), Some(2), "{}", stderr(&bad));
+    assert!(stderr(&bad).contains("background.fiit"), "{}", stderr(&bad));
+    assert_eq!(fs::read(&regreet).expect("read regreet after bad"), before);
+    let existing = run(&[
+        "set",
+        "regreet",
+        "--path",
+        "background.custom",
+        "--value",
+        "3",
+        "--config",
+        regreet.to_str().unwrap(),
+    ]);
+    assert_eq!(existing.status.code(), Some(2), "{}", stderr(&existing));
+    assert!(
+        stderr(&existing).contains("background.custom"),
+        "{}",
+        stderr(&existing)
+    );
+    assert_eq!(
+        fs::read(&regreet).expect("read regreet after existing"),
+        before
+    );
+    let good = run(&[
+        "set",
+        "regreet",
+        "--path",
+        "background.fit",
+        "--value",
+        "\"Contain\"",
+        "--config",
+        regreet.to_str().unwrap(),
+    ]);
+    assert!(good.status.success(), "{}", stderr(&good));
+    let rendered = fs::read_to_string(&regreet).expect("read regreet after good");
+    assert!(rendered.contains("unknown_keep = 1"), "{rendered}");
+    assert!(rendered.contains("custom = 2"), "{rendered}");
+    assert!(rendered.contains("fit = \"Contain\""), "{rendered}");
+}
+
+#[test]
+fn ashell_and_nested_unknown_toml_paths_are_rejected_while_known_siblings_succeed() {
+    let ashell = temp_config(
+        "set-ashell-unknown-paths",
+        b"unknown_keep = 1\n[settings]\nmax_volume = 100\ncustom = 2\n\n[extra]\nfoo = 1\n",
+    );
+    let before = fs::read(&ashell).expect("read ashell before");
+    for (path, value) in [
+        ("settings.unknown", "120"),
+        ("settings.custom", "3"),
+        ("unknown_keep", "2"),
+        ("extra.foo", "2"),
+    ] {
+        let bad = run(&[
+            "set",
+            "ashell",
+            "--path",
+            path,
+            "--value",
+            value,
+            "--config",
+            ashell.to_str().unwrap(),
+        ]);
+        assert_eq!(bad.status.code(), Some(2), "{path}: {}", stderr(&bad));
+        assert!(
+            stderr(&bad).contains(path.split('.').next().unwrap_or(path)),
+            "{path}: {}",
+            stderr(&bad)
+        );
+        assert_eq!(
+            fs::read(&ashell).expect("read ashell after bad"),
+            before,
+            "{path}"
+        );
+    }
+    let good = run(&[
+        "set",
+        "ashell",
+        "--path",
+        "settings.max_volume",
+        "--value",
+        "150",
+        "--config",
+        ashell.to_str().unwrap(),
+    ]);
+    assert!(good.status.success(), "{}", stderr(&good));
+    let rendered = fs::read_to_string(&ashell).expect("read ashell after good");
+    assert!(rendered.contains("max_volume = 150"), "{rendered}");
+    assert!(rendered.contains("custom = 2"), "{rendered}");
+    assert!(rendered.contains("unknown_keep = 1"), "{rendered}");
+    assert!(rendered.contains("foo = 1"), "{rendered}");
+
+    let nested = temp_config(
+        "set-greetd-nested-unknown",
+        b"[terminal]\nvt = 1\n[terminal.custom]\nfoo = 1\n[default_session]\ncommand = \"agreety --cmd /bin/sh\"\nuser = \"greeter\"\n",
+    );
+    let nested_before = fs::read(&nested).expect("read nested greetd before");
+    let bad = run(&[
+        "set",
+        "greetd",
+        "--path",
+        "terminal.custom.foo",
+        "--value",
+        "2",
+        "--config",
+        nested.to_str().unwrap(),
+    ]);
+    assert_eq!(bad.status.code(), Some(2), "{}", stderr(&bad));
+    assert!(stderr(&bad).contains("terminal.custom"), "{}", stderr(&bad));
+    assert_eq!(
+        fs::read(&nested).expect("read nested greetd after bad"),
+        nested_before
+    );
+    let good = run(&[
+        "set",
+        "greetd",
+        "--path",
+        "terminal.vt",
+        "--value",
+        "2",
+        "--config",
+        nested.to_str().unwrap(),
+    ]);
+    assert!(good.status.success(), "{}", stderr(&good));
+    let rendered = fs::read_to_string(&nested).expect("read nested greetd after good");
+    assert!(rendered.contains("foo = 1"), "{rendered}");
+    assert!(rendered.contains("vt = 2"), "{rendered}");
+}
+
+#[test]
 fn set_reports_the_backup_path() {
     let path = temp_config("backup-output", b"position = \"Top\"\n");
     let output = set_position(&path);
@@ -570,6 +849,119 @@ fn about_reports_the_detected_niri_version() {
     assert!(output.status.success());
     assert!(stdout(&output).contains("niri version: 25.11.0"));
 }
+#[cfg(unix)]
+#[test]
+fn about_ignores_failed_or_hanging_niri_version_commands() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::{Duration, Instant};
+
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("cli-niri-version")
+        .join(std::process::id().to_string());
+    let _ = fs::remove_dir_all(&root);
+    let home = root.join("home");
+    fs::create_dir_all(&home).expect("create home");
+
+    let run_about = |bin: &Path| {
+        Command::new(env!("CARGO_BIN_EXE_dsctl"))
+            .arg("about")
+            .env("PATH", bin)
+            .env("HOME", &home)
+            .env("XDG_CONFIG_HOME", &home)
+            .env_remove("LC_ALL")
+            .env("LC_MESSAGES", "en-US")
+            .env("LANG", "en-US")
+            .output()
+            .expect("run dsctl about")
+    };
+
+    let failed_bin = root.join("failed-bin");
+    fs::create_dir_all(&failed_bin).expect("create failed bin");
+    let failed_niri = failed_bin.join("niri");
+    fs::write(
+        &failed_niri,
+        "#!/bin/sh\nif [ \"${1:-}\" = \"--version\" ]; then\n  printf 'niri 25.11.0\\n'\n  exit 3\nfi\nexit 0\n",
+    )
+    .expect("write failed niri");
+    fs::set_permissions(&failed_niri, fs::Permissions::from_mode(0o755))
+        .expect("chmod failed niri");
+    let failed = run_about(&failed_bin);
+    assert!(failed.status.success(), "{}", stderr(&failed));
+    assert!(
+        !stdout(&failed).contains("niri version:"),
+        "{}",
+        stdout(&failed)
+    );
+
+    let hanging_bin = root.join("hanging-bin");
+    fs::create_dir_all(&hanging_bin).expect("create hanging bin");
+    let hanging_niri = hanging_bin.join("niri");
+    fs::write(
+        &hanging_niri,
+        "#!/bin/sh\nif [ \"${1:-}\" = \"--version\" ]; then\n  /bin/sleep 30\nfi\nexit 0\n",
+    )
+    .expect("write hanging niri");
+    fs::set_permissions(&hanging_niri, fs::Permissions::from_mode(0o755))
+        .expect("chmod hanging niri");
+    let started = Instant::now();
+    let hanging = run_about(&hanging_bin);
+    assert!(hanging.status.success(), "{}", stderr(&hanging));
+    assert!(
+        !stdout(&hanging).contains("niri version:"),
+        "{}",
+        stdout(&hanging)
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(15),
+        "niri --version was not bounded: {:?}",
+        started.elapsed()
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn about_does_not_probe_niri_when_the_niri_feature_is_disabled() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("cli-about-disabled-niri")
+        .join(std::process::id().to_string());
+    let _ = fs::remove_dir_all(&root);
+    let home = root.join("home");
+    fs::create_dir_all(&home).expect("create home");
+    let bin = root.join("bin");
+    fs::create_dir_all(&bin).expect("create bin");
+    let marker = root.join("niri-probe-ran");
+    let niri = bin.join("niri");
+    fs::write(
+        &niri,
+        "#!/bin/sh\nif [ \"${1:-}\" = \"--version\" ]; then\n  printf 'niri 25.11.0\\n'\n  : > \"$NIRI_PROBE_MARKER\"\nfi\nexit 0\n",
+    )
+    .expect("write probe niri");
+    fs::set_permissions(&niri, fs::Permissions::from_mode(0o755)).expect("chmod probe niri");
+    let settings = settings_fixture("niri-disabled-about", "features:\n  niri: false\n");
+
+    let output = isolated_command(env!("CARGO_BIN_EXE_dsctl"))
+        .args(["--settings-config", settings.to_str().unwrap(), "about"])
+        .env("PATH", &bin)
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", &home)
+        .env("NIRI_PROBE_MARKER", &marker)
+        .env_remove("LC_ALL")
+        .env("LC_MESSAGES", "en-US")
+        .env("LANG", "en-US")
+        .output()
+        .expect("run dsctl about with disabled niri");
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(
+        !stdout(&output).contains("niri version:"),
+        "{}",
+        stdout(&output)
+    );
+    assert!(!marker.exists(), "niri --version probe ran while disabled");
+}
+
 #[test]
 fn lc_all_precedence_and_explicit_language() {
     let home = prefs_home("cli-lc-all");
@@ -1060,6 +1452,78 @@ fn apply_data_clears_and_replaces_maps_and_round_trips() {
 }
 
 #[test]
+fn ashell_map_fields_and_custom_module_icons_replace_wholesale() {
+    let path = temp_config(
+        "ashell-labels",
+        b"[keyboard_layout.labels]\nus = \"English\"\nde = \"German\"\n",
+    );
+    let output = run(&[
+        "apply",
+        "ashell",
+        "--data",
+        "{\"keyboard_layout\":{\"labels\":{\"us\":\"US\"}}}",
+        "--config",
+        path.to_str().unwrap(),
+    ]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let rendered = fs::read_to_string(&path).expect("read labels");
+    assert!(rendered.contains("us = \"US\""), "{rendered}");
+    assert!(!rendered.contains("German"), "{rendered}");
+    assert!(!rendered.contains("de ="), "{rendered}");
+    let config =
+        desktop_settings_model::ashell::AshellConfig::parse(rendered).expect("parse ashell labels");
+    let labels = config
+        .values()
+        .keyboard_layout
+        .as_ref()
+        .and_then(|layout| layout.labels.as_ref())
+        .expect("labels map");
+    assert_eq!(labels.len(), 1);
+    assert_eq!(labels.get("us").map(String::as_str), Some("US"));
+
+    let module = temp_config("ashell-module-icons", b"[settings]\n");
+    let add = run_item(
+        "ashell",
+        "custom-modules",
+        "add",
+        &[
+            "--data",
+            "{\"name\":\"weather\",\"icons\":{\"clear\":\"sun\",\"rain\":\"drop\"}}",
+        ],
+        &module,
+    );
+    assert!(add.status.success(), "{}", stderr(&add));
+    let update = run_item(
+        "ashell",
+        "custom-modules",
+        "update",
+        &[
+            "--key",
+            "weather",
+            "--data",
+            "{\"icons\":{\"clear\":\"star\"}}",
+        ],
+        &module,
+    );
+    assert!(update.status.success(), "{}", stderr(&update));
+    let rendered = fs::read_to_string(&module).expect("read module icons");
+    assert!(rendered.contains("clear = \"star\""), "{rendered}");
+    assert!(!rendered.contains("rain"), "{rendered}");
+    assert!(!rendered.contains("drop"), "{rendered}");
+    let config = desktop_settings_model::ashell::AshellConfig::parse(rendered)
+        .expect("parse ashell module icons");
+    let icons = config
+        .values()
+        .custom_modules
+        .as_ref()
+        .and_then(|modules| modules.first())
+        .and_then(|module| module.icons.as_ref())
+        .expect("module icons map");
+    assert_eq!(icons.len(), 1);
+    assert_eq!(icons.get("clear").map(String::as_str), Some("star"));
+}
+
+#[test]
 fn show_ashell_json_can_be_applied_back() {
     let source =
         fs::read(fixture("ashell-validate/fixtures/ashell-full.toml")).expect("read fixture");
@@ -1272,6 +1736,91 @@ fn item_output_add_update_delete() {
     ]);
     assert!(delete.status.success(), "{}", stderr(&delete));
     assert!(!fs::read_to_string(&path).unwrap().contains("DP-1"));
+}
+
+#[test]
+fn item_add_uses_key_as_identity_and_env_update_rejects_extra_keys() {
+    let path = temp_config("item-key-identity", b"layout {\n    gaps 8\n}\n");
+    let add_output = run_item(
+        "niri",
+        "outputs",
+        "add",
+        &["--key", "DP-1", "--data", "{\"scale\":2}"],
+        &path,
+    );
+    assert!(add_output.status.success(), "{}", stderr(&add_output));
+    let rendered = fs::read_to_string(&path).expect("read output");
+    assert!(rendered.contains("output \"DP-1\""), "{rendered}");
+    let add_workspace = run_item(
+        "niri",
+        "workspaces",
+        "add",
+        &["--key", "web", "--data", "{\"open_on_output\":\"DP-1\"}"],
+        &path,
+    );
+    assert!(add_workspace.status.success(), "{}", stderr(&add_workspace));
+    let config = desktop_settings_model::niri::NiriConfig::parse(
+        fs::read_to_string(&path).expect("read identity config"),
+    )
+    .expect("parse identity config");
+    assert_eq!(config.values().workspaces[0].name, "web");
+    assert_eq!(config.values().outputs[0].name, "DP-1");
+    let mismatch = run_item(
+        "niri",
+        "outputs",
+        "add",
+        &["--key", "DP-2", "--data", "{\"name\":\"DP-3\"}"],
+        &path,
+    );
+    assert_eq!(mismatch.status.code(), Some(2));
+    assert!(
+        stderr(&mismatch).contains("does not match"),
+        "{}",
+        stderr(&mismatch)
+    );
+    let update = run_item(
+        "niri",
+        "outputs",
+        "update",
+        &["--key", "DP-1", "--data", "{\"scale\":3}"],
+        &path,
+    );
+    assert!(update.status.success(), "{}", stderr(&update));
+
+    let regreet = temp_config("regreet-env-extra", b"[env]\nFOO = \"bar\"\n");
+    let before = fs::read(&regreet).expect("read before");
+    let bad_update = run_item(
+        "regreet",
+        "env",
+        "update",
+        &[
+            "--key",
+            "FOO",
+            "--data",
+            "{\"value\":\"/bin/zsh\",\"key\":\"BAR\"}",
+        ],
+        &regreet,
+    );
+    assert_eq!(bad_update.status.code(), Some(2));
+    assert!(
+        stderr(&bad_update).contains("only accepts \"value\""),
+        "{}",
+        stderr(&bad_update)
+    );
+    assert_eq!(fs::read(&regreet).expect("read after bad update"), before);
+    let good_update = run_item(
+        "regreet",
+        "env",
+        "update",
+        &["--key", "FOO", "--data", "{\"value\":\"/bin/zsh\"}"],
+        &regreet,
+    );
+    assert!(good_update.status.success(), "{}", stderr(&good_update));
+    assert!(
+        fs::read_to_string(&regreet)
+            .expect("read after good update")
+            .contains("FOO = \"/bin/zsh\"")
+    );
 }
 
 #[test]
@@ -1633,6 +2182,99 @@ fn item_ashell_module_lists_crud_groups_and_validation() {
 }
 
 #[test]
+fn item_add_key_must_match_module_and_environment_identity() {
+    let ashell = temp_config("item-module-key-match", b"# keep\n[settings]\n");
+    let before = fs::read(&ashell).expect("read ashell before");
+    let mismatch = run_item(
+        "ashell",
+        "modules-left",
+        "add",
+        &["--key", "clock", "--data", "\"cpu\""],
+        &ashell,
+    );
+    assert_eq!(mismatch.status.code(), Some(2), "{}", stderr(&mismatch));
+    assert!(
+        stderr(&mismatch).contains("does not match"),
+        "{}",
+        stderr(&mismatch)
+    );
+    assert_eq!(fs::read(&ashell).expect("read ashell after bad"), before);
+    let matched = run_item(
+        "ashell",
+        "modules-left",
+        "add",
+        &["--key", "clock", "--data", "\"clock\""],
+        &ashell,
+    );
+    assert!(matched.status.success(), "{}", stderr(&matched));
+    let key_only = run_item("ashell", "modules-left", "add", &["--key", "cpu"], &ashell);
+    assert!(key_only.status.success(), "{}", stderr(&key_only));
+    let rendered = fs::read_to_string(&ashell).expect("read ashell modules");
+    assert!(rendered.contains("clock"), "{rendered}");
+    assert!(rendered.contains("cpu"), "{rendered}");
+    assert!(rendered.contains("# keep"), "{rendered}");
+
+    let niri = temp_config("item-env-key-match", b"layout {\n    gaps 8\n}\n");
+    let before = fs::read(&niri).expect("read niri before");
+    let mismatch = run_item(
+        "niri",
+        "environment",
+        "add",
+        &[
+            "--key",
+            "FOO",
+            "--data",
+            "{\"name\":\"BAR\",\"value\":\"1\"}",
+        ],
+        &niri,
+    );
+    assert_eq!(mismatch.status.code(), Some(2), "{}", stderr(&mismatch));
+    assert!(
+        stderr(&mismatch).contains("does not match"),
+        "{}",
+        stderr(&mismatch)
+    );
+    assert_eq!(fs::read(&niri).expect("read niri after bad"), before);
+    let matched = run_item(
+        "niri",
+        "environment",
+        "add",
+        &[
+            "--key",
+            "FOO",
+            "--data",
+            "{\"name\":\"FOO\",\"value\":\"1\"}",
+        ],
+        &niri,
+    );
+    assert!(matched.status.success(), "{}", stderr(&matched));
+    let inferred = run_item(
+        "niri",
+        "environment",
+        "add",
+        &["--key", "BAR", "--data", "{\"value\":\"2\"}"],
+        &niri,
+    );
+    assert!(inferred.status.success(), "{}", stderr(&inferred));
+    let rendered = fs::read_to_string(&niri).expect("read niri env");
+    let config =
+        desktop_settings_model::niri::NiriConfig::parse(rendered).expect("parse niri environment");
+    let environment = &config.values().environment;
+    assert!(
+        environment
+            .iter()
+            .any(|item| item.name == "FOO" && item.value == "1"),
+        "{environment:?}"
+    );
+    assert!(
+        environment
+            .iter()
+            .any(|item| item.name == "BAR" && item.value == "2"),
+        "{environment:?}"
+    );
+}
+
+#[test]
 fn item_ashell_system_indicators_and_colors() {
     let indicators = temp_config(
         "ashell-system-indicators",
@@ -1840,6 +2482,210 @@ fn greetd_show_set_validate_and_apply() {
     let rendered = fs::read_to_string(&path).expect("read greetd");
     assert!(rendered.contains("nobody"));
     assert!(rendered.contains("foot"));
+}
+
+#[test]
+fn cli_creates_missing_and_empty_greetd_regreet_raffi_configs() {
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("cli-create-configs")
+        .join(std::process::id().to_string());
+    let _ = fs::remove_dir_all(&root);
+
+    for (name, component, data, marker) in [
+        (
+            "greetd",
+            "greetd",
+            "{\"terminal\":{\"vt\":1},\"default_session\":{\"command\":\"agreety --cmd /bin/sh\"}}",
+            "default_session",
+        ),
+        (
+            "regreet",
+            "regreet",
+            "{\"skip_selection\":true}",
+            "skip_selection = true",
+        ),
+        (
+            "raffi",
+            "raffi",
+            "{\"general\":{\"theme\":\"dark\"}}",
+            "theme: dark",
+        ),
+    ] {
+        let missing = root.join(format!("{name}-missing/nested/config"));
+        fs::create_dir_all(missing.parent().unwrap()).expect("create missing config parent");
+        let created = run(&[
+            "apply",
+            component,
+            "--data",
+            data,
+            "--config",
+            missing.to_str().unwrap(),
+        ]);
+        assert!(
+            created.status.success(),
+            "{name} missing: {}",
+            stderr(&created)
+        );
+        let rendered = fs::read_to_string(&missing).expect("read created config");
+        assert!(rendered.contains(marker), "{name}: {rendered}");
+        let validate = run(&["validate", component, "--config", missing.to_str().unwrap()]);
+        assert!(
+            validate.status.success(),
+            "{name} validate: {}",
+            stderr(&validate)
+        );
+
+        let empty = temp_config(&format!("{name}-empty"), b"");
+        let repaired = run(&[
+            "apply",
+            component,
+            "--data",
+            data,
+            "--config",
+            empty.to_str().unwrap(),
+        ]);
+        assert!(
+            repaired.status.success(),
+            "{name} empty: {}",
+            stderr(&repaired)
+        );
+        let rendered = fs::read_to_string(&empty).expect("read repaired config");
+        assert!(rendered.contains(marker), "{name} empty: {rendered}");
+        let validate = run(&["validate", component, "--config", empty.to_str().unwrap()]);
+        assert!(
+            validate.status.success(),
+            "{name} empty validate: {}",
+            stderr(&validate)
+        );
+    }
+
+    let raffi_set = root.join("raffi-set/missing.yaml");
+    let set = run(&[
+        "set",
+        "raffi",
+        "--path",
+        "general.theme",
+        "--value",
+        "\"dark\"",
+        "--config",
+        raffi_set.to_str().unwrap(),
+    ]);
+    assert!(set.status.success(), "{}", stderr(&set));
+    assert!(
+        fs::read_to_string(&raffi_set)
+            .expect("read set raffi")
+            .contains("theme: dark")
+    );
+    let validate = run(&["validate", "raffi", "--config", raffi_set.to_str().unwrap()]);
+    assert!(validate.status.success(), "{}", stderr(&validate));
+
+    let regreet_item = root.join("regreet-item/missing.toml");
+    fs::create_dir_all(regreet_item.parent().unwrap()).expect("create regreet item parent");
+    let add_env = run_item(
+        "regreet",
+        "env",
+        "add",
+        &["--key", "FOO", "--data", "{\"value\":\"bar\"}"],
+        &regreet_item,
+    );
+    assert!(add_env.status.success(), "{}", stderr(&add_env));
+    assert!(fs::read_to_string(&regreet_item).unwrap().contains("FOO"));
+
+    let raffi_item = root.join("raffi-item/missing.yaml");
+    let add_search = run_item(
+        "raffi",
+        "web-search",
+        "add",
+        &[
+            "--data",
+            "{\"name\":\"DDG\",\"keyword\":\"ddg\",\"url\":\"https://duckduckgo.com/?q={query}\"}",
+        ],
+        &raffi_item,
+    );
+    assert!(add_search.status.success(), "{}", stderr(&add_search));
+    assert!(fs::read_to_string(&raffi_item).unwrap().contains("DDG"));
+
+    let invalid_greetd = root.join("invalid-greetd/config.toml");
+    fs::create_dir_all(invalid_greetd.parent().unwrap()).expect("create invalid greetd parent");
+    let invalid = run(&[
+        "apply",
+        "greetd",
+        "--data",
+        "{\"default_session\":{\"command\":\"agreety\"}}",
+        "--config",
+        invalid_greetd.to_str().unwrap(),
+    ]);
+    assert!(!invalid.status.success());
+    assert!(
+        !invalid_greetd.exists(),
+        "invalid greetd config was written"
+    );
+
+    let invalid_regreet = root.join("invalid-regreet/config.toml");
+    fs::create_dir_all(invalid_regreet.parent().unwrap()).expect("create invalid regreet parent");
+    let invalid = run(&[
+        "apply",
+        "regreet",
+        "--data",
+        "{}",
+        "--config",
+        invalid_regreet.to_str().unwrap(),
+    ]);
+    assert!(!invalid.status.success());
+    assert!(
+        !invalid_regreet.exists(),
+        "empty ReGreet config was written"
+    );
+}
+
+#[test]
+fn greetd_and_regreet_apply_create_missing_parents_under_writable_home() {
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("cli-missing-parent-home")
+        .join(std::process::id().to_string());
+    let _ = fs::remove_dir_all(&root);
+    let home = root.join("home");
+    fs::create_dir_all(&home).expect("create writable home");
+
+    let greetd = home.join("new/nested/greetd/config.toml");
+    let output = run_with_home(
+        &[
+            "apply",
+            "greetd",
+            "--data",
+            "{\"terminal\":{\"vt\":1},\"default_session\":{\"command\":\"agreety --cmd /bin/sh\"}}",
+            "--config",
+            greetd.to_str().unwrap(),
+        ],
+        &home,
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(greetd.is_file(), "greetd config was not created");
+    assert!(
+        fs::read_to_string(&greetd)
+            .expect("read greetd")
+            .contains("agreety --cmd /bin/sh")
+    );
+
+    let regreet = home.join("new/nested/regreet/regreet.toml");
+    let output = run_with_home(
+        &[
+            "apply",
+            "regreet",
+            "--data",
+            "{\"skip_selection\":true}",
+            "--config",
+            regreet.to_str().unwrap(),
+        ],
+        &home,
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(regreet.is_file(), "regreet config was not created");
+    assert!(
+        fs::read_to_string(&regreet)
+            .expect("read regreet")
+            .contains("skip_selection = true")
+    );
 }
 
 #[test]
@@ -5075,6 +5921,91 @@ input {
 }
 
 #[test]
+fn niri_switch_event_items_cover_lid_close_and_tablet_modes() {
+    use desktop_settings_model::niri::NiriConfig;
+
+    let source = b"switch-events {\n    lid-open {\n        spawn \"echo\" \"open\"\n    }\n}\n";
+    for (kind, kdl_name) in [
+        ("switch-lid-close", "lid-close"),
+        ("switch-tablet-mode-on", "tablet-mode-on"),
+        ("switch-tablet-mode-off", "tablet-mode-off"),
+    ] {
+        let path = temp_config(&format!("niri-{kind}"), source);
+        let check = |expected: Option<&[&str]>, path: &Path| {
+            let config =
+                NiriConfig::parse(fs::read_to_string(path).expect("read switch event config"))
+                    .expect("parse switch event config");
+            let events = &config.values().switch_events;
+            assert_eq!(
+                events.lid_open,
+                Some(vec!["echo".to_owned(), "open".to_owned()]),
+                "{kind}: sibling changed"
+            );
+            let actual = match kind {
+                "switch-lid-close" => &events.lid_close,
+                "switch-tablet-mode-on" => &events.tablet_mode_on,
+                "switch-tablet-mode-off" => &events.tablet_mode_off,
+                _ => unreachable!(),
+            };
+            let expected = expected.map(|items| {
+                items
+                    .iter()
+                    .map(|item| (*item).to_owned())
+                    .collect::<Vec<_>>()
+            });
+            assert_eq!(actual, &expected, "{kind}");
+            let other = match kind {
+                "switch-lid-close" => (&events.tablet_mode_on, &events.tablet_mode_off),
+                "switch-tablet-mode-on" => (&events.lid_close, &events.tablet_mode_off),
+                "switch-tablet-mode-off" => (&events.lid_close, &events.tablet_mode_on),
+                _ => unreachable!(),
+            };
+            assert!(other.0.is_none(), "{kind}");
+            assert!(other.1.is_none(), "{kind}");
+        };
+
+        let add_cmd = run_item("niri", kind, "add", &["--data", "\"cmd\""], &path);
+        assert!(add_cmd.status.success(), "{kind}: {}", stderr(&add_cmd));
+        let add_arg = run_item("niri", kind, "add", &["--data", "\"arg\""], &path);
+        assert!(add_arg.status.success(), "{kind}: {}", stderr(&add_arg));
+        check(Some(&["cmd", "arg"]), &path);
+        let rendered = fs::read_to_string(&path).expect("read after add");
+        assert!(rendered.contains(kdl_name), "{kind}: {rendered}");
+
+        let update = run_item(
+            "niri",
+            kind,
+            "update",
+            &["--index", "1", "--data", "\"changed\""],
+            &path,
+        );
+        assert!(update.status.success(), "{kind}: {}", stderr(&update));
+        check(Some(&["cmd", "changed"]), &path);
+
+        let moved = run_item("niri", kind, "move", &["--index", "0", "--to", "1"], &path);
+        assert!(moved.status.success(), "{kind}: {}", stderr(&moved));
+        check(Some(&["changed", "cmd"]), &path);
+
+        let delete_first = run_item("niri", kind, "delete", &["--index", "0"], &path);
+        assert!(
+            delete_first.status.success(),
+            "{kind}: {}",
+            stderr(&delete_first)
+        );
+        check(Some(&["cmd"]), &path);
+        let delete_last = run_item("niri", kind, "delete", &["--index", "0"], &path);
+        assert!(
+            delete_last.status.success(),
+            "{kind}: {}",
+            stderr(&delete_last)
+        );
+        check(None, &path);
+        let rendered = fs::read_to_string(&path).expect("read after delete");
+        assert!(!rendered.contains(kdl_name), "{kind}: {rendered}");
+    }
+}
+
+#[test]
 fn niri_cli_rejects_invalid_new_values_and_missing_match() {
     let path = temp_config("niri-invalid-new", b"layout {\n    gaps 8\n}\n");
     for (key, value) in [
@@ -5611,10 +6542,6 @@ fn veila_named_list_adds_require_identity_and_blobs_stay_indexed() {
     for (kind, data) in [
         ("background-outputs", "{\"path\":\"/x.png\"}"),
         ("background-outputs", "{\"name\":\"\",\"path\":\"/x.png\"}"),
-        ("visuals-backdrop", "{\"enabled\":true}"),
-        ("visuals-backdrop", "{\"name\":\"\",\"enabled\":true}"),
-        ("visuals-layer", "{\"kind\":\"icon\"}"),
-        ("visuals-layer", "{\"name\":\"  \",\"kind\":\"icon\"}"),
     ] {
         let output = run_item("veila", kind, "add", &["--data", data], &path);
         assert_eq!(output.status.code(), Some(2), "accepted {kind} {data}");
@@ -5651,6 +6578,30 @@ fn veila_named_list_adds_require_identity_and_blobs_stay_indexed() {
         &path,
     );
     assert!(output.status.success(), "{}", stderr(&output));
+    let unnamed_backdrop = run_item(
+        "veila",
+        "visuals-backdrop",
+        "add",
+        &["--data", "{\"enabled\":true}"],
+        &path,
+    );
+    assert!(
+        unnamed_backdrop.status.success(),
+        "{}",
+        stderr(&unnamed_backdrop)
+    );
+    let update_backdrop = run_item(
+        "veila",
+        "visuals-backdrop",
+        "update",
+        &["--index", "1", "--data", "{\"blur_strength\":12}"],
+        &path,
+    );
+    assert!(
+        update_backdrop.status.success(),
+        "{}",
+        stderr(&update_backdrop)
+    );
     let output = run_item(
         "veila",
         "visuals-layer",
@@ -5659,6 +6610,44 @@ fn veila_named_list_adds_require_identity_and_blobs_stay_indexed() {
         &path,
     );
     assert!(output.status.success(), "{}", stderr(&output));
+    let unnamed_layer = run_item(
+        "veila",
+        "visuals-layer",
+        "add",
+        &["--data", "{\"kind\":\"icon\",\"z\":3}"],
+        &path,
+    );
+    assert!(unnamed_layer.status.success(), "{}", stderr(&unnamed_layer));
+    let update_layer = run_item(
+        "veila",
+        "visuals-layer",
+        "update",
+        &["--index", "1", "--data", "{\"font_size\":22}"],
+        &path,
+    );
+    assert!(update_layer.status.success(), "{}", stderr(&update_layer));
+    let rendered = fs::read_to_string(&path).expect("read unnamed rows");
+    assert!(rendered.contains("blur_strength = 12"), "{rendered}");
+    assert!(rendered.contains("font_size = 22"), "{rendered}");
+    let delete_backdrop = run_item(
+        "veila",
+        "visuals-backdrop",
+        "delete",
+        &["--index", "1"],
+        &path,
+    );
+    assert!(
+        delete_backdrop.status.success(),
+        "{}",
+        stderr(&delete_backdrop)
+    );
+    let delete_layer = run_item("veila", "visuals-layer", "delete", &["--index", "1"], &path);
+    assert!(delete_layer.status.success(), "{}", stderr(&delete_layer));
+    let rendered = fs::read_to_string(&path).expect("read after unnamed delete");
+    assert_eq!(rendered.matches("[[visuals.backdrop]]").count(), 1);
+    assert_eq!(rendered.matches("[[visuals.layer]]").count(), 1);
+    assert!(!rendered.contains("blur_strength = 12"), "{rendered}");
+    assert!(!rendered.contains("font_size = 22"), "{rendered}");
 }
 
 #[test]
@@ -6186,6 +7175,20 @@ fn stasis_profile_rename_preserves_body_comments_and_unknowns() {
     assert_eq!(duplicate.status.code(), Some(2));
     assert!(stderr(&duplicate).contains("work already exists"));
     assert_eq!(fs::read(&path).expect("read after duplicate"), before);
+    let ghost = run_item(
+        "stasis",
+        "profiles",
+        "rename",
+        &["--key", "ghost", "--data", "\"ghost\""],
+        &path,
+    );
+    assert_eq!(ghost.status.code(), Some(2));
+    assert!(
+        stderr(&ghost).contains("ghost not found"),
+        "{}",
+        stderr(&ghost)
+    );
+    assert_eq!(fs::read(&path).expect("read after ghost rename"), before);
 }
 
 #[test]
@@ -7540,13 +8543,11 @@ fn theming_case(name: &str) -> (PathBuf, PathBuf) {
 }
 
 fn run_theming(args: &[&str], home: &std::path::Path) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_dsctl"))
+    isolated_command(env!("CARGO_BIN_EXE_dsctl"))
         .args(args)
         .env("PATH", fake_bin())
         .env("HOME", home)
         .env("XDG_CONFIG_HOME", home.join(".config"))
-        .env_remove("WEZTERM_CONFIG_FILE")
-        .env_remove("LC_ALL")
         .env("LC_MESSAGES", "en-US")
         .env("LANG", "en-US")
         .output()
@@ -7555,6 +8556,91 @@ fn run_theming(args: &[&str], home: &std::path::Path) -> Output {
 
 fn json_output(output: &Output) -> serde_json::Value {
     serde_json::from_slice(&output.stdout).expect("parse JSON output")
+}
+
+#[test]
+fn xdg_roots_outside_home_receive_cli_theming_writes() {
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("cli-xdg-outside-home")
+        .join(std::process::id().to_string());
+    let _ = fs::remove_dir_all(&root);
+    let home = root.join("home");
+    let config_home = root.join("xdg-config");
+    let data_home = root.join("xdg-data");
+    fs::create_dir_all(&home).expect("create home");
+    for dir in [
+        "ashell",
+        "qt5ct",
+        "qt6ct",
+        "VSCodium/User",
+        "alacritty",
+        "kitty",
+        "ghostty",
+        "foot",
+        "wezterm",
+        "cava",
+        "galculator",
+        "xdg-desktop-portal",
+    ] {
+        fs::create_dir_all(config_home.join(dir)).expect("create xdg config dir");
+    }
+    for dir in ["color-schemes", "konsole"] {
+        fs::create_dir_all(data_home.join(dir)).expect("create xdg data dir");
+    }
+    let config = config_home.join("ashell/config.toml");
+    fs::copy(
+        fixture("desktop-settings-core/fixtures/ashell-appearance-simple.toml"),
+        &config,
+    )
+    .expect("copy theming fixture");
+    fs::write(config_home.join("VSCodium/User/settings.json"), "{}\n")
+        .expect("write vscodium settings");
+
+    let output = isolated_command(env!("CARGO_BIN_EXE_dsctl"))
+        .args([
+            "theming",
+            "apply",
+            "--json",
+            "--config",
+            config.to_str().unwrap(),
+        ])
+        .env("PATH", fake_bin())
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", &config_home)
+        .env("XDG_DATA_HOME", &data_home)
+        .env("LC_MESSAGES", "en-US")
+        .env("LANG", "en-US")
+        .output()
+        .expect("run dsctl theming with outside xdg roots");
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(
+        config_home.join("gtk-3.0/settings.ini").is_file(),
+        "gtk config not written under XDG_CONFIG_HOME"
+    );
+    assert!(
+        config_home.join("wezterm/wezterm.lua").is_file(),
+        "wezterm config not written under XDG_CONFIG_HOME"
+    );
+    assert!(
+        data_home
+            .join("color-schemes/desktop-settings-ashell.colors")
+            .is_file(),
+        "KDE color scheme not written under XDG_DATA_HOME"
+    );
+    assert!(
+        data_home
+            .join("konsole/desktop-settings.colorscheme")
+            .is_file(),
+        "Konsole scheme not written under XDG_DATA_HOME"
+    );
+    assert!(
+        !home.join(".config").exists(),
+        "theming wrote under HOME/.config instead of XDG_CONFIG_HOME"
+    );
+    assert!(
+        !home.join(".local/share").exists(),
+        "theming wrote under HOME/.local/share instead of XDG_DATA_HOME"
+    );
 }
 
 #[test]
@@ -7785,6 +8871,20 @@ fn theming_apply_show_minimize_toggle_changes_decorations() {
         &home,
     );
     assert_eq!(json_output(&status)["show_minimize"], false);
+
+    let preserved = run_theming(&["theming", "apply", "--config", config_arg], &home);
+    assert!(preserved.status.success(), "{}", stderr(&preserved));
+    let status = run_theming(
+        &["theming", "status", "--json", "--config", config_arg],
+        &home,
+    );
+    assert_eq!(json_output(&status)["show_minimize"], false);
+    let gtk3_preserved = fs::read_to_string(&gtk3).expect("read gtk3 preserved");
+    assert!(
+        gtk3_preserved.contains("gtk-decoration-layout=:maximize,close"),
+        "{gtk3_preserved}"
+    );
+    assert!(!gtk3_preserved.contains(":minimize"));
 
     let alias_on = run_theming(
         &[
@@ -8075,6 +9175,589 @@ fn show_and_theming_fail_closed_without_component_or_validator() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn show_item_and_theming_fail_closed_when_component_is_missing_with_validator_present() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("cli-missing-component-validator")
+        .join(std::process::id().to_string());
+    let _ = fs::remove_dir_all(&root);
+    let home = root.join("home");
+    fs::create_dir_all(&home).expect("create home");
+    let make_bin = |name: &str, files: &[&str]| -> PathBuf {
+        let directory = root.join(name);
+        fs::create_dir_all(&directory).expect("create validator-only bin");
+        for file in files {
+            let destination = directory.join(file);
+            fs::copy(fake_bin().join(file), &destination).expect("copy fake validator");
+            fs::set_permissions(&destination, fs::Permissions::from_mode(0o755))
+                .expect("chmod fake validator");
+        }
+        directory
+    };
+    let run_path = |args: &[&str], path: &Path| -> Output {
+        isolated_command(env!("CARGO_BIN_EXE_dsctl"))
+            .args(args)
+            .env("PATH", path)
+            .env("HOME", &home)
+            .env("XDG_CONFIG_HOME", home.join(".config"))
+            .env("LC_MESSAGES", "en-US")
+            .env("LANG", "en-US")
+            .output()
+            .expect("run dsctl with validator only")
+    };
+
+    let ashell_bin = make_bin("only-ashell-validate", &["ashell-validate"]);
+    let ashell = temp_config("missing-component-ashell", b"position = \"Top\"\n");
+    let ashell_arg = ashell.to_str().unwrap();
+    for args in [
+        vec!["show", "ashell", "--config", ashell_arg],
+        vec![
+            "item",
+            "ashell",
+            "custom-modules",
+            "add",
+            "--data",
+            "{\"name\":\"x\"}",
+            "--config",
+            ashell_arg,
+        ],
+        vec!["theming", "status", "--config", ashell_arg],
+        vec!["theming", "show", "--config", ashell_arg],
+        vec!["theming", "apply", "--config", ashell_arg],
+    ] {
+        let output = run_path(&args, &ashell_bin);
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "{args:?}: {}",
+            stderr(&output)
+        );
+        assert!(
+            stderr(&output).contains("ashell not found on PATH"),
+            "{args:?}: {}",
+            stderr(&output)
+        );
+    }
+
+    let veila_bin = make_bin("only-veila-validate", &["veila-validate"]);
+    let veila = temp_config("missing-component-veila", b"theme = \"normandy\"\n");
+    let veila_arg = veila.to_str().unwrap();
+    for args in [
+        vec!["show", "veila", "--config", veila_arg],
+        vec![
+            "item",
+            "veila",
+            "background-outputs",
+            "add",
+            "--data",
+            "{\"name\":\"eDP-1\",\"path\":\"/x.png\"}",
+            "--config",
+            veila_arg,
+        ],
+    ] {
+        let output = run_path(&args, &veila_bin);
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "{args:?}: {}",
+            stderr(&output)
+        );
+        assert!(
+            stderr(&output).contains("veila not found on PATH"),
+            "{args:?}: {}",
+            stderr(&output)
+        );
+    }
+
+    let stasis_bin = make_bin("only-stasis-validate", &["stasis-validate"]);
+    let stasis = temp_config(
+        "missing-component-stasis",
+        b"default:\n  monitor_games true\nend\n",
+    );
+    let stasis_arg = stasis.to_str().unwrap();
+    for args in [
+        vec!["show", "stasis", "--config", stasis_arg],
+        vec![
+            "item",
+            "stasis",
+            "game-blacklist",
+            "add",
+            "--data",
+            "\"chess\"",
+            "--config",
+            stasis_arg,
+        ],
+    ] {
+        let output = run_path(&args, &stasis_bin);
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "{args:?}: {}",
+            stderr(&output)
+        );
+        assert!(
+            stderr(&output).contains("stasis not found on PATH"),
+            "{args:?}: {}",
+            stderr(&output)
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn mutating_and_validation_commands_fail_closed_without_component_or_validator() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("cli-fail-closed-commands")
+        .join(std::process::id().to_string());
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).expect("create fail-closed root");
+    let home = root.join("home");
+    fs::create_dir_all(&home).expect("create fail-closed home");
+
+    let make_bin = |name: &str, files: &[&str]| -> PathBuf {
+        let directory = root.join(name);
+        let _ = fs::remove_dir_all(&directory);
+        fs::create_dir_all(&directory).expect("create partial bin");
+        for file in files {
+            let destination = directory.join(file);
+            fs::copy(fake_bin().join(file), &destination).expect("copy fake binary");
+            fs::set_permissions(&destination, fs::Permissions::from_mode(0o755))
+                .expect("chmod fake binary");
+        }
+        directory
+    };
+    let run_path = |args: &[&str], path: &Path| -> Output {
+        Command::new(env!("CARGO_BIN_EXE_dsctl"))
+            .args(args)
+            .env("PATH", path)
+            .env("HOME", &home)
+            .env("XDG_CONFIG_HOME", home.join(".config"))
+            .env_remove("LC_ALL")
+            .env("LC_MESSAGES", "en-US")
+            .env("LANG", "en-US")
+            .output()
+            .expect("run dsctl fail-closed command")
+    };
+
+    let ashell = temp_config("fail-closed-ashell", b"position = \"Top\"\n");
+    let ashell_arg = ashell.to_str().unwrap();
+    let ashell_before = fs::read(&ashell).expect("read ashell");
+    let only_ashell = make_bin("only-ashell", &["ashell"]);
+    for args in [
+        vec!["validate", "ashell", "--config", ashell_arg],
+        vec![
+            "set",
+            "ashell",
+            "--path",
+            "position",
+            "--value",
+            "\"Bottom\"",
+            "--config",
+            ashell_arg,
+        ],
+        vec![
+            "item",
+            "ashell",
+            "custom-modules",
+            "add",
+            "--data",
+            "{\"name\":\"x\"}",
+            "--config",
+            ashell_arg,
+        ],
+        vec![
+            "apply",
+            "ashell",
+            "--data",
+            "{\"position\":\"Bottom\"}",
+            "--config",
+            ashell_arg,
+        ],
+        vec!["reset", "ashell", "--config", ashell_arg],
+    ] {
+        let output = run_path(&args, &only_ashell);
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "{args:?}: {}",
+            stderr(&output)
+        );
+        assert!(
+            stderr(&output).contains("ashell-validate not found on PATH"),
+            "{args:?}: {}",
+            stderr(&output)
+        );
+    }
+    assert_eq!(fs::read(&ashell).expect("read ashell after"), ashell_before);
+    let only_ashell_validator = make_bin("only-ashell-validate", &["ashell-validate"]);
+    for args in [
+        vec!["validate", "ashell", "--config", ashell_arg],
+        vec![
+            "set",
+            "ashell",
+            "--path",
+            "position",
+            "--value",
+            "\"Bottom\"",
+            "--config",
+            ashell_arg,
+        ],
+        vec![
+            "apply",
+            "ashell",
+            "--data",
+            "{\"position\":\"Bottom\"}",
+            "--config",
+            ashell_arg,
+        ],
+        vec!["reset", "ashell", "--config", ashell_arg],
+    ] {
+        let output = run_path(&args, &only_ashell_validator);
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert!(
+            stderr(&output).contains("ashell not found on PATH"),
+            "{args:?}: {}",
+            stderr(&output)
+        );
+    }
+
+    let empty = make_bin("empty", &[]);
+    let niri = temp_config("fail-closed-niri", b"layout {\n    gaps 8\n}\n");
+    let niri_arg = niri.to_str().unwrap();
+    let niri_before = fs::read(&niri).expect("read niri");
+    for args in [
+        vec!["validate", "niri", "--config", niri_arg],
+        vec![
+            "set",
+            "niri",
+            "--path",
+            "layout.gaps",
+            "--value",
+            "20",
+            "--config",
+            niri_arg,
+        ],
+        vec![
+            "item",
+            "niri",
+            "outputs",
+            "add",
+            "--data",
+            "{\"name\":\"DP-1\"}",
+            "--config",
+            niri_arg,
+        ],
+        vec![
+            "apply",
+            "niri",
+            "--data",
+            "{\"layout_gaps\":20}",
+            "--config",
+            niri_arg,
+        ],
+    ] {
+        let output = run_path(&args, &empty);
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert!(
+            stderr(&output).contains("niri not found on PATH"),
+            "{args:?}: {}",
+            stderr(&output)
+        );
+    }
+    assert_eq!(fs::read(&niri).expect("read niri after"), niri_before);
+
+    let veila = temp_config("fail-closed-veila", b"theme = \"normandy\"\n");
+    let veila_arg = veila.to_str().unwrap();
+    let veila_before = fs::read(&veila).expect("read veila");
+    let only_veila = make_bin("only-veila", &["veila"]);
+    for args in [
+        vec!["validate", "veila", "--config", veila_arg],
+        vec![
+            "set",
+            "veila",
+            "--path",
+            "theme",
+            "--value",
+            "\"catppuccin\"",
+            "--config",
+            veila_arg,
+        ],
+        vec![
+            "item",
+            "veila",
+            "background-outputs",
+            "add",
+            "--data",
+            "{\"name\":\"eDP-1\",\"path\":\"/x.png\"}",
+            "--config",
+            veila_arg,
+        ],
+        vec![
+            "apply",
+            "veila",
+            "--data",
+            "{\"theme\":\"catppuccin\"}",
+            "--config",
+            veila_arg,
+        ],
+    ] {
+        let output = run_path(&args, &only_veila);
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert!(
+            stderr(&output).contains("veila-validate not found on PATH"),
+            "{args:?}: {}",
+            stderr(&output)
+        );
+    }
+    assert_eq!(fs::read(&veila).expect("read veila after"), veila_before);
+    let only_veila_validator = make_bin("only-veila-validate", &["veila-validate"]);
+    for args in [
+        vec!["validate", "veila", "--config", veila_arg],
+        vec![
+            "set",
+            "veila",
+            "--path",
+            "theme",
+            "--value",
+            "\"catppuccin\"",
+            "--config",
+            veila_arg,
+        ],
+        vec![
+            "apply",
+            "veila",
+            "--data",
+            "{\"theme\":\"catppuccin\"}",
+            "--config",
+            veila_arg,
+        ],
+    ] {
+        let output = run_path(&args, &only_veila_validator);
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert!(
+            stderr(&output).contains("veila not found on PATH"),
+            "{args:?}: {}",
+            stderr(&output)
+        );
+    }
+
+    let stasis = temp_config(
+        "fail-closed-stasis",
+        b"default:\n  monitor_games true\nend\n",
+    );
+    let stasis_arg = stasis.to_str().unwrap();
+    let stasis_before = fs::read(&stasis).expect("read stasis");
+    let only_stasis = make_bin("only-stasis", &["stasis"]);
+    for args in [
+        vec!["validate", "stasis", "--config", stasis_arg],
+        vec![
+            "set",
+            "stasis",
+            "--path",
+            "default.monitor_games",
+            "--value",
+            "false",
+            "--config",
+            stasis_arg,
+        ],
+        vec![
+            "item",
+            "stasis",
+            "game-blacklist",
+            "add",
+            "--data",
+            "\"chess\"",
+            "--config",
+            stasis_arg,
+        ],
+        vec![
+            "apply",
+            "stasis",
+            "--data",
+            "{\"default\":{\"monitor_games\":false}}",
+            "--config",
+            stasis_arg,
+        ],
+    ] {
+        let output = run_path(&args, &only_stasis);
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert!(
+            stderr(&output).contains("stasis-validate not found on PATH"),
+            "{args:?}: {}",
+            stderr(&output)
+        );
+    }
+    assert_eq!(fs::read(&stasis).expect("read stasis after"), stasis_before);
+    let only_stasis_validator = make_bin("only-stasis-validate", &["stasis-validate"]);
+    for args in [
+        vec!["validate", "stasis", "--config", stasis_arg],
+        vec![
+            "set",
+            "stasis",
+            "--path",
+            "default.monitor_games",
+            "--value",
+            "false",
+            "--config",
+            stasis_arg,
+        ],
+        vec![
+            "apply",
+            "stasis",
+            "--data",
+            "{\"default\":{\"monitor_games\":false}}",
+            "--config",
+            stasis_arg,
+        ],
+    ] {
+        let output = run_path(&args, &only_stasis_validator);
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert!(
+            stderr(&output).contains("stasis not found on PATH"),
+            "{args:?}: {}",
+            stderr(&output)
+        );
+    }
+
+    let greetd = temp_config(
+        "fail-closed-greetd",
+        b"[terminal]\nvt = 1\n\n[default_session]\ncommand = \"agreety --cmd /bin/sh\"\n",
+    );
+    let greetd_arg = greetd.to_str().unwrap();
+    let greetd_before = fs::read(&greetd).expect("read greetd");
+    for args in [
+        vec!["show", "greetd", "--config", greetd_arg],
+        vec!["validate", "greetd", "--config", greetd_arg],
+        vec![
+            "set",
+            "greetd",
+            "--path",
+            "default_session.user",
+            "--value",
+            "\"nobody\"",
+            "--config",
+            greetd_arg,
+        ],
+        vec![
+            "apply",
+            "greetd",
+            "--data",
+            "{\"default_session\":{\"user\":\"nobody\"}}",
+            "--config",
+            greetd_arg,
+        ],
+    ] {
+        let output = run_path(&args, &empty);
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert!(
+            stderr(&output).contains("greetd not found on PATH"),
+            "{args:?}: {}",
+            stderr(&output)
+        );
+    }
+    assert_eq!(fs::read(&greetd).expect("read greetd after"), greetd_before);
+
+    let regreet = temp_config("fail-closed-regreet", b"[env]\nFOO = \"bar\"\n");
+    let regreet_arg = regreet.to_str().unwrap();
+    let regreet_before = fs::read(&regreet).expect("read regreet");
+    for args in [
+        vec!["show", "regreet", "--config", regreet_arg],
+        vec!["validate", "regreet", "--config", regreet_arg],
+        vec![
+            "set",
+            "regreet",
+            "--path",
+            "background.fit",
+            "--value",
+            "\"Cover\"",
+            "--config",
+            regreet_arg,
+        ],
+        vec![
+            "item",
+            "regreet",
+            "env",
+            "add",
+            "--key",
+            "SHELL",
+            "--data",
+            "{\"value\":\"/bin/sh\"}",
+            "--config",
+            regreet_arg,
+        ],
+        vec![
+            "apply",
+            "regreet",
+            "--data",
+            "{\"skip_selection\":true}",
+            "--config",
+            regreet_arg,
+        ],
+    ] {
+        let output = run_path(&args, &empty);
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert!(
+            stderr(&output).contains("regreet not found on PATH"),
+            "{args:?}: {}",
+            stderr(&output)
+        );
+    }
+    assert_eq!(
+        fs::read(&regreet).expect("read regreet after"),
+        regreet_before
+    );
+
+    let raffi = temp_config("fail-closed-raffi", b"general:\n  theme: dark\n");
+    let raffi_arg = raffi.to_str().unwrap();
+    let raffi_before = fs::read(&raffi).expect("read raffi");
+    for args in [
+        vec!["show", "raffi", "--config", raffi_arg],
+        vec!["validate", "raffi", "--config", raffi_arg],
+        vec![
+            "set",
+            "raffi",
+            "--path",
+            "general.theme",
+            "--value",
+            "\"light\"",
+            "--config",
+            raffi_arg,
+        ],
+        vec![
+            "item",
+            "raffi",
+            "web-search",
+            "add",
+            "--data",
+            "{\"name\":\"DDG\",\"keyword\":\"ddg\",\"url\":\"https://duckduckgo.com/?q={query}\"}",
+            "--config",
+            raffi_arg,
+        ],
+        vec![
+            "apply",
+            "raffi",
+            "--data",
+            "{\"general\":{\"theme\":\"light\"}}",
+            "--config",
+            raffi_arg,
+        ],
+    ] {
+        let output = run_path(&args, &empty);
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert!(
+            stderr(&output).contains("raffi not found on PATH"),
+            "{args:?}: {}",
+            stderr(&output)
+        );
+    }
+    assert_eq!(fs::read(&raffi).expect("read raffi after"), raffi_before);
+}
+
 #[test]
 fn theming_commands_expose_cli_gui_parity_and_reject_root_home() {
     let help = run(&["theming", "--help"]);
@@ -8241,12 +9924,11 @@ fn built_validator(name: &str) -> PathBuf {
 fn run_with_path(args: &[&str], path: &str) -> Output {
     let home = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-real-validator-home");
     fs::create_dir_all(&home).expect("create home");
-    Command::new(env!("CARGO_BIN_EXE_dsctl"))
+    isolated_command(env!("CARGO_BIN_EXE_dsctl"))
         .args(args)
         .env("PATH", path)
         .env("HOME", &home)
         .env("XDG_CONFIG_HOME", &home)
-        .env_remove("LC_ALL")
         .env("LC_MESSAGES", "en-US")
         .env("LANG", "en-US")
         .output()
@@ -8429,7 +10111,7 @@ fn settings_fixture(name: &str, source: &str) -> PathBuf {
 fn run_settings(settings: &Path, args: &[&str]) -> Output {
     let home = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-home");
     fs::create_dir_all(&home).expect("create home");
-    let mut command = Command::new(env!("CARGO_BIN_EXE_dsctl"));
+    let mut command = isolated_command(env!("CARGO_BIN_EXE_dsctl"));
     command
         .arg("--settings-config")
         .arg(settings)
@@ -8437,7 +10119,6 @@ fn run_settings(settings: &Path, args: &[&str]) -> Output {
         .env("PATH", fake_bin())
         .env("HOME", &home)
         .env("XDG_CONFIG_HOME", &home)
-        .env_remove("LC_ALL")
         .env("LC_MESSAGES", "en-US")
         .env("LANG", "en-US");
     command.output().expect("run dsctl with settings")

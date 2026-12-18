@@ -319,7 +319,10 @@ impl TempConfig {
             match private::create_dir(&directory) {
                 Ok(()) => {
                     let path = directory.join("config");
-                    private::write_file_unsynced(&path, content).map_err(ValidationError::Temp)?;
+                    if let Err(source) = private::write_file_unsynced(&path, content) {
+                        let _ = fs::remove_dir_all(&directory);
+                        return Err(ValidationError::Temp(source));
+                    }
                     return Ok(Self { directory, path });
                 }
                 Err(source) if source.kind() == io::ErrorKind::AlreadyExists => continue,

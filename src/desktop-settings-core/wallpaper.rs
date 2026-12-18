@@ -86,15 +86,20 @@ pub fn ensure_seed_marker(home: &Path) -> Result<PathBuf, String> {
     {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK);
     }
-    let handle = options.open(&marker).map_err(|error| {
-        if error.raw_os_error() == Some(libc::ELOOP) {
-            format!("refusing symlinked wallpaper marker: {}", marker.display())
-        } else {
-            format!("cannot create {}: {error}", marker.display())
-        }
-    })?;
+    let handle = options
+        .open(&marker)
+        .map_err(|error| match error.raw_os_error() {
+            Some(libc::ELOOP) => {
+                format!("refusing symlinked wallpaper marker: {}", marker.display())
+            }
+            Some(libc::ENXIO) => format!(
+                "wallpaper marker is not a regular file: {}",
+                marker.display()
+            ),
+            _ => format!("cannot create {}: {error}", marker.display()),
+        })?;
     let metadata = handle
         .metadata()
         .map_err(|error| format!("cannot inspect {}: {error}", marker.display()))?;

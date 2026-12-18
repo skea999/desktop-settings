@@ -200,7 +200,8 @@ fn path_resolution_preserves_precedence_and_per_binary_matches() {
     fs::create_dir(second.join("raffi")).expect("create directory named like binary");
 
     let path = env::join_paths([&first, &second]).expect("join PATH");
-    let detection = Detection::from_path_var(path.as_os_str());
+    let settings = dir.join("settings.yaml");
+    let detection = Detection::from_path_var_with_settings(path.as_os_str(), &settings);
 
     assert_eq!(
         detection.binary(Component::Ashell),
@@ -323,9 +324,26 @@ fn feature_flags_disable_available_components_and_load_from_settings_path() {
     fs::write(&invalid, "features:\n  ashell: not-bool\n").expect("write invalid settings");
     let fallback = Detection::from_path_var_with_settings(dir.as_os_str(), &invalid);
     assert!(fallback.system_config_error().is_some());
-    assert_eq!(fallback.system_config, SystemConfig::defaults());
-    assert!(fallback.is_available(Component::Ashell));
+    assert_eq!(fallback.system_config, SystemConfig::disabled());
+    assert!(!fallback.feature_enabled(Feature::Ashell));
+    assert!(!fallback.is_available(Component::Ashell));
     assert!(!fallback.is_available(Component::Awww));
+    assert!(!fallback.is_available(Component::AwwwSession));
+    let reloaded = fallback.reload_settings(&invalid);
+    assert!(reloaded.system_config_error().is_some());
+    assert!(!reloaded.is_available(Component::Ashell));
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+
+        let link = dir.join("link.yaml");
+        symlink(&settings, &link).expect("create settings symlink");
+        let untrusted = Detection::from_path_var_with_settings(dir.as_os_str(), &link);
+        assert!(untrusted.system_config_error().is_some());
+        assert_eq!(untrusted.system_config, SystemConfig::disabled());
+        assert!(!untrusted.is_available(Component::Ashell));
+    }
 
     let missing = dir.join("absent.yaml");
     let defaults = Detection::from_path_var_with_settings(dir.as_os_str(), &missing);
@@ -336,11 +354,72 @@ fn feature_flags_disable_available_components_and_load_from_settings_path() {
 }
 
 #[test]
+fn empty_relative_and_trailing_path_components_are_filtered() {
+    let dir = fixture_dir("path-components");
+    write_executable(&dir.join("ashell"));
+    write_executable(&dir.join("ashell-validate"));
+    let settings = dir.join("absent-settings.yaml");
+
+    for path in ["", ":", ".:", "relative", "relative:"] {
+        assert_eq!(
+            find_executable("ashell", OsStr::new(path)),
+            None,
+            "PATH={path:?}"
+        );
+        let detection = Detection::from_path_var_with_settings(OsStr::new(path), &settings);
+        assert!(detection.ashell.is_none(), "PATH={path:?}");
+        assert!(!detection.is_available(Component::Ashell), "PATH={path:?}");
+    }
+    assert_eq!(find_executable("ashell", OsStr::new(".")), None);
+
+    let trailing = format!("{}:", dir.display());
+    assert_eq!(
+        find_executable("ashell", OsStr::new(&trailing)),
+        Some(dir.join("ashell"))
+    );
+    let detection = Detection::from_path_var_with_settings(OsStr::new(&trailing), &settings);
+    assert_eq!(detection.ashell, Some(dir.join("ashell")));
+
+    let leading = format!(":{}", dir.display());
+    assert_eq!(
+        find_executable("ashell", OsStr::new(&leading)),
+        Some(dir.join("ashell"))
+    );
+
+    fs::remove_dir_all(dir).expect("clean fixture");
+}
+
+#[cfg(unix)]
+#[test]
+fn executable_check_requires_callers_execute_permission() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = fixture_dir("caller-exec");
+    let file = dir.join("ashell");
+    fs::write(&file, b"#!/bin/sh\nexit 0\n").expect("write fixture");
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o001)).expect("chmod other-exec");
+    if rustix::process::geteuid().as_raw() != 0 {
+        assert_eq!(
+            find_executable("ashell", dir.as_os_str()),
+            None,
+            "owner cannot execute a file with only other execute bit"
+        );
+    }
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o100)).expect("chmod owner-exec");
+    assert_eq!(find_executable("ashell", dir.as_os_str()), Some(file));
+    fs::remove_dir_all(dir).expect("clean fixture");
+}
+
+#[test]
 fn non_executable_file_is_ignored() {
     let dir = fixture_dir("mode");
     fs::write(dir.join("ashell"), b"not executable").expect("write file");
+    let settings = dir.join("settings.yaml");
 
-    assert!(!Detection::from_path_var(dir.as_os_str()).is_available(Component::Ashell));
+    assert!(
+        !Detection::from_path_var_with_settings(dir.as_os_str(), &settings)
+            .is_available(Component::Ashell)
+    );
 
     fs::remove_dir_all(dir).expect("clean fixture");
 }

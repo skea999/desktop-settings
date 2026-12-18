@@ -2,6 +2,7 @@
 # Assemble the release tarballs from a release build and git HEAD.
 #
 # Usage: scripts/release-package.sh <version> [target-dir]
+# target-dir defaults to $TARGET or artifacts/target/release.
 set -eu
 umask 022
 
@@ -9,7 +10,7 @@ ROOT=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
 cd "$ROOT" || exit 2
 
 VERSION=${1:?usage: release-package.sh <version> [target-dir]}
-TARGET=${2:-artifacts/target/release}
+TARGET=${2:-${TARGET:-artifacts/target/release}}
 DIST=${DIST_DIR:-dist}
 PACKAGE="desktop-settings-${VERSION}-x86_64-linux"
 SOURCE_PACKAGE="desktop-settings-${VERSION}-source"
@@ -224,4 +225,6 @@ awk -v prefix="$source_prefix" '
 ' "$LIST" || fail "source tarball ownership/mode/export-ignore assertions failed"
 
 rm -rf "$STAGE"
+sh scripts/release-checksums.sh "$DIST" ||
+  fail "aggregate checksum manifest generation failed"
 printf '%s\n' "$PACKAGE"

@@ -2,8 +2,8 @@
 //!
 //! The file maps `features:` to booleans. Unknown keys, comments, ordering, and
 //! top-level customizations are preserved by the line editor. Missing files use
-//! safe defaults; unreadable or malformed files return a clear error while
-//! callers may fall back to defaults and surface the error in Settings.
+//! safe defaults; unreadable or malformed files return a clear error and
+//! detection fails closed while surfacing the error in Settings.
 
 use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
@@ -113,6 +113,16 @@ impl SystemConfig {
         Self { features }
     }
 
+    /// Fail-closed configuration: every known feature is disabled.
+    #[must_use]
+    pub fn disabled() -> Self {
+        let features = Feature::ALL
+            .into_iter()
+            .map(|feature| (feature, false))
+            .collect();
+        Self { features }
+    }
+
     /// Parse and validate a YAML system configuration.
     ///
     /// The root must be a mapping. `features:` must be a mapping when present;
@@ -162,6 +172,7 @@ impl SystemConfig {
                     }
                 }
                 Yaml::Null => {}
+                Yaml::String(value) if is_null_scalar(value) => {}
                 _ => {
                     return Err(SystemConfigError::Parse(
                         "`features` must be a mapping".to_owned(),
@@ -349,6 +360,32 @@ fn read_checked(path: &Path, strict_owner: bool) -> Result<Option<Vec<u8>>, Syst
     Ok(Some(bytes))
 }
 
+fn validate_apply_metadata(path: &Path, metadata: &fs::Metadata) -> Result<(), SystemConfigError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let mode = metadata.mode() & 0o777;
+        if mode & 0o022 != 0 {
+            return Err(SystemConfigError::Writable {
+                path: path.to_path_buf(),
+                mode,
+            });
+        }
+        let strict_owner = path == Path::new(SYSTEM_CONFIG_PATH);
+        if strict_owner && metadata.uid() != 0 {
+            return Err(SystemConfigError::Owner {
+                path: path.to_path_buf(),
+                uid: metadata.uid(),
+            });
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (path, metadata);
+    }
+    Ok(())
+}
+
 fn validate_metadata(
     path: &Path,
     metadata: &fs::Metadata,
@@ -431,17 +468,31 @@ fn edit_feature_source(
         return append_features_block(source, feature, enabled);
     };
     let after = &lines[index].text[colon + 1..];
-    let trimmed = after.trim_start();
+    let (value, comment) = split_inline_comment(after);
+    let trimmed = value.trim();
     if trimmed.starts_with('{') {
         lines[index].text = update_flow_features(&lines[index].text, colon, feature, enabled)?;
         return join_lines(&lines);
     }
-    if !trimmed.is_empty() && !trimmed.starts_with('#') {
-        return Err(SystemConfigError::Update(
-            "`features` uses an unsupported YAML layout".to_owned(),
-        ));
+    if !trimmed.is_empty() {
+        if !is_null_scalar(trimmed) {
+            return Err(SystemConfigError::Update(
+                "`features` uses an unsupported YAML layout".to_owned(),
+            ));
+        }
+        let mut replacement = lines[index].text[..=colon].to_owned();
+        if let Some(comment) = comment {
+            replacement.push(' ');
+            replacement.push_str(comment);
+        }
+        lines[index].text = replacement;
+        return update_block_features(&mut lines, index, feature, enabled);
     }
     update_block_features(&mut lines, index, feature, enabled)
+}
+
+fn is_null_scalar(value: &str) -> bool {
+    matches!(value, "~" | "null" | "Null" | "NULL")
 }
 
 fn update_block_features(
@@ -554,7 +605,7 @@ fn update_flow_features(
     let spans = flow_entry_spans(inner);
     for (start, end) in spans.iter().copied() {
         let entry = &inner[start..end];
-        let Some((_, key, entry_colon)) = parse_mapping_line(entry) else {
+        let Some((_, key, entry_colon)) = parse_flow_mapping_line(entry) else {
             continue;
         };
         if key == feature.key() {
@@ -572,14 +623,26 @@ fn update_flow_features(
     let replacement = if trimmed.is_empty() {
         format!("{}: {}", feature.key(), bool_text(enabled))
     } else {
-        let trailing = &inner[inner.trim_end().len()..];
-        format!(
-            "{}, {}: {}{}",
-            inner.trim_end(),
-            feature.key(),
-            bool_text(enabled),
-            trailing
-        )
+        let content_end = inner.trim_end().len();
+        let content = &inner[..content_end];
+        let trailing = &inner[content_end..];
+        if let Some(content_without_comma) = content.strip_suffix(',') {
+            format!(
+                "{}, {}: {},{}",
+                content_without_comma,
+                feature.key(),
+                bool_text(enabled),
+                trailing
+            )
+        } else {
+            format!(
+                "{}, {}: {}{}",
+                content,
+                feature.key(),
+                bool_text(enabled),
+                trailing
+            )
+        }
     };
     let mut rendered = String::new();
     rendered.push_str(&line[..open + 1]);
@@ -674,6 +737,14 @@ fn flow_entry_spans(inner: &str) -> Vec<(usize, usize)> {
 }
 
 fn parse_mapping_line(text: &str) -> Option<(usize, String, usize)> {
+    parse_mapping_line_with(text, false)
+}
+
+fn parse_flow_mapping_line(text: &str) -> Option<(usize, String, usize)> {
+    parse_mapping_line_with(text, true)
+}
+
+fn parse_mapping_line_with(text: &str, flow: bool) -> Option<(usize, String, usize)> {
     let indent = leading_indent(text);
     let rest = &text[indent..];
     if rest.is_empty()
@@ -709,7 +780,7 @@ fn parse_mapping_line(text: &str) -> Option<(usize, String, usize)> {
             quote = Some(byte);
         } else if byte == b':' {
             let next = bytes.get(index + 1).copied();
-            if next.is_none() || matches!(next, Some(b' ' | b'\t')) {
+            if flow || next.is_none() || matches!(next, Some(b' ' | b'\t')) {
                 let raw_key = rest[..index].trim();
                 if raw_key.is_empty() {
                     return None;
@@ -861,6 +932,14 @@ pub fn apply_system_config(
     proposed: &[u8],
     overwrite: bool,
 ) -> Result<ApplyOutcome, SystemConfigApplyError> {
+    if proposed.len() as u64 > MAX_CONFIG_BYTES {
+        return Err(SystemConfigApplyError::Config(
+            SystemConfigError::TooLarge {
+                path: path.to_path_buf(),
+                size: proposed.len() as u64,
+            },
+        ));
+    }
     let text = std::str::from_utf8(proposed).map_err(|_| {
         SystemConfigApplyError::Config(SystemConfigError::NotUtf8 {
             path: path.to_path_buf(),
@@ -909,6 +988,14 @@ fn apply_direct(
     proposed: &[u8],
     overwrite: bool,
 ) -> Result<ApplyOutcome, SystemConfigApplyError> {
+    if proposed.len() as u64 > MAX_CONFIG_BYTES {
+        return Err(SystemConfigApplyError::Config(
+            SystemConfigError::TooLarge {
+                path: path.to_path_buf(),
+                size: proposed.len() as u64,
+            },
+        ));
+    }
     match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.file_type().is_symlink() => {
             return Err(SystemConfigApplyError::Config(SystemConfigError::Symlink {
@@ -922,7 +1009,7 @@ fn apply_direct(
                 },
             ));
         }
-        Ok(_) => {}
+        Ok(metadata) => validate_apply_metadata(path, &metadata)?,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(source) => {
             return Err(SystemConfigApplyError::Config(SystemConfigError::Io {
@@ -948,9 +1035,9 @@ fn apply_direct(
     }
     let backup = backup::create(&target)?;
     let result = if overwrite {
-        atomic::write(&target, proposed, 0o640)
+        atomic::write_with_parent_mode(&target, proposed, 0o640, 0o755)
     } else {
-        atomic::write_if_unchanged(&target, proposed, 0o640, original)
+        atomic::write_if_unchanged_with_parent_mode(&target, proposed, 0o640, original, 0o755)
     };
     result.map_err(|error| match error {
         atomic::AtomicError::ExternalChange { .. } => SystemConfigApplyError::ExternalChange,

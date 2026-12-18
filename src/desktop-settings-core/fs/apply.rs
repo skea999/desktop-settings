@@ -6,7 +6,7 @@ use crate::validate::{ValidationError, ValidationReport};
 
 use super::atomic::{self, AtomicError};
 use super::backup::{self, BackupError};
-use super::guard::{self, GuardError};
+use super::guard::{self, GuardError, MAX_CONFIG_BYTES};
 
 /// Result of one successful apply.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,9 +31,20 @@ pub fn apply(
     validate: impl FnOnce(&[u8]) -> Result<ValidationReport, ValidationError>,
 ) -> Result<ApplyOutcome, ApplyError> {
     let target = guard::resolve_target(path)?;
+    if proposed.len() as u64 > MAX_CONFIG_BYTES {
+        return Err(ApplyError::Guard(GuardError::TooLarge {
+            path: target,
+            size: proposed.len() as u64,
+        }));
+    }
     let current = guard::read(&target)?;
     if !overwrite && current != original {
         return Err(ApplyError::ExternalChange);
+    }
+
+    let report = validate(proposed)?;
+    if !report.is_valid() {
+        return Err(ApplyError::ValidationRejected(report));
     }
     if proposed == current {
         return Ok(ApplyOutcome {
@@ -41,11 +52,6 @@ pub fn apply(
             backup: None,
             written: 0,
         });
-    }
-
-    let report = validate(proposed)?;
-    if !report.is_valid() {
-        return Err(ApplyError::ValidationRejected(report));
     }
     if !overwrite && guard::changed(&target, original)? {
         return Err(ApplyError::ExternalChange);

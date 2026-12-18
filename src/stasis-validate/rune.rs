@@ -4,10 +4,11 @@
 // schema additions, plus RUNE syntax rules from rune-cfg 0.5.0.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 
 use regex::Regex;
 
-use crate::report::{ValidationIssue, ValidationReport};
+use crate::report::{ValidationIssue, ValidationReport, push_capped};
 
 const GLOBAL_BOOLS: &[&str] = &[
     "enable_loginctl_integration",
@@ -47,12 +48,18 @@ const ACTION_FIELDS: &[&str] = &[
 /// overflow the validator stack.
 const MAX_NESTING_DEPTH: usize = 64;
 
+/// Bound resolved value expansion so shared or repeated references cannot
+/// amplify a small input into a huge in-memory tree.
+const MAX_RESOLVED_NODES: usize = 100_000;
+const MAX_RESOLVED_BYTES: usize = 4 * 1024 * 1024;
+const MAX_RESOLVED_ARRAY_LEN: usize = 4_096;
+
 #[derive(Debug, Clone)]
 enum Value {
     Str(String),
-    Bool,
+    Bool(bool),
     Int(i64),
-    Float,
+    Float(f64),
     Null,
     Regex,
     Array(Vec<Value>),
@@ -391,10 +398,20 @@ fn parse_block(
 }
 
 fn parse_assignment(text: &str, line: usize) -> Result<Assignment, String> {
-    let (key, rest) = split_token(text).map_err(|message| with_line_number(line, message))?;
+    let trimmed = text.trim_start();
+    if trimmed.is_empty() {
+        return Err(format!("line {line}: expected a name"));
+    }
+    let key_end = trimmed
+        .char_indices()
+        .find_map(|(index, ch)| (ch.is_whitespace() || ch == '=').then_some(index))
+        .unwrap_or(trimmed.len());
+    let (key, rest) = trimmed.split_at(key_end);
     if !valid_identifier(key) {
         return Err(format!("line {line}: invalid key `{key}`"));
     }
+    let rest = rest.trim_start();
+    let rest = rest.strip_prefix('=').map_or(rest, str::trim_start);
     let value = parse_value(rest, line)?;
     Ok(Assignment {
         line,
@@ -459,10 +476,6 @@ fn is_schema_key(key: &str) -> bool {
 
 fn with_line(line: &LogicalLine, message: impl AsRef<str>) -> String {
     format!("line {}: {}", line.number, message.as_ref())
-}
-
-fn with_line_number(line: usize, message: impl AsRef<str>) -> String {
-    format!("line {line}: {}", message.as_ref())
 }
 
 fn parse_value(text: &str, line: usize) -> Result<Value, String> {
@@ -612,7 +625,15 @@ impl ValueParser<'_> {
                 Some(',') => {
                     self.bump();
                 }
-                Some(_) => items.push(self.parse_value_at(depth + 1)?),
+                Some(_) => {
+                    if items.len() >= MAX_RESOLVED_ARRAY_LEN {
+                        return Err(format!(
+                            "line {}: array exceeds maximum length {MAX_RESOLVED_ARRAY_LEN}",
+                            self.line
+                        ));
+                    }
+                    items.push(self.parse_value_at(depth + 1)?);
+                }
             }
         }
     }
@@ -620,6 +641,9 @@ impl ValueParser<'_> {
     fn parse_number(&mut self) -> Result<Value, String> {
         let start = self.position;
         let mut seen_dot = false;
+        if self.peek() == Some('-') {
+            self.bump();
+        }
         while let Some(ch) = self.peek() {
             if ch.is_ascii_digit() {
                 self.bump();
@@ -637,39 +661,23 @@ impl ValueParser<'_> {
         if seen_dot {
             token
                 .parse::<f64>()
-                .map(|_| Value::Float)
+                .map(Value::Float)
                 .map_err(|_| format!("line {}: invalid number `{token}`", self.line))
         } else {
-            token
-                .parse::<i64>()
-                .map(Value::Int)
-                .map_err(|_| format!("line {}: integer out of range `{token}`", self.line))
+            match token.parse::<i64>() {
+                Ok(number) => Ok(Value::Int(number)),
+                Err(_) => token
+                    .parse::<f64>()
+                    .map(Value::Float)
+                    .map_err(|_| format!("line {}: invalid number `{token}`", self.line)),
+            }
         }
     }
 
     fn parse_identifier(&mut self) -> Result<Value, String> {
         let start = self.position;
         if self.peek() == Some('$') {
-            self.bump();
-            let mut path = String::from("$");
-            let Some(ch) = self.peek() else {
-                return Err(format!("line {}: incomplete variable reference", self.line));
-            };
-            if !(ch.is_ascii_alphabetic() || ch == '_') {
-                return Err(format!(
-                    "line {}: invalid variable reference after `$`",
-                    self.line
-                ));
-            }
-            while let Some(ch) = self.peek() {
-                if ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.') {
-                    path.push(ch);
-                    self.bump();
-                } else {
-                    break;
-                }
-            }
-            return Ok(Value::Ref(path));
+            return self.parse_dollar_reference();
         }
         while let Some(ch) = self.peek() {
             if ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-') {
@@ -680,7 +688,8 @@ impl ValueParser<'_> {
         }
         let token = &self.input[start..self.position];
         match token {
-            "true" | "false" => Ok(Value::Bool),
+            "true" => Ok(Value::Bool(true)),
+            "false" => Ok(Value::Bool(false)),
             "null" | "Null" | "none" | "None" => Ok(Value::Null),
             "if" | "else" | "elseif" | "else-if" | "endif" | "gather" => Err(format!(
                 "line {}: RUNE `{token}` expressions are not supported in Stasis configs",
@@ -689,17 +698,61 @@ impl ValueParser<'_> {
             _ => Ok(Value::Ref(token.to_owned())),
         }
     }
+
+    fn parse_dollar_reference(&mut self) -> Result<Value, String> {
+        self.bump();
+        let namespace = self.parse_reference_segment("after `$`")?;
+        if !matches!(namespace.as_str(), "env" | "sys" | "runtime" | "var") {
+            return Err(format!(
+                "line {}: unknown namespace `${namespace}`; use `$env`, `$sys`, `$runtime`, or `$var`",
+                self.line
+            ));
+        }
+        let mut path = String::from("$");
+        path.push_str(&namespace);
+        while self.peek() == Some('.') {
+            self.bump();
+            let segment = self.parse_reference_segment("after `.`")?;
+            path.push('.');
+            path.push_str(&segment);
+        }
+        Ok(Value::Ref(path))
+    }
+
+    fn parse_reference_segment(&mut self, context: &str) -> Result<String, String> {
+        let Some(first) = self.peek() else {
+            return Err(format!(
+                "line {}: incomplete variable reference {context}",
+                self.line
+            ));
+        };
+        if !(first.is_ascii_alphabetic() || first == '_') {
+            return Err(format!("line {}: expected identifier {context}", self.line));
+        }
+        let mut segment = String::new();
+        while let Some(ch) = self.peek() {
+            if ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-') {
+                segment.push(ch);
+                self.bump();
+            } else {
+                break;
+            }
+        }
+        Ok(segment)
+    }
 }
 
 fn resolve_document(mut document: Document) -> Result<Document, String> {
-    let globals: BTreeMap<String, Value> = document
-        .globals
-        .iter()
-        .map(|assignment| (normalize_key(&assignment.key), assignment.value.clone()))
-        .collect();
+    let mut globals: BTreeMap<String, Value> = BTreeMap::new();
+    for assignment in &document.globals {
+        globals.insert(normalize_key(&assignment.key), assignment.value.clone());
+    }
+    let mut resolver = Resolver::new(&globals);
     let mut resolved_globals = Vec::with_capacity(document.globals.len());
     for assignment in document.globals {
-        let value = resolve_value(&assignment.value, &globals, &mut BTreeSet::new(), 0)
+        let key = normalize_key(&assignment.key);
+        let value = resolver
+            .resolve_global(&key, 0)
             .map_err(|message| format!("line {}: {message}", assignment.line))?;
         resolved_globals.push(Assignment {
             line: assignment.line,
@@ -710,80 +763,461 @@ fn resolve_document(mut document: Document) -> Result<Document, String> {
     let blocks = document
         .blocks
         .into_iter()
-        .map(|block| resolve_block(block, &globals, 0))
+        .map(|block| resolver.resolve_block(block, 0))
         .collect::<Result<Vec<_>, _>>()?;
     document.globals = resolved_globals;
     document.blocks = blocks;
     Ok(document)
 }
 
-fn resolve_block(
-    block: Block,
-    globals: &BTreeMap<String, Value>,
-    depth: usize,
-) -> Result<Block, String> {
-    if depth >= MAX_NESTING_DEPTH {
-        return Err(format!(
-            "line {}: block nesting exceeds maximum depth {MAX_NESTING_DEPTH}",
-            block.line
-        ));
-    }
-    let entries = block
-        .entries
-        .into_iter()
-        .map(|entry| match entry {
-            Entry::Assign(mut assignment) => {
-                assignment.value =
-                    resolve_value(&assignment.value, globals, &mut BTreeSet::new(), 0)
-                        .map_err(|message| format!("line {}: {message}", assignment.line))?;
-                Ok(Entry::Assign(assignment))
-            }
-            Entry::Block(child) => resolve_block(child, globals, depth + 1).map(Entry::Block),
-        })
-        .collect::<Result<Vec<_>, String>>()?;
-    Ok(Block {
-        name: block.name,
-        line: block.line,
-        entries,
-    })
+#[derive(Default)]
+struct ExpansionBudget {
+    nodes: usize,
+    bytes: usize,
 }
 
-fn resolve_value(
-    value: &Value,
-    globals: &BTreeMap<String, Value>,
-    visiting: &mut BTreeSet<String>,
-    depth: usize,
-) -> Result<Value, String> {
-    if depth >= MAX_NESTING_DEPTH {
+impl ExpansionBudget {
+    fn charge(&mut self, bytes: usize) -> Result<(), String> {
+        self.charge_node()?;
+        self.charge_bytes(bytes)
+    }
+
+    fn charge_node(&mut self) -> Result<(), String> {
+        self.nodes = self.nodes.saturating_add(1);
+        if self.nodes > MAX_RESOLVED_NODES {
+            return Err(format!(
+                "resolved value expansion exceeds maximum of {MAX_RESOLVED_NODES} nodes"
+            ));
+        }
+        Ok(())
+    }
+
+    fn charge_bytes(&mut self, bytes: usize) -> Result<(), String> {
+        self.bytes = self.bytes.saturating_add(bytes);
+        if self.bytes > MAX_RESOLVED_BYTES {
+            return Err(format!(
+                "resolved value expansion exceeds maximum of {MAX_RESOLVED_BYTES} bytes"
+            ));
+        }
+        Ok(())
+    }
+}
+
+struct Resolver<'a> {
+    globals: &'a BTreeMap<String, Value>,
+    resolved: BTreeMap<String, Value>,
+    sys_cache: BTreeMap<String, Result<String, String>>,
+    visiting: BTreeSet<String>,
+    budget: ExpansionBudget,
+}
+
+impl<'a> Resolver<'a> {
+    fn new(globals: &'a BTreeMap<String, Value>) -> Self {
+        Self {
+            globals,
+            resolved: BTreeMap::new(),
+            sys_cache: BTreeMap::new(),
+            visiting: BTreeSet::new(),
+            budget: ExpansionBudget::default(),
+        }
+    }
+
+    fn resolve_global(&mut self, key: &str, depth: usize) -> Result<Value, String> {
+        if depth >= MAX_NESTING_DEPTH {
+            return Err(format!(
+                "value or variable chain exceeds maximum depth {MAX_NESTING_DEPTH}"
+            ));
+        }
+        if let Some(cached) = self.resolved.get(key).cloned() {
+            return self.clone_charged(&cached, 0);
+        }
+        let Some(raw) = self.globals.get(key) else {
+            return Err(format!("unknown variable `{key}`"));
+        };
+        let raw = raw.clone();
+        if !self.visiting.insert(key.to_owned()) {
+            return Err(format!("recursive variable `{key}`"));
+        }
+        let result = self.resolve_value(&raw, depth + 1);
+        self.visiting.remove(key);
+        let value = result?;
+        let cached = self.clone_charged(&value, 0)?;
+        self.resolved.insert(key.to_owned(), cached);
+        Ok(value)
+    }
+
+    fn resolve_block(&mut self, block: Block, depth: usize) -> Result<Block, String> {
+        if depth >= MAX_NESTING_DEPTH {
+            return Err(format!(
+                "line {}: block nesting exceeds maximum depth {MAX_NESTING_DEPTH}",
+                block.line
+            ));
+        }
+        let mut entries = Vec::with_capacity(block.entries.len());
+        for entry in block.entries {
+            match entry {
+                Entry::Assign(mut assignment) => {
+                    assignment.value = self
+                        .resolve_value(&assignment.value, 0)
+                        .map_err(|message| format!("line {}: {message}", assignment.line))?;
+                    entries.push(Entry::Assign(assignment));
+                }
+                Entry::Block(child) => {
+                    entries.push(Entry::Block(self.resolve_block(child, depth + 1)?));
+                }
+            }
+        }
+        Ok(Block {
+            name: block.name,
+            line: block.line,
+            entries,
+        })
+    }
+
+    fn resolve_value(&mut self, value: &Value, depth: usize) -> Result<Value, String> {
+        if depth >= MAX_NESTING_DEPTH {
+            return Err(format!(
+                "value or variable chain exceeds maximum depth {MAX_NESTING_DEPTH}"
+            ));
+        }
+        match value {
+            Value::Ref(name) => self.resolve_reference(name, depth),
+            Value::Str(text) => self.resolve_string(text, depth),
+            Value::Array(items) => {
+                if items.len() > MAX_RESOLVED_ARRAY_LEN {
+                    return Err(format!(
+                        "resolved array exceeds maximum length {MAX_RESOLVED_ARRAY_LEN}"
+                    ));
+                }
+                self.budget.charge(0)?;
+                let mut resolved = Vec::with_capacity(items.len());
+                for item in items {
+                    resolved.push(self.resolve_value(item, depth + 1)?);
+                }
+                Ok(Value::Array(resolved))
+            }
+            Value::Bool(boolean) => {
+                self.budget.charge(0)?;
+                Ok(Value::Bool(*boolean))
+            }
+            Value::Int(number) => {
+                self.budget.charge(0)?;
+                Ok(Value::Int(*number))
+            }
+            Value::Float(number) => {
+                self.budget.charge(0)?;
+                Ok(Value::Float(*number))
+            }
+            Value::Null => {
+                self.budget.charge(0)?;
+                Ok(Value::Null)
+            }
+            Value::Regex => {
+                self.budget.charge(0)?;
+                Ok(Value::Regex)
+            }
+        }
+    }
+
+    fn resolve_reference(&mut self, name: &str, depth: usize) -> Result<Value, String> {
+        let Some(rest) = name.strip_prefix('$') else {
+            return self.resolve_global(&normalize_key(name), depth);
+        };
+        let segments: Vec<&str> = rest.split('.').collect();
+        match segments.first().copied().unwrap_or("") {
+            "env" => self.string_value(resolve_env(&segments)?),
+            "sys" => {
+                let value = self.resolve_sys_cached(&segments)?;
+                self.string_value(value)
+            }
+            "runtime" => self.string_value(resolve_runtime(&segments)?),
+            "var" => {
+                if segments.len() != 2 {
+                    return Err(format!("unsupported $var path `${rest}`"));
+                }
+                self.resolve_global(&normalize_key(segments[1]), depth)
+            }
+            other => Err(format!("unknown namespace `${other}`")),
+        }
+    }
+
+    fn resolve_string_reference(
+        &mut self,
+        segments: &[&str],
+        depth: usize,
+    ) -> Result<Value, String> {
+        match segments.first().copied().unwrap_or("") {
+            "env" => self.string_value(resolve_env(segments)?),
+            "sys" => {
+                let value = self.resolve_sys_cached(segments)?;
+                self.string_value(value)
+            }
+            "runtime" => self.string_value(resolve_runtime(segments)?),
+            "var" => {
+                if segments.len() != 2 {
+                    return Err(format!("unsupported $var path `${}`", segments.join(".")));
+                }
+                self.resolve_global(&normalize_key(segments[1]), depth)
+            }
+            namespace if segments.len() == 1 => {
+                self.resolve_global(&normalize_key(namespace), depth)
+            }
+            namespace => Err(format!("unknown namespace `${namespace}`")),
+        }
+    }
+
+    fn resolve_string(&mut self, text: &str, depth: usize) -> Result<Value, String> {
+        if !text.contains('$') {
+            return self.string_value(text.to_owned());
+        }
+        if let Some(rest) = text.strip_prefix('$')
+            && let Some((segments, consumed)) = parse_dollar_segments(rest)
+            && consumed == rest.len()
+        {
+            return self.resolve_string_reference(&segments, depth);
+        }
+        self.interpolate_string(text)
+    }
+
+    fn interpolate_string(&mut self, text: &str) -> Result<Value, String> {
+        self.budget.charge_node()?;
+        let mut out = String::new();
+        let mut cursor = 0usize;
+        while let Some(relative) = text[cursor..].find('$') {
+            let dollar = cursor + relative;
+            self.push_interpolated(&mut out, &text[cursor..dollar])?;
+            let after = &text[dollar + 1..];
+            let Some((segments, consumed)) = parse_dollar_segments(after) else {
+                self.push_interpolated(&mut out, "$")?;
+                cursor = dollar + 1;
+                continue;
+            };
+            match segments.first().copied().unwrap_or("") {
+                "env" => {
+                    let fragment = resolve_env(&segments)?;
+                    self.push_interpolated(&mut out, &fragment)?;
+                }
+                "sys" => {
+                    let fragment = self.resolve_sys_cached(&segments)?;
+                    self.push_interpolated(&mut out, &fragment)?;
+                }
+                _ => {
+                    let literal = &text[dollar..dollar + 1 + consumed];
+                    self.push_interpolated(&mut out, literal)?;
+                }
+            }
+            cursor = dollar + 1 + consumed;
+        }
+        self.push_interpolated(&mut out, &text[cursor..])?;
+        Ok(Value::Str(out))
+    }
+
+    fn push_interpolated(&mut self, out: &mut String, fragment: &str) -> Result<(), String> {
+        if out.len().saturating_add(fragment.len()) > MAX_RESOLVED_BYTES {
+            return Err(format!(
+                "resolved value expansion exceeds maximum of {MAX_RESOLVED_BYTES} bytes"
+            ));
+        }
+        self.budget.charge_bytes(fragment.len())?;
+        out.push_str(fragment);
+        Ok(())
+    }
+
+    fn resolve_sys_cached(&mut self, segments: &[&str]) -> Result<String, String> {
+        if segments.len() != 2 {
+            return Err(format!(
+                "invalid $sys path `${}`; use `$sys.<KEY>`",
+                segments.join(".")
+            ));
+        }
+        let key = segments[1];
+        if let Some(cached) = self.sys_cache.get(key) {
+            return cached.clone();
+        }
+        let resolved = resolve_sys(segments);
+        self.sys_cache.insert(key.to_owned(), resolved.clone());
+        resolved
+    }
+
+    fn string_value(&mut self, text: String) -> Result<Value, String> {
+        self.budget.charge(text.len())?;
+        Ok(Value::Str(text))
+    }
+
+    fn clone_charged(&mut self, value: &Value, depth: usize) -> Result<Value, String> {
+        if depth >= MAX_NESTING_DEPTH {
+            return Err(format!(
+                "value or variable chain exceeds maximum depth {MAX_NESTING_DEPTH}"
+            ));
+        }
+        match value {
+            Value::Str(text) => self.string_value(text.clone()),
+            Value::Array(items) => {
+                if items.len() > MAX_RESOLVED_ARRAY_LEN {
+                    return Err(format!(
+                        "resolved array exceeds maximum length {MAX_RESOLVED_ARRAY_LEN}"
+                    ));
+                }
+                self.budget.charge(0)?;
+                let mut cloned = Vec::with_capacity(items.len());
+                for item in items {
+                    cloned.push(self.clone_charged(item, depth + 1)?);
+                }
+                Ok(Value::Array(cloned))
+            }
+            Value::Bool(boolean) => {
+                self.budget.charge(0)?;
+                Ok(Value::Bool(*boolean))
+            }
+            Value::Int(number) => {
+                self.budget.charge(0)?;
+                Ok(Value::Int(*number))
+            }
+            Value::Float(number) => {
+                self.budget.charge(0)?;
+                Ok(Value::Float(*number))
+            }
+            Value::Null => {
+                self.budget.charge(0)?;
+                Ok(Value::Null)
+            }
+            Value::Regex => {
+                self.budget.charge(0)?;
+                Ok(Value::Regex)
+            }
+            Value::Ref(name) => {
+                self.budget.charge(name.len())?;
+                Ok(Value::Ref(name.clone()))
+            }
+        }
+    }
+}
+
+fn parse_dollar_segments(input: &str) -> Option<(Vec<&str>, usize)> {
+    fn is_name_byte(byte: u8) -> bool {
+        byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')
+    }
+    let bytes = input.as_bytes();
+    let mut position = 0usize;
+    while position < bytes.len() && is_name_byte(bytes[position]) {
+        position += 1;
+    }
+    if position == 0 {
+        return None;
+    }
+    let mut segments = vec![&input[..position]];
+    loop {
+        if position >= bytes.len() || bytes[position] != b'.' {
+            break;
+        }
+        let mut next = position + 1;
+        while next < bytes.len() && is_name_byte(bytes[next]) {
+            next += 1;
+        }
+        if next == position + 1 {
+            break;
+        }
+        segments.push(&input[position + 1..next]);
+        position = next;
+    }
+    Some((segments, position))
+}
+
+fn resolve_env(segments: &[&str]) -> Result<String, String> {
+    if segments.len() != 2 {
         return Err(format!(
-            "value or variable chain exceeds maximum depth {MAX_NESTING_DEPTH}"
+            "invalid $env path `${}`; use `$env.<NAME>`",
+            segments.join(".")
         ));
     }
-    match value {
-        Value::Ref(name) => {
-            if let Some(env_name) = name.strip_prefix("$env.") {
-                return std::env::var(env_name)
-                    .map(Value::Str)
-                    .map_err(|_| format!("unknown environment variable `{env_name}`"));
-            }
-            let key = normalize_key(name.trim_start_matches('$'));
-            let Some(next) = globals.get(&key) else {
-                return Err(format!("unknown variable `{name}`"));
-            };
-            if !visiting.insert(key.clone()) {
-                return Err(format!("recursive variable `{name}`"));
-            }
-            let resolved = resolve_value(next, globals, visiting, depth + 1)?;
-            visiting.remove(&key);
-            Ok(resolved)
-        }
-        Value::Array(items) => items
-            .iter()
-            .map(|item| resolve_value(item, globals, visiting, depth + 1))
-            .collect::<Result<Vec<_>, _>>()
-            .map(Value::Array),
-        other => Ok(other.clone()),
+    Ok(std::env::var(segments[1]).unwrap_or_default())
+}
+
+fn resolve_runtime(segments: &[&str]) -> Result<String, String> {
+    Ok(format!(
+        "runtime_placeholder:{}",
+        segments.get(1..).unwrap_or_default().join(".")
+    ))
+}
+
+fn resolve_sys(segments: &[&str]) -> Result<String, String> {
+    if segments.len() != 2 {
+        return Err(format!(
+            "invalid $sys path `${}`; use `$sys.<KEY>`",
+            segments.join(".")
+        ));
     }
+    let key = segments[1];
+    match key {
+        "os" => Ok(std::env::consts::OS.to_owned()),
+        "kernel_version" | "kernel-version" => {
+            read_trimmed("/proc/sys/kernel/osrelease").ok_or_else(|| sys_unresolved(key))
+        }
+        "os_version" | "os-version" => Ok(read_os_release_field("PRETTY_NAME")
+            .or_else(|| read_os_release_field("VERSION"))
+            .unwrap_or_else(|| std::env::consts::OS.to_owned())),
+        "hostname" => read_trimmed("/proc/sys/kernel/hostname")
+            .or_else(|| {
+                std::env::var("HOSTNAME")
+                    .ok()
+                    .filter(|value| !value.is_empty())
+            })
+            .or_else(|| std::env::var("HOST").ok().filter(|value| !value.is_empty()))
+            .ok_or_else(|| sys_unresolved(key)),
+        "cpu_arch" | "cpu-arch" => Ok(std::env::consts::ARCH.to_owned()),
+        "uptime" => read_trimmed("/proc/uptime")
+            .and_then(|value| value.split_whitespace().next().map(str::to_owned))
+            .ok_or_else(|| sys_unresolved(key)),
+        "cpu_count" | "cpu-count" => Ok(std::thread::available_parallelism()
+            .map(|count| count.get())
+            .unwrap_or(1)
+            .to_string()),
+        "memory_total" | "memory-total" => memory_kb("MemTotal")
+            .map(|kb| format!("{kb} kB"))
+            .ok_or_else(|| sys_unresolved(key)),
+        "memory_free" | "memory-free" => memory_kb("MemAvailable")
+            .or_else(|| memory_kb("MemFree"))
+            .map(|kb| format!("{kb} kB"))
+            .ok_or_else(|| sys_unresolved(key)),
+        "memory_used" | "memory-used" => {
+            let total = memory_kb("MemTotal").ok_or_else(|| sys_unresolved(key))?;
+            let free = memory_kb("MemAvailable")
+                .or_else(|| memory_kb("MemFree"))
+                .ok_or_else(|| sys_unresolved(key))?;
+            Ok(format!("{} kB", total.saturating_sub(free)))
+        }
+        other => Err(format!("unknown $sys key `{other}`")),
+    }
+}
+
+fn sys_unresolved(key: &str) -> String {
+    format!("unable to resolve $sys.{key}")
+}
+
+fn read_trimmed(path: &str) -> Option<String> {
+    fs::read_to_string(path)
+        .ok()
+        .map(|text| text.trim().to_owned())
+        .filter(|text| !text.is_empty())
+}
+
+fn read_os_release_field(name: &str) -> Option<String> {
+    let content = fs::read_to_string("/etc/os-release").ok()?;
+    content
+        .lines()
+        .find_map(|line| {
+            let (key, value) = line.split_once('=')?;
+            (key == name).then(|| value.trim_matches('"').to_owned())
+        })
+        .filter(|value| !value.is_empty())
+}
+
+fn memory_kb(name: &str) -> Option<u64> {
+    let content = fs::read_to_string("/proc/meminfo").ok()?;
+    content.lines().find_map(|line| {
+        let rest = line.strip_prefix(name)?.strip_prefix(':')?;
+        rest.split_whitespace().next()?.parse::<u64>().ok()
+    })
 }
 
 fn validate_document(document: &Document) -> ValidationReport {
@@ -798,17 +1232,23 @@ fn validate_document(document: &Document) -> ValidationReport {
             continue;
         }
         if !valid_profile_name(&block.name) {
-            errors.push(ValidationIssue::at(
-                block.name.clone(),
-                format!("line {}: invalid profile name `{}`", block.line, block.name),
-            ));
+            push_capped(
+                &mut errors,
+                ValidationIssue::at(
+                    block.name.clone(),
+                    format!("line {}: invalid profile name `{}`", block.line, block.name),
+                ),
+            );
             continue;
         }
         if block.entries.is_empty() {
-            errors.push(ValidationIssue::at(
-                block.name.clone(),
-                format!("line {}: profile `{}` is empty", block.line, block.name),
-            ));
+            push_capped(
+                &mut errors,
+                ValidationIssue::at(
+                    block.name.clone(),
+                    format!("line {}: profile `{}` is empty", block.line, block.name),
+                ),
+            );
             continue;
         }
         validate_section(block, true, &block.name, &mut errors, &mut warnings);
@@ -832,10 +1272,13 @@ fn validate_section(
                 let key = normalize_key(&assignment.key);
                 let key_path = format!("{path}.{}", assignment.key);
                 if !seen_keys.insert(key.clone()) {
-                    errors.push(ValidationIssue::at(
-                        key_path,
-                        format!("line {}: duplicate configuration key", assignment.line),
-                    ));
+                    push_capped(
+                        errors,
+                        ValidationIssue::at(
+                            key_path,
+                            format!("line {}: duplicate configuration key", assignment.line),
+                        ),
+                    );
                     continue;
                 }
                 validate_global(
@@ -852,32 +1295,41 @@ fn validate_section(
                 let child_name = normalize_key(&child.name);
                 if child_name == "ac" || child_name == "battery" {
                     if !seen_chassis.insert(child_name.clone()) {
-                        errors.push(ValidationIssue::at(
-                            format!("{path}.{}", child.name),
-                            format!("line {}: duplicate {} block", child.line, child.name),
-                        ));
+                        push_capped(
+                            errors,
+                            ValidationIssue::at(
+                                format!("{path}.{}", child.name),
+                                format!("line {}: duplicate {} block", child.line, child.name),
+                            ),
+                        );
                         continue;
                     }
                     validate_chassis(child, &format!("{path}.{}", child.name), errors, warnings);
                 } else {
                     if !valid_action_name(&child.name) {
-                        errors.push(ValidationIssue::at(
-                            format!("{path}.{}", child.name),
-                            format!(
-                                "line {}: invalid action block name `{}`",
-                                child.line, child.name
+                        push_capped(
+                            errors,
+                            ValidationIssue::at(
+                                format!("{path}.{}", child.name),
+                                format!(
+                                    "line {}: invalid action block name `{}`",
+                                    child.line, child.name
+                                ),
                             ),
-                        ));
+                        );
                         continue;
                     }
                     if !seen_actions.insert(child_name.clone()) {
-                        errors.push(ValidationIssue::at(
-                            format!("{path}.{}", child.name),
-                            format!(
-                                "line {}: duplicate action block `{}`",
-                                child.line, child.name
+                        push_capped(
+                            errors,
+                            ValidationIssue::at(
+                                format!("{path}.{}", child.name),
+                                format!(
+                                    "line {}: duplicate action block `{}`",
+                                    child.line, child.name
+                                ),
                             ),
-                        ));
+                        );
                         continue;
                     }
                     validate_action_block(
@@ -903,44 +1355,56 @@ fn validate_chassis(
     for entry in &block.entries {
         match entry {
             Entry::Assign(assignment) => {
-                errors.push(ValidationIssue::at(
-                    format!("{path}.{}", assignment.key),
-                    format!(
-                        "line {}: configuration keys are not allowed inside `{}`",
-                        assignment.line, block.name
+                push_capped(
+                    errors,
+                    ValidationIssue::at(
+                        format!("{path}.{}", assignment.key),
+                        format!(
+                            "line {}: configuration keys are not allowed inside `{}`",
+                            assignment.line, block.name
+                        ),
                     ),
-                ));
+                );
             }
             Entry::Block(child) => {
                 let name = normalize_key(&child.name);
                 if name == "ac" || name == "battery" {
-                    errors.push(ValidationIssue::at(
-                        format!("{path}.{}", child.name),
-                        format!(
-                            "line {}: nested `{}` blocks are not allowed",
-                            child.line, child.name
+                    push_capped(
+                        errors,
+                        ValidationIssue::at(
+                            format!("{path}.{}", child.name),
+                            format!(
+                                "line {}: nested `{}` blocks are not allowed",
+                                child.line, child.name
+                            ),
                         ),
-                    ));
+                    );
                     continue;
                 }
                 if !valid_action_name(&child.name) {
-                    errors.push(ValidationIssue::at(
-                        format!("{path}.{}", child.name),
-                        format!(
-                            "line {}: invalid action block name `{}`",
-                            child.line, child.name
+                    push_capped(
+                        errors,
+                        ValidationIssue::at(
+                            format!("{path}.{}", child.name),
+                            format!(
+                                "line {}: invalid action block name `{}`",
+                                child.line, child.name
+                            ),
                         ),
-                    ));
+                    );
                     continue;
                 }
                 if !actions.insert(name) {
-                    errors.push(ValidationIssue::at(
-                        format!("{path}.{}", child.name),
-                        format!(
-                            "line {}: duplicate action block `{}`",
-                            child.line, child.name
+                    push_capped(
+                        errors,
+                        ValidationIssue::at(
+                            format!("{path}.{}", child.name),
+                            format!(
+                                "line {}: duplicate action block `{}`",
+                                child.line, child.name
+                            ),
                         ),
-                    ));
+                    );
                     continue;
                 }
                 count += 1;
@@ -949,13 +1413,16 @@ fn validate_chassis(
         }
     }
     if count == 0 {
-        errors.push(ValidationIssue::at(
-            path.to_owned(),
-            format!(
-                "line {}: `{}` container has no action blocks",
-                block.line, block.name
+        push_capped(
+            errors,
+            ValidationIssue::at(
+                path.to_owned(),
+                format!(
+                    "line {}: `{}` container has no action blocks",
+                    block.line, block.name
+                ),
             ),
-        ));
+        );
     }
 }
 
@@ -972,46 +1439,58 @@ fn validate_action_block(
         match entry {
             Entry::Block(child) => {
                 had_unknown = true;
-                errors.push(ValidationIssue::at(
-                    format!("{path}.{}", child.name),
-                    format!(
-                        "line {}: nested block is not allowed in action block",
-                        child.line
+                push_capped(
+                    errors,
+                    ValidationIssue::at(
+                        format!("{path}.{}", child.name),
+                        format!(
+                            "line {}: nested block is not allowed in action block",
+                            child.line
+                        ),
                     ),
-                ));
+                );
             }
             Entry::Assign(assignment) => {
                 let key = normalize_key(&assignment.key);
                 let key_path = format!("{path}.{}", assignment.key);
                 if !seen.insert(key.clone()) {
-                    errors.push(ValidationIssue::at(
-                        key_path,
-                        format!("line {}: duplicate action field", assignment.line),
-                    ));
+                    push_capped(
+                        errors,
+                        ValidationIssue::at(
+                            key_path,
+                            format!("line {}: duplicate action field", assignment.line),
+                        ),
+                    );
                     continue;
                 }
                 if key == "use_loginctl" {
                     if expect_bool(&assignment.value, assignment.line, &key_path, errors) {
                         field_count += 1;
                     }
-                    warnings.push(ValidationIssue::at(
-                        key_path,
-                        format!(
-                            "line {}: legacy `use_loginctl` is deprecated; use `default.enable_loginctl_integration`",
-                            assignment.line
+                    push_capped(
+                        warnings,
+                        ValidationIssue::at(
+                            key_path,
+                            format!(
+                                "line {}: legacy `use_loginctl` is deprecated; use `default.enable_loginctl_integration`",
+                                assignment.line
+                            ),
                         ),
-                    ));
+                    );
                     continue;
                 }
                 if !ACTION_FIELDS.contains(&key.as_str()) {
                     had_unknown = true;
-                    errors.push(ValidationIssue::at(
-                        key_path,
-                        format!(
-                            "line {}: unknown action field `{}`",
-                            assignment.line, assignment.key
+                    push_capped(
+                        errors,
+                        ValidationIssue::at(
+                            key_path,
+                            format!(
+                                "line {}: unknown action field `{}`",
+                                assignment.line, assignment.key
+                            ),
                         ),
-                    ));
+                    );
                     continue;
                 }
                 field_count += 1;
@@ -1029,13 +1508,16 @@ fn validate_action_block(
         }
     }
     if field_count == 0 && !had_unknown {
-        errors.push(ValidationIssue::at(
-            path.to_owned(),
-            format!(
-                "line {}: action block `{}` needs at least one field",
-                block.line, block.name
+        push_capped(
+            errors,
+            ValidationIssue::at(
+                path.to_owned(),
+                format!(
+                    "line {}: action block `{}` needs at least one field",
+                    block.line, block.name
+                ),
             ),
-        ));
+        );
     }
 }
 
@@ -1050,45 +1532,60 @@ fn validate_global(
 ) {
     if key == "mode" {
         if !is_profile {
-            errors.push(ValidationIssue::at(
-                path.to_owned(),
-                format!("line {line}: `mode` is only valid in profiles"),
-            ));
+            push_capped(
+                errors,
+                ValidationIssue::at(
+                    path.to_owned(),
+                    format!("line {line}: `mode` is only valid in profiles"),
+                ),
+            );
             return;
         }
         match value {
             Value::Str(mode) => {
                 let normalized = mode.trim().to_ascii_lowercase();
                 if normalized != "overlay" && normalized != "fresh" {
-                    errors.push(ValidationIssue::at(
-                        path.to_owned(),
-                        format!("line {line}: mode must be \"overlay\" or \"fresh\""),
-                    ));
+                    push_capped(
+                        errors,
+                        ValidationIssue::at(
+                            path.to_owned(),
+                            format!("line {line}: mode must be \"overlay\" or \"fresh\""),
+                        ),
+                    );
                 }
             }
-            _ => errors.push(ValidationIssue::at(
-                path.to_owned(),
-                format!("line {line}: expected a string mode"),
-            )),
+            _ => push_capped(
+                errors,
+                ValidationIssue::at(
+                    path.to_owned(),
+                    format!("line {line}: expected a string mode"),
+                ),
+            ),
         }
         return;
     }
     if key == "enable_loginctl" || key == "listen_browser_dbus_inhibit" {
         let _ = expect_bool(value, line, path, errors);
-        warnings.push(ValidationIssue::at(
-            path.to_owned(),
-            format!("line {line}: legacy key `{key}` is deprecated"),
-        ));
+        push_capped(
+            warnings,
+            ValidationIssue::at(
+                path.to_owned(),
+                format!("line {line}: legacy key `{key}` is deprecated"),
+            ),
+        );
         return;
     }
     if GLOBAL_BOOLS.contains(&key) {
         let _ = expect_bool(value, line, path, errors);
     } else if GLOBAL_STRINGS.contains(&key) {
         if !matches!(value, Value::Str(_) | Value::Null) {
-            errors.push(ValidationIssue::at(
-                path.to_owned(),
-                format!("line {line}: expected a string or None"),
-            ));
+            push_capped(
+                errors,
+                ValidationIssue::at(
+                    path.to_owned(),
+                    format!("line {line}: expected a string or None"),
+                ),
+            );
         }
     } else if GLOBAL_ACTIONS.contains(&key) || key == "notification_icon" {
         let _ = expect_string(value, line, path, errors);
@@ -1097,26 +1594,35 @@ fn validate_global(
     } else if GLOBAL_PATTERN_LISTS.contains(&key) {
         validate_pattern_list(value, line, path, errors);
     } else if ACTION_FIELDS.contains(&key) {
-        errors.push(ValidationIssue::at(
-            path.to_owned(),
-            format!("line {line}: `{key}` is only valid inside an action block"),
-        ));
+        push_capped(
+            errors,
+            ValidationIssue::at(
+                path.to_owned(),
+                format!("line {line}: `{key}` is only valid inside an action block"),
+            ),
+        );
     } else {
-        errors.push(ValidationIssue::at(
-            path.to_owned(),
-            format!("line {line}: unknown configuration key `{key}`"),
-        ));
+        push_capped(
+            errors,
+            ValidationIssue::at(
+                path.to_owned(),
+                format!("line {line}: unknown configuration key `{key}`"),
+            ),
+        );
     }
 }
 
 fn expect_bool(value: &Value, line: usize, path: &str, errors: &mut Vec<ValidationIssue>) -> bool {
-    if matches!(value, Value::Bool) {
+    if matches!(value, Value::Bool(_)) {
         true
     } else {
-        errors.push(ValidationIssue::at(
-            path.to_owned(),
-            format!("line {line}: expected true or false"),
-        ));
+        push_capped(
+            errors,
+            ValidationIssue::at(
+                path.to_owned(),
+                format!("line {line}: expected true or false"),
+            ),
+        );
         false
     }
 }
@@ -1130,29 +1636,56 @@ fn expect_string(
     if matches!(value, Value::Str(_)) {
         true
     } else {
-        errors.push(ValidationIssue::at(
-            path.to_owned(),
-            format!("line {line}: expected a quoted string"),
-        ));
+        push_capped(
+            errors,
+            ValidationIssue::at(
+                path.to_owned(),
+                format!("line {line}: expected a quoted string"),
+            ),
+        );
         false
     }
 }
 
 fn expect_u64(value: &Value, line: usize, path: &str, errors: &mut Vec<ValidationIssue>) -> bool {
+    // Pinned rune-cfg 0.5.0 converts f64 values to u64 with the closed range
+    // `0.0..=u64::MAX as f64`, truncating fractions and admitting 2^64 because
+    // `u64::MAX as f64` rounds up to 18446744073709551616.0.
     match value {
         Value::Int(number) if *number >= 0 => true,
         Value::Int(number) => {
-            errors.push(ValidationIssue::at(
-                path.to_owned(),
-                format!("line {line}: expected an unsigned integer, got {number}"),
-            ));
+            push_capped(
+                errors,
+                ValidationIssue::at(
+                    path.to_owned(),
+                    format!("line {line}: expected an unsigned integer, got {number}"),
+                ),
+            );
+            false
+        }
+        Value::Float(number)
+            if number.is_finite() && *number >= 0.0 && *number <= u64::MAX as f64 =>
+        {
+            true
+        }
+        Value::Float(number) => {
+            push_capped(
+                errors,
+                ValidationIssue::at(
+                    path.to_owned(),
+                    format!("line {line}: expected an unsigned integer, got {number}"),
+                ),
+            );
             false
         }
         _ => {
-            errors.push(ValidationIssue::at(
-                path.to_owned(),
-                format!("line {line}: expected an unsigned integer"),
-            ));
+            push_capped(
+                errors,
+                ValidationIssue::at(
+                    path.to_owned(),
+                    format!("line {line}: expected an unsigned integer"),
+                ),
+            );
             false
         }
     }
@@ -1165,18 +1698,24 @@ fn validate_pattern_list(
     errors: &mut Vec<ValidationIssue>,
 ) {
     let Value::Array(items) = value else {
-        errors.push(ValidationIssue::at(
-            path.to_owned(),
-            format!("line {line}: expected an array of strings or regexes"),
-        ));
+        push_capped(
+            errors,
+            ValidationIssue::at(
+                path.to_owned(),
+                format!("line {line}: expected an array of strings or regexes"),
+            ),
+        );
         return;
     };
     for (index, item) in items.iter().enumerate() {
         if !matches!(item, Value::Str(_) | Value::Regex) {
-            errors.push(ValidationIssue::at(
-                format!("{path}[{index}]"),
-                format!("line {line}: expected a string or regex entry"),
-            ));
+            push_capped(
+                errors,
+                ValidationIssue::at(
+                    format!("{path}[{index}]"),
+                    format!("line {line}: expected a string or regex entry"),
+                ),
+            );
         }
     }
 }

@@ -9,6 +9,7 @@ pub mod config;
 pub mod report;
 pub mod shim;
 
+use report::push_capped;
 pub use report::{ValidationIssue, ValidationReport};
 
 /// Pinned ashell tag version this validator implements.
@@ -22,15 +23,39 @@ pub const SCHEMA_VERSION: &str = "0.12.1";
 pub fn parse_and_validate(content: &str) -> ValidationReport {
     match config::parse(content) {
         Ok((_config, unknown, warnings)) => {
-            let mut issues: Vec<ValidationIssue> = unknown
-                .into_iter()
-                .map(|path| ValidationIssue::at(path, "unknown configuration field ignored"))
-                .collect();
-            issues.extend(warnings.into_iter().map(ValidationIssue::new));
+            let mut issues = Vec::new();
+            for path in unknown {
+                push_capped(
+                    &mut issues,
+                    ValidationIssue::at(path, "unknown configuration field ignored"),
+                );
+            }
+            for warning in warnings {
+                push_capped(&mut issues, ValidationIssue::new(warning));
+            }
             ValidationReport::valid(issues)
         }
-        Err(error) => ValidationReport::invalid(error.to_string()),
+        Err(error) => ValidationReport::invalid(format_toml_error(content, &error)),
     }
+}
+
+fn format_toml_error(content: &str, error: &toml::de::Error) -> String {
+    let message = error.message();
+    let Some(span) = error.span() else {
+        return message.to_owned();
+    };
+    let mut offset = span.start.min(content.len());
+    while offset > 0 && !content.is_char_boundary(offset) {
+        offset -= 1;
+    }
+    let prefix = &content[..offset];
+    let line = prefix.bytes().filter(|&byte| byte == b'\n').count() + 1;
+    let column = prefix
+        .rsplit('\n')
+        .next()
+        .map_or(0, |text| text.chars().count())
+        + 1;
+    format!("line {line}, column {column}: {message}")
 }
 
 /// Crate version, used by the CLI.

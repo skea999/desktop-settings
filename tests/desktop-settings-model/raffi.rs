@@ -394,3 +394,61 @@ fn yaml_disallowed_controls_and_line_separators_are_rejected() {
         assert!(matches!(error, Error::Invalid(_)), "{bad:?}: {error}");
     }
 }
+
+#[test]
+fn yaml_apostrophes_and_embedded_hashes_follow_scalar_rules() {
+    let source =
+        "general:\n  theme: dark\n  font_family: O'Reilly # keep apostrophe\n  launch: a#b\n";
+    let config = RaffiConfig::parse(source).expect("parse YAML scalar rules");
+    assert_eq!(
+        config.values().general.font_family.as_deref(),
+        Some("O'Reilly")
+    );
+    assert_eq!(config.values().general.launch.as_deref(), Some("a#b"));
+    assert_eq!(
+        desktop_settings_model::raffi::yaml::get(source, &["general", "font_family"]).as_deref(),
+        Some("O'Reilly")
+    );
+    assert_eq!(
+        desktop_settings_model::raffi::yaml::get(source, &["general", "launch"]).as_deref(),
+        Some("a#b")
+    );
+
+    let mut values = config.values().clone();
+    values.general.font_family = Some("Inter".to_owned());
+    values.general.launch = Some("auto".to_owned());
+    let rendered = apply(&config, &values).expect("edit YAML scalar rules");
+    assert!(
+        rendered.contains("font_family: Inter # keep apostrophe"),
+        "{rendered}"
+    );
+    assert!(rendered.contains("launch: auto\n"), "{rendered}");
+    assert!(!rendered.contains("#b"), "{rendered}");
+    let reparsed = RaffiConfig::parse(&rendered).expect("reparse YAML scalar rules");
+    assert_eq!(
+        reparsed.values().general.font_family.as_deref(),
+        Some("Inter")
+    );
+    assert_eq!(reparsed.values().general.launch.as_deref(), Some("auto"));
+}
+
+#[test]
+fn yaml_comment_scanning_handles_quoted_flow_lists() {
+    let source = "general:\n  theme: dark\n  fallbacks: [\"a # b\"] # keep flow\n";
+    assert_eq!(
+        desktop_settings_model::raffi::yaml::get(source, &["general", "fallbacks"]).as_deref(),
+        Some("[\"a # b\"]")
+    );
+    let config = RaffiConfig::parse(source).expect("parse quoted flow list");
+    assert_eq!(config.values().general.fallbacks, ["a # b"]);
+
+    let mut values = config.values().clone();
+    values.general.fallbacks = vec!["x".to_owned()];
+    let rendered = apply(&config, &values).expect("edit quoted flow list");
+    assert!(
+        rendered.contains("fallbacks: [x] # keep flow"),
+        "{rendered}"
+    );
+    let reparsed = RaffiConfig::parse(&rendered).expect("reparse edited flow list");
+    assert_eq!(reparsed.values().general.fallbacks, ["x"]);
+}

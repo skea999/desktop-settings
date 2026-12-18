@@ -103,17 +103,17 @@ deps_group() {
 
   # Vulnerability reports are non-blocking: the iced/ashell stack pins these
   # dependencies and we must match it. Reports stay in the run directory.
-  report cargo deny check advisories
+  need cargo-deny && report cargo deny check advisories
 
   # cargo-audit is not target-aware: it also scans macOS/Windows-only crates
   # that the musl graph never compiles. Keep the deny.toml ignores and add the
   # known target-only advisory here.
-  ignores=$(sed -n '/^ignore = \[/,/^\]/p' deny.toml | grep -oE 'RUSTSEC-[0-9]{4}-[0-9]{4}')
+  ignores=$(sed -n '/^ignore = \[/,/^\]/p' deny.toml | grep -oE 'RUSTSEC-[0-9]{4}-[0-9]{4}' || true)
   set -- --deny warnings
   for id in $ignores RUSTSEC-2024-0436; do
     set -- "$@" --ignore "$id"
   done
-  report cargo audit "$@"
+  need cargo-audit && report cargo audit "$@"
 
   # License, source, wildcard, and unused-dependency findings are blocking.
   run cargo deny check licenses bans sources
@@ -127,6 +127,18 @@ duplicates_group() {
 
 sbom_group() {
   if need cargo-cyclonedx && need node; then
+    EXPECTED="$RUN_DIR/sbom/expected-crates.txt"
+    if ! sh scripts/workspace-crates.sh >"$EXPECTED"; then
+      step "SBOM: cannot derive workspace member list"
+      STATUS=1
+      return
+    fi
+    expected_count=$(wc -l <"$EXPECTED" | tr -d ' ')
+    if [ "$expected_count" -eq 0 ]; then
+      step "SBOM: workspace member list is empty"
+      STATUS=1
+      return
+    fi
     step "cargo cyclonedx"
     # Fixed work path plus normalization keeps SBOM refs/timestamps/serials
     # deterministic for the same commit instead of embedding the run dir.
@@ -135,10 +147,13 @@ sbom_group() {
     mkdir -p "$SBOM_WORK"
     cp Cargo.toml Cargo.lock rust-toolchain.toml "$SBOM_WORK/"
     cp -R src "$SBOM_WORK/src"
-    cargo cyclonedx --manifest-path "$SBOM_WORK/Cargo.toml" \
+    if cargo cyclonedx --manifest-path "$SBOM_WORK/Cargo.toml" \
       --format json --all --override-filename desktop-settings --quiet \
-      >"$RUN_DIR/sbom/cyclonedx.log" 2>&1
-    rc=$?
+      >"$RUN_DIR/sbom/cyclonedx.log" 2>&1; then
+      rc=0
+    else
+      rc=$?
+    fi
     printf 'cyclonedx exit: %s\n' "$rc" >>"$RUN_DIR/sbom/cyclonedx.log"
     if [ "$rc" -ne 0 ]; then
       STATUS=1
@@ -150,21 +165,38 @@ sbom_group() {
     [ -n "$sbom_timestamp" ] || sbom_timestamp="1970-01-01T00:00:00Z"
     sbom_seed=$(git rev-parse HEAD 2>/dev/null || true)
     [ -n "$sbom_seed" ] || sbom_seed="unknown"
-    found=0
-    for manifest in "$SBOM_WORK"/src/*/desktop-settings.json; do
-      [ -f "$manifest" ] || continue
-      crate=$(basename "$(dirname "$manifest")")
+    for old in "$RUN_DIR/sbom"/*.cdx.json; do
+      [ -f "$old" ] || continue
+      rm -f "$old"
+    done
+    normalized=0
+    while IFS= read -r crate; do
+      [ -n "$crate" ] || continue
+      manifest="$SBOM_WORK/src/$crate/desktop-settings.json"
+      if [ ! -f "$manifest" ]; then
+        echo "static-check: SBOM missing for workspace crate: $crate" >&2
+        STATUS=1
+        continue
+      fi
       out="$RUN_DIR/sbom/${crate}.cdx.json"
       if ! node "$ROOT/scripts/normalize-sbom.js" "$manifest" "$out" \
         "$SBOM_WORK" "$sbom_timestamp" "$sbom_seed"; then
         STATUS=1
         continue
       fi
-      found=1
+      normalized=$((normalized + 1))
+    done <"$EXPECTED"
+    for manifest in "$SBOM_WORK"/src/*/desktop-settings.json; do
+      [ -f "$manifest" ] || continue
+      crate=$(basename "$(dirname "$manifest")")
+      if ! grep -qxF "$crate" "$EXPECTED"; then
+        echo "static-check: unexpected SBOM for non-workspace crate: $crate" >&2
+        STATUS=1
+      fi
     done
     rm -rf "$SBOM_WORK"
-    if [ "$found" -eq 0 ]; then
-      step "SBOM missing: cargo cyclonedx produced no crate SBOM"
+    if [ "$normalized" -ne "$expected_count" ]; then
+      step "SBOM incomplete: normalized $normalized of $expected_count workspace crates"
       STATUS=1
     fi
   fi

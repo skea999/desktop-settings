@@ -12,6 +12,9 @@
     flake-utils,
   }:
     flake-utils.lib.eachSystem ["x86_64-linux" "aarch64-linux"] (system: let
+      # flake.lock pins nixpkgs, but nixpkgs' rustc does not match
+      # rust-toolchain.toml's 1.89.0. Exact toolchain pinning would require a
+      # rust-overlay input in flake.lock; the container remains the 1.89.0 pin.
       pkgs = import nixpkgs {inherit system;};
       inherit (pkgs) lib;
       src = lib.cleanSourceWith {

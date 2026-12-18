@@ -41,7 +41,8 @@ pub struct Captured {
     pub status: ExitStatus,
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
-    /// True when stdout or stderr exceeded `Limits::output_limit`.
+    /// True when stdout or stderr exceeded `Limits::output_limit`, or a reader
+    /// did not finish within the bounded join grace period.
     pub truncated: bool,
 }
 
@@ -118,7 +119,9 @@ impl Reader {
         let mut state = lock_state(&self.state);
         let error = state.error.take();
         let output = std::mem::take(&mut state.output);
-        let truncated = state.truncated;
+        // An unfinished reader may still hold buffered output; never report a
+        // partial capture as complete.
+        let truncated = state.truncated || !completed;
         if completed && let Some(error) = error {
             return Err(SubprocessError::Io(error));
         }
@@ -190,8 +193,7 @@ pub fn run(command: &mut Command, limits: Limits) -> Result<Captured, Subprocess
     }
 
     match status_rx.recv_timeout(limits.timeout) {
-        Ok(status) => {
-            let status = status.map_err(SubprocessError::Io)?;
+        Ok(Ok(status)) => {
             let deadline = Instant::now() + READER_GRACE;
             let (stdout, stdout_truncated) = stdout_reader.join_bounded(deadline)?;
             let (stderr, stderr_truncated) = stderr_reader.join_bounded(deadline)?;
@@ -201,6 +203,12 @@ pub fn run(command: &mut Command, limits: Limits) -> Result<Captured, Subprocess
                 stderr,
                 truncated: stdout_truncated || stderr_truncated,
             })
+        }
+        Ok(Err(error)) => {
+            // The waiter could not reap the child; kill the process group and
+            // reap it before surfacing the typed error.
+            kill_and_reap(&mut child, pid);
+            Err(SubprocessError::Io(error))
         }
         Err(RecvTimeoutError::Timeout) => {
             #[cfg(unix)]
@@ -217,8 +225,7 @@ pub fn run(command: &mut Command, limits: Limits) -> Result<Captured, Subprocess
             })
         }
         Err(RecvTimeoutError::Disconnected) => {
-            #[cfg(unix)]
-            kill_pid(raw_pid);
+            kill_and_reap(&mut child, pid);
             Err(SubprocessError::Io(io::Error::other(
                 "subprocess waiter disconnected",
             )))
@@ -227,19 +234,35 @@ pub fn run(command: &mut Command, limits: Limits) -> Result<Captured, Subprocess
 }
 
 #[cfg(unix)]
-fn wait_for_pid(pid: Option<rustix::process::Pid>, sender: mpsc::Sender<io::Result<ExitStatus>>) {
+fn waitpid_retry(pid: rustix::process::Pid) -> io::Result<ExitStatus> {
     use rustix::process::WaitOptions;
     use std::os::unix::process::ExitStatusExt;
+    loop {
+        match rustix::process::waitpid(Some(pid), WaitOptions::empty()) {
+            Ok(Some((_, status))) => return Ok(ExitStatus::from_raw(status.as_raw())),
+            Ok(None) => return Ok(ExitStatus::from_raw(0)),
+            Err(rustix::io::Errno::INTR) => continue,
+            Err(error) => return Err(io::Error::from(error)),
+        }
+    }
+}
+
+#[cfg(unix)]
+fn wait_for_pid(pid: Option<rustix::process::Pid>, sender: mpsc::Sender<io::Result<ExitStatus>>) {
     let Some(pid) = pid else {
         let _ = sender.send(Err(io::Error::other("invalid child process id")));
         return;
     };
-    let result = match rustix::process::waitpid(Some(pid), WaitOptions::empty()) {
-        Ok(Some((_, status))) => Ok(ExitStatus::from_raw(status.as_raw())),
-        Ok(None) => Ok(ExitStatus::from_raw(0)),
-        Err(error) => Err(io::Error::from(error)),
-    };
-    let _ = sender.send(result);
+    let _ = sender.send(waitpid_retry(pid));
+}
+
+/// Blocking wait helper used by signal interruption tests.
+#[cfg(unix)]
+#[doc(hidden)]
+pub fn wait_for_pid_blocking(pid: i32) -> io::Result<()> {
+    let pid = rustix::process::Pid::from_raw(pid)
+        .ok_or_else(|| io::Error::other("invalid child process id"))?;
+    waitpid_retry(pid).map(|_| ())
 }
 
 #[cfg(unix)]

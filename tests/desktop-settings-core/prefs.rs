@@ -54,6 +54,37 @@ fn save_creates_private_directories_and_file() {
 
 #[cfg(unix)]
 #[test]
+fn save_follows_preferences_symlink_and_keeps_the_link() {
+    use std::os::unix::fs::symlink;
+
+    let path = fixture_path("symlink");
+    let parent = path.parent().expect("parent");
+    fs::create_dir_all(parent).expect("create parent");
+    let real = parent.join("real-preferences.toml");
+    fs::write(&real, "").expect("create real preferences");
+    symlink(&real, &path).expect("create symlink");
+    let preferences = Preferences {
+        language: Some("it-IT".to_owned()),
+    };
+
+    preferences.save(&path).expect("save through symlink");
+
+    assert!(
+        fs::symlink_metadata(&path)
+            .expect("link metadata")
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(Preferences::load(&path).expect("load"), preferences);
+    assert!(
+        fs::read_to_string(&real)
+            .expect("read real")
+            .contains("language = \"it-IT\"")
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn save_preserves_an_existing_file_mode() {
     let path = fixture_path("existing-mode");
     fs::create_dir_all(path.parent().expect("parent")).expect("create parent");
@@ -95,6 +126,60 @@ fn save_replaces_content_and_leaves_no_temporary_file() {
         entries[0].to_string_lossy(),
         path.file_name().expect("file name").to_string_lossy()
     );
+}
+
+#[test]
+fn save_rejects_oversized_preferences_before_writing() {
+    let path = fixture_path("save-too-large");
+    let max = usize::try_from(MAX_CONFIG_BYTES).expect("limit fits");
+    let preferences = Preferences {
+        language: Some("a".repeat(max + 1)),
+    };
+
+    let error = preferences
+        .save(&path)
+        .expect_err("oversized preferences must fail");
+
+    assert!(
+        matches!(error, PrefsError::Guard(GuardError::TooLarge { .. })),
+        "{error}"
+    );
+    assert!(!path.exists());
+}
+
+#[test]
+fn save_accepts_exactly_max_config_size_and_rejects_one_byte_more() {
+    let max = usize::try_from(MAX_CONFIG_BYTES).expect("limit fits");
+    let base = toml::to_string_pretty(&Preferences {
+        language: Some(String::new()),
+    })
+    .expect("serialize empty language")
+    .len();
+    let exact = Preferences {
+        language: Some("a".repeat(max - base)),
+    };
+    let serialized = toml::to_string_pretty(&exact).expect("serialize exact");
+    assert_eq!(serialized.len(), max);
+
+    let path = fixture_path("save-exact-max");
+    exact.save(&path).expect("exactly 1 MiB accepted");
+    assert_eq!(
+        fs::metadata(&path).expect("metadata").len(),
+        MAX_CONFIG_BYTES
+    );
+
+    let over = fixture_path("save-over-max");
+    let too_large = Preferences {
+        language: Some("a".repeat(max - base + 1)),
+    };
+    let error = too_large
+        .save(&over)
+        .expect_err("one byte over limit rejected");
+    assert!(
+        matches!(error, PrefsError::Guard(GuardError::TooLarge { .. })),
+        "{error}"
+    );
+    assert!(!over.exists());
 }
 
 #[test]

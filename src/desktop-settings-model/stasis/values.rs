@@ -23,13 +23,13 @@ fn valid_block_name(name: &str) -> bool {
 /// Whether an action block name is valid.
 #[must_use]
 pub fn valid_action_name(name: &str) -> bool {
-    valid_block_name(name) && !matches!(name, "ac" | "battery" | "end")
+    valid_block_name(name) && !matches!(name, "ac" | "battery" | "end" | "default")
 }
 
 /// Whether a top-level profile name is valid.
 #[must_use]
 pub fn valid_profile_name(name: &str) -> bool {
-    name != "default" && valid_action_name(name)
+    valid_action_name(name)
 }
 
 /// Typed `stasis.rune` view.
@@ -130,13 +130,18 @@ impl StasisPattern {
     /// Render the RUNE source token.
     pub fn render_rune(&self) -> Result<String, Error> {
         match self {
-            Self::Literal(value) => crate::lines::render_quoted(value),
+            Self::Literal(value) => render_quoted(value),
             Self::Regex(value) => {
                 validate_regex(value)?;
                 Ok(format!("r\"{value}\""))
             }
         }
     }
+}
+
+/// Always-quoted Stasis RUNE rendering.
+pub(crate) fn render_quoted(value: &str) -> Result<String, Error> {
+    crate::lines::render_stasis_quoted(value, "string value")
 }
 
 /// Reject regexes the raw RUNE token cannot round-trip safely.

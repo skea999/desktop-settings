@@ -415,35 +415,76 @@ pub(crate) fn replace_value(line: &str, value: &str) -> String {
     let prefix = &line[..=colon];
     let old = &line[colon + 1..];
     match lines::comment_start(old) {
-        Some(hash) => format!("{prefix} {value} {}", &old[hash..]),
+        Some(hash) => format!("{prefix} {value} {}", &old[hash..].trim_end()),
         None => format!("{prefix} {value}"),
     }
+}
+
+pub(crate) fn line_comment_text(line: &str) -> Option<&str> {
+    let indent = lines::indent_of(line);
+    let trimmed = &line[indent..];
+    if trimmed.starts_with('#') {
+        return Some(trimmed.trim_end());
+    }
+    if trimmed == "-" {
+        return None;
+    }
+    let content = trimmed.strip_prefix("- ").map_or(trimmed, str::trim_start);
+    if let Some(colon) = content.find(':') {
+        let key = content[..colon].trim();
+        if !key.is_empty()
+            && key.chars().all(|character| {
+                character.is_ascii_alphanumeric() || matches!(character, '_' | '-')
+            })
+        {
+            let value = &content[colon + 1..];
+            return lines::comment_start(value).map(|hash| value[hash..].trim_end());
+        }
+    }
+    lines::comment_start(content).map(|hash| content[hash..].trim_end())
+}
+
+/// Comment-only lines and inline comments from a drained YAML block.
+pub(crate) fn preserved_comment_lines(
+    lines_list: &[String],
+    start: usize,
+    end: usize,
+) -> Vec<String> {
+    let mut preserved = Vec::new();
+    for line in &lines_list[start..end] {
+        if line.trim_start().starts_with('#') {
+            preserved.push(line.trim_end().to_owned());
+        } else if let Some(comment) = line_comment_text(line) {
+            let indent = lines::indent_of(line);
+            preserved.push(format!("{}{}", " ".repeat(indent), comment));
+        }
+    }
+    preserved
 }
 
 /// End of the value block attached to the key at `index`, including
 /// indentless sequences that sit at the same indentation as the key.
 pub(crate) fn value_block_end(lines_list: &[String], index: usize) -> usize {
     let base = lines::indent_of(&lines_list[index]);
-    let mut end = index + 1;
-    while end < lines_list.len() {
-        let line = &lines_list[end];
+    let mut cursor = index + 1;
+    let mut content_end = index + 1;
+    while cursor < lines_list.len() {
+        let line = &lines_list[cursor];
         if lines::is_ignorable(line) {
-            end += 1;
+            cursor += 1;
             continue;
         }
         let indent = lines::indent_of(line);
         let trimmed = line.trim_start();
         let indentless_item = indent == base && (trimmed.starts_with("- ") || trimmed == "-");
         if indent > base || indentless_item {
-            end += 1;
+            cursor += 1;
+            content_end = cursor;
             continue;
         }
         break;
     }
-    while end > index + 1 && lines_list[end - 1].trim().is_empty() {
-        end -= 1;
-    }
-    end
+    content_end
 }
 
 fn insert_chain(
@@ -502,7 +543,13 @@ fn set_in_block(
                     } else {
                         index + 1
                     };
+                    let preserved = if inline.is_empty() {
+                        preserved_comment_lines(lines_list, index, drain_end)
+                    } else {
+                        Vec::new()
+                    };
                     lines_list.drain(index..drain_end);
+                    lines_list.splice(index..index, preserved);
                 }
             }
         } else {
@@ -633,8 +680,12 @@ pub fn set_list(source: &str, path: &[&str], values: &[String]) -> Result<String
     let step = indent_step(&lines_list);
     if let Some(index) = find_path(&lines_list, path, step) {
         let end = value_block_end(&lines_list, index);
+        let preserved = preserved_comment_lines(&lines_list, index + 1, end);
         lines_list.drain(index + 1..end);
         lines_list[index] = replace_value(&lines_list[index], &rendered);
+        if !preserved.is_empty() {
+            lines_list.splice(index + 1..index + 1, preserved);
+        }
         return Ok(lines::join(&lines_list, trailing, newline));
     }
     set(source, path, Some(&rendered))

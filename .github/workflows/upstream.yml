@@ -27,6 +27,7 @@ jobs:
         run: docker build --file ci/Containerfile --tag "$CI_IMAGE" .
 
       - name: Check pinned parser sources
+        id: check
         shell: bash
         run: |
           set -o pipefail
@@ -62,7 +63,7 @@ jobs:
           fi
 
       - name: Open or update the drift issue
-        if: failure()
+        if: failure() && steps.check.outcome == 'failure'
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash

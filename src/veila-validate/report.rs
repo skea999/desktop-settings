@@ -5,6 +5,32 @@
 
 use serde::{Deserialize, Serialize};
 
+/// Maximum number of findings retained per report list.
+pub(crate) const MAX_REPORT_ITEMS: usize = 200;
+
+const TRUNCATION: &str = "additional issues omitted; report truncated";
+
+/// Add a finding while keeping report lists bounded.
+pub(crate) fn push_capped(list: &mut Vec<ValidationIssue>, finding: ValidationIssue) {
+    if list.len() > MAX_REPORT_ITEMS {
+        return;
+    }
+    let finding = if list.len() == MAX_REPORT_ITEMS {
+        ValidationIssue::new(TRUNCATION)
+    } else {
+        finding
+    };
+    list.push(finding);
+}
+
+fn cap_issues(mut list: Vec<ValidationIssue>) -> Vec<ValidationIssue> {
+    if list.len() > MAX_REPORT_ITEMS {
+        list.truncate(MAX_REPORT_ITEMS);
+        list.push(ValidationIssue::new(TRUNCATION));
+    }
+    list
+}
+
 /// One validation finding.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ValidationIssue {
@@ -50,10 +76,11 @@ impl ValidationReport {
     /// Build a report from issue lists.
     #[must_use]
     pub fn from_issues(errors: Vec<ValidationIssue>, warnings: Vec<ValidationIssue>) -> Self {
+        let valid = errors.is_empty();
         Self {
-            valid: errors.is_empty(),
-            errors,
-            warnings,
+            valid,
+            errors: cap_issues(errors),
+            warnings: cap_issues(warnings),
         }
     }
 

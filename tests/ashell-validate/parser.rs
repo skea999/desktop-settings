@@ -68,3 +68,48 @@ fn notifications_history_limit_is_not_raised_to_toast_limit() {
     assert!(unknown.is_empty());
     assert!(warnings.is_empty(), "{warnings:?}");
 }
+
+#[test]
+fn syntax_errors_do_not_echo_sensitive_source_lines() {
+    let sensitive = "SENSITIVE_PLACEHOLDER_8f3a2c";
+    let source = format!("position = [\"{sensitive}\" \"{sensitive}\"]\n");
+    let report = parse_and_validate(&source);
+    assert!(!report.valid);
+    let message = report
+        .errors
+        .iter()
+        .map(|issue| issue.message.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let json = serde_json::to_string(&report).expect("serialize report");
+    assert!(!message.contains(sensitive), "{message}");
+    assert!(!json.contains(sensitive), "{json}");
+    assert!(message.contains("line 1, column"), "{message}");
+    let parsed: serde_json::Value = serde_json::from_str(&json).expect("parse JSON report");
+    assert_eq!(parsed["valid"], false);
+}
+
+#[test]
+fn warning_lists_are_capped_with_truncation_marker() {
+    let mut source = String::new();
+    for index in 0..300 {
+        source.push_str(&format!("unknown_key_{index} = {index}\n"));
+    }
+    let report = parse_and_validate(&source);
+    assert!(report.valid);
+    assert_eq!(report.warnings.len(), 201);
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|issue| issue.message.contains("truncated"))
+    );
+    let encoded = serde_json::to_value(&report).expect("encode report");
+    assert_eq!(
+        encoded
+            .get("warnings")
+            .and_then(|list| list.as_array())
+            .map(Vec::len),
+        Some(201)
+    );
+}

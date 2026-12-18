@@ -1,10 +1,12 @@
 //! RUNE parser and line-preserving editor for the managed Stasis subset.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 
 use super::values::{
-    StasisAction, StasisDefaults, StasisPattern, StasisProfile, StasisValues, valid_action_name,
-    valid_profile_name, validate_regex,
+    StasisAction, StasisDefaults, StasisPattern, StasisProfile, StasisValues, render_quoted,
+    valid_action_name, valid_profile_name, validate_regex,
 };
 use crate::error::Error;
 use crate::lines;
@@ -65,9 +67,143 @@ fn is_managed_key(key: &str) -> bool {
     MANAGED_KEYS.contains(&key)
 }
 
+struct RuneLineScan {
+    comment_at: Option<usize>,
+    close_at: Option<usize>,
+    unexpected_close: bool,
+    depth: usize,
+}
+
+fn regex_closes(rest: &str) -> bool {
+    let mut escaped = false;
+    for character in rest.chars() {
+        if escaped {
+            escaped = false;
+        } else if character == '\\' {
+            escaped = true;
+        } else if character == '/' {
+            return true;
+        } else if character == '\n' {
+            return false;
+        }
+    }
+    false
+}
+
+/// Scan one RUNE line for comments, quotes, regex literals, and brackets.
+fn scan_rune_line(segment: &str, starting_depth: usize, track_brackets: bool) -> RuneLineScan {
+    let mut quote = None;
+    let mut regex = false;
+    let mut escaped = false;
+    let mut depth = starting_depth;
+    for (offset, character) in segment.char_indices() {
+        if regex {
+            if escaped {
+                escaped = false;
+            } else if character == '\\' {
+                escaped = true;
+            } else if character == '/' {
+                regex = false;
+            }
+            continue;
+        }
+        if let Some(active) = quote {
+            if escaped {
+                escaped = false;
+            } else if character == '\\' {
+                escaped = true;
+            } else if character == active {
+                quote = None;
+            }
+            continue;
+        }
+        match character {
+            '"' | '\'' => {
+                quote = Some(character);
+                escaped = false;
+            }
+            '#' => {
+                return RuneLineScan {
+                    comment_at: Some(offset),
+                    close_at: None,
+                    unexpected_close: false,
+                    depth,
+                };
+            }
+            '/' if regex_closes(&segment[offset + character.len_utf8()..]) => {
+                regex = true;
+                escaped = false;
+            }
+            '[' if track_brackets => depth += 1,
+            ']' if track_brackets => {
+                if depth == 0 {
+                    return RuneLineScan {
+                        comment_at: None,
+                        close_at: None,
+                        unexpected_close: true,
+                        depth,
+                    };
+                }
+                depth -= 1;
+                if depth == 0 {
+                    return RuneLineScan {
+                        comment_at: None,
+                        close_at: Some(offset),
+                        unexpected_close: false,
+                        depth,
+                    };
+                }
+            }
+            _ => {}
+        }
+    }
+    RuneLineScan {
+        comment_at: None,
+        close_at: None,
+        unexpected_close: false,
+        depth,
+    }
+}
+
+/// First `#` comment outside RUNE quoted strings and `/.../` regex literals.
+fn rune_comment_start(text: &str) -> Option<usize> {
+    scan_rune_line(text, 0, false).comment_at
+}
+
+fn rune_trailing_comment(line: &str) -> Option<String> {
+    rune_comment_start(line).map(|index| line[index..].trim_end().to_owned())
+}
+
+fn rune_strip_comment(line: &str) -> &str {
+    match rune_comment_start(line) {
+        Some(index) => &line[..index],
+        None => line,
+    }
+}
+
+fn rune_value_text(line: &str, value_start: usize) -> &str {
+    let rest = &line[value_start..];
+    let end = rune_comment_start(rest).unwrap_or(rest.len());
+    rest[..end].trim()
+}
+
+fn rune_with_comment(value: &str, old: &str) -> String {
+    match rune_comment_start(old) {
+        Some(index) => {
+            let comment = old[index..].trim_end();
+            format!("{value} {comment}")
+        }
+        None => value.to_owned(),
+    }
+}
+
+fn is_end_marker(line: &str) -> bool {
+    rune_strip_comment(line).trim() == "end"
+}
+
 fn header_name(line: &str) -> Option<&str> {
-    let trimmed = line.trim();
-    let name = trimmed.strip_suffix(':')?;
+    let trimmed = rune_strip_comment(line).trim();
+    let name = trimmed.strip_suffix(':')?.trim_end();
     if name.is_empty()
         || !name
             .chars()
@@ -76,6 +212,20 @@ fn header_name(line: &str) -> Option<&str> {
         return None;
     }
     Some(name)
+}
+
+fn rename_header_line(line: &str, new_name: &str) -> Result<String, Error> {
+    let indent = lines::indent_of(line);
+    let rest = &line[indent..];
+    let code_end = rune_comment_start(rest).unwrap_or(rest.len());
+    let Some(colon) = rest[..code_end].find(':') else {
+        return Err(invalid("invalid block header"));
+    };
+    Ok(format!(
+        "{}{new_name}:{}",
+        " ".repeat(indent),
+        &rest[colon + 1..]
+    ))
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -106,7 +256,7 @@ fn scan_span(lines: &[String], header: usize) -> Result<BlockSpan, Error> {
         }
         let line_indent = lines::indent_of(line);
         if line_indent <= indent {
-            if line.trim() == "end" && line_indent == indent {
+            if is_end_marker(line) && line_indent == indent {
                 return Ok(BlockSpan {
                     header,
                     body_end: index,
@@ -176,53 +326,19 @@ fn collect_array(
     let mut depth = 0usize;
     loop {
         let segment = &lines[current][start_col..];
-        let mut quote = false;
-        let mut regex = false;
-        let mut escaped = false;
-        let mut close_at = None;
-        let mut cut = segment.len();
-        for (offset, character) in segment.char_indices() {
-            if regex {
-                if character == '/' {
-                    regex = false;
-                }
-                continue;
-            }
-            match character {
-                '\\' if escaped => escaped = false,
-                '\\' if quote => escaped = true,
-                '"' if !escaped => {
-                    quote = !quote;
-                    escaped = false;
-                }
-                '/' if !quote => {
-                    regex = true;
-                    escaped = false;
-                }
-                '#' if !quote => {
-                    cut = offset;
-                    break;
-                }
-                '[' if !quote => depth += 1,
-                ']' if !quote => {
-                    if depth == 0 {
-                        return Err(invalid(format!(
-                            "unexpected closing bracket at line {}",
-                            current + 1
-                        )));
-                    }
-                    depth -= 1;
-                    if depth == 0 {
-                        close_at = Some(offset);
-                        cut = offset + character.len_utf8();
-                        break;
-                    }
-                }
-                _ => escaped = false,
-            }
+        let scan = scan_rune_line(segment, depth, true);
+        depth = scan.depth;
+        if scan.unexpected_close {
+            return Err(invalid(format!(
+                "unexpected closing bracket at line {}",
+                current + 1
+            )));
         }
+        let cut = scan
+            .comment_at
+            .unwrap_or_else(|| scan.close_at.map_or(segment.len(), |offset| offset + 1));
         combined.push_str(&segment[..cut]);
-        if let Some(close_offset) = close_at {
+        if let Some(close_offset) = scan.close_at {
             let tail = &segment[close_offset + 1..];
             let tail_trimmed = tail.trim_start();
             if !tail_trimmed.is_empty() && !tail_trimmed.starts_with('#') {
@@ -240,7 +356,10 @@ fn collect_array(
         if !lines::is_ignorable(&lines[next]) {
             let next_indent = lines::indent_of(&lines[next]);
             let next_trimmed = lines[next].trim_start();
-            if next_indent <= block_indent {
+            let top_level_close = next_indent == key_indent
+                && key_indent == block_indent
+                && next_trimmed.starts_with(']');
+            if next_indent < block_indent || (next_indent == block_indent && !top_level_close) {
                 return Err(invalid(format!(
                     "unterminated array at line {}",
                     current + 1
@@ -259,18 +378,579 @@ fn collect_array(
     }
 }
 
-fn parse_quoted(text: &str, context: &str) -> Result<String, Error> {
-    if text.len() < 2 || !text.starts_with('"') || !text.ends_with('"') {
-        return Err(invalid(format!("{context}: expected a quoted string")));
-    }
-    let inner = &text[1..text.len() - 1];
-    let decoded =
-        lines::decode_escapes(inner).map_err(|error| invalid(format!("{context}: {error}")))?;
-    lines::validate_quoted_text(&decoded, context)?;
-    Ok(decoded)
+const MAX_VARIABLE_DEPTH: usize = 64;
+const MAX_RESOLVED_NODES: usize = 100_000;
+const MAX_RESOLVED_BYTES: usize = 4 * 1024 * 1024;
+
+#[derive(Debug, Clone)]
+struct GlobalDef {
+    raw: String,
+    is_array: bool,
 }
 
-fn parse_optional_string(raw: &str, context: &str) -> Result<Option<String>, Error> {
+#[derive(Debug, Clone)]
+enum ResolvedValue {
+    String(String),
+    Int(i64),
+    Float(f64),
+    Bool(bool),
+    Null,
+    Array(String),
+}
+
+#[derive(Default)]
+struct ExpansionBudget {
+    nodes: Cell<usize>,
+    bytes: Cell<usize>,
+}
+
+impl ExpansionBudget {
+    fn charge_node(&self, context: &str) -> Result<(), Error> {
+        let nodes = self.nodes.get().saturating_add(1);
+        if nodes > MAX_RESOLVED_NODES {
+            return Err(invalid(format!(
+                "{context}: resolved value expansion exceeds maximum of {MAX_RESOLVED_NODES} nodes"
+            )));
+        }
+        self.nodes.set(nodes);
+        Ok(())
+    }
+
+    fn charge_bytes(&self, bytes: usize, context: &str) -> Result<(), Error> {
+        let bytes = self.bytes.get().saturating_add(bytes);
+        if bytes > MAX_RESOLVED_BYTES {
+            return Err(invalid(format!(
+                "{context}: resolved value expansion exceeds maximum of {MAX_RESOLVED_BYTES} bytes"
+            )));
+        }
+        self.bytes.set(bytes);
+        Ok(())
+    }
+}
+
+struct Resolver {
+    globals: BTreeMap<String, GlobalDef>,
+    budget: ExpansionBudget,
+}
+
+fn normalize_variable_key(key: &str) -> String {
+    key.trim().replace('-', "_").to_ascii_lowercase()
+}
+
+fn valid_variable_path(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .chars()
+            .next()
+            .is_some_and(|character| character.is_ascii_alphabetic() || character == '_')
+        && name.chars().all(|character| {
+            character.is_ascii_alphanumeric() || matches!(character, '_' | '-' | '.')
+        })
+}
+
+fn valid_reference_segment(segment: &str) -> bool {
+    !segment.is_empty()
+        && segment
+            .chars()
+            .next()
+            .is_some_and(|character| character.is_ascii_alphabetic() || character == '_')
+        && segment
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || matches!(character, '_' | '-'))
+}
+
+fn is_reference_name_byte(character: char) -> bool {
+    character.is_ascii_alphanumeric() || matches!(character, '_' | '-')
+}
+
+/// A quoted string that consists of exactly one `$` reference.
+fn pure_reference_token(inner: &str) -> Option<String> {
+    let rest = inner.strip_prefix('$')?;
+    if rest.is_empty()
+        || rest
+            .split('.')
+            .any(|segment| segment.is_empty() || !segment.chars().all(is_reference_name_byte))
+    {
+        return None;
+    }
+    Some(rest.to_owned())
+}
+
+fn parse_number_literal(token: &str, context: &str) -> Result<ResolvedValue, Error> {
+    let mut seen_dot = false;
+    for (index, character) in token.char_indices() {
+        if index == 0 && character == '-' {
+            continue;
+        }
+        if character.is_ascii_digit() {
+            continue;
+        }
+        if character == '.' && !seen_dot {
+            seen_dot = true;
+            continue;
+        }
+        return Err(invalid(format!("{context}: invalid number `{token}`")));
+    }
+    if token == "-" || token.ends_with('.') {
+        return Err(invalid(format!("{context}: invalid number `{token}`")));
+    }
+    if seen_dot {
+        token
+            .parse::<f64>()
+            .map(ResolvedValue::Float)
+            .map_err(|_| invalid(format!("{context}: invalid number `{token}`")))
+    } else {
+        match token.parse::<i64>() {
+            Ok(number) => Ok(ResolvedValue::Int(number)),
+            Err(_) => token
+                .parse::<f64>()
+                .map(ResolvedValue::Float)
+                .map_err(|_| invalid(format!("{context}: invalid number `{token}`"))),
+        }
+    }
+}
+
+fn resolve_runtime(segments: &[&str]) -> Result<String, String> {
+    Ok(format!(
+        "runtime_placeholder:{}",
+        segments.get(1..).unwrap_or_default().join(".")
+    ))
+}
+
+fn read_trimmed(path: &str) -> Option<String> {
+    fs::read_to_string(path)
+        .ok()
+        .map(|text| text.trim().to_owned())
+        .filter(|text| !text.is_empty())
+}
+
+fn read_os_release_field(name: &str) -> Option<String> {
+    let content = fs::read_to_string("/etc/os-release").ok()?;
+    content
+        .lines()
+        .find_map(|line| {
+            let (key, value) = line.split_once('=')?;
+            (key == name).then(|| value.trim_matches('"').to_owned())
+        })
+        .filter(|value| !value.is_empty())
+}
+
+fn memory_kb(name: &str) -> Option<u64> {
+    let content = fs::read_to_string("/proc/meminfo").ok()?;
+    content.lines().find_map(|line| {
+        let rest = line.strip_prefix(name)?.strip_prefix(':')?;
+        rest.split_whitespace().next()?.parse::<u64>().ok()
+    })
+}
+
+fn sys_unresolved(key: &str) -> String {
+    format!("unable to resolve $sys.{key}")
+}
+
+fn resolve_sys(key: &str) -> Result<String, String> {
+    match key {
+        "os" => Ok(std::env::consts::OS.to_owned()),
+        "kernel_version" | "kernel-version" => {
+            read_trimmed("/proc/sys/kernel/osrelease").ok_or_else(|| sys_unresolved(key))
+        }
+        "os_version" | "os-version" => Ok(read_os_release_field("PRETTY_NAME")
+            .or_else(|| read_os_release_field("VERSION"))
+            .unwrap_or_else(|| std::env::consts::OS.to_owned())),
+        "hostname" => read_trimmed("/proc/sys/kernel/hostname")
+            .or_else(|| {
+                std::env::var("HOSTNAME")
+                    .ok()
+                    .filter(|value| !value.is_empty())
+            })
+            .or_else(|| std::env::var("HOST").ok().filter(|value| !value.is_empty()))
+            .ok_or_else(|| sys_unresolved(key)),
+        "cpu_arch" | "cpu-arch" => Ok(std::env::consts::ARCH.to_owned()),
+        "uptime" => read_trimmed("/proc/uptime")
+            .and_then(|value| value.split_whitespace().next().map(str::to_owned))
+            .ok_or_else(|| sys_unresolved(key)),
+        "cpu_count" | "cpu-count" => Ok(std::thread::available_parallelism()
+            .map(|count| count.get())
+            .unwrap_or(1)
+            .to_string()),
+        "memory_total" | "memory-total" => memory_kb("MemTotal")
+            .map(|kb| format!("{kb} kB"))
+            .ok_or_else(|| sys_unresolved(key)),
+        "memory_free" | "memory-free" => memory_kb("MemAvailable")
+            .or_else(|| memory_kb("MemFree"))
+            .map(|kb| format!("{kb} kB"))
+            .ok_or_else(|| sys_unresolved(key)),
+        "memory_used" | "memory-used" => {
+            let total = memory_kb("MemTotal").ok_or_else(|| sys_unresolved(key))?;
+            let free = memory_kb("MemAvailable")
+                .or_else(|| memory_kb("MemFree"))
+                .ok_or_else(|| sys_unresolved(key))?;
+            Ok(format!("{} kB", total.saturating_sub(free)))
+        }
+        other => Err(format!("unknown $sys key `{other}`")),
+    }
+}
+
+impl Resolver {
+    fn new(globals: BTreeMap<String, GlobalDef>) -> Self {
+        Self {
+            globals,
+            budget: ExpansionBudget::default(),
+        }
+    }
+
+    fn resolve_token(&self, raw: &str, context: &str) -> Result<ResolvedValue, Error> {
+        self.resolve_token_with(raw, context, &mut BTreeSet::new(), 0)
+    }
+
+    fn external_string(&self, value: String, context: &str) -> Result<ResolvedValue, Error> {
+        self.budget.charge_bytes(value.len(), context)?;
+        Ok(ResolvedValue::String(value))
+    }
+
+    fn resolve_interpolated_reference(
+        &self,
+        name: &str,
+        context: &str,
+        visiting: &mut BTreeSet<String>,
+        depth: usize,
+    ) -> Result<String, Error> {
+        let rendered = match self.resolve_reference_with(name, context, visiting, depth + 1)? {
+            ResolvedValue::String(value) => value,
+            ResolvedValue::Int(value) => value.to_string(),
+            ResolvedValue::Float(value) => value.to_string(),
+            ResolvedValue::Bool(value) => value.to_string(),
+            ResolvedValue::Null => {
+                return Err(invalid(format!(
+                    "{context}: cannot interpolate null variable ${name}"
+                )));
+            }
+            ResolvedValue::Array(_) => {
+                return Err(invalid(format!(
+                    "{context}: cannot interpolate array variable ${name}"
+                )));
+            }
+        };
+        self.budget.charge_bytes(rendered.len(), context)?;
+        Ok(rendered)
+    }
+
+    fn resolve_token_with(
+        &self,
+        raw: &str,
+        context: &str,
+        visiting: &mut BTreeSet<String>,
+        depth: usize,
+    ) -> Result<ResolvedValue, Error> {
+        if depth >= MAX_VARIABLE_DEPTH {
+            return Err(invalid(format!(
+                "{context}: variable resolution exceeds maximum depth {MAX_VARIABLE_DEPTH}"
+            )));
+        }
+        self.budget.charge_node(context)?;
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return Err(invalid(format!("{context}: missing value")));
+        }
+        if trimmed.starts_with('[') {
+            self.budget.charge_bytes(trimmed.len(), context)?;
+            return Ok(ResolvedValue::Array(trimmed.to_owned()));
+        }
+        if let Some(first) = trimmed.chars().next()
+            && matches!(first, '"' | '\'')
+        {
+            if trimmed.len() >= 2 && trimmed.ends_with(first) {
+                let inner = &trimmed[1..trimmed.len() - 1];
+                if let Some(name) = pure_reference_token(inner) {
+                    return self.resolve_reference_with(&name, context, visiting, depth + 1);
+                }
+            }
+            return self
+                .parse_quoted_with(trimmed, context, visiting, depth)
+                .map(ResolvedValue::String);
+        }
+        match trimmed {
+            "true" => return Ok(ResolvedValue::Bool(true)),
+            "false" => return Ok(ResolvedValue::Bool(false)),
+            "none" | "None" | "null" | "Null" => return Ok(ResolvedValue::Null),
+            _ => {}
+        }
+        if let Some(first) = trimmed.chars().next()
+            && (first.is_ascii_digit() || first == '-')
+        {
+            return parse_number_literal(trimmed, context);
+        }
+        if let Some(name) = trimmed.strip_prefix('$') {
+            if !valid_variable_path(name) {
+                return Err(invalid(format!(
+                    "{context}: invalid variable reference {trimmed}"
+                )));
+            }
+            return self.resolve_reference_with(name, context, visiting, depth + 1);
+        }
+        if valid_variable_path(trimmed)
+            && trimmed
+                .chars()
+                .next()
+                .is_some_and(|character| character.is_ascii_alphabetic() || character == '_')
+        {
+            return self.resolve_global_with(trimmed, context, visiting, depth + 1);
+        }
+        Err(invalid(format!(
+            "{context}: expected a quoted string or value, got {trimmed}"
+        )))
+    }
+
+    fn resolve_reference_with(
+        &self,
+        name: &str,
+        context: &str,
+        visiting: &mut BTreeSet<String>,
+        depth: usize,
+    ) -> Result<ResolvedValue, Error> {
+        if depth >= MAX_VARIABLE_DEPTH {
+            return Err(invalid(format!(
+                "{context}: variable resolution exceeds maximum depth {MAX_VARIABLE_DEPTH}"
+            )));
+        }
+        if !valid_variable_path(name) {
+            return Err(invalid(format!(
+                "{context}: invalid variable reference ${name}"
+            )));
+        }
+        self.budget.charge_node(context)?;
+        let segments: Vec<&str> = name.split('.').collect();
+        if segments
+            .iter()
+            .any(|segment| !valid_reference_segment(segment))
+        {
+            return Err(invalid(format!(
+                "{context}: invalid variable reference ${name}"
+            )));
+        }
+        match segments.first().copied().unwrap_or("") {
+            "env" => {
+                if segments.len() != 2 {
+                    return Err(invalid(format!(
+                        "{context}: invalid $env path `${name}`; use `$env.<NAME>`"
+                    )));
+                }
+                let value = std::env::var(segments[1]).unwrap_or_default();
+                self.external_string(value, context)
+            }
+            "sys" => {
+                if segments.len() != 2 {
+                    return Err(invalid(format!(
+                        "{context}: invalid $sys path `${name}`; use `$sys.<KEY>`"
+                    )));
+                }
+                let value = resolve_sys(segments[1])
+                    .map_err(|message| invalid(format!("{context}: {message}")))?;
+                self.external_string(value, context)
+            }
+            "runtime" => {
+                let value = resolve_runtime(&segments)
+                    .map_err(|message| invalid(format!("{context}: {message}")))?;
+                self.external_string(value, context)
+            }
+            "var" => {
+                if segments.len() != 2 {
+                    return Err(invalid(format!(
+                        "{context}: unsupported $var path `${name}`"
+                    )));
+                }
+                self.resolve_global_with(segments[1], context, visiting, depth)
+            }
+            namespace if segments.len() == 1 => {
+                self.resolve_global_with(namespace, context, visiting, depth)
+            }
+            namespace => Err(invalid(format!(
+                "{context}: unknown namespace `${namespace}`"
+            ))),
+        }
+    }
+
+    fn resolve_global_with(
+        &self,
+        name: &str,
+        context: &str,
+        visiting: &mut BTreeSet<String>,
+        depth: usize,
+    ) -> Result<ResolvedValue, Error> {
+        if depth >= MAX_VARIABLE_DEPTH {
+            return Err(invalid(format!(
+                "{context}: variable resolution exceeds maximum depth {MAX_VARIABLE_DEPTH}"
+            )));
+        }
+        if !valid_variable_path(name) {
+            return Err(invalid(format!(
+                "{context}: invalid variable reference ${name}"
+            )));
+        }
+        self.budget.charge_node(context)?;
+        let key = normalize_variable_key(name);
+        let Some(def) = self.globals.get(&key).cloned() else {
+            return Err(invalid(format!("{context}: unknown variable ${name}")));
+        };
+        if !visiting.insert(key.clone()) {
+            return Err(invalid(format!("{context}: recursive variable ${name}")));
+        }
+        let resolved = if def.is_array {
+            self.budget.charge_bytes(def.raw.len(), context)?;
+            Ok(ResolvedValue::Array(def.raw))
+        } else {
+            self.resolve_token_with(&def.raw, context, visiting, depth + 1)
+        };
+        visiting.remove(&key);
+        resolved
+    }
+
+    fn parse_quoted(
+        &self,
+        text: &str,
+        context: &str,
+        visiting: &mut BTreeSet<String>,
+        depth: usize,
+    ) -> Result<String, Error> {
+        self.parse_quoted_with(text, context, visiting, depth)
+    }
+
+    fn parse_quoted_with(
+        &self,
+        text: &str,
+        context: &str,
+        visiting: &mut BTreeSet<String>,
+        depth: usize,
+    ) -> Result<String, Error> {
+        let trimmed = text.trim();
+        let Some(first) = trimmed.chars().next() else {
+            return Err(invalid(format!("{context}: expected a quoted string")));
+        };
+        if !matches!(first, '"' | '\'') || trimmed.len() < 2 || !trimmed.ends_with(first) {
+            return Err(invalid(format!("{context}: expected a quoted string")));
+        }
+        let inner = &trimmed[1..trimmed.len() - 1];
+        let decoded = self.decode_string(inner, context, visiting, depth)?;
+        lines::validate_quoted_text(&decoded, context)?;
+        Ok(decoded)
+    }
+
+    fn decode_string(
+        &self,
+        inner: &str,
+        context: &str,
+        visiting: &mut BTreeSet<String>,
+        depth: usize,
+    ) -> Result<String, Error> {
+        self.budget.charge_node(context)?;
+        if let Some(name) = pure_reference_token(inner) {
+            return self.resolve_interpolated_reference(&name, context, visiting, depth);
+        }
+        let mut out = String::with_capacity(inner.len().min(MAX_RESOLVED_BYTES));
+        let mut chars = inner.chars().peekable();
+        let mut last_was_dollar = false;
+        while let Some(character) = chars.next() {
+            if character == '\\' {
+                let Some(escaped) = chars.next() else {
+                    return Err(invalid(format!("{context}: trailing escape")));
+                };
+                let mapped = match escaped {
+                    'n' => '\n',
+                    't' => '\t',
+                    'r' => '\r',
+                    '\\' => '\\',
+                    '"' => '"',
+                    '\'' => '\'',
+                    '$' => '$',
+                    '{' => '{',
+                    '}' => '}',
+                    other => other,
+                };
+                self.budget.charge_bytes(mapped.len_utf8(), context)?;
+                out.push(mapped);
+                last_was_dollar = false;
+                continue;
+            }
+            if character != '$' {
+                self.budget.charge_bytes(character.len_utf8(), context)?;
+                out.push(character);
+                last_was_dollar = false;
+                continue;
+            }
+            let Some(&first) = chars.peek() else {
+                if last_was_dollar {
+                    self.budget.charge_bytes(1, context)?;
+                    out.push('$');
+                    last_was_dollar = true;
+                    continue;
+                }
+                return Err(invalid(format!("{context}: incomplete variable reference")));
+            };
+            if !is_reference_name_byte(first) {
+                self.budget.charge_bytes(1, context)?;
+                out.push('$');
+                last_was_dollar = true;
+                continue;
+            }
+            let mut name = String::new();
+            while let Some(&next) = chars.peek() {
+                if is_reference_name_byte(next) {
+                    name.push(next);
+                    chars.next();
+                } else {
+                    break;
+                }
+            }
+            loop {
+                let mut lookahead = chars.clone();
+                if lookahead.next() != Some('.') {
+                    break;
+                }
+                if !lookahead
+                    .peek()
+                    .is_some_and(|&next| is_reference_name_byte(next))
+                {
+                    break;
+                }
+                chars.next();
+                name.push('.');
+                while let Some(&next) = chars.peek() {
+                    if is_reference_name_byte(next) {
+                        name.push(next);
+                        chars.next();
+                    } else {
+                        break;
+                    }
+                }
+            }
+            let namespace = name.split('.').next().unwrap_or("");
+            let resolves = matches!(namespace, "env" | "sys" | "runtime" | "var")
+                || (!name.contains('.')
+                    && valid_variable_path(&name)
+                    && self.globals.contains_key(&normalize_variable_key(&name)));
+            if resolves {
+                let rendered =
+                    self.resolve_interpolated_reference(&name, context, visiting, depth)?;
+                out.push_str(&rendered);
+            } else {
+                self.budget.charge_bytes(1 + name.len(), context)?;
+                out.push('$');
+                out.push_str(&name);
+            }
+            last_was_dollar = false;
+        }
+        Ok(out)
+    }
+}
+
+fn parse_quoted(text: &str, context: &str, resolver: &Resolver) -> Result<String, Error> {
+    resolver.parse_quoted(text, context, &mut BTreeSet::new(), 0)
+}
+
+fn parse_optional_string(
+    raw: &str,
+    context: &str,
+    resolver: &Resolver,
+) -> Result<Option<String>, Error> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Err(invalid(format!("{context}: missing value")));
@@ -278,44 +958,68 @@ fn parse_optional_string(raw: &str, context: &str) -> Result<Option<String>, Err
     if trimmed.eq_ignore_ascii_case("none") || trimmed.eq_ignore_ascii_case("null") {
         return Ok(None);
     }
-    Ok(Some(parse_quoted(trimmed, context)?))
-}
-
-fn parse_bool(raw: &str, context: &str) -> Result<bool, Error> {
-    match raw.trim() {
-        "true" => Ok(true),
-        "false" => Ok(false),
-        other => Err(invalid(format!(
-            "{context}: expected true or false, got {other}"
-        ))),
+    match resolver.resolve_token(trimmed, context)? {
+        ResolvedValue::String(value) => Ok(Some(value)),
+        ResolvedValue::Null => Ok(None),
+        _ => Err(invalid(format!("{context}: expected a quoted string"))),
     }
 }
 
-fn parse_u64(raw: &str, context: &str) -> Result<u64, Error> {
+fn parse_bool(raw: &str, context: &str, resolver: &Resolver) -> Result<bool, Error> {
     let trimmed = raw.trim();
-    if trimmed.is_empty() || !trimmed.chars().all(|character| character.is_ascii_digit()) {
+    match trimmed {
+        "true" => Ok(true),
+        "false" => Ok(false),
+        _ => match resolver.resolve_token(trimmed, context)? {
+            ResolvedValue::Bool(value) => Ok(value),
+            _ => Err(invalid(format!(
+                "{context}: expected true or false, got {trimmed}"
+            ))),
+        },
+    }
+}
+
+fn parse_u64(raw: &str, context: &str, resolver: &Resolver) -> Result<u64, Error> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
         return Err(invalid(format!(
             "{context}: expected an unsigned integer, got {trimmed}"
         )));
     }
-    trimmed
-        .parse::<u64>()
-        .map_err(|_| invalid(format!("{context}: integer out of range")))
+    match resolver.resolve_token(trimmed, context) {
+        Ok(ResolvedValue::Int(value)) if value >= 0 => Ok(value as u64),
+        Ok(ResolvedValue::Float(value))
+            if value.is_finite() && value >= 0.0 && value <= u64::MAX as f64 =>
+        {
+            Ok(value as u64)
+        }
+        _ => Err(invalid(format!(
+            "{context}: expected an unsigned integer, got {trimmed}"
+        ))),
+    }
 }
 
-fn find_quoted_end(text: &str) -> Option<usize> {
+fn find_quoted_end(text: &str, quote: char) -> Option<usize> {
     let mut escaped = false;
     for (index, character) in text.char_indices() {
-        match character {
-            '\\' => escaped = !escaped,
-            '"' if !escaped => return Some(index),
-            _ => escaped = false,
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if character == '\\' {
+            escaped = true;
+        } else if character == quote {
+            return Some(index);
         }
     }
     None
 }
 
-fn parse_patterns(text: &str, context: &str) -> Result<Vec<StasisPattern>, Error> {
+fn parse_patterns(
+    text: &str,
+    context: &str,
+    resolver: &Resolver,
+) -> Result<Vec<StasisPattern>, Error> {
     let trimmed = text.trim();
     if !trimmed.starts_with('[') || !trimmed.ends_with(']') {
         return Err(invalid(format!("{context}: expected an array")));
@@ -330,7 +1034,7 @@ fn parse_patterns(text: &str, context: &str) -> Result<Vec<StasisPattern>, Error
             break;
         }
         if let Some(after) = rest.strip_prefix("r\"") {
-            let Some(end) = find_quoted_end(after) else {
+            let Some(end) = find_quoted_end(after, '"') else {
                 return Err(invalid(format!("{context}: unterminated regex")));
             };
             let pattern = &after[..end];
@@ -339,28 +1043,18 @@ fn parse_patterns(text: &str, context: &str) -> Result<Vec<StasisPattern>, Error
             rest = &after[end + 1..];
             continue;
         }
-        if rest.starts_with('"') {
-            let mut escaped = false;
-            let mut end = None;
-            for (index, character) in rest[1..].char_indices() {
-                match character {
-                    '\\' if escaped => escaped = false,
-                    '\\' => escaped = true,
-                    '"' if !escaped => {
-                        end = Some(index + 1);
-                        break;
-                    }
-                    _ => escaped = false,
-                }
-            }
-            let Some(end) = end else {
+        if let Some(quote) = rest.chars().next()
+            && matches!(quote, '"' | '\'')
+        {
+            let after = &rest[1..];
+            let Some(end) = find_quoted_end(after, quote) else {
                 return Err(invalid(format!("{context}: unterminated string")));
             };
+            let token = &rest[..end + 2];
             out.push(StasisPattern::Literal(parse_quoted(
-                &rest[..=end],
-                context,
+                token, context, resolver,
             )?));
-            rest = &rest[end + 1..];
+            rest = &rest[end + 2..];
             continue;
         }
         if let Some(after) = rest.strip_prefix('/') {
@@ -381,11 +1075,14 @@ fn parse_patterns(text: &str, context: &str) -> Result<Vec<StasisPattern>, Error
     Ok(out)
 }
 
-fn parse_array(raw: &str, context: &str) -> Result<Vec<StasisPattern>, Error> {
-    if !raw.trim_start().starts_with('[') {
-        return Err(invalid(format!("{context}: expected an array")));
+fn parse_array(raw: &str, context: &str, resolver: &Resolver) -> Result<Vec<StasisPattern>, Error> {
+    if raw.trim_start().starts_with('[') {
+        return parse_patterns(raw, context, resolver);
     }
-    parse_patterns(raw, context)
+    match resolver.resolve_token(raw, context)? {
+        ResolvedValue::Array(raw) => parse_patterns(&raw, context, resolver),
+        _ => Err(invalid(format!("{context}: expected an array"))),
+    }
 }
 
 #[derive(Default)]
@@ -405,6 +1102,7 @@ fn parse_section_key(
     profile: bool,
     collect: &mut SectionCollect,
     line_no: usize,
+    resolver: &Resolver,
 ) -> Result<(), Error> {
     if !collect.seen.insert(key.to_owned()) {
         return Err(invalid(format!("duplicate {key} at line {}", line_no + 1)));
@@ -422,7 +1120,7 @@ fn parse_section_key(
             if is_array {
                 return Err(invalid("mode: expected a string"));
             }
-            let mode = parse_optional_string(raw, "mode")?
+            let mode = parse_optional_string(raw, "mode", resolver)?
                 .ok_or_else(|| invalid("mode: expected overlay or fresh"))?;
             let lowered = mode.to_ascii_lowercase();
             if lowered != "overlay" && lowered != "fresh" {
@@ -434,67 +1132,65 @@ fn parse_section_key(
             collect.managed = true;
         }
         "enable_loginctl_integration" => {
-            out.enable_loginctl_integration = Some(parse_bool(raw, &context)?);
+            out.enable_loginctl_integration = Some(parse_bool(raw, &context, resolver)?);
         }
         "enable_dbus_inhibit" => {
-            out.enable_dbus_inhibit = Some(parse_bool(raw, &context)?);
+            out.enable_dbus_inhibit = Some(parse_bool(raw, &context, resolver)?);
         }
         "pre_suspend_command" => {
-            out.pre_suspend_command = parse_optional_string(raw, &context)?;
+            out.pre_suspend_command = parse_optional_string(raw, &context, resolver)?;
         }
         "prepare_sleep_command" => {
-            out.prepare_sleep_command = parse_optional_string(raw, &context)?;
+            out.prepare_sleep_command = parse_optional_string(raw, &context, resolver)?;
         }
-        "monitor_gamepad" => out.monitor_gamepad = Some(parse_bool(raw, &context)?),
-        "monitor_games" => out.monitor_games = Some(parse_bool(raw, &context)?),
-        "pause_on_lid_close" => out.pause_on_lid_close = Some(parse_bool(raw, &context)?),
-        "monitor_media" => out.monitor_media = Some(parse_bool(raw, &context)?),
-        "ignore_remote_media" => out.ignore_remote_media = Some(parse_bool(raw, &context)?),
-        "debounce_seconds" => out.debounce_seconds = Some(parse_u64(raw, &context)?),
-        "lid_close_action" => out.lid_close_action = parse_optional_string(raw, &context)?,
-        "lid_open_action" => out.lid_open_action = parse_optional_string(raw, &context)?,
-        "notify_on_unpause" => out.notify_on_unpause = Some(parse_bool(raw, &context)?),
-        "notify_before_action" => out.notify_before_action = Some(parse_bool(raw, &context)?),
-        "notification_icon" => out.notification_icon = parse_optional_string(raw, &context)?,
-        "low_power_when_idle" => out.low_power_when_idle = Some(parse_bool(raw, &context)?),
+        "monitor_gamepad" => out.monitor_gamepad = Some(parse_bool(raw, &context, resolver)?),
+        "monitor_games" => out.monitor_games = Some(parse_bool(raw, &context, resolver)?),
+        "pause_on_lid_close" => {
+            out.pause_on_lid_close = Some(parse_bool(raw, &context, resolver)?);
+        }
+        "monitor_media" => out.monitor_media = Some(parse_bool(raw, &context, resolver)?),
+        "ignore_remote_media" => {
+            out.ignore_remote_media = Some(parse_bool(raw, &context, resolver)?);
+        }
+        "debounce_seconds" => out.debounce_seconds = Some(parse_u64(raw, &context, resolver)?),
+        "lid_close_action" => {
+            out.lid_close_action = parse_optional_string(raw, &context, resolver)?;
+        }
+        "lid_open_action" => {
+            out.lid_open_action = parse_optional_string(raw, &context, resolver)?;
+        }
+        "notify_on_unpause" => {
+            out.notify_on_unpause = Some(parse_bool(raw, &context, resolver)?);
+        }
+        "notify_before_action" => {
+            out.notify_before_action = Some(parse_bool(raw, &context, resolver)?);
+        }
+        "notification_icon" => {
+            out.notification_icon = parse_optional_string(raw, &context, resolver)?;
+        }
+        "low_power_when_idle" => {
+            out.low_power_when_idle = Some(parse_bool(raw, &context, resolver)?);
+        }
         "low_power_when_idle_timeout" => {
-            out.low_power_when_idle_timeout = Some(parse_u64(raw, &context)?);
+            out.low_power_when_idle_timeout = Some(parse_u64(raw, &context, resolver)?);
         }
         "game_blacklist" => {
-            if !is_array {
-                return Err(invalid(format!("{context}: expected an array")));
-            }
-            out.game_blacklist = Some(parse_array(raw, &context)?);
+            out.game_blacklist = Some(parse_array(raw, &context, resolver)?);
         }
         "extra_games" => {
-            if !is_array {
-                return Err(invalid(format!("{context}: expected an array")));
-            }
-            out.extra_games = Some(parse_array(raw, &context)?);
+            out.extra_games = Some(parse_array(raw, &context, resolver)?);
         }
         "media_blacklist" => {
-            if !is_array {
-                return Err(invalid(format!("{context}: expected an array")));
-            }
-            out.media_blacklist = Some(parse_array(raw, &context)?);
+            out.media_blacklist = Some(parse_array(raw, &context, resolver)?);
         }
         "inhibit_apps" => {
-            if !is_array {
-                return Err(invalid(format!("{context}: expected an array")));
-            }
-            out.inhibit_apps = Some(parse_array(raw, &context)?);
+            out.inhibit_apps = Some(parse_array(raw, &context, resolver)?);
         }
         "suspend_inhibit_apps" => {
-            if !is_array {
-                return Err(invalid(format!("{context}: expected an array")));
-            }
-            out.suspend_inhibit_apps = Some(parse_array(raw, &context)?);
+            out.suspend_inhibit_apps = Some(parse_array(raw, &context, resolver)?);
         }
         "suspend_inhibit_media" => {
-            if !is_array {
-                return Err(invalid(format!("{context}: expected an array")));
-            }
-            out.suspend_inhibit_media = Some(parse_array(raw, &context)?);
+            out.suspend_inhibit_media = Some(parse_array(raw, &context, resolver)?);
         }
         other if is_action_field(other) => {
             return Err(invalid(format!(
@@ -516,6 +1212,7 @@ fn parse_section(
     lines: &[String],
     span: &BlockSpan,
     profile: bool,
+    resolver: &Resolver,
 ) -> Result<SectionCollect, Error> {
     let mut collect = SectionCollect::default();
     let mut content_indent = None;
@@ -527,8 +1224,8 @@ fn parse_section(
             continue;
         }
         parse_direct_indent(lines, span, &mut content_indent, index)?;
-        let trimmed = line.trim();
-        if trimmed == "end" {
+        let trimmed = rune_strip_comment(line).trim();
+        if is_end_marker(line) {
             return Err(invalid(format!("misplaced end at line {}", index + 1)));
         }
         if let Some(name) = header_name(line) {
@@ -537,14 +1234,14 @@ fn parse_section(
                 if !collect.chassis_seen.insert(name.to_owned()) {
                     return Err(invalid(format!("duplicate {name} block")));
                 }
-                let actions = parse_chassis(lines, &child)?;
+                let actions = parse_chassis(lines, &child, resolver)?;
                 if name == "ac" {
                     collect.values.ac = Some(actions);
                 } else {
                     collect.values.battery = Some(actions);
                 }
                 collect.managed = true;
-            } else if let Some(action) = parse_action_dispatch(lines, &child, name)? {
+            } else if let Some(action) = parse_action_dispatch(lines, &child, name, resolver)? {
                 if !collect.actions_seen.insert(name.to_owned()) {
                     return Err(invalid(format!("duplicate action block {name}")));
                 }
@@ -571,19 +1268,19 @@ fn parse_section(
             let (text, end_line) = collect_array(lines, index, value_start, span.indent)?;
             (text, true, end_line)
         } else {
-            (
-                lines::value_text(line, value_start).to_owned(),
-                false,
-                index,
-            )
+            (rune_value_text(line, value_start).to_owned(), false, index)
         };
-        parse_section_key(key, &raw, is_array, profile, &mut collect, index)?;
+        parse_section_key(key, &raw, is_array, profile, &mut collect, index, resolver)?;
         index = end_line + 1;
     }
     Ok(collect)
 }
 
-fn parse_chassis(lines: &[String], span: &BlockSpan) -> Result<Vec<StasisAction>, Error> {
+fn parse_chassis(
+    lines: &[String],
+    span: &BlockSpan,
+    resolver: &Resolver,
+) -> Result<Vec<StasisAction>, Error> {
     let mut actions = Vec::new();
     let mut seen = BTreeSet::new();
     let mut content_indent = None;
@@ -595,8 +1292,8 @@ fn parse_chassis(lines: &[String], span: &BlockSpan) -> Result<Vec<StasisAction>
             continue;
         }
         parse_direct_indent(lines, span, &mut content_indent, index)?;
-        let trimmed = line.trim();
-        if trimmed == "end" {
+        let trimmed = rune_strip_comment(line).trim();
+        if is_end_marker(line) {
             return Err(invalid(format!("misplaced end at line {}", index + 1)));
         }
         if let Some(name) = header_name(line) {
@@ -606,7 +1303,7 @@ fn parse_chassis(lines: &[String], span: &BlockSpan) -> Result<Vec<StasisAction>
                     "nested {name} block is not valid inside a chassis block"
                 )));
             }
-            if let Some(action) = parse_action_dispatch(lines, &child, name)? {
+            if let Some(action) = parse_action_dispatch(lines, &child, name, resolver)? {
                 if !seen.insert(name.to_owned()) {
                     return Err(invalid(format!("duplicate action block {name}")));
                 }
@@ -661,7 +1358,11 @@ fn parse_action_dispatch(
     lines: &[String],
     span: &BlockSpan,
     name: &str,
+    resolver: &Resolver,
 ) -> Result<Option<StasisAction>, Error> {
+    if name == "default" {
+        return Err(invalid(format!("invalid action block name {name}")));
+    }
     let known = ACTION_NAMES.contains(&name);
     if !known && !has_action_fields(lines, span) {
         return Ok(None);
@@ -683,7 +1384,7 @@ fn parse_action_dispatch(
             continue;
         }
         parse_direct_indent(lines, span, &mut content_indent, index)?;
-        if line.trim() == "end" {
+        if is_end_marker(line) {
             return Err(invalid(format!("misplaced end at line {}", index + 1)));
         }
         if header_name(line).is_some() {
@@ -704,22 +1405,26 @@ fn parse_action_dispatch(
                 "{key} inside action {name} cannot be an array"
             )));
         }
-        let raw = lines::value_text(line, value_start).to_owned();
+        let raw = rune_value_text(line, value_start).to_owned();
         let context = format!("{name}.{key}");
         let is_field = is_action_field(key);
         if is_field && !seen.insert(key.to_owned()) {
             return Err(invalid(format!("duplicate {context}")));
         }
         match key {
-            "timeout" => action.timeout = Some(parse_u64(&raw, &context)?),
-            "command" => action.command = parse_optional_string(&raw, &context)?,
-            "resume_command" => action.resume_command = parse_optional_string(&raw, &context)?,
-            "notification" => action.notification = parse_optional_string(&raw, &context)?,
+            "timeout" => action.timeout = Some(parse_u64(&raw, &context, resolver)?),
+            "command" => action.command = parse_optional_string(&raw, &context, resolver)?,
+            "resume_command" => {
+                action.resume_command = parse_optional_string(&raw, &context, resolver)?;
+            }
+            "notification" => {
+                action.notification = parse_optional_string(&raw, &context, resolver)?;
+            }
             "notification_icon" => {
-                action.notification_icon = parse_optional_string(&raw, &context)?;
+                action.notification_icon = parse_optional_string(&raw, &context, resolver)?;
             }
             "notify_seconds_before" => {
-                action.notify_seconds_before = Some(parse_u64(&raw, &context)?);
+                action.notify_seconds_before = Some(parse_u64(&raw, &context, resolver)?);
             }
             other if is_managed_key(other) || other == "mode" => {
                 return Err(invalid(format!(
@@ -734,9 +1439,63 @@ fn parse_action_dispatch(
     Ok(Some(action))
 }
 
+fn collect_globals(lines: &[String]) -> Result<BTreeMap<String, GlobalDef>, Error> {
+    let mut globals = BTreeMap::new();
+    let mut index = 0;
+    while index < lines.len() {
+        let line = &lines[index];
+        if lines::is_ignorable(line) || lines::indent_of(line) != 0 {
+            index += 1;
+            continue;
+        }
+        let trimmed = rune_strip_comment(line).trim();
+        if trimmed.starts_with('@') || is_end_marker(line) {
+            index += 1;
+            continue;
+        }
+        if header_name(line).is_some() {
+            let span = scan_span(lines, index)?;
+            index = span.next;
+            continue;
+        }
+        let Some((key, value_start)) = lines::key_and_value_start(line) else {
+            index += 1;
+            continue;
+        };
+        if is_managed_key(key) || is_action_field(key) || key == "mode" {
+            index += 1;
+            continue;
+        }
+        let raw_after = &line[value_start..];
+        if raw_after.trim_start().starts_with('[') {
+            let (text, end_line) = collect_array(lines, index, value_start, 0)?;
+            globals.insert(
+                normalize_variable_key(key),
+                GlobalDef {
+                    raw: text,
+                    is_array: true,
+                },
+            );
+            index = end_line + 1;
+        } else {
+            let raw = rune_value_text(line, value_start).to_owned();
+            globals.insert(
+                normalize_variable_key(key),
+                GlobalDef {
+                    raw,
+                    is_array: false,
+                },
+            );
+            index += 1;
+        }
+    }
+    Ok(globals)
+}
+
 /// Parse the managed Stasis RUNE subset.
 pub(crate) fn parse(source: &str) -> Result<StasisValues, Error> {
     let (lines, _) = lines::split(source);
+    let resolver = Resolver::new(collect_globals(&lines)?);
     let mut values = StasisValues::default();
     let mut default_seen = false;
     let mut profile_names = BTreeSet::new();
@@ -753,12 +1512,12 @@ pub(crate) fn parse(source: &str) -> Result<StasisValues, Error> {
                 index + 1
             )));
         }
-        let trimmed = line.trim();
+        let trimmed = rune_strip_comment(line).trim();
         if trimmed.starts_with('@') {
             index += 1;
             continue;
         }
-        if trimmed == "end" {
+        if is_end_marker(line) {
             return Err(invalid(format!("unexpected end at line {}", index + 1)));
         }
         if let Some(name) = header_name(line) {
@@ -767,7 +1526,7 @@ pub(crate) fn parse(source: &str) -> Result<StasisValues, Error> {
                 if default_seen {
                     return Err(invalid("duplicate default block"));
                 }
-                let collect = parse_section(&lines, &span, false)?;
+                let collect = parse_section(&lines, &span, false, &resolver)?;
                 values.default = collect.values;
                 default_seen = true;
             } else {
@@ -777,7 +1536,7 @@ pub(crate) fn parse(source: &str) -> Result<StasisValues, Error> {
                 if !profile_names.insert(name.to_owned()) {
                     return Err(invalid(format!("duplicate profile {name}")));
                 }
-                let collect = parse_section(&lines, &span, true)?;
+                let collect = parse_section(&lines, &span, true, &resolver)?;
                 if collect.managed {
                     let profile = StasisProfile {
                         mode: collect.mode,
@@ -795,7 +1554,7 @@ pub(crate) fn parse(source: &str) -> Result<StasisValues, Error> {
                 index + 1
             )));
         }
-        let Some((key, _)) = lines::key_and_value_start(line) else {
+        let Some((key, value_start)) = lines::key_and_value_start(line) else {
             return Err(invalid(format!(
                 "invalid top-level declaration at line {}",
                 index + 1
@@ -807,7 +1566,12 @@ pub(crate) fn parse(source: &str) -> Result<StasisValues, Error> {
                 index + 1
             )));
         }
-        index += 1;
+        if line[value_start..].trim_start().starts_with('[') {
+            let (_, end_line) = collect_array(&lines, index, value_start, 0)?;
+            index = end_line + 1;
+        } else {
+            index += 1;
+        }
     }
     if !default_seen {
         return Err(invalid("missing default: section"));
@@ -988,7 +1752,7 @@ fn set_scalar_in_block(
             let line = &lines[index];
             let prefix = &line[..value_start];
             let old = &line[value_start..];
-            lines[index] = format!("{prefix}{}", lines::with_comment(rendered, old));
+            lines[index] = format!("{prefix}{}", rune_with_comment(rendered, old));
         }
         (Some((index, _, end_line)), None) => {
             lines.drain(index..=end_line);
@@ -1003,6 +1767,19 @@ fn set_scalar_in_block(
     Ok(())
 }
 
+fn block_comment_lines(lines: &[String], start: usize, end: usize) -> Vec<String> {
+    let mut comments = Vec::new();
+    for line in &lines[start..end] {
+        if line.trim_start().starts_with('#') {
+            comments.push(line.clone());
+        } else if let Some(comment) = rune_trailing_comment(line) {
+            let indent = lines::indent_of(line);
+            comments.push(format!("{}{}", " ".repeat(indent), comment));
+        }
+    }
+    comments
+}
+
 fn set_list_in_block(
     lines: &mut Vec<String>,
     parent: &BlockSpan,
@@ -1014,44 +1791,70 @@ fn set_list_in_block(
         (Some((index, value_start, end_line)), Some(patterns)) => {
             let line = &lines[index];
             let key_indent = lines::indent_of(line);
-            let prefix = &line[..value_start];
-            let multiline = end_line > index;
-            let tail_comment = {
-                let last = &lines[end_line];
-                let last_value_start = if end_line == index { value_start } else { 0 };
-                let rest = &last[last_value_start..];
-                let close = rest.rfind(']').map(|position| position + 1);
-                close
-                    .and_then(|position| lines::comment_start(&rest[position..]))
-                    .map(|position| rest[position..].trim_end().to_owned())
-            };
-            if multiline {
-                let mut replacement = Vec::new();
-                let mut render = render_multiline_patterns(patterns, key_indent)?;
-                render[0] = format!("{prefix}{}", render[0]);
+            let prefix = line[..value_start].to_owned();
+            let old = &line[value_start..];
+            if end_line > index {
+                let head_comment =
+                    rune_comment_start(old).map(|offset| old[offset..].trim_end().to_owned());
+                let inner_comments = block_comment_lines(lines, index + 1, end_line);
+                let tail_comment = rune_trailing_comment(&lines[end_line]);
+                let mut replacement = render_multiline_patterns(patterns, key_indent)?;
+                replacement[0] = format!("{prefix}{}", replacement[0]);
+                if let Some(comment) = head_comment {
+                    replacement[0].push(' ');
+                    replacement[0].push_str(&comment);
+                }
+                if !inner_comments.is_empty()
+                    && let Some(last) = replacement.pop()
+                {
+                    replacement.extend(inner_comments);
+                    replacement.push(last);
+                }
                 if let Some(comment) = tail_comment
-                    && let Some(last) = render.last_mut()
+                    && let Some(last) = replacement.last_mut()
                 {
                     last.push(' ');
                     last.push_str(&comment);
                 }
-                replacement.extend(render);
                 lines.splice(index..=end_line, replacement);
             } else {
-                let old = &line[value_start..];
                 let rendered = render_patterns(patterns)?;
-                let mut value = format!("{prefix}{}", lines::with_comment(&rendered, old));
-                if !value.contains('#')
-                    && let Some(comment) = tail_comment
-                {
-                    value.push(' ');
-                    value.push_str(&comment);
-                }
+                let value = format!("{prefix}{}", rune_with_comment(&rendered, old));
                 lines[index] = value;
             }
         }
-        (Some((index, _, end_line)), None) => {
-            lines.drain(index..=end_line);
+        (Some((index, value_start, end_line)), None) => {
+            let preserved = if end_line > index {
+                let mut preserved = Vec::new();
+                let old = &lines[index][value_start..];
+                if let Some(offset) = rune_comment_start(old) {
+                    let key_indent = lines::indent_of(&lines[index]);
+                    preserved.push(format!(
+                        "{}{}",
+                        " ".repeat(key_indent),
+                        old[offset..].trim_end()
+                    ));
+                }
+                preserved.extend(block_comment_lines(lines, index + 1, end_line));
+                if let Some(comment) = rune_trailing_comment(&lines[end_line]) {
+                    let indent = lines::indent_of(&lines[end_line]);
+                    preserved.push(format!("{}{}", " ".repeat(indent), comment));
+                }
+                preserved
+            } else {
+                let old = &lines[index][value_start..];
+                let mut preserved = Vec::new();
+                if let Some(offset) = rune_comment_start(old) {
+                    let key_indent = lines::indent_of(&lines[index]);
+                    preserved.push(format!(
+                        "{}{}",
+                        " ".repeat(key_indent),
+                        old[offset..].trim_end()
+                    ));
+                }
+                preserved
+            };
+            lines.splice(index..=end_line, preserved);
         }
         (None, Some(patterns)) => {
             let indent = direct_content_indent(lines, parent).unwrap_or(parent.indent + 2);
@@ -1084,10 +1887,7 @@ fn render_action_block(
         ("notification_icon", action.notification_icon.as_deref()),
     ] {
         if let Some(value) = value {
-            out.push(format!(
-                "{field_indent}{key} {}",
-                lines::render_quoted(value)?
-            ));
+            out.push(format!("{field_indent}{key} {}", render_quoted(value)?));
         }
     }
     if let Some(seconds) = action.notify_seconds_before {
@@ -1104,7 +1904,7 @@ fn rendered_text_change(
     if old == new {
         return Ok(None);
     }
-    Ok(Some(new.map(lines::render_quoted).transpose()?))
+    Ok(Some(new.map(render_quoted).transpose()?))
 }
 
 fn action_field_values(
@@ -1181,8 +1981,100 @@ fn ensure_chassis_container(
     scan_span(lines, position)
 }
 
+fn action_fields_equal(left: &StasisAction, right: &StasisAction) -> bool {
+    left.timeout == right.timeout
+        && left.command == right.command
+        && left.resume_command == right.resume_command
+        && left.notification == right.notification
+        && left.notification_icon == right.notification_icon
+        && left.notify_seconds_before == right.notify_seconds_before
+}
+
+fn action_parent(
+    lines: &[String],
+    section_header: usize,
+    container_name: Option<&str>,
+    section_name: &str,
+) -> Result<Option<BlockSpan>, Error> {
+    let section = scan_span(lines, section_header)?;
+    if section.header != section_header {
+        return Err(invalid(format!("missing {section_name}: section")));
+    }
+    if let Some(chassis) = container_name {
+        find_child_block(lines, &section, chassis)
+    } else {
+        Ok(Some(section))
+    }
+}
+
+fn reorder_action_blocks(
+    lines: &mut Vec<String>,
+    section_header: usize,
+    container_name: Option<&str>,
+    section_name: &str,
+    new_actions: &[StasisAction],
+) -> Result<(), Error> {
+    if new_actions.len() < 2 {
+        return Ok(());
+    }
+    let Some(parent) = action_parent(lines, section_header, container_name, section_name)? else {
+        return Ok(());
+    };
+    let mut found = Vec::new();
+    for action in new_actions {
+        let Some(span) = find_child_block(lines, &parent, &action.name)? else {
+            return Ok(());
+        };
+        found.push((action.name.as_str(), span));
+    }
+    found.sort_by_key(|(_, span)| span.header);
+    let current_order: Vec<&str> = found.iter().map(|(name, _)| *name).collect();
+    let desired_order: Vec<&str> = new_actions
+        .iter()
+        .map(|action| action.name.as_str())
+        .collect();
+    if current_order == desired_order {
+        return Ok(());
+    }
+    let mut chunks = BTreeMap::new();
+    let mut slots = Vec::with_capacity(found.len());
+    for (name, span) in &found {
+        let start = span.header;
+        let end = if span.end_marker.is_some() {
+            span.next.min(lines.len())
+        } else {
+            span.content_end.max(span.header + 1).min(lines.len())
+        };
+        if start >= end {
+            return Ok(());
+        }
+        chunks.insert((*name).to_owned(), lines[start..end].to_vec());
+        slots.push((start, end));
+    }
+    let mut rebuilt = Vec::with_capacity(lines.len());
+    let mut index = 0;
+    let mut slot_index = 0;
+    while index < lines.len() {
+        if slot_index < slots.len() && index == slots[slot_index].0 {
+            let (_, end) = slots[slot_index];
+            let Some(chunk) = chunks.get(desired_order[slot_index]) else {
+                return Ok(());
+            };
+            rebuilt.extend(chunk.iter().cloned());
+            index = end;
+            slot_index += 1;
+            continue;
+        }
+        rebuilt.push(lines[index].clone());
+        index += 1;
+    }
+    *lines = rebuilt;
+    Ok(())
+}
+
 fn update_action_list(
     lines: &mut Vec<String>,
+    section_header: usize,
     container_name: Option<&str>,
     old_actions: &[StasisAction],
     new_actions: &[StasisAction],
@@ -1214,50 +2106,82 @@ fn update_action_list(
     if duplicate {
         return Err(invalid("duplicate action block name"));
     }
-    let remove_names: Vec<&str> = old_names
+
+    let mut old_remaining: Vec<&StasisAction> = old_actions
         .iter()
-        .filter(|name| !new_names.contains(*name))
-        .copied()
+        .filter(|action| !new_names.contains(action.name.as_str()))
         .collect();
-    for name in remove_names {
-        let section =
-            find_top_block(lines, section_name)?.ok_or_else(|| invalid("missing section"))?;
-        let parent = if let Some(chassis) = container_name {
-            match find_child_block(lines, &section, chassis)? {
-                Some(span) => span,
-                None => continue,
-            }
+    let unmatched_new: Vec<&StasisAction> = new_actions
+        .iter()
+        .filter(|action| !old_names.contains(action.name.as_str()))
+        .collect();
+    let mut rename_pairs: Vec<(String, String)> = Vec::new();
+    let mut new_remaining: Vec<&StasisAction> = Vec::new();
+    for new in unmatched_new {
+        if let Some(position) = old_remaining
+            .iter()
+            .position(|old| action_fields_equal(old, new))
+        {
+            let old = old_remaining.remove(position);
+            rename_pairs.push((old.name.clone(), new.name.clone()));
         } else {
-            section
-        };
-        if let Some(block) = find_child_block(lines, &parent, name)? {
-            remove_block(lines, &block);
+            new_remaining.push(new);
         }
     }
+    let mut still_new: Vec<&StasisAction> = Vec::new();
+    for new in new_remaining {
+        let Some(new_position) = new_actions.iter().position(|item| item.name == new.name) else {
+            continue;
+        };
+        let matched = old_remaining.iter().position(|old| {
+            old_actions.iter().position(|item| item.name == old.name) == Some(new_position)
+        });
+        if let Some(position) = matched {
+            let old = old_remaining.remove(position);
+            rename_pairs.push((old.name.clone(), new.name.clone()));
+        } else {
+            still_new.push(new);
+        }
+    }
+
     for new in new_actions {
         if let Some(old) = old_actions.iter().find(|action| action.name == new.name) {
             if old == new {
                 continue;
             }
-            let section =
-                find_top_block(lines, section_name)?.ok_or_else(|| invalid("missing section"))?;
-            let parent = if let Some(chassis) = container_name {
-                find_child_block(lines, &section, chassis)?
-                    .ok_or_else(|| invalid(format!("missing {chassis} block")))?
-            } else {
-                section
-            };
+            let parent = action_parent(lines, section_header, container_name, section_name)?
+                .ok_or_else(|| invalid("missing section"))?;
             let block = find_child_block(lines, &parent, &new.name)?
                 .ok_or_else(|| invalid(format!("missing action block {}", new.name)))?;
             update_action_block(lines, &block, old, new)?;
+        } else if let Some((old_name, _)) = rename_pairs
+            .iter()
+            .find(|(_, new_name)| new_name == &new.name)
+        {
+            let Some(old) = old_actions.iter().find(|action| &action.name == old_name) else {
+                continue;
+            };
+            let parent = action_parent(lines, section_header, container_name, section_name)?
+                .ok_or_else(|| invalid("missing section"))?;
+            let block = find_child_block(lines, &parent, old_name)?
+                .ok_or_else(|| invalid(format!("missing action block {old_name}")))?;
+            lines[block.header] = rename_header_line(&lines[block.header], &new.name)?;
+            if old != new {
+                update_action_block(lines, &block, old, new)?;
+            }
         }
     }
-    for new in new_actions {
-        if old_actions.iter().any(|action| action.name == new.name) {
+    for old in old_remaining {
+        let Some(parent) = action_parent(lines, section_header, container_name, section_name)?
+        else {
             continue;
+        };
+        if let Some(block) = find_child_block(lines, &parent, &old.name)? {
+            remove_block(lines, &block);
         }
-        let section =
-            find_top_block(lines, section_name)?.ok_or_else(|| invalid("missing section"))?;
+    }
+    for new in still_new {
+        let section = scan_span(lines, section_header)?;
         let parent = if let Some(chassis) = container_name {
             ensure_chassis_container(lines, &section, chassis, step)?
         } else {
@@ -1265,22 +2189,19 @@ fn update_action_list(
         };
         insert_action_block(lines, &parent, new, step)?;
     }
-    Ok(())
-}
-
-fn find_top_block(lines: &[String], name: &str) -> Result<Option<BlockSpan>, Error> {
-    let header = format!("{name}:");
-    for (index, line) in lines.iter().enumerate() {
-        if lines::indent_of(line) == 0 && line.trim() == header {
-            return Ok(Some(scan_span(lines, index)?));
-        }
-    }
-    Ok(None)
+    reorder_action_blocks(
+        lines,
+        section_header,
+        container_name,
+        section_name,
+        new_actions,
+    )
 }
 
 fn update_section_values(
     lines: &mut Vec<String>,
     section_name: &str,
+    section_header: usize,
     old: &StasisDefaults,
     new: &StasisDefaults,
     step: usize,
@@ -1377,8 +2298,7 @@ fn update_section_values(
         new.notification_icon.as_deref(),
     )?;
     for (key, rendered) in scalar_changes {
-        let section = find_top_block(lines, section_name)?
-            .ok_or_else(|| invalid(format!("missing {section_name}: section")))?;
+        let section = scan_span(lines, section_header)?;
         set_scalar_in_block(lines, &section, key, rendered.as_deref())?;
     }
     type PatternChange<'a> = (
@@ -1410,11 +2330,18 @@ fn update_section_values(
         if old_list == new_list {
             continue;
         }
-        let section = find_top_block(lines, section_name)?
-            .ok_or_else(|| invalid(format!("missing {section_name}: section")))?;
+        let section = scan_span(lines, section_header)?;
         set_list_in_block(lines, &section, key, new_list.as_deref())?;
     }
-    update_action_list(lines, None, &old.actions, &new.actions, section_name, step)?;
+    update_action_list(
+        lines,
+        section_header,
+        None,
+        &old.actions,
+        &new.actions,
+        section_name,
+        step,
+    )?;
     for (name, old_chassis, new_chassis) in [
         ("ac", &old.ac, &new.ac),
         ("battery", &old.battery, &new.battery),
@@ -1425,14 +2352,15 @@ fn update_section_values(
                 if old_actions == new_actions {
                     continue;
                 }
-                let section = find_top_block(lines, section_name)?
-                    .ok_or_else(|| invalid(format!("missing {section_name}: section")))?;
+                let section = scan_span(lines, section_header)?;
                 if find_child_block(lines, &section, name)?.is_none() && !new_actions.is_empty() {
                     ensure_chassis_container(lines, &section, name, step)?;
                 }
+                let section = scan_span(lines, section_header)?;
                 if find_child_block(lines, &section, name)?.is_some() {
                     update_action_list(
                         lines,
+                        section_header,
                         Some(name),
                         old_actions,
                         new_actions,
@@ -1442,19 +2370,16 @@ fn update_section_values(
                 }
             }
             (Some(_), None) => {
-                let section = find_top_block(lines, section_name)?
-                    .ok_or_else(|| invalid(format!("missing {section_name}: section")))?;
+                let section = scan_span(lines, section_header)?;
                 if let Some(block) = find_child_block(lines, &section, name)? {
                     remove_block(lines, &block);
                 }
             }
             (None, Some(new_actions)) => {
-                let section = find_top_block(lines, section_name)?
-                    .ok_or_else(|| invalid(format!("missing {section_name}: section")))?;
+                let section = scan_span(lines, section_header)?;
                 ensure_chassis_container(lines, &section, name, step)?;
                 for action in new_actions {
-                    let section = find_top_block(lines, section_name)?
-                        .ok_or_else(|| invalid(format!("missing {section_name}: section")))?;
+                    let section = scan_span(lines, section_header)?;
                     let parent = find_child_block(lines, &section, name)?
                         .ok_or_else(|| invalid(format!("missing {name} block")))?;
                     insert_action_block(lines, &parent, action, step)?;
@@ -1479,10 +2404,10 @@ fn render_section_body(
         out.push(line("enable_dbus_inhibit", value.to_string()));
     }
     if let Some(value) = &values.pre_suspend_command {
-        out.push(line("pre_suspend_command", lines::render_quoted(value)?));
+        out.push(line("pre_suspend_command", render_quoted(value)?));
     }
     if let Some(value) = &values.prepare_sleep_command {
-        out.push(line("prepare_sleep_command", lines::render_quoted(value)?));
+        out.push(line("prepare_sleep_command", render_quoted(value)?));
     }
     if let Some(value) = values.monitor_gamepad {
         out.push(line("monitor_gamepad", value.to_string()));
@@ -1503,10 +2428,10 @@ fn render_section_body(
         out.push(line("debounce_seconds", value.to_string()));
     }
     if let Some(value) = &values.lid_close_action {
-        out.push(line("lid_close_action", lines::render_quoted(value)?));
+        out.push(line("lid_close_action", render_quoted(value)?));
     }
     if let Some(value) = &values.lid_open_action {
-        out.push(line("lid_open_action", lines::render_quoted(value)?));
+        out.push(line("lid_open_action", render_quoted(value)?));
     }
     if let Some(value) = values.notify_on_unpause {
         out.push(line("notify_on_unpause", value.to_string()));
@@ -1515,7 +2440,7 @@ fn render_section_body(
         out.push(line("notify_before_action", value.to_string()));
     }
     if let Some(value) = &values.notification_icon {
-        out.push(line("notification_icon", lines::render_quoted(value)?));
+        out.push(line("notification_icon", render_quoted(value)?));
     }
     if let Some(value) = values.low_power_when_idle {
         out.push(line("low_power_when_idle", value.to_string()));
@@ -1554,11 +2479,7 @@ fn render_section_body(
 fn profile_block(name: &str, profile: &StasisProfile, step: usize) -> Result<Vec<String>, Error> {
     let mut out = vec![format!("{name}:")];
     if let Some(mode) = &profile.mode {
-        out.push(format!(
-            "{}mode {}",
-            " ".repeat(step),
-            lines::render_quoted(mode)?
-        ));
+        out.push(format!("{}mode {}", " ".repeat(step), render_quoted(mode)?));
     }
     out.extend(render_section_body(&profile.values, step, step)?);
     out.push("end".to_owned());
@@ -1611,7 +2532,7 @@ fn validate_action_list(actions: &[StasisAction], container: &str) -> Result<(),
             ("notification_icon", action.notification_icon.as_deref()),
         ] {
             if let Some(value) = value {
-                lines::render_quoted(value).map_err(|error| {
+                render_quoted(value).map_err(|error| {
                     invalid(format!("{container}.{}.{field}: {error}", action.name))
                 })?;
             }
@@ -1661,7 +2582,7 @@ fn validate_defaults_values(values: &StasisDefaults, container: &str) -> Result<
         ("notification_icon", values.notification_icon.as_deref()),
     ] {
         if let Some(value) = value {
-            lines::render_quoted(value)
+            render_quoted(value)
                 .map_err(|error| invalid(format!("{container}.{field}: {error}")))?;
         }
     }
@@ -1709,6 +2630,31 @@ fn validate_values(values: &StasisValues) -> Result<(), Error> {
     Ok(())
 }
 
+fn top_block_index(lines: &[String]) -> Result<BTreeMap<String, BlockSpan>, Error> {
+    let mut blocks = BTreeMap::new();
+    let mut index = 0;
+    while index < lines.len() {
+        let line = &lines[index];
+        if lines::is_ignorable(line) || lines::indent_of(line) != 0 {
+            index += 1;
+            continue;
+        }
+        let trimmed = rune_strip_comment(line).trim();
+        if trimmed.starts_with('@') || is_end_marker(line) {
+            index += 1;
+            continue;
+        }
+        if let Some(name) = header_name(line) {
+            let span = scan_span(lines, index)?;
+            blocks.insert(name.to_owned(), span);
+            index = span.next;
+            continue;
+        }
+        index += 1;
+    }
+    Ok(blocks)
+}
+
 pub(crate) fn apply_values(
     source: &str,
     old: &StasisValues,
@@ -1720,7 +2666,18 @@ pub(crate) fn apply_values(
     }
     let (mut lines, trailing, newline) = lines::split_for_edit(source)?;
     let step = detect_indent_step(&lines).unwrap_or(2);
-    update_section_values(&mut lines, "default", &old.default, &new.default, step)?;
+    let default_header = top_block_index(&lines)?
+        .get("default")
+        .map(|span| span.header)
+        .ok_or_else(|| invalid("missing default: section"))?;
+    update_section_values(
+        &mut lines,
+        "default",
+        default_header,
+        &old.default,
+        &new.default,
+        step,
+    )?;
 
     let old_names: BTreeSet<&String> = old.profiles.keys().collect();
     let new_names: BTreeSet<&String> = new.profiles.keys().collect();
@@ -1760,12 +2717,13 @@ pub(crate) fn apply_values(
         }
     }
 
+    let top_blocks = top_block_index(&lines)?;
     for name in new.profiles.keys() {
         if old.profiles.contains_key(name) {
-            if find_top_block(&lines, name)?.is_none() {
+            if !top_blocks.contains_key(name) {
                 return Err(invalid(format!("missing profile block {name}")));
             }
-        } else if find_top_block(&lines, name)?.is_some() {
+        } else if top_blocks.contains_key(name) {
             return Err(invalid(format!(
                 "cannot create profile {name}: top-level block {name} already exists"
             )));
@@ -1773,51 +2731,72 @@ pub(crate) fn apply_values(
     }
 
     for (old_name, new_name) in &renames {
-        let span = find_top_block(&lines, old_name)?
+        let span = top_blocks
+            .get(old_name)
             .ok_or_else(|| invalid(format!("missing profile block {old_name}")))?;
-        lines[span.header] = format!("{new_name}:");
+        lines[span.header] = rename_header_line(&lines[span.header], new_name)?;
     }
+    let mut removal_spans = Vec::new();
     for (index, old_name) in removed.iter().enumerate() {
         if renamed_removed[index] {
             continue;
         }
-        let span = find_top_block(&lines, old_name)?
+        let span = top_blocks
+            .get(old_name)
             .ok_or_else(|| invalid(format!("missing profile block {old_name}")))?;
-        remove_block(&mut lines, &span);
+        removal_spans.push(*span);
+    }
+    removal_spans.sort_by_key(|span| std::cmp::Reverse(span.header));
+    for span in &removal_spans {
+        remove_block(&mut lines, span);
+    }
+
+    let top_blocks = top_block_index(&lines)?;
+    let mut updates: Vec<(usize, &String, &StasisProfile, &StasisProfile)> = Vec::new();
+    for (name, new_profile) in &new.profiles {
+        let Some(old_profile) = previous.get(name.as_str()) else {
+            continue;
+        };
+        if *old_profile == new_profile {
+            continue;
+        }
+        let span = top_blocks
+            .get(name)
+            .ok_or_else(|| invalid(format!("missing profile block {name}")))?;
+        updates.push((span.header, name, *old_profile, new_profile));
+    }
+    updates.sort_by_key(|(header, _, _, _)| std::cmp::Reverse(*header));
+    for (header, name, old_profile, new_profile) in updates {
+        if old_profile.mode != new_profile.mode {
+            let section = scan_span(&lines, header)?;
+            let rendered = new_profile.mode.as_deref().map(render_quoted).transpose()?;
+            set_scalar_in_block(&mut lines, &section, "mode", rendered.as_deref())?;
+        }
+        update_section_values(
+            &mut lines,
+            name,
+            header,
+            &old_profile.values,
+            &new_profile.values,
+            step,
+        )?;
     }
     for (name, new_profile) in &new.profiles {
-        if let Some(old_profile) = previous.get(name.as_str()) {
-            if *old_profile == new_profile {
-                continue;
-            }
-            let Some(section) = find_top_block(&lines, name)? else {
-                return Err(invalid(format!("missing profile block {name}")));
-            };
-            if old_profile.mode != new_profile.mode {
-                let rendered = new_profile
-                    .mode
-                    .as_deref()
-                    .map(lines::render_quoted)
-                    .transpose()?;
-                set_scalar_in_block(&mut lines, &section, "mode", rendered.as_deref())?;
-            }
-            update_section_values(
-                &mut lines,
-                name,
-                &old_profile.values,
-                &new_profile.values,
-                step,
-            )?;
-        } else {
-            let block = profile_block(name, new_profile, step)?;
-            insert_top_block(&mut lines, block);
+        if previous.contains_key(name.as_str()) {
+            continue;
         }
+        let block = profile_block(name, new_profile, step)?;
+        insert_top_block(&mut lines, block);
     }
     let rendered = lines::join(&lines, trailing, newline);
-    let reparsed = parse(&rendered)?;
-    if &reparsed != new {
+    let verified = parse(&rendered).map_err(|error| {
+        invalid(format!(
+            "applied Stasis RUNE failed to reparse after edit: {error}"
+        ))
+    })?;
+    if &verified != new {
         return Err(invalid(
-            "rendered Stasis configuration did not round-trip managed values",
+            "applied Stasis RUNE did not preserve the managed values",
         ));
     }
     Ok(rendered)

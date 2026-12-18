@@ -27,17 +27,21 @@ FeralOS awww session. No daemon, no IPC, no background service.
 - Ashell: full pinned tag `0.12.1` config UI driven by the hand-written
   `AshellValues` model. Validation runs the standalone `ashell-validate`
   binary as a subprocess.
-- Niri: Ursine-parity managed subset driven by the hand-written `NiriValues`
-  model. Validation runs the installed `niri validate -c`.
+- Niri: managed subset driven by the hand-written `NiriValues` model (coverage
+  and deferred items in `docs/coverage/niri.md`). Validation runs the installed
+  `niri validate -c`.
 - Veila: hand-written `VeilaValues` model; validation runs `veila-validate`
   (schema `0.6.0`, theme/include layers, colors, enums, idle bounds).
 - Stasis: hand-written `StasisValues` model; validation runs
   `stasis-validate` (FeralOS schema `1.6.3`, forward-compatible lid/game keys).
 - Lossless writes, explicit Apply per component, timestamped backup, atomic
   replace.
-- The Ashell section needs `ashell` and `ashell-validate`; Veila needs `veila`
-  and `veila-validate`; Stasis needs `stasis` and `stasis-validate`; Niri needs
-  `niri`.
+- Component availability requires its binaries and feature flag in
+  `/etc/desktop-settings/config.yaml` (`features:` booleans; default true
+  except `legacy_awww: false`; invalid/unreadable config fails closed with all
+  gated features disabled). Ashell needs `ashell` plus `ashell-validate`;
+  Veila needs `veila` plus `veila-validate`; Stasis needs `stasis` plus
+  `stasis-validate`; Niri needs `niri`.
 - `desktop-settings` and `dsctl` never contain ashell, Veila, or Stasis
   upstream code.
 - Dependency direction: `gui -> core -> model`; `cli -> core -> model`;
@@ -59,7 +63,11 @@ FeralOS awww session. No daemon, no IPC, no background service.
 - `desktop-settings-model` is hand-written typed code, not upstream code. Keep
   it in sync with the validator through fixture tests.
 - Do not add the `niri-config` crate. Diff its managed declarations instead.
-- Run `scripts/upstream-check.sh` before touching a pin or either model.
+- Run `scripts/upstream-check.sh` before touching a pin or either model. It
+  verifies the pinned ashell source and Niri manifest checksums and reports
+  their latest release tags; it does not diff schema fields or fetch Veila and
+  Stasis pins. Review managed fields manually and verify Veila/Stasis pins in
+  `UPSTREAM.toml` manually when they change.
 - Follow-up: propose `ashell config validate <path>` upstream. If accepted,
   `ashell-validate` may delegate to it.
 
@@ -72,7 +80,7 @@ make check          # full blocking gate in the container
 make build          # release build in the container
 make run            # run the release binary from the host
 make fmt            # cargo fmt in the container
-make upstream-check # report upstream parser drift
+make upstream-check # verify ashell/Niri pins and report latest tags
 ```
 
 The gate runs with the project root read-only and only `artifacts/` writable.
@@ -109,6 +117,10 @@ The gate runs with the project root read-only and only `artifacts/` writable.
 - `docs/TASKS.md` — implementation plan.
 - `docs/adr/` — architecture decisions.
 - `docs/validators.md` — extracted and external validator decisions.
+- `docs/system-settings.md` — system feature configuration and fail-closed
+  gating.
+- `docs/coverage/` — per-integration coverage and deferred items start at
+  `docs/coverage/README.md`.
 - `CONTEXT.md` — domain vocabulary.
 - `ROADMAP.md` — milestones.
 - `docs/global-setup.md` — host and global environment setup.

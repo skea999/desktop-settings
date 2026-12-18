@@ -1,8 +1,9 @@
 # Getting Started
 
-This repository is alpha; v0.63.0 is released. The application, CLI,
-validation/apply pipeline, packaging, and release automation are implemented;
-Niri/Raffi deferred coverage is documented in `docs/coverage/`.
+This repository is alpha; v0.67.0 is released. The application, CLI,
+applications editor, theming, validation/apply pipeline, packaging, and
+release automation are implemented; Niri/Raffi deferred coverage is documented
+in `docs/coverage/`.
 
 ## Prerequisites
 

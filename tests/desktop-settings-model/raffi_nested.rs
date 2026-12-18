@@ -85,3 +85,84 @@ fn nested_and_list_edits_preserve_crlf_line_endings() {
     let expected = "general:\r\n  theme: dark\r\n  theme_colors:\r\n    # keep\r\n    accent: \"#ff0000\"\r\n  fallbacks: [addons.terminal, addons.web_searches]\r\n";
     assert_eq!(rendered, expected);
 }
+
+#[test]
+fn block_list_edits_and_removals_preserve_trailing_comments() {
+    let source = "general:\n  fallbacks:\n    - addons.terminal\n\n  # keep trailing comment\n  terminal_classes:\n    - Alacritty\n";
+    let config = RaffiConfig::parse(source).expect("parse list comments");
+    let mut values = config.values().clone();
+    values.general.fallbacks = vec!["addons.web_searches".to_owned()];
+
+    let rendered = apply(&config, &values).expect("edit block list");
+    assert!(
+        rendered.contains("  # keep trailing comment\n  terminal_classes:\n    - Alacritty"),
+        "{rendered}"
+    );
+    let reparsed = RaffiConfig::parse(&rendered).expect("reparse edited list");
+    assert_eq!(reparsed.values().general.fallbacks, ["addons.web_searches"]);
+    assert_eq!(reparsed.values().general.terminal_classes, ["Alacritty"]);
+
+    let removed = desktop_settings_model::raffi::yaml::set(source, &["general", "fallbacks"], None)
+        .expect("remove block list");
+    assert!(!removed.contains("fallbacks:"), "{removed}");
+    assert!(
+        removed.contains("\n\n  # keep trailing comment\n  terminal_classes:\n    - Alacritty"),
+        "{removed}"
+    );
+    let reparsed = RaffiConfig::parse(&removed).expect("reparse removed list");
+    assert_eq!(reparsed.values().general.terminal_classes, ["Alacritty"]);
+}
+
+#[test]
+fn single_quoted_yaml_strings_do_not_truncate_inline_comments() {
+    for source in [
+        "general:\n  font_family: 'JetBrains # Mono' # keep comment\n",
+        "general:\n  font_family: 'It''s # Mono' # keep comment\n",
+    ] {
+        let config = RaffiConfig::parse(source).expect("parse single-quoted scalar");
+        assert!(config.values().general.font_family.is_some());
+        let mut values = config.values().clone();
+        values.general.font_family = Some("New Mono".to_owned());
+
+        let rendered = apply(&config, &values).expect("edit single-quoted scalar");
+
+        assert!(
+            rendered.contains("font_family: \"New Mono\" # keep comment"),
+            "{rendered}"
+        );
+        let reparsed = RaffiConfig::parse(&rendered).expect("reparse edited scalar");
+        assert_eq!(
+            reparsed.values().general.font_family.as_deref(),
+            Some("New Mono")
+        );
+    }
+}
+
+#[test]
+fn block_list_comments_survive_edits_and_removals() {
+    let source = "general:\n  fallbacks:\n    # inner keep\n    - firefox # keep inline\n    - terminal\n  terminal_classes:\n    - Alacritty\n";
+    let config = RaffiConfig::parse(source).expect("parse commented block list");
+    assert_eq!(config.values().general.fallbacks, ["firefox", "terminal"]);
+    let mut values = config.values().clone();
+    values.general.fallbacks = vec!["addons.terminal".to_owned()];
+
+    let rendered = apply(&config, &values).expect("edit commented block list");
+    assert!(
+        rendered.contains("fallbacks: [addons.terminal]"),
+        "{rendered}"
+    );
+    assert!(rendered.contains("# inner keep"), "{rendered}");
+    assert!(rendered.contains("# keep inline"), "{rendered}");
+    let reparsed = RaffiConfig::parse(&rendered).expect("reparse edited block list");
+    assert_eq!(reparsed.values().general.fallbacks, ["addons.terminal"]);
+    assert_eq!(reparsed.values().general.terminal_classes, ["Alacritty"]);
+
+    let removed = desktop_settings_model::raffi::yaml::set(source, &["general", "fallbacks"], None)
+        .expect("remove commented block list");
+    assert!(!removed.contains("fallbacks:"), "{removed}");
+    assert!(removed.contains("# inner keep"), "{removed}");
+    assert!(removed.contains("# keep inline"), "{removed}");
+    let reparsed = RaffiConfig::parse(&removed).expect("reparse removed block list");
+    assert!(reparsed.values().general.fallbacks.is_empty());
+    assert_eq!(reparsed.values().general.terminal_classes, ["Alacritty"]);
+}

@@ -35,7 +35,14 @@ impl Preferences {
     /// Write preferences atomically, creating private `0700` directories.
     pub fn save(&self, path: &Path) -> Result<(), PrefsError> {
         let contents = toml::to_string_pretty(self)?;
-        atomic::write(path, contents.as_bytes(), 0o600)?;
+        if contents.len() as u64 > guard::MAX_CONFIG_BYTES {
+            return Err(PrefsError::Guard(GuardError::TooLarge {
+                path: path.to_path_buf(),
+                size: contents.len() as u64,
+            }));
+        }
+        let target = guard::resolve_target(path)?;
+        atomic::write(&target, contents.as_bytes(), 0o600)?;
         Ok(())
     }
 }

@@ -4,6 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use desktop_settings_core::fs::apply::{ApplyError, apply};
+use desktop_settings_core::fs::guard::{GuardError, MAX_CONFIG_BYTES};
 use desktop_settings_core::validate::{ValidationError, ValidationReport};
 
 fn workdir(name: &str) -> PathBuf {
@@ -139,6 +140,54 @@ fn backup_rotation_keeps_the_last_five() {
         assert_eq!(backups.len(), 5);
         let newest = fs::read(backups.last().expect("newest")).expect("read newest");
         assert_eq!(newest, b"value-4\n");
+    }
+}
+
+#[test]
+fn unchanged_bytes_are_validated_before_noop_return() {
+    for (name, overwrite) in [("unchanged", false), ("unchanged-overwrite", true)] {
+        let dir = workdir(name);
+        let path = dir.join("config.toml");
+        fs::write(&path, "same\n").expect("write original");
+        let called = std::cell::Cell::new(false);
+
+        let error = apply(&path, b"same\n", b"same\n", overwrite, |_| {
+            called.set(true);
+            Ok(rejected())
+        })
+        .expect_err("unchanged invalid proposal must be rejected");
+
+        assert!(called.get());
+        assert!(matches!(error, ApplyError::ValidationRejected(_)));
+        assert_eq!(fs::read(&path).expect("read"), b"same\n");
+        #[cfg(unix)]
+        assert!(backups(&dir).is_empty());
+    }
+}
+
+#[test]
+fn oversized_proposed_is_rejected_before_validation_and_leaves_target() {
+    for (name, overwrite) in [("oversized", false), ("oversized-overwrite", true)] {
+        let dir = workdir(name);
+        let path = dir.join("config.toml");
+        fs::write(&path, b"old\n").expect("write original");
+        let proposed = vec![b'a'; usize::try_from(MAX_CONFIG_BYTES).expect("fits") + 1];
+        let called = std::cell::Cell::new(false);
+
+        let error = apply(&path, b"old\n", &proposed, overwrite, |_| {
+            called.set(true);
+            Ok(accepted())
+        })
+        .expect_err("oversized proposal must fail");
+
+        assert!(matches!(
+            error,
+            ApplyError::Guard(GuardError::TooLarge { .. })
+        ));
+        assert!(!called.get());
+        assert_eq!(fs::read(&path).expect("read"), b"old\n");
+        #[cfg(unix)]
+        assert!(backups(&dir).is_empty());
     }
 }
 

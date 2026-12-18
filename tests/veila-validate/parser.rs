@@ -378,6 +378,107 @@ fn include_and_theme_paths_are_confined_and_deduped() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn absolute_include_through_symlinked_config_root_is_confined() {
+    use std::os::unix::fs::symlink;
+    let base = temp_root("veila-validate", "symlink-root");
+    let real = base.join("real");
+    fs::create_dir_all(&real).expect("create real config dir");
+    let link = base.join("link");
+    symlink(&real, &link).expect("create config root symlink");
+    fs::write(
+        real.join("colors.toml"),
+        "[visuals.palette]\naccent = \"#bad\"\n",
+    )
+    .expect("write in-root include");
+    let source = format!("include = \"{}\"\n", link.join("colors.toml").display());
+    let report = validate_content(&source, Some(&link));
+    assert!(report.valid, "errors: {:?}", report.errors);
+    assert_eq!(report.warnings.len(), 1, "{:?}", report.warnings);
+    let report = validate_content(&source, Some(&real));
+    assert!(report.valid, "errors: {:?}", report.errors);
+    assert_eq!(report.warnings.len(), 1, "{:?}", report.warnings);
+
+    let missing_alias = format!("include = \"{}\"\n", link.join("missing.toml").display());
+    let report = validate_content(&missing_alias, Some(&real));
+    assert!(report.valid, "errors: {:?}", report.errors);
+}
+
+#[cfg(unix)]
+#[test]
+fn symlink_parent_traversal_cannot_escape_config_root() {
+    use std::os::unix::fs::symlink;
+    let base = temp_root("veila-validate", "symlink-dotdot");
+    let root = base.join("cfg");
+    let outside = base.join("outside");
+    let outside_sub = outside.join("sub");
+    fs::create_dir_all(&root).expect("create config root");
+    fs::create_dir_all(&outside_sub).expect("create outside dir");
+    fs::write(
+        outside.join("secret.toml"),
+        "[visuals.palette]\naccent = \"#bad\"\n",
+    )
+    .expect("write outside secret");
+    symlink(&outside_sub, root.join("link")).expect("create link");
+
+    let report = validate_content("include = \"link/../secret.toml\"\n", Some(&root));
+    assert!(!report.valid);
+    assert!(
+        report
+            .errors
+            .iter()
+            .any(|issue| issue.message.contains("escapes")),
+        "{:?}",
+        report.errors
+    );
+
+    let report = validate_content("include = \"link/../missing.toml\"\n", Some(&root));
+    assert!(!report.valid);
+    assert!(
+        report
+            .errors
+            .iter()
+            .any(|issue| issue.message.contains("escapes")),
+        "{:?}",
+        report.errors
+    );
+}
+
+#[test]
+fn issue_lists_are_capped_with_truncation_marker() {
+    let mut source = String::new();
+    for index in 0..300 {
+        source.push_str(&format!("unknown_key_{index} = {index}\n"));
+    }
+    let report = validate_content(&source, None);
+    assert!(report.valid);
+    assert_eq!(report.warnings.len(), 201);
+    assert!(report.warnings[200].message.contains("truncated"));
+    let value = serde_json::to_value(&report).expect("serialize report value");
+    let entries = value.get("warnings").and_then(|v| v.as_array());
+    assert_eq!(entries.map(Vec::len), Some(201));
+
+    let mut outputs = String::new();
+    for _ in 0..300 {
+        outputs.push_str("[[background.outputs]]\nname = \"eDP-1\"\n");
+    }
+    let report = validate_content(&outputs, None);
+    assert!(!report.valid);
+    assert_eq!(report.errors.len(), 201);
+    assert!(
+        report
+            .errors
+            .last()
+            .is_some_and(|issue| issue.message.contains("truncated"))
+    );
+    let value = serde_json::to_value(&report).expect("serialize report value");
+    assert_eq!(
+        value.get("errors").and_then(|v| v.as_array()).map(Vec::len),
+        Some(201)
+    );
+}
+
 #[test]
 fn included_values_are_not_echoed_in_errors() {
     let root = temp_root("veila-validate", "include-leak");

@@ -11,6 +11,10 @@
 #     -w /work -e HOME=/work/artifacts/home \
 #     -e RUSTUP_HOME=/opt/rustup -e CARGO_HOME=/work/artifacts/cargo-home \
 #     desktop-settings-ci:1 sh scripts/verify.sh
+# Remaining floating inputs (do not invent hashes): the alpine:3.24 tag floats
+# over 3.24 point releases, base-repo apk packages other than the niri pin
+# below are unversioned, and @edge-main/@edge are rolling repositories. Pin the
+# base image by digest when a reviewed digest is recorded.
 FROM alpine:3.24
 
 RUN apk add --no-cache \
@@ -20,22 +24,25 @@ RUN apk add --no-cache \
     wayland-dev wayland-protocols \
     vulkan-loader-dev mesa-dev \
     libx11-dev libxcursor-dev libxrandr-dev libxi-dev \
-    niri \
+    niri=25.11-r2 \
     rustup \
     cargo-deny cargo-audit cargo-cyclonedx \
     typos taplo zizmor actionlint shellcheck shfmt editorconfig-checker \
     && rm -rf /var/cache/apk/*
 
-# Edge is used only for tools absent from 3.24 and for the musl 1.2.6-r7
+# Edge is used only for tools absent from 3.24 and for the pinned musl 1.2.6-r7
 # CVE-2026-107891 fix while Alpine 3.24 base still ships musl 1.2.6-r3.
-# Edge repositories are not version-pinned.
+# Musl packages are pinned to that exact revision; the other @edge tools
+# (gitleaks, cargo-geiger, cargo-machete) are not version-pinned. The pinned
+# niri package above and exact npm tool versions below are the other pins.
 RUN printf '%s\n' \
       '@edge-main https://dl-cdn.alpinelinux.org/alpine/edge/main' \
       '@edge https://dl-cdn.alpinelinux.org/alpine/edge/testing' \
       >> /etc/apk/repositories
 
 RUN apk add --no-cache \
-    musl@edge-main musl-dev@edge-main musl-utils@edge-main \
+    musl@edge-main=1.2.6-r7 musl-dev@edge-main=1.2.6-r7 \
+    musl-utils@edge-main=1.2.6-r7 \
     gitleaks@edge cargo-geiger@edge cargo-machete@edge \
     && rm -rf /var/cache/apk/*
 

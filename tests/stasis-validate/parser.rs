@@ -215,9 +215,9 @@ fn deep_inputs_fail_with_depth_errors_instead_of_overflowing() {
 
     let mut chain = String::new();
     for index in 0..200 {
-        chain.push_str(&format!("v{index} $v{}\n", index + 1));
+        chain.push_str(&format!("v{index} $var.v{}\n", index + 1));
     }
-    chain.push_str("v200 \"ok\"\n\ndefault:\n  startup:\n    command $v0\n  end\nend\n");
+    chain.push_str("v200 \"ok\"\n\ndefault:\n  startup:\n    command $var.v0\n  end\nend\n");
     let report = validate_content(&chain);
     assert!(!report.valid);
     assert!(
@@ -228,6 +228,229 @@ fn deep_inputs_fail_with_depth_errors_instead_of_overflowing() {
         "{:?}",
         report.errors
     );
+}
+
+#[test]
+fn doubling_reference_expansion_is_rejected_under_depth_limit() {
+    let mut source = String::from("v0 \"x\"\n");
+    for index in 1..=30 {
+        source.push_str(&format!(
+            "v{index} [ $var.v{} $var.v{} ]\n",
+            index - 1,
+            index - 1
+        ));
+    }
+    source.push_str("default:\nend\n");
+    let report = validate_content(&source);
+    assert!(!report.valid);
+    assert!(
+        report
+            .errors
+            .iter()
+            .any(|issue| issue.message.contains("expansion")),
+        "{:?}",
+        report.errors
+    );
+}
+
+#[test]
+fn oversized_resolved_array_is_rejected() {
+    let mut source = String::from("default:\n  inhibit_apps [");
+    for _ in 0..5000 {
+        source.push_str(" \"x\"");
+    }
+    source.push_str(" ]\nend\n");
+    let report = validate_content(&source);
+    assert!(!report.valid);
+    assert!(
+        report
+            .errors
+            .iter()
+            .any(|issue| issue.message.contains("array")),
+        "{:?}",
+        report.errors
+    );
+}
+
+#[test]
+fn assignments_accept_optional_equals() {
+    let report = validate_content(
+        "notice = \"notify-send 'Ready'\"\ndelay=17\ndefault:\n  startup:\n    timeout=0\n    command = \"$notice\"\n  end\n  suspend:\n    timeout = $var.delay\n    timeout = 60.0\n  end\nend\n",
+    );
+    assert!(!report.valid);
+    assert!(
+        report
+            .errors
+            .iter()
+            .any(|issue| issue.message.contains("duplicate")),
+        "{:?}",
+        report.errors
+    );
+    let report = validate_content(
+        "notice = \"notify-send 'Ready'\"\ndelay=17\ndefault:\n  startup:\n    timeout=0\n    command = \"$notice\"\n  end\n  suspend:\n    timeout = $var.delay\n    notify_seconds_before = 60.0\n  end\nend\n",
+    );
+    assert!(report.valid, "errors: {:?}", report.errors);
+}
+
+// Pinned rune-cfg 0.5.0 parses numbers as f64 and converts them to u64 with
+// `n >= 0.0 && n <= u64::MAX as f64` then `n as u64`. That truncates fractional
+// values (0.5 -> 0) and accepts 2^64 because `u64::MAX as f64` rounds up to
+// 18446744073709551616.0. Keep parity with that pinned boundary.
+#[test]
+fn u64_fields_match_pinned_rune_cfg_float_boundaries() {
+    for source in [
+        "default:\n  suspend:\n    timeout 60.0\n  end\nend\n",
+        "default:\n  debounce_seconds 0.5\n  suspend:\n    timeout 0.0\n  end\nend\n",
+        "default:\n  suspend:\n    timeout 18446744073709551616.0\n  end\nend\n",
+        "default:\n  suspend:\n    timeout 18446744073709551615\n  end\nend\n",
+    ] {
+        let report = validate_content(source);
+        assert!(report.valid, "{source}: {:?}", report.errors);
+    }
+    for source in [
+        "default:\n  suspend:\n    timeout -1.5\n  end\nend\n",
+        "default:\n  suspend:\n    timeout 99999999999999999999999999999999999999999.0\n  end\nend\n",
+        "default:\n  suspend:\n    timeout 184467440737095516160\n  end\nend\n",
+    ] {
+        let report = validate_content(source);
+        assert!(!report.valid, "{source} was accepted");
+        assert!(
+            report
+                .errors
+                .iter()
+                .any(|issue| issue.message.contains("unsigned integer")),
+            "{source}: {:?}",
+            report.errors
+        );
+    }
+}
+
+#[test]
+fn rune_dollar_namespaces_and_quoted_interpolation() {
+    let report = validate_content(
+        "notice \"notify-send 'Ready'\"\ndelay 17\ncommand_text \"true\"\ndefault:\n  pre_suspend_command \"$env.STASIS_VALIDATOR_UNSET_VALUE\"\n  startup:\n    timeout 0\n    command \"$notice\"\n  end\n  suspend:\n    timeout $var.delay\n    command $var.command_text\n  end\n  dpms:\n    timeout 1\n    command \"$sys.os\"\n    resume_command $runtime.resume\n  end\n  lock_screen:\n    timeout \"$delay\"\n    command \"$env.HOME/bin\"\n    notification \"$sys.os\"\n  end\nend\n",
+    );
+    assert!(report.valid, "errors: {:?}", report.errors);
+    let report =
+        validate_content("default:\n  debounce_seconds $env.STASIS_VALIDATOR_UNSET_VALUE\nend\n");
+    assert!(!report.valid);
+    assert!(
+        report
+            .errors
+            .iter()
+            .any(|issue| issue.message.contains("unsigned integer")),
+        "{:?}",
+        report.errors
+    );
+    for source in [
+        "delay 17\ndefault:\n  suspend:\n    timeout $delay\n  end\nend\n",
+        "default:\n  pre_suspend_command $bogus.value\nend\n",
+        "default:\n  pre_suspend_command $sys.not_a_sys_key\nend\n",
+    ] {
+        let report = validate_content(source);
+        assert!(!report.valid, "source accepted: {source}");
+    }
+}
+
+#[test]
+fn inline_interpolation_preserves_non_env_sys_namespaces_literally() {
+    let report = validate_content(
+        "default:\n  pre_suspend_command \"inline $var.missing $var $var. $runtime $runtime. $runtime.resume $unknown.value $env.STASIS_VALIDATOR_UNSET_VALUE $sys.os\"\nend\n",
+    );
+    assert!(report.valid, "errors: {:?}", report.errors);
+
+    let report =
+        validate_content("delay 160\ndefault:\n  suspend:\n    timeout \"$delay\"\n  end\nend\n");
+    assert!(report.valid, "errors: {:?}", report.errors);
+
+    let report = validate_content("default:\n  pre_suspend_command \"$var.missing\"\nend\n");
+    assert!(!report.valid);
+    assert!(
+        report
+            .errors
+            .iter()
+            .any(|issue| issue.message.contains("unknown variable")),
+        "{:?}",
+        report.errors
+    );
+
+    let report = validate_content("default:\n  pre_suspend_command \"$bogus.value\"\nend\n");
+    assert!(!report.valid);
+    assert!(
+        report
+            .errors
+            .iter()
+            .any(|issue| issue.message.contains("unknown namespace")),
+        "{:?}",
+        report.errors
+    );
+}
+
+#[test]
+fn bare_runtime_reference_matches_pinned_rune_cfg() {
+    let report = validate_content(
+        "default:\n  pre_suspend_command $runtime\n  notification_icon \"$runtime\"\nend\n",
+    );
+    assert!(report.valid, "errors: {:?}", report.errors);
+}
+
+#[test]
+fn issue_cap_marks_truncation_only_after_the_two_hundredth_finding() {
+    let mut exactly_cap = String::from("default:\n");
+    for index in 0..200 {
+        exactly_cap.push_str(&format!("  unknown_key_{index} true\n"));
+    }
+    exactly_cap.push_str("end\n");
+    let report = validate_content(&exactly_cap);
+    assert!(!report.valid);
+    assert_eq!(report.errors.len(), 200);
+    assert!(
+        report
+            .errors
+            .iter()
+            .all(|issue| !issue.message.contains("truncated")),
+        "{:?}",
+        report.errors
+    );
+
+    let mut over_cap = String::from("default:\n");
+    for index in 0..201 {
+        over_cap.push_str(&format!("  unknown_key_{index} true\n"));
+    }
+    over_cap.push_str("end\n");
+    let report = validate_content(&over_cap);
+    assert!(!report.valid);
+    assert_eq!(report.errors.len(), 201);
+    assert!(report.errors[200].message.contains("truncated"));
+}
+
+#[test]
+fn issue_lists_are_capped_with_truncation_marker() {
+    let mut source = String::from("default:\n");
+    for index in 0..300 {
+        source.push_str(&format!("  unknown_key_{index} true\n"));
+    }
+    source.push_str("end\n");
+    let report = validate_content(&source);
+    assert!(!report.valid);
+    assert_eq!(report.errors.len(), 201);
+    assert!(
+        report
+            .errors
+            .iter()
+            .any(|issue| issue.message.contains("truncated"))
+    );
+    let value = serde_json::to_value(&report).expect("encode report");
+    let errors = value.get("errors").and_then(|item| item.as_array());
+    assert_eq!(errors.map(Vec::len), Some(201));
+}
+
+#[test]
+fn shell_punctuation_in_strings_survives() {
+    let report = validate_content(
+        "default:\n  suspend:\n    timeout 1\n    command \"printf '%s' '$UNSET_SHELL_NAME.' '${UNSET_SHELL_NAME}' '$(date)' '$?' '$1' '$$'\"\n  end\nend\n",
+    );
+    assert!(report.valid, "errors: {:?}", report.errors);
 }
 
 #[test]

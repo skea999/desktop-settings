@@ -298,9 +298,24 @@ impl Drop for PrivateUpload {
     }
 }
 
+/// Reject oversized uploads before any staging directory is created.
+#[doc(hidden)]
+pub fn validate_upload_sizes(original: &[u8], proposed: &[u8]) -> Result<(), String> {
+    for (label, bytes) in [("original", original), ("proposed", proposed)] {
+        if bytes.len() as u64 > MAX_CONFIG_BYTES {
+            return Err(format!(
+                "{label} configuration upload is larger than 1 MiB ({} bytes)",
+                bytes.len()
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Create a private 0700 staging directory with 0600 original and proposed files.
 #[doc(hidden)]
 pub fn create_private_upload(original: &[u8], proposed: &[u8]) -> Result<PrivateUpload, String> {
+    validate_upload_sizes(original, proposed)?;
     let base = std::env::temp_dir();
     for _ in 0..100 {
         let directory = base.join(format!(
@@ -361,8 +376,20 @@ pub fn apply_with_pkexec_with_timeout(
     overwrite: bool,
     timeout: Duration,
 ) -> Result<ApplyOutcome, String> {
+    validate_upload_sizes(original, proposed)?;
     let helper = helper_path();
     validate_helper(helper)?;
+    let expected_target = allowed_target(&allowed_root(component), component);
+    if proposed == original
+        && target == expected_target.as_path()
+        && target_matches_bytes(target, original)
+    {
+        return Ok(ApplyOutcome {
+            target: target.to_path_buf(),
+            backup: None,
+            written: 0,
+        });
+    }
     let upload = create_private_upload(original, proposed)?;
     let mut command = Command::new("/usr/bin/pkexec");
     command
@@ -469,30 +496,14 @@ pub fn privileged_apply_in(
     caller_uid: u32,
 ) -> Result<(), String> {
     let expected_target = allowed_target(root, component);
-    if component == PrivilegedComponent::Settings {
-        match std::fs::symlink_metadata(&expected_target) {
-            Ok(metadata) if metadata.file_type().is_symlink() => {
-                return Err(format!(
-                    "system config {} must not be a symlink",
-                    expected_target.display()
-                ));
-            }
-            Ok(metadata) if !metadata.file_type().is_file() => {
-                return Err(format!(
-                    "system config {} must be a regular file",
-                    expected_target.display()
-                ));
-            }
-            Ok(_) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => {
-                return Err(format!(
-                    "cannot inspect system config {}: {error}",
-                    expected_target.display()
-                ));
-            }
-        }
-    }
+    let parent = expected_target.parent().ok_or_else(|| {
+        format!(
+            "system config target {} has no parent directory",
+            expected_target.display()
+        )
+    })?;
+    ensure_privileged_parent(parent, component)?;
+    validate_existing_privileged_target(&expected_target)?;
     let target = guard::resolve_target(target).map_err(|error| error.to_string())?;
     if target != expected_target {
         return Err(format!(
@@ -520,15 +531,28 @@ pub fn privileged_apply_in(
     if !overwrite && current != original_bytes {
         return Err("configuration changed on disk; reload and retry".to_owned());
     }
+    if proposed_bytes == current {
+        return Ok(());
+    }
     backup::create(&target).map_err(|error| error.to_string())?;
     let default_mode = match component {
         PrivilegedComponent::Settings => 0o640,
         PrivilegedComponent::Greetd | PrivilegedComponent::Regreet => 0o600,
     };
+    let parent_mode = match component {
+        PrivilegedComponent::Settings => 0o755,
+        PrivilegedComponent::Greetd | PrivilegedComponent::Regreet => 0o700,
+    };
     let write_result = if overwrite {
-        atomic::write(&target, &proposed_bytes, default_mode)
+        atomic::write_with_parent_mode(&target, &proposed_bytes, default_mode, parent_mode)
     } else {
-        atomic::write_if_unchanged(&target, &proposed_bytes, default_mode, &original_bytes)
+        atomic::write_if_unchanged_with_parent_mode(
+            &target,
+            &proposed_bytes,
+            default_mode,
+            &original_bytes,
+            parent_mode,
+        )
     };
     write_result.map_err(|error| match error {
         atomic::AtomicError::ExternalChange { .. } => {
@@ -537,6 +561,154 @@ pub fn privileged_apply_in(
         error => error.to_string(),
     })?;
     println!("applied {}", target.display());
+    Ok(())
+}
+
+fn target_matches_bytes(path: &Path, expected: &[u8]) -> bool {
+    match guard::read_optional_nofollow(path) {
+        Ok(Some(current)) => current == expected,
+        Ok(None) => expected.is_empty(),
+        Err(_) => false,
+    }
+}
+
+fn validate_existing_privileged_target(path: &Path) -> Result<(), String> {
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_symlink() => Err(format!(
+            "system config {} must not be a symlink",
+            path.display()
+        )),
+        Ok(metadata) if !metadata.file_type().is_file() => Err(format!(
+            "system config {} must be a regular file",
+            path.display()
+        )),
+        Ok(metadata) => {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                let mode = metadata.mode() & 0o777;
+                if mode & 0o022 != 0 {
+                    return Err(format!(
+                        "system config {} must not be group- or world-writable (mode {mode:o})",
+                        path.display()
+                    ));
+                }
+                // The installed helper runs as root (uid 0); test helpers use the
+                // current effective uid.
+                let expected_uid = rustix::process::geteuid().as_raw();
+                if metadata.uid() != expected_uid {
+                    return if expected_uid == 0 {
+                        Err(format!(
+                            "system config {} must be owned by root (uid 0), not uid {}",
+                            path.display(),
+                            metadata.uid()
+                        ))
+                    } else {
+                        Err(format!(
+                            "system config {} must be owned by uid {expected_uid}, not uid {}",
+                            path.display(),
+                            metadata.uid()
+                        ))
+                    };
+                }
+            }
+            #[cfg(not(unix))]
+            let _ = path;
+            Ok(())
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!(
+            "cannot inspect system config {}: {error}",
+            path.display()
+        )),
+    }
+}
+
+fn ensure_privileged_parent(parent: &Path, component: PrivilegedComponent) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+
+        let settings = component == PrivilegedComponent::Settings;
+        let expected_uid = rustix::process::geteuid().as_raw();
+        match std::fs::symlink_metadata(parent) {
+            Ok(metadata) => {
+                if metadata.file_type().is_symlink() {
+                    return Err(format!(
+                        "system config parent directory {} must not be a symlink",
+                        parent.display()
+                    ));
+                }
+                if !metadata.is_dir() {
+                    return Err(format!(
+                        "system config parent directory {} is not a directory",
+                        parent.display()
+                    ));
+                }
+                if metadata.uid() != expected_uid {
+                    return if expected_uid == 0 {
+                        Err(format!(
+                            "system config parent directory {} must be owned by root (uid 0), not uid {}",
+                            parent.display(),
+                            metadata.uid()
+                        ))
+                    } else {
+                        Err(format!(
+                            "system config parent directory {} must be owned by uid {expected_uid}, not uid {}",
+                            parent.display(),
+                            metadata.uid()
+                        ))
+                    };
+                }
+                let mode = metadata.mode() & 0o777;
+                if mode & 0o022 != 0 {
+                    return Err(format!(
+                        "system config parent directory {} must not be group- or world-writable (mode {mode:o}; writable by group or others)",
+                        parent.display()
+                    ));
+                }
+                if settings && mode != 0o755 {
+                    std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o755))
+                        .map_err(|error| {
+                            format!(
+                                "cannot set mode 0755 on system config directory {}: {error}",
+                                parent.display()
+                            )
+                        })?;
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                let mode = if settings { 0o755 } else { 0o700 };
+                std::fs::DirBuilder::new()
+                    .mode(mode)
+                    .create(parent)
+                    .map_err(|error| {
+                        format!(
+                            "cannot create system config directory {}: {error}",
+                            parent.display()
+                        )
+                    })?;
+                std::fs::set_permissions(parent, std::fs::Permissions::from_mode(mode)).map_err(
+                    |error| {
+                        format!(
+                            "cannot set mode {mode:o} on system config directory {}: {error}",
+                            parent.display()
+                        )
+                    },
+                )?;
+            }
+            Err(error) => {
+                return Err(format!(
+                    "cannot inspect system config parent directory {}: {error}",
+                    parent.display()
+                ));
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (parent, component);
+    }
     Ok(())
 }
 

@@ -157,7 +157,8 @@ pub(crate) fn find_block(lines: &[String], header: &str) -> Option<Block> {
 pub(crate) fn key_and_value_start(line: &str) -> Option<(&str, usize)> {
     let offset = line.len() - line.trim_start().len();
     let rest = &line[offset..];
-    let key_len = rest.find(|character: char| character.is_whitespace() || character == ':')?;
+    let key_len =
+        rest.find(|character: char| character.is_whitespace() || matches!(character, ':' | '='))?;
     let key = &rest[..key_len];
     if key.is_empty()
         || !key
@@ -171,7 +172,7 @@ pub(crate) fn key_and_value_start(line: &str) -> Option<(&str, usize)> {
     while value_start < line.len() && matches!(bytes[value_start], b' ' | b'\t') {
         value_start += 1;
     }
-    if value_start < line.len() && bytes[value_start] == b':' {
+    if value_start < line.len() && matches!(bytes[value_start], b':' | b'=') {
         value_start += 1;
         while value_start < line.len() && matches!(bytes[value_start], b' ' | b'\t') {
             value_start += 1;
@@ -225,27 +226,109 @@ fn key_value_start(lines: &[String], block: &Block, key: &str) -> Option<(usize,
     None
 }
 
-/// Index of the first `#` that starts a comment, ignoring quoted text.
+/// Index of the first `#` that starts a comment in a YAML scalar.
+///
+/// YAML opens a quoted scalar only when the quote is the first content
+/// character (after optional spaces or a `- ` sequence indicator). A plain
+/// scalar may contain apostrophes such as `O'Reilly`, and a `#` only starts a
+/// comment at the scalar start or after whitespace. Double-quoted strings
+/// honor backslash escapes; single-quoted strings honor YAML's doubled `''`
+/// escape.
 pub(crate) fn comment_start(text: &str) -> Option<usize> {
     let mut quote = None;
     let mut escaped = false;
-    for (index, character) in text.char_indices() {
-        match character {
-            '\\' if escaped => escaped = false,
-            '\\' => escaped = true,
-            '"' if !escaped => quote = if quote == Some('"') { None } else { Some('"') },
-            '#' if quote.is_none() => return Some(index),
-            _ => escaped = false,
+    let mut scalar_started = false;
+    let mut after_dash = false;
+    let mut flow_depth = 0usize;
+    let mut previous_was_space = true;
+    let mut previous_char = None;
+    let mut chars = text.char_indices().peekable();
+    while let Some((index, character)) = chars.next() {
+        if let Some(active) = quote {
+            match active {
+                '"' => {
+                    if escaped {
+                        escaped = false;
+                    } else if character == '\\' {
+                        escaped = true;
+                    } else if character == '"' {
+                        quote = None;
+                        scalar_started = true;
+                        previous_was_space = false;
+                        previous_char = Some(active);
+                    }
+                }
+                '\'' => {
+                    if character == '\'' {
+                        if chars.peek().is_some_and(|(_, next)| *next == '\'') {
+                            chars.next();
+                        } else {
+                            quote = None;
+                            scalar_started = true;
+                            previous_was_space = false;
+                            previous_char = Some(active);
+                        }
+                    }
+                }
+                _ => {}
+            }
+            continue;
         }
+        if !scalar_started {
+            if character.is_whitespace() {
+                continue;
+            }
+            if after_dash {
+                after_dash = false;
+            } else if character == '-' && chars.peek().is_none_or(|(_, next)| next.is_whitespace())
+            {
+                after_dash = true;
+                continue;
+            }
+            match character {
+                '#' => return Some(index),
+                '"' | '\'' => {
+                    quote = Some(character);
+                    escaped = false;
+                }
+                '[' | '{' => {
+                    scalar_started = true;
+                    flow_depth = 1;
+                    previous_was_space = false;
+                    previous_char = Some(character);
+                }
+                _ => {
+                    scalar_started = true;
+                    previous_was_space = false;
+                    previous_char = Some(character);
+                }
+            }
+            continue;
+        }
+        if flow_depth > 0
+            && matches!(character, '"' | '\'')
+            && (previous_was_space || matches!(previous_char, Some('[' | '{' | ',' | ':')))
+        {
+            quote = Some(character);
+            escaped = false;
+            previous_was_space = false;
+            previous_char = Some(character);
+            continue;
+        }
+        if character == '#' && previous_was_space {
+            return Some(index);
+        }
+        if flow_depth > 0 {
+            match character {
+                '[' | '{' => flow_depth += 1,
+                ']' | '}' => flow_depth -= 1,
+                _ => {}
+            }
+        }
+        previous_was_space = character.is_whitespace();
+        previous_char = Some(character);
     }
     None
-}
-
-/// Strip a trailing comment, then trim the value.
-pub(crate) fn value_text(line: &str, value_start: usize) -> &str {
-    let rest = &line[value_start..];
-    let end = comment_start(rest).unwrap_or(rest.len());
-    rest[..end].trim()
 }
 
 pub(crate) fn with_comment(value: &str, old: &str) -> String {
@@ -411,6 +494,15 @@ pub(crate) fn validate_optional_text(value: Option<&String>, context: &str) -> R
 }
 
 fn quoted(value: &str, context: &str) -> Result<String, Error> {
+    quoted_with_extras(value, context, false)
+}
+
+/// Render a Stasis RUNE quoted string, escaping interpolation sigils.
+pub(crate) fn render_stasis_quoted(value: &str, context: &str) -> Result<String, Error> {
+    quoted_with_extras(value, context, true)
+}
+
+fn quoted_with_extras(value: &str, context: &str, stasis: bool) -> Result<String, Error> {
     validate_quoted_text(value, context)?;
     let mut out = String::with_capacity(value.len() + 2);
     out.push('"');
@@ -421,6 +513,9 @@ fn quoted(value: &str, context: &str) -> Result<String, Error> {
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
+            '$' if stasis => out.push_str("\\$"),
+            '{' if stasis => out.push_str("\\{"),
+            '}' if stasis => out.push_str("\\}"),
             other => out.push(other),
         }
     }

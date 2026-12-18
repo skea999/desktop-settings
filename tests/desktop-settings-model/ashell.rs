@@ -6,7 +6,7 @@ use std::process::Command;
 
 use desktop_settings_model::Error;
 use desktop_settings_model::ashell::{
-    AshellConfig, AshellValues, CustomButton, Settings, apply::apply,
+    AshellConfig, AshellValues, CustomButton, CustomModule, Settings, apply::apply,
 };
 
 const FULL: &str = include_str!("../ashell-validate/fixtures/ashell-full.toml");
@@ -325,6 +325,45 @@ fn custom_module_reorder_updates_array_of_tables_in_place() {
 }
 
 #[test]
+fn large_reordered_array_of_tables_preserves_comments_and_unknown_keys() {
+    let count = 96;
+    let mut source = String::from("# top\n");
+    for index in 0..count {
+        source.push_str(&format!(
+            "[[CustomModule]]\n# comment {index}\nname = \"m{index}\"\nkeep_{index} = {index}\n"
+        ));
+    }
+    let config = AshellConfig::parse(source).expect("parse large modules");
+    let mut values = config.values().clone();
+    let modules = values.custom_modules.as_mut().expect("modules");
+    modules.reverse();
+    let removed = modules.remove(10).name;
+    modules[0].command = Some("changed".to_owned());
+    modules.push(CustomModule {
+        name: Some("added".to_owned()),
+        command: Some("true".to_owned()),
+        ..CustomModule::default()
+    });
+    let rendered = apply(&config, &values).expect("apply large reordered modules");
+    let reparsed = AshellConfig::parse(&rendered).expect("reparse large modules");
+    assert_eq!(reparsed.values(), &values);
+    for index in 0..count {
+        let name = format!("m{index}");
+        if removed.as_deref() == Some(name.as_str()) {
+            continue;
+        }
+        for marker in [
+            format!("# comment {index}"),
+            format!("keep_{index} = {index}"),
+        ] {
+            assert!(rendered.contains(&marker), "missing {marker}:\n{rendered}");
+        }
+    }
+    assert!(rendered.contains("name = \"added\""), "{rendered}");
+    assert!(rendered.contains("command = \"changed\""), "{rendered}");
+}
+
+#[test]
 fn list_edits_preserve_comments_and_unknown_keys() {
     let source = r##"# top comment
 unknown_root = { keep = true }
@@ -531,4 +570,50 @@ fn inline_table_edit_merges_managed_key_and_keeps_unknowns_and_comment() {
             .as_deref(),
         Some("JetBrains Mono")
     );
+}
+
+#[test]
+fn inline_array_of_tables_edit_preserves_unknown_keys_comments_and_formatting() {
+    let source = "# keep module comment\nCustomModule = [{ name = \"a\", command = \"old\", custom = 1 }] # keep inline note\n";
+    let config = AshellConfig::parse(source).expect("parse inline modules");
+    assert_eq!(
+        config.values().custom_modules.as_ref().map(Vec::len),
+        Some(1)
+    );
+    let mut values = config.values().clone();
+    values.custom_modules.as_mut().expect("modules")[0].command = Some("new".to_owned());
+    let rendered = apply(&config, &values).expect("apply inline modules");
+    assert!(rendered.contains("# keep module comment"), "{rendered}");
+    assert!(rendered.contains("# keep inline note"), "{rendered}");
+    assert!(rendered.contains("custom = 1"), "{rendered}");
+    assert!(rendered.contains("command = \"new\""), "{rendered}");
+    assert!(!rendered.contains("command = \"old\""), "{rendered}");
+    assert!(rendered.contains("CustomModule = ["), "{rendered}");
+    assert!(!rendered.contains("[[CustomModule]]"), "{rendered}");
+    let reparsed = AshellConfig::parse(&rendered).expect("reparse inline modules");
+    assert_eq!(reparsed.values().custom_modules, values.custom_modules);
+}
+
+#[test]
+fn array_of_tables_rename_preserves_entry_comments_and_unknown_keys() {
+    let source = r#"# head
+[[CustomModule]]
+# keep old module comment
+name = "old"
+command = "run"
+custom = 1
+"#;
+    let config = AshellConfig::parse(source).expect("parse module rename");
+    let mut values = config.values().clone();
+    let module = &mut values.custom_modules.as_mut().expect("modules")[0];
+    module.name = Some("new".to_owned());
+    module.command = Some("updated".to_owned());
+    let rendered = apply(&config, &values).expect("rename module");
+    assert!(rendered.contains("name = \"new\""), "{rendered}");
+    assert!(!rendered.contains("name = \"old\""), "{rendered}");
+    assert!(rendered.contains("# keep old module comment"), "{rendered}");
+    assert!(rendered.contains("custom = 1"), "{rendered}");
+    assert!(rendered.contains("command = \"updated\""), "{rendered}");
+    let reparsed = AshellConfig::parse(&rendered).expect("reparse renamed module");
+    assert_eq!(reparsed.values().custom_modules, values.custom_modules);
 }

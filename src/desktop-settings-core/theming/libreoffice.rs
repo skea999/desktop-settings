@@ -7,12 +7,12 @@
 //! the marker block (comments, unrelated items, user color schemes) passes
 //! through untouched.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use super::apply::Applied;
 use super::color::{contrast_on, mix, normalize_hex, without_alpha};
 use super::write::{read_under_home, write_under_home};
-use super::{ThemeSnapshot, ThemingError};
+use super::{ThemeRoots, ThemeSnapshot, ThemingError};
 
 const BEGIN: &str = "<!-- desktop-settings-theme begin -->";
 const END: &str = "<!-- desktop-settings-theme end -->";
@@ -21,39 +21,56 @@ const ROOT_CLOSE: &str = "</oor:items>";
 const SCHEME_PREFIX: &str = "desktop-settings-";
 const MAX_SCHEME_NAME: usize = 160;
 
-/// Native and Flatpak LibreOffice user profile directories, relative to home.
-pub(super) const PROFILE_DIRS: [&str; 2] = [
-    ".config/libreoffice/4/user",
-    ".var/app/org.libreoffice.LibreOffice/.config/libreoffice/4/user",
-];
+const NATIVE_PROFILE_DIR: &str = "libreoffice/4/user";
+const FLATPAK_PROFILE_DIR: &str = ".var/app/org.libreoffice.LibreOffice/.config/libreoffice/4/user";
+
+/// Native LibreOffice profile under the resolved XDG config root.
+pub(super) fn native_profile_dir(roots: &ThemeRoots) -> PathBuf {
+    roots.config_home.join(NATIVE_PROFILE_DIR)
+}
+
+/// Flatpak LibreOffice profile under the app sandbox home.
+pub(super) fn flatpak_profile_dir(roots: &ThemeRoots) -> PathBuf {
+    roots.home.join(FLATPAK_PROFILE_DIR)
+}
 
 /// Available profile paths (existing profile directories only).
-pub(super) fn profile_dirs(home: &Path) -> Vec<PathBuf> {
-    PROFILE_DIRS
-        .iter()
-        .map(|relative| home.join(relative))
+pub(super) fn profile_dirs(roots: &ThemeRoots) -> Vec<PathBuf> {
+    [native_profile_dir(roots), flatpak_profile_dir(roots)]
+        .into_iter()
         .filter(|path| path.is_dir())
         .collect()
 }
 
 /// Write the custom color scheme into every present LibreOffice profile.
-pub(super) fn write(home: &Path, snap: &ThemeSnapshot) -> Result<Applied, ThemingError> {
-    let profiles = profile_dirs(home);
+pub(super) fn write(roots: &ThemeRoots, snap: &ThemeSnapshot) -> Result<Applied, ThemingError> {
+    let profiles = profile_dirs(roots);
     if profiles.is_empty() {
         return Ok(Applied::Kept(
             "no LibreOffice profile (~/.config/libreoffice/4/user); skipped".to_string(),
         ));
     }
     let block = render_block(snap)?;
+    let native = native_profile_dir(roots);
+    let flatpak = flatpak_profile_dir(roots);
     let mut written = 0usize;
     let mut wrote_flatpak = false;
     for profile in &profiles {
         let path = profile.join("registrymodifications.xcu");
-        let existing = read_under_home(home, &path)?;
+        let root = if profile == &native {
+            &roots.config_home
+        } else if profile == &flatpak {
+            &roots.home
+        } else {
+            return Err(ThemingError::Invalid(
+                "unexpected LibreOffice profile path".to_string(),
+            ));
+        };
+        let existing = read_under_home(root, &path)?;
         let merged = merge_registry(&existing, &block)?;
-        write_under_home(home, &path, merged.as_bytes())?;
+        write_under_home(root, &path, merged.as_bytes())?;
         written += 1;
-        if profile.starts_with(home.join(".var/app/org.libreoffice.LibreOffice")) {
+        if profile == &flatpak {
             wrote_flatpak = true;
         }
     }

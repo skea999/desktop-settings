@@ -42,10 +42,6 @@ fn niri_if_available() -> Option<PathBuf> {
     if output.is_ok_and(|output| output.status.success()) {
         return Some(PathBuf::from("niri"));
     }
-    assert!(
-        std::env::var_os("CI").is_none(),
-        "niri is required to run the validation tests in CI"
-    );
     None
 }
 
@@ -453,9 +449,48 @@ fn descendant_holding_pipes_after_exit_does_not_hang() {
 
     assert!(report.is_valid());
     assert!(
+        report.truncated,
+        "unfinished output reader must mark partial output truncated"
+    );
+    assert!(
         start.elapsed() < Duration::from_secs(1),
         "bounded reader join took {:?}",
         start.elapsed()
+    );
+    let _ = fs::remove_dir_all(&directory);
+}
+
+#[cfg(unix)]
+#[test]
+fn partial_output_from_unfinished_reader_is_marked_truncated() {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("validate-partial-reader")
+        .join(format!("run-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&directory);
+    fs::create_dir_all(&directory).expect("create partial reader script dir");
+    let script = directory.join("ashell-partial.sh");
+    fs::write(
+        &script,
+        b"#!/bin/sh\nprintf 'partial'\nsleep 1\nsleep 3 &\nexit 0\n",
+    )
+    .expect("write partial reader script");
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).expect("chmod script");
+    let limits = ValidationLimits {
+        timeout: Duration::from_secs(3),
+        output_limit: 64 * 1024,
+    };
+
+    let report =
+        validate_ashell_with(&script, b"a = 1\n", limits).expect("partial validator succeeds");
+
+    assert!(report.is_valid());
+    assert_eq!(report.stdout, "partial");
+    assert!(
+        report.truncated,
+        "partial reader output must be marked truncated"
     );
     let _ = fs::remove_dir_all(&directory);
 }

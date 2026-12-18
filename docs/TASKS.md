@@ -1,7 +1,7 @@
 # desktop-settings — Implementation Plan
 
-**Status:** Phases 0–8 and 10–11 complete; Phase 12 complete (GUI/CLI/global theme; COSMIC writer deferred by design, Wezterm report-only); Phase 9 backlogged
-**Updated:** 2026-12-17
+**Status:** Phases 0–8 and 10–12 complete (Phase 12 includes GUI/CLI/global theme, COSMIC direct RON writer, safe Wezterm config, and marker-owned LibreOffice XCU merge); Phase 9 backlogged
+**Updated:** 2026-12-18
 **Spec:** [`docs/PROJECT.md`](PROJECT.md)
 
 ## How to use this plan
@@ -38,8 +38,9 @@ no secrets.
 - [x] **T1.4** Create the `Makefile` targets: `check`, `build`, `run`, `fmt`,
   `upstream-check`.
 - [x] **T1.5** Create `ci/Containerfile` on Alpine 3.24 with the pinned Rust
-  toolchain, build dependencies, and `@edge` tools (edge repositories are not
-  version-pinned). Include `niri` for `niri validate` tests.
+  toolchain, build dependencies, pinned `niri` and musl packages, and other
+  `@edge` tools (remaining edge tools are unversioned). Include `niri` for
+  `niri validate` tests.
 - [x] **T1.6** Create the gate scripts:
   `scripts/run-dir.sh`, `scripts/test-gate.sh`, `scripts/static-check.sh`,
   `scripts/upstream-check.sh`, `scripts/upstream-update.sh`,
@@ -252,7 +253,10 @@ desktop entry, icon, README, LICENSE, and sha256.
 - [ ] **T9.2** If accepted, make `ashell-validate` delegate to the upstream
   command when the installed ashell supports it, and keep the standalone
   validator for older ashell releases.
-- [ ] **T9.3** Keep the upstream drift report for both projects.
+- [ ] **T9.3** Keep upstream pin verification current: `scripts/upstream-check.sh`
+  verifies ashell and Niri hashes and reports latest tags; review managed fields
+  manually. Veila and Stasis pins in `UPSTREAM.toml` are not fetched by the
+  script and are verified manually.
 
 **Verification:** validation still blocks invalid files; delegation is covered
 by tests for supported and unsupported ashell versions.
@@ -281,7 +285,7 @@ cover the same operations; tests pass in the container gate.
 - [x] Typed mimeapps model with lossless `[Default Applications]` edits.
 - [x] XDG desktop-entry discovery with visibility filtering and precedence.
 - [x] Applications tab: role dropdowns, role reset, searchable advanced MIME
-  table, unset.
+  table, unset; visible with `niri` plus the `features.applications` flag.
 - [x] CLI `apps list|show|set|reset` for roles and MIME types.
 - [x] Model, discovery, CLI, GUI, i18n tests.
 - [x] Advanced table pagination (50 rows per page, search resets page).
@@ -307,9 +311,10 @@ cover the same operations; tests pass in the container gate.
   rejection).
 - [x] **T12.2** Port Ursine propagation writers for GTK3/GTK4/GTK2, Qt5/Qt6,
   KDE, Flatpak, environment.d, Portal, Firefox, VSCodium, Alacritty, Kitty,
-  Ghostty, Foot, Wezterm (report-only), Cava, Electron, and galculator with
-  marker protection, atomic writes, backup rotation, home containment and
-  symlink rejection, three-button minimize toggle, and per-target reports.
+  Ghostty, Foot, Wezterm (safe generated config only when no user config
+  exists), Cava, Electron, and galculator with marker protection, atomic writes,
+  backup rotation, home containment and symlink rejection, three-button minimize
+  toggle, and per-target reports.
 - [x] **T12.3** Add theming fixtures/tests under
   `tests/desktop-settings-core/`, attribution in NOTICE/UPSTREAM.toml, and the
   initial `docs/coverage/theming.md`.
@@ -319,13 +324,15 @@ cover the same operations; tests pass in the container gate.
   confirmation-gated worker Apply, per-target reports, reload, en-US/it-IT
   keys, and the global iced custom theme derived from Ashell colors with
   `Theme::Dark` fallback and reload/apply refresh.
-- [x] **T12.5** COSMIC writer deferred by design: `cosmic-config` and
-  `cosmic-theme` are git-only dependencies disallowed by `deny.toml`; the
-  target reports unavailable/skipped with an explicit detail and writes
-  nothing.
-- [x] **T12.6** Wezterm intentionally report-only: `wezterm.lua` has no safe
-  merge point; the target reports skipped with the Ursine-matching detail.
-  Core/CLI/GUI tests and docs record the attribution and intentional limits.
+- [x] **T12.5** COSMIC direct RON writer implemented: writes hand-written
+  libcosmic RON theme and mode config under `~/.config/cosmic` without adding
+  git-only `cosmic-config`/`cosmic-theme` dependencies; supersedes the earlier
+  deferral report that marked the target unavailable/skipped.
+- [x] **T12.6** Wezterm safe generated config implemented: marker-owned
+  `~/.config/wezterm/wezterm.lua` is created/updated only when no user config
+  exists; existing `WEZTERM_CONFIG_FILE`, XDG, host, or `~/.wezterm.lua` config
+  is preserved. Core/CLI/GUI tests and docs record the attribution and limits;
+  supersedes the earlier report-only note.
 
 **Verification:** core, CLI, GUI, and i18n theming tests pass in the container
 gate; the Ashell config stays read-only; failed targets leave files untouched;
@@ -473,8 +480,8 @@ Deferred: no new review deferrals; existing open gaps remain listed below.
   untouched Niri config, and en-US/it-IT i18n parity; update `docs/coverage/awww.md`.
 - [x] Refresh theming coverage for COSMIC direct RON writer, Wezterm safe
   writer, Thunderbird, Konsole, OBS, GTK prefer-dark, Flatpak Electron, and
-  preserved/deferred LibreOffice merge; update CLI theming tests to expect
-  COSMIC and Wezterm written.
+  marker-owned LibreOffice XCU merge preserving foreign XML; update CLI
+  theming tests to expect COSMIC and Wezterm written.
 
 ## System feature configuration (completed)
 
@@ -487,9 +494,10 @@ Deferred: no new review deferrals; existing open gaps remain listed below.
   line edits, canonical rendering, and direct atomic/backup apply with pkexec
   fallback when the parent is not writable.
 - [x] Remove `DESKTOP_SETTINGS_LEGACY_AWWW` and env gating; Detection loads
-  feature flags and falls back to defaults with a surfaced error; disabled
-  features make components unavailable, hide GUI sections, and make CLI
-  commands refuse with clear messages while raw detection keeps binary paths.
+  feature flags and fails closed to all gated features disabled
+  (`SystemConfig::disabled()`) with a surfaced error; disabled features make
+  components unavailable, hide GUI sections, and make CLI commands refuse with
+  clear messages while raw detection keeps binary paths.
   Add optional `--settings-config PATH` overrides (GUI Args, CLI global,
   `PathOverrides`/`ConfigPaths`) without an environment variable.
 - [x] Extend `PrivilegedComponent` with `settings` targeting fixed
@@ -509,7 +517,8 @@ Deferred: no new review deferrals; existing open gaps remain listed below.
   and updated legacy awww fixtures/config tests.
 - [x] Add `assets/desktop-settings-config.yaml` commented default asset,
   `docs/system-settings.md`, and update README/PROJECT/TODO/CHANGELOG/coverage
-  docs. Packaging wiring of the asset remains for the release/APKBUILD pass.
+  docs. The asset is installed by the release tarball, Nix package, and FeralOS
+  APKBUILD.
 
 ## FeralOS validator extraction (completed)
 

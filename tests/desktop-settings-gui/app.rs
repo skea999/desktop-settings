@@ -10,8 +10,8 @@ use desktop_settings_gui::app::{
     NiriAnimationKind, NiriEnvField, NiriField, NiriLayerRuleField, NiriLayoutField,
     NiriOutputField, NiriRecentBindField, NiriRuleMatchField, NiriWindowRuleField,
     NiriWorkspaceField, PendingPhase, RaffiField, RegreetField, StasisActionField,
-    StasisActionScope, StasisField, StasisListKind, VeilaField, VeilaListKind, WebSearchField,
-    WindowKind, page_bounds,
+    StasisActionScope, StasisField, StasisListKind, ValidationPurpose, VeilaField, VeilaListKind,
+    WebSearchField, WindowKind, page_bounds, validation_dependencies_hash_for_test,
 };
 use desktop_settings_gui::{App, Args, Message, Section};
 use desktop_settings_model::ashell::AshellConfig;
@@ -5133,11 +5133,19 @@ fn niri_gui_invalid_spring_text_keeps_values() {
         );
     }
     let _ = app.update(Message::NiriText(NiriField::LayoutGaps, "12".to_owned()));
+    let _ = app.update(Message::FlushPendingDrafts);
+    assert!(
+        app.form_error(Component::Niri).is_some(),
+        "invalid raw spring text must keep blocking after unrelated edits"
+    );
     let _ = app.update(Message::Apply(Component::Niri));
-    assert!(app.form_error(Component::Niri).is_none());
-    let rendered = std::fs::read_to_string(&path).unwrap();
-    assert!(!rendered.contains("spring"), "{rendered}");
-    let parsed = NiriConfig::parse(rendered).expect("parse unchanged easing config");
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        String::from_utf8_lossy(source)
+    );
+    let draft = String::from_utf8(app.draft(Component::Niri).unwrap().to_vec()).unwrap();
+    assert!(!draft.contains("spring"), "{draft}");
+    let parsed = NiriConfig::parse(draft).expect("parse unchanged easing draft");
     let values = parsed.values();
     assert_eq!(values.layout_gaps, Some(12.0));
     assert_eq!(values.animations_window_open_ms, Some(120));
@@ -6804,6 +6812,10 @@ fn deferred_apps_write_completes_after_update() {
     );
     let _ = app.update(Message::AppsSetRole(0, "other.desktop".to_owned()));
     assert!(
+        app.apps_error().is_some(),
+        "second edit while a write is pending must be visibly rejected"
+    );
+    assert!(
         app.run_next_operation(),
         "deferred apps apply job must be queued"
     );
@@ -8135,6 +8147,10 @@ fn theming_deferred_apply_runs_only_when_driven() {
     let mut app = App::for_test_deferred(args, theming_detection());
     app.set_theming_home_for_test(home.clone());
     let _ = app.update(Message::OpenTheming);
+    assert!(
+        app.run_next_operation(),
+        "open theming queues an off-thread refresh"
+    );
     let confirm = confirm_window(&mut app, ConfirmKind::ApplyTheming);
     let _ = app.update(Message::Confirm(confirm));
     assert!(app.theming_pending());
@@ -8350,4 +8366,2038 @@ fn settings_reload_and_external_change_errors_surface_and_recover() {
     assert!(app.settings_load_error().is_none());
     assert!(app.settings_config().enabled(Feature::Niri));
     assert_eq!(app.settings_draft(), app.settings_config());
+}
+
+#[test]
+fn failed_initial_read_surfaces_error_and_blocks_apply() {
+    let root = temp_root("read-error-initial");
+    let config_dir = root.join("config.kdl");
+    std::fs::create_dir_all(&config_dir).expect("create directory in place of config");
+    let mut app = niri_app(config_dir.clone());
+    let _ = app.update(Message::SelectComponent(Component::Niri));
+
+    assert!(
+        app.read_error(Component::Niri).is_some(),
+        "initial read error must be retained"
+    );
+    app.render_content_for_test();
+
+    let _ = app.update(Message::Apply(Component::Niri));
+    assert!(
+        app.pending_phase(Component::Niri).is_none(),
+        "Apply must be blocked when the initial read failed"
+    );
+    assert!(app.validation().is_some_and(|state| state.result.is_err()));
+    assert_eq!(
+        std::fs::read_dir(&config_dir).unwrap().count(),
+        0,
+        "blocked Apply must not create or overwrite anything"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn failed_apply_does_not_poison_later_validation() {
+    let (script, marker) = counting_validator("read-error-apply-recover");
+    let path = temp_config("apply-fail-recover-config", b"position = \"Top\"\n");
+    let mut test_args = args();
+    test_args.ashell_config = Some(path.clone());
+    let broken = Detection {
+        ashell: Some(PathBuf::from("/bin/ashell")),
+        ashell_validate: Some(PathBuf::from("/nonexistent/validator-for-gui-test")),
+        ..Detection::default()
+    };
+    let mut app = App::for_test(test_args, broken);
+    let _ = app.update(Message::SelectComponent(Component::Ashell));
+    let _ = app.update(Message::AshellText(
+        AshellField::Position,
+        "Bottom".to_owned(),
+    ));
+    let _ = app.update(Message::Apply(Component::Ashell));
+
+    assert!(app.read_error(Component::Ashell).is_none());
+    assert!(app.validation().is_some_and(|state| state.result.is_err()));
+
+    app.set_detection(Detection {
+        ashell: Some(PathBuf::from("/bin/ashell")),
+        ashell_validate: Some(script),
+        ..Detection::default()
+    });
+    let _ = app.update(Message::ValidateCurrent);
+    assert!(
+        app.validation()
+            .is_some_and(|state| state.result.as_ref().is_ok_and(|report| report.is_valid())),
+        "validation must recover after an apply failure"
+    );
+    assert_eq!(validation_calls(&marker), 1);
+    assert_eq!(std::fs::read(&path).unwrap(), b"position = \"Top\"\n");
+}
+
+#[test]
+fn ashell_toml_inputs_keep_partial_text_until_flush() {
+    let source = b"language = \"en-US\"\n\n[system_info]\nindicators = [\"Cpu\"]\n";
+    let (mut app, path) = ashell_app_selected("ashell-raw-toml", source);
+    for value in [
+        "[",
+        "[\"",
+        "[\"Cpu\"",
+        "[\"Cpu\",",
+        "[\"Cpu\", ",
+        "[\"Cpu\", \"Memory\"]",
+    ] {
+        let _ = app.update(Message::AshellText(
+            AshellField::SystemIndicators,
+            value.to_owned(),
+        ));
+        assert_eq!(
+            app.ashell_raw_text(AshellField::SystemIndicators),
+            Some(value),
+            "raw TOML text must survive partial syntax"
+        );
+        if value == "[\"Cpu\"," {
+            let _ = app.update(Message::FlushPendingDrafts);
+            assert_eq!(
+                app.ashell_raw_text(AshellField::SystemIndicators),
+                Some(value),
+                "invalid raw text must remain visible after flush"
+            );
+            assert!(
+                app.form_error(Component::Ashell).is_some(),
+                "incomplete TOML must keep a visible error"
+            );
+            let _ = app.update(Message::Apply(Component::Ashell));
+            assert!(
+                app.pending_phase(Component::Ashell).is_none(),
+                "invalid raw TOML must block Apply before spawning workers"
+            );
+            assert_eq!(std::fs::read(&path).unwrap(), source);
+        }
+    }
+    let _ = app.update(Message::Apply(Component::Ashell));
+    let config = AshellConfig::parse(std::fs::read_to_string(&path).unwrap()).unwrap();
+    let indicators = config
+        .values()
+        .system_info
+        .as_ref()
+        .and_then(|info| info.indicators.as_ref())
+        .and_then(toml::Value::as_array)
+        .expect("indicators array");
+    assert_eq!(indicators.len(), 2);
+}
+
+#[test]
+fn regreet_commands_keep_incremental_spaces_and_apply() {
+    let (mut app, path) = regreet_app(
+        "regreet-raw-commands",
+        b"[commands]\nreboot = [\"systemctl\", \"reboot\"]\n",
+    );
+    for value in [
+        "systemctl",
+        "systemctl ",
+        "systemctl r",
+        "systemctl re",
+        "systemctl reboot",
+        "systemctl reboot --force",
+    ] {
+        let _ = app.update(Message::RegreetText(RegreetField::Reboot, value.to_owned()));
+        if value == "systemctl " {
+            let _ = app.update(Message::FlushPendingDrafts);
+        }
+        assert_eq!(
+            app.regreet_raw_text(RegreetField::Reboot),
+            Some(value),
+            "raw command text must retain spaces"
+        );
+    }
+    let _ = app.update(Message::RegreetText(
+        RegreetField::Poweroff,
+        "systemctl poweroff".to_owned(),
+    ));
+    let _ = app.update(Message::RegreetText(
+        RegreetField::X11Prefix,
+        "startx /usr/bin/env".to_owned(),
+    ));
+    let _ = app.update(Message::Apply(Component::Regreet));
+    let config = RegreetConfig::parse(std::fs::read_to_string(&path).unwrap()).unwrap();
+    let commands = config.values().commands.as_ref().expect("commands");
+    assert_eq!(
+        commands.reboot.as_deref(),
+        Some(
+            &[
+                "systemctl".to_owned(),
+                "reboot".to_owned(),
+                "--force".to_owned()
+            ][..]
+        )
+    );
+    assert_eq!(
+        commands.poweroff.as_deref(),
+        Some(&["systemctl".to_owned(), "poweroff".to_owned()][..])
+    );
+    assert_eq!(
+        commands.x11_prefix.as_deref(),
+        Some(&["startx".to_owned(), "/usr/bin/env".to_owned()][..])
+    );
+}
+
+#[test]
+fn niri_incremental_inputs_keep_raw_text_and_commit_on_apply() {
+    let path = temp_niri("niri-raw-incremental", b"layout {\n    gaps 8\n}\n");
+    let mut app = niri_app(path.clone());
+    let _ = app.update(Message::SelectComponent(Component::Niri));
+
+    let _ = app.update(Message::NiriSpawnAdd);
+    for value in ["foot", "foot ", "foot -", "foot --", "foot --server"] {
+        let _ = app.update(Message::NiriSpawnText(0, value.to_owned()));
+        if value == "foot " {
+            let _ = app.update(Message::FlushPendingDrafts);
+        }
+        assert_eq!(app.niri_spawn_raw_text(0), Some(value));
+    }
+
+    let _ = app.update(Message::NiriBindAdd);
+    for value in [
+        "spawn",
+        "spawn ",
+        "spawn \"",
+        "spawn \"foot",
+        "spawn \"foot\"",
+        "spawn \"foot --server\"",
+    ] {
+        let _ = app.update(Message::NiriBindActions(0, value.to_owned()));
+        if value == "spawn " {
+            let _ = app.update(Message::FlushPendingDrafts);
+        }
+        assert_eq!(app.niri_bind_actions_raw_text(0), Some(value));
+    }
+
+    let _ = app.update(Message::NiriWindowRuleAdd);
+    let _ = app.update(Message::NiriWindowRuleText(
+        0,
+        NiriWindowRuleField::AppId,
+        "foot".to_owned(),
+    ));
+    let _ = app.update(Message::NiriWindowRuleText(
+        0,
+        NiriWindowRuleField::MinWidth,
+        "800".to_owned(),
+    ));
+    for value in ["f", "fi", "fix", "fixed", "fixed:", "fixed:1200"] {
+        let _ = app.update(Message::NiriWindowRuleText(
+            0,
+            NiriWindowRuleField::DefaultColumnWidth,
+            value.to_owned(),
+        ));
+        if value == "fixed:" {
+            let _ = app.update(Message::FlushPendingDrafts);
+            assert!(app.form_error(Component::Niri).is_some());
+        }
+        assert_eq!(
+            app.niri_window_rule_raw_text(0, NiriWindowRuleField::DefaultColumnWidth),
+            Some(value)
+        );
+    }
+    for value in [
+        "from=\"#000000\"",
+        "from=\"#000000\" ",
+        "from=\"#000000\" to=\"#ffffff\"",
+        "from=\"#000000\" to=\"#ffffff\" angle=90",
+    ] {
+        let _ = app.update(Message::NiriWindowRuleText(
+            0,
+            NiriWindowRuleField::BorderActiveGradient,
+            value.to_owned(),
+        ));
+        assert_eq!(
+            app.niri_window_rule_raw_text(0, NiriWindowRuleField::BorderActiveGradient),
+            Some(value)
+        );
+    }
+
+    for value in [
+        "1",
+        "1, 0",
+        "1, 0, 0",
+        "1, 0, 0, 1",
+        "1, 0, 0, 1, 0",
+        "1, 0, 0, 1, 0, 0",
+    ] {
+        let _ = app.update(Message::NiriText(
+            NiriField::TabletCalibration,
+            value.to_owned(),
+        ));
+        assert_eq!(app.niri_raw_text(NiriField::TabletCalibration), Some(value));
+    }
+    let form_error = app.form_error(Component::Niri).map(str::to_owned);
+    assert!(form_error.is_none(), "{form_error:?}");
+    let _ = app.update(Message::Apply(Component::Niri));
+
+    let parsed =
+        NiriConfig::parse(std::fs::read_to_string(&path).unwrap()).expect("parse raw niri");
+    let values = parsed.values();
+    assert_eq!(
+        values.spawn_at_startup[0].command,
+        vec!["foot".to_owned(), "--server".to_owned()]
+    );
+    assert_eq!(values.keybinds[0].key, "Mod+Return");
+    assert_eq!(values.keybinds[0].actions.len(), 1);
+    assert_eq!(values.keybinds[0].actions[0].name, "spawn");
+    assert!(!values.keybinds[0].actions[0].args.is_empty());
+    let rule = &values.window_rules[0];
+    assert_eq!(rule.min_width, Some(800));
+    assert_eq!(
+        rule.default_column_width
+            .as_ref()
+            .and_then(|size| size.fixed),
+        Some(1200)
+    );
+    assert_eq!(
+        rule.border_active_gradient
+            .as_ref()
+            .and_then(|gradient| gradient.angle),
+        Some(90)
+    );
+    assert_eq!(
+        values.input_tablet.calibration_matrix.as_deref(),
+        Some(&[1.0, 0.0, 0.0, 1.0, 0.0, 0.0][..])
+    );
+}
+
+#[test]
+fn niri_output_layout_incremental_gradient_keeps_partial_text() {
+    let source = b"output \"eDP-1\" {\n    layout {\n        gaps 8\n    }\n}\n";
+    let path = temp_niri("niri-raw-output-layout", source);
+    let mut app = niri_app(path.clone());
+    let _ = app.update(Message::SelectComponent(Component::Niri));
+    for value in [
+        "from=\"#000000\"",
+        "from=",
+        "from=\"#000000\" ",
+        "from=\"#000000\" to=\"#ffffff\" angle=45",
+    ] {
+        let _ = app.update(Message::NiriOutputLayoutText(
+            0,
+            NiriLayoutField::BorderActiveGradient,
+            value.to_owned(),
+        ));
+        assert_eq!(
+            app.niri_output_layout_raw_text(0, NiriLayoutField::BorderActiveGradient),
+            Some(value),
+            "raw output layout text must survive partial syntax"
+        );
+        if value == "from=" {
+            let _ = app.update(Message::FlushPendingDrafts);
+            assert_eq!(
+                app.niri_output_layout_raw_text(0, NiriLayoutField::BorderActiveGradient),
+                Some(value),
+                "invalid raw layout text must remain visible after flush"
+            );
+            assert!(
+                app.form_error(Component::Niri).is_some(),
+                "incomplete gradient must keep a visible error"
+            );
+            let _ = app.update(Message::Apply(Component::Niri));
+            assert!(
+                app.pending_phase(Component::Niri).is_none(),
+                "invalid raw gradient must block Apply before spawning workers"
+            );
+            assert_eq!(std::fs::read(&path).unwrap(), source);
+        }
+    }
+    let _ = app.update(Message::Apply(Component::Niri));
+    let parsed = NiriConfig::parse(std::fs::read_to_string(&path).unwrap()).unwrap();
+    let gradient = parsed.values().outputs[0]
+        .layout
+        .as_ref()
+        .and_then(|layout| layout.border.as_ref())
+        .and_then(|border| border.active_gradient.as_ref())
+        .expect("output gradient");
+    assert_eq!(gradient.angle, Some(45));
+}
+
+#[test]
+fn greetd_general_and_initial_fields_reach_file_and_block_incomplete() {
+    let source = b"[terminal]\nvt = 1\n\n[general]\nrunfile = \"/run/greetd.run\"\nservice = \"greetd\"\n\n[default_session]\ncommand = \"agreety --cmd /bin/sh\"\nuser = \"greeter\"\n\n[initial_session]\ncommand = \"startx\"\nuser = \"alice\"\nservice = \"greetd-initial\"\n";
+    let path = temp_config("greetd-general-initial", source);
+    let mut test_args = args();
+    test_args.greetd_config = Some(path.clone());
+    let mut app = App::for_test(
+        test_args,
+        Detection {
+            greetd: Some(PathBuf::from("/bin/greetd")),
+            ..Detection::default()
+        },
+    );
+    let _ = app.update(Message::SelectComponent(Component::Greetd));
+    for (field, value) in [
+        (GreetdField::GeneralRunfile, "/run/greetd-next.run"),
+        (GreetdField::GeneralService, "greetd-next"),
+        (GreetdField::InitialCommand, "startx -- :1"),
+        (GreetdField::InitialUser, "bob"),
+        (GreetdField::InitialService, "greetd-initial-next"),
+    ] {
+        for end in 1..=value.len() {
+            if value.is_char_boundary(end) {
+                let partial = &value[..end];
+                let _ = app.update(Message::GreetdText(field, partial.to_owned()));
+                assert_eq!(
+                    app.greetd_raw_text(field),
+                    Some(partial),
+                    "raw Greetd text must be retained while typing"
+                );
+                if field == GreetdField::GeneralService && end == 3 {
+                    let _ = app.update(Message::FlushPendingDrafts);
+                    assert_eq!(
+                        app.greetd_raw_text(field),
+                        Some(partial),
+                        "partial raw text must survive a mid-input flush"
+                    );
+                }
+            }
+        }
+    }
+    let _ = app.update(Message::Apply(Component::Greetd));
+    let parsed = GreetdConfig::parse(std::fs::read_to_string(&path).unwrap()).unwrap();
+    let values = parsed.values();
+    let general = values.general.as_ref().expect("general");
+    assert_eq!(general.runfile.as_deref(), Some("/run/greetd-next.run"));
+    assert_eq!(general.service.as_deref(), Some("greetd-next"));
+    let initial = values.initial_session.as_ref().expect("initial");
+    assert_eq!(initial.command.as_deref(), Some("startx -- :1"));
+    assert_eq!(initial.user.as_deref(), Some("bob"));
+    assert_eq!(initial.service.as_deref(), Some("greetd-initial-next"));
+
+    let before = std::fs::read(&path).unwrap();
+    let _ = app.update(Message::GreetdText(GreetdField::InitialUser, String::new()));
+    let _ = app.update(Message::FlushPendingDrafts);
+    assert_eq!(
+        app.greetd_raw_text(GreetdField::InitialUser),
+        Some(""),
+        "incomplete raw text must remain visible after flush"
+    );
+    assert!(
+        app.form_error(Component::Greetd).is_some(),
+        "incomplete Greetd state must keep a visible error"
+    );
+    let _ = app.update(Message::Apply(Component::Greetd));
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    assert!(app.form_error(Component::Greetd).is_some());
+
+    let _ = app.update(Message::GreetdText(
+        GreetdField::InitialUser,
+        "carol".to_owned(),
+    ));
+    let _ = app.update(Message::FlushPendingDrafts);
+    assert_eq!(app.greetd_raw_text(GreetdField::InitialUser), Some("carol"));
+    assert!(app.form_error(Component::Greetd).is_none());
+    let _ = app.update(Message::Apply(Component::Greetd));
+    let parsed = GreetdConfig::parse(std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(
+        parsed
+            .values()
+            .initial_session
+            .as_ref()
+            .and_then(|session| session.user.as_deref()),
+        Some("carol")
+    );
+}
+
+#[test]
+fn language_choice_persists_and_invalid_tag_keeps_catalog() {
+    use desktop_settings_core::prefs::Preferences;
+
+    let root = temp_root("language-preference");
+    let preferences = root.join("preferences.toml");
+    let mut app = App::for_test(args(), Detection::default());
+    app.set_preferences_path_for_test(preferences.clone());
+    let _ = app.update(Message::SetLanguage("it-IT".to_owned()));
+    assert_eq!(app.locale(), desktop_settings_i18n::Locale::ItIt);
+    let saved = Preferences::load(&preferences).expect("load preferences");
+    assert_eq!(saved.language.as_deref(), Some("it-IT"));
+
+    let _ = app.update(Message::SetLanguage("not-a-locale".to_owned()));
+    assert_eq!(
+        app.locale(),
+        desktop_settings_i18n::Locale::ItIt,
+        "invalid tag must keep the active catalog"
+    );
+    let saved = Preferences::load(&preferences).expect("reload preferences");
+    assert_eq!(saved.language.as_deref(), Some("it-IT"));
+    app.render_content_for_test();
+}
+
+#[test]
+fn xwayland_off_and_on_toggles_clear_opposite_value() {
+    let path = temp_niri("xwayland-toggle", b"layout {\n    gaps 8\n}\n");
+    let mut app = niri_app(path.clone());
+    let _ = app.update(Message::SelectComponent(Component::Niri));
+
+    let _ = app.update(Message::NiriBool(NiriField::XwaylandOff, true));
+    let _ = app.update(Message::NiriBool(NiriField::XwaylandOn, true));
+    let _ = app.update(Message::Apply(Component::Niri));
+    let parsed = NiriConfig::parse(std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(parsed.values().xwayland_satellite_on, Some(true));
+    assert_eq!(parsed.values().xwayland_satellite_off, None);
+
+    let _ = app.update(Message::NiriBool(NiriField::XwaylandOff, true));
+    let _ = app.update(Message::Apply(Component::Niri));
+    let parsed = NiriConfig::parse(std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(parsed.values().xwayland_satellite_off, Some(true));
+    assert_eq!(parsed.values().xwayland_satellite_on, None);
+}
+
+#[test]
+fn theme_color_parser_handles_three_six_and_eight_digits() {
+    assert_eq!(
+        desktop_settings_gui::theme::parse_color("#abc"),
+        Some(iced::Color::from_rgb8(0xaa, 0xbb, 0xcc))
+    );
+    assert_eq!(
+        desktop_settings_gui::theme::parse_color("#112233"),
+        Some(iced::Color::from_rgb8(0x11, 0x22, 0x33))
+    );
+    assert_eq!(
+        desktop_settings_gui::theme::parse_color("#11223380"),
+        Some(iced::Color::from_rgba8(
+            0x11,
+            0x22,
+            0x33,
+            f32::from(0x80u8) / 255.0
+        ))
+    );
+    assert!(desktop_settings_gui::theme::parse_color("#12345").is_none());
+    assert!(desktop_settings_gui::theme::parse_color("112233").is_none());
+}
+
+#[test]
+fn theming_show_minimize_draft_survives_refresh_and_resets_on_reload_and_apply() {
+    let (mut app, _home, _config) = theming_app("minimize-draft", THEMING_SOURCE);
+    let _ = app.update(Message::OpenTheming);
+    assert!(app.theming_show_minimize());
+
+    let _ = app.update(Message::ThemingShowMinimize(false));
+    assert!(!app.theming_show_minimize());
+    let main = app.main_window().expect("main window");
+    let _ = app.update(Message::WindowCloseRequested(main));
+    assert_eq!(
+        app.main_window(),
+        Some(main),
+        "dirty show_minimize must prompt before closing"
+    );
+
+    let _ = app.update(Message::ShowOverview);
+    let _ = app.update(Message::OpenTheming);
+    assert!(
+        !app.theming_show_minimize(),
+        "refresh/re-entry must not overwrite the draft"
+    );
+    let _ = app.update(Message::ReloadTheming);
+    assert!(
+        app.theming_show_minimize(),
+        "explicit reload resets the draft to the persisted baseline"
+    );
+
+    let _ = app.update(Message::ThemingShowMinimize(false));
+    let confirm = confirm_window(&mut app, ConfirmKind::ApplyTheming);
+    let _ = app.update(Message::Confirm(confirm));
+    assert!(!app.theming_show_minimize());
+    assert!(
+        app.theming_status()
+            .is_some_and(|status| !status.show_minimize)
+    );
+
+    let _ = app.update(Message::ThemingShowMinimize(true));
+    let discard = confirm_window(&mut app, ConfirmKind::DiscardAndQuit);
+    let _ = app.update(Message::Confirm(discard));
+    assert!(
+        !app.theming_show_minimize(),
+        "discard resets the draft to the persisted baseline"
+    );
+}
+
+#[test]
+fn theming_show_minimize_ignored_while_apply_pending() {
+    let home = temp_root("theming-minimize-pending");
+    let config = home.join(".config/ashell/config.toml");
+    std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+    std::fs::write(&config, THEMING_SOURCE).unwrap();
+    let mut test_args = args();
+    test_args.ashell_config = Some(config);
+    let mut app = App::for_test_deferred(test_args, theming_detection());
+    app.set_theming_home_for_test(home.clone());
+    let _ = app.update(Message::OpenTheming);
+    assert!(app.run_next_operation(), "drain theming refresh");
+    let _ = app.update(Message::ThemingShowMinimize(false));
+    let _ = app.update(Message::ApplyTheming);
+    let confirm = confirm_window(&mut app, ConfirmKind::ApplyTheming);
+    let _ = app.update(Message::Confirm(confirm));
+    assert!(app.theming_pending());
+    let _ = app.update(Message::ThemingShowMinimize(true));
+    assert!(
+        !app.theming_show_minimize(),
+        "toggle must be ignored while theming apply is pending"
+    );
+    let mut steps = 0;
+    while app.run_next_operation() {
+        steps += 1;
+        assert!(steps < 10, "unexpected extra operations: {steps}");
+    }
+    assert!(!app.theming_pending());
+    assert!(!app.theming_show_minimize());
+}
+
+#[test]
+fn theming_and_ashell_apply_do_not_overlap() {
+    let home = temp_root("theming-ashell-race");
+    let config = home.join(".config/ashell/config.toml");
+    std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+    std::fs::write(&config, THEMING_SOURCE).unwrap();
+    let mut test_args = args();
+    test_args.ashell_config = Some(config.clone());
+    let mut app = App::for_test_deferred(test_args, theming_detection());
+    app.set_theming_home_for_test(home.clone());
+    let _ = app.update(Message::SelectComponent(Component::Ashell));
+    let _ = app.update(Message::AshellText(
+        AshellField::Position,
+        "Bottom".to_owned(),
+    ));
+    let _ = app.update(Message::Apply(Component::Ashell));
+    assert_eq!(
+        app.pending_phase(Component::Ashell),
+        Some(PendingPhase::Validating)
+    );
+    let _ = app.update(Message::ApplyTheming);
+    assert!(app.theming_error().is_some());
+    let confirm = confirm_window(&mut app, ConfirmKind::ApplyTheming);
+    let _ = app.update(Message::Confirm(confirm));
+    assert!(!app.theming_pending());
+    assert!(!home.join(".config/gtk-3.0/settings.ini").exists());
+    assert_eq!(std::fs::read(&config).unwrap(), THEMING_SOURCE);
+
+    let home = temp_root("ashell-theming-race");
+    let config = home.join(".config/ashell/config.toml");
+    std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+    std::fs::write(&config, THEMING_SOURCE).unwrap();
+    let mut test_args = args();
+    test_args.ashell_config = Some(config.clone());
+    let mut app = App::for_test_deferred(test_args, theming_detection());
+    app.set_theming_home_for_test(home.clone());
+    let _ = app.update(Message::SelectComponent(Component::Ashell));
+    let _ = app.update(Message::AshellText(
+        AshellField::Position,
+        "Bottom".to_owned(),
+    ));
+    let _ = app.update(Message::ApplyTheming);
+    let confirm = confirm_window(&mut app, ConfirmKind::ApplyTheming);
+    let _ = app.update(Message::Confirm(confirm));
+    assert!(app.theming_pending());
+    let _ = app.update(Message::Apply(Component::Ashell));
+    assert!(
+        app.pending_phase(Component::Ashell).is_none(),
+        "Ashell apply must not start while theming apply is pending"
+    );
+    let mut steps = 0;
+    while app.run_next_operation() {
+        steps += 1;
+        assert!(steps < 10, "unexpected extra operations: {steps}");
+    }
+    assert_eq!(std::fs::read(&config).unwrap(), THEMING_SOURCE);
+    assert!(home.join(".config/gtk-3.0/settings.ini").is_file());
+}
+
+#[test]
+fn apps_stale_load_does_not_overwrite_completed_write() {
+    let root = temp_root("apps-stale-load");
+    let mimeapps = root.join("mimeapps.list");
+    std::fs::write(&mimeapps, b"").unwrap();
+    write_desktop(&root, "firefox.desktop", "Firefox", "text/html;");
+    write_desktop(&root, "zathura.desktop", "Zathura", "application/pdf;");
+    let mut test_args = args();
+    test_args.mimeapps_config = Some(mimeapps.clone());
+    let mut app = App::for_test_deferred(test_args, apps_detection());
+    app.set_apps_data_roots(Some(root.join("data-home")), Vec::new());
+    let _ = app.update(Message::OpenApps);
+    assert!(app.run_next_operation());
+    assert_eq!(app.apps_view_snapshot().unwrap().filtered_mimes.len(), 0);
+    assert_eq!(app.apps_index_builds(), 1);
+
+    let _ = app.update(Message::AppsSetType(
+        "application/pdf".to_owned(),
+        "zathura.desktop".to_owned(),
+    ));
+    assert!(
+        app.apps_write_pending_id_for_test().is_some(),
+        "write in flight"
+    );
+    write_desktop(&root, "late.desktop", "Late", "application/x-late;");
+    let _ = app.update(Message::OpenApps);
+    assert!(
+        app.apps_loading(),
+        "a load queued while the write is in flight must still deliver its index"
+    );
+    assert!(app.run_next_operation(), "write worker completes first");
+    assert!(app.apps_write_pending_id_for_test().is_none());
+    assert_eq!(
+        app.apps_view_snapshot().unwrap().filtered_mimes,
+        ["application/pdf"]
+    );
+    assert!(app.apps_loading());
+    assert!(app.run_next_operation(), "queued load worker delivers");
+    assert!(!app.apps_loading());
+    assert_eq!(
+        app.apps_view_snapshot().unwrap().filtered_mimes,
+        ["application/pdf"],
+        "stale load must not replace completed write defaults"
+    );
+    assert_eq!(
+        app.apps_view_snapshot().unwrap().page_current,
+        [Some("zathura.desktop".to_owned())]
+    );
+    assert_eq!(
+        app.apps_index_builds(),
+        2,
+        "stale load must still adopt its newly discovered desktop index"
+    );
+    let _ = app.update(Message::AppsSearch("X-LATE".to_owned()));
+    assert_eq!(
+        app.apps_view_snapshot().unwrap().filtered_mimes,
+        ["application/x-late"],
+        "new desktop entries must be visible after stale load adoption"
+    );
+    assert!(app.apps_error().is_none());
+}
+
+#[test]
+fn apps_controls_reject_edits_while_loading_or_write_pending() {
+    let root = temp_root("apps-reject-controls");
+    let mimeapps = root.join("mimeapps.list");
+    std::fs::write(&mimeapps, b"").unwrap();
+    write_desktop(&root, "firefox.desktop", "Firefox", "text/html;");
+    write_desktop(&root, "zathura.desktop", "Zathura", "application/pdf;");
+    let mut test_args = args();
+    test_args.mimeapps_config = Some(mimeapps.clone());
+    let mut app = App::for_test_deferred(test_args, apps_detection());
+    app.set_apps_data_roots(Some(root.join("data-home")), Vec::new());
+    let _ = app.update(Message::OpenApps);
+    assert!(app.apps_loading());
+
+    let _ = app.update(Message::AppsSetRole(0, "firefox.desktop".to_owned()));
+    assert!(
+        app.apps_error().is_some(),
+        "edits while loading must be visibly rejected"
+    );
+    assert!(app.apps_write_pending_id_for_test().is_none());
+    assert_eq!(std::fs::read_to_string(&mimeapps).unwrap(), "");
+    assert!(app.run_next_operation(), "initial load completes");
+
+    let _ = app.update(Message::AppsSetRole(0, "firefox.desktop".to_owned()));
+    let write_id = app
+        .apps_write_pending_id_for_test()
+        .expect("write in flight");
+    app.render_content_for_test();
+    let _ = app.update(Message::AppsSetType(
+        "application/pdf".to_owned(),
+        "zathura.desktop".to_owned(),
+    ));
+    assert!(
+        app.apps_error().is_some(),
+        "second edit while a write is pending must be visibly rejected"
+    );
+    assert_eq!(app.apps_write_pending_id_for_test(), Some(write_id));
+    assert!(app.run_next_operation(), "first write runs");
+    assert!(
+        !app.run_next_operation(),
+        "second edit must not queue a write"
+    );
+    let rendered = std::fs::read_to_string(&mimeapps).unwrap();
+    assert!(rendered.contains("text/html=firefox.desktop"), "{rendered}");
+    assert!(
+        !rendered.contains("application/pdf=zathura.desktop"),
+        "{rendered}"
+    );
+    assert!(!app.has_pending_work());
+}
+
+#[test]
+fn awww_picker_scan_sorts_caps_and_discards_stale_results() {
+    let root = temp_root("picker-scan");
+    std::fs::create_dir_all(root.join("dir-b")).unwrap();
+    std::fs::create_dir_all(root.join("dir-a")).unwrap();
+    std::fs::write(root.join("a.jpg"), b"jpg").unwrap();
+    std::fs::write(root.join("z.png"), b"png").unwrap();
+    std::fs::write(root.join("skip.txt"), b"txt").unwrap();
+    for index in 0..450 {
+        std::fs::write(root.join(format!("img-{index:03}.png")), b"png").unwrap();
+    }
+    let canonical = std::fs::canonicalize(&root).unwrap();
+    let mut app = App::for_test_deferred(args(), Detection::default());
+    let _ = app.update(Message::AwwwEnter(root.clone()));
+    assert!(app.run_next_operation());
+    let entries = app.awww_picker_entries_for_test();
+    assert_eq!(entries.len(), 400, "picker entries must be capped");
+    assert_eq!(entries[0], canonical.join("dir-a"));
+    assert_eq!(entries[1], canonical.join("dir-b"));
+    assert_eq!(entries[2], canonical.join("a.jpg"));
+    assert!(!entries.iter().any(|path| path.ends_with("skip.txt")));
+
+    std::fs::create_dir_all(root.join("dir-a")).unwrap();
+    std::fs::create_dir_all(root.join("dir-b")).unwrap();
+    std::fs::write(root.join("dir-a/dir-a-only.png"), b"png").unwrap();
+    std::fs::write(root.join("dir-b/dir-b-only.png"), b"png").unwrap();
+    let _ = app.update(Message::AwwwEnter(root.join("dir-a")));
+    let _ = app.update(Message::AwwwEnter(root.join("dir-b")));
+    assert!(app.run_next_operation(), "stale scan runs first");
+    assert!(
+        !app.awww_picker_entries_for_test()
+            .iter()
+            .any(|path| path.ends_with("dir-a-only.png")),
+        "stale scan result must be discarded"
+    );
+    assert!(app.run_next_operation(), "current scan runs next");
+    assert_eq!(app.awww_picker_dir_for_test(), canonical.join("dir-b"));
+    assert!(
+        app.awww_picker_entries_for_test()
+            .iter()
+            .any(|path| path.ends_with("dir-b-only.png"))
+    );
+}
+
+#[test]
+fn awww_picker_targets_are_per_window() {
+    let root = temp_root("picker-windows");
+    let home = root.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let image_one = root.join("one.png");
+    let image_two = root.join("two.png");
+    std::fs::write(&image_one, b"png").unwrap();
+    std::fs::write(&image_two, b"png").unwrap();
+    let mut app = App::for_test(
+        args(),
+        Detection {
+            awww: Some(PathBuf::from("/bin/awww")),
+            awww_session: Some(PathBuf::from("/bin/awww")),
+            ..Detection::default()
+        },
+    );
+    app.set_home_for_test(home.clone());
+    let _ = app.update(Message::AwwwSessionBrowse);
+    let session_picker = iced::window::Id::unique();
+    let _ = app.update(Message::ChildOpened(session_picker, WindowKind::AwwwPicker));
+    let _ = app.update(Message::AwwwBrowse);
+    let wallpaper_picker = iced::window::Id::unique();
+    let _ = app.update(Message::ChildOpened(
+        wallpaper_picker,
+        WindowKind::AwwwPicker,
+    ));
+
+    let _ = app.update(Message::AwwwPickerPick(session_picker, image_one.clone()));
+    let _ = app.update(Message::AwwwPickerPick(wallpaper_picker, image_two.clone()));
+    assert_eq!(
+        app.awww_session_path_for_test(),
+        image_one.display().to_string()
+    );
+    assert_eq!(app.awww_path_for_test(), image_two.display().to_string());
+}
+
+#[test]
+fn stale_overwrite_confirmation_fails_without_plain_apply() {
+    use desktop_settings_core::system_config::Feature;
+
+    let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let root = temp_root("confirm-stale-awww");
+    let niri = root.join("config.kdl");
+    let external = b"layout {\n    gaps 9\n}\nspawn-at-startup \"foot\"\n";
+    std::fs::write(&niri, AWWW_BASE_NIRI).unwrap();
+    let image = root.join("wall.png");
+    std::fs::write(&image, b"png").unwrap();
+    let (awww, marker) = fake_awww("confirm-stale-awww");
+    let mut test_args = args();
+    test_args.niri_config = Some(niri.clone());
+    let mut app = App::for_test_deferred(
+        test_args,
+        Detection {
+            niri: Some(workspace.join("tests/desktop-settings-cli/fixtures/fake-bin/niri")),
+            awww: Some(awww),
+            ..Detection::default().with_feature(Feature::LegacyAwww, true)
+        },
+    );
+    let _ = app.update(Message::SelectComponent(Component::Awww));
+    let _ = app.update(Message::AwwwPath(image.display().to_string()));
+    std::fs::write(&niri, external).unwrap();
+    let _ = app.update(Message::AwwwApply);
+    assert!(app.run_next_operation(), "validation");
+    assert!(app.run_next_operation(), "apply detects external change");
+    assert!(app.has_pending_awww());
+    let confirm = confirm_window(&mut app, ConfirmKind::Overwrite(Component::Niri));
+    app.set_draft(
+        Component::Niri,
+        b"layout {\n    gaps 20\n}\nspawn-at-startup \"foot\"\n".to_vec(),
+    );
+    let _ = app.update(Message::Confirm(confirm));
+    assert!(
+        app.awww_error().is_some(),
+        "stale confirmation must fail visibly"
+    );
+    assert_eq!(
+        std::fs::read(&niri).unwrap(),
+        external,
+        "stale confirmation must not write the Niri draft"
+    );
+    assert!(!marker.exists());
+}
+
+#[test]
+fn stale_window_close_does_not_clear_new_session_confirmation() {
+    let root = temp_root("session-window-close");
+    let image_one = root.join("one.png");
+    let image_two = root.join("two.png");
+    std::fs::write(&image_one, b"png").unwrap();
+    std::fs::write(&image_two, b"png").unwrap();
+    let mut app = App::for_test(
+        args(),
+        Detection {
+            awww_session: Some(PathBuf::from("/bin/awww")),
+            ..Detection::default()
+        },
+    );
+    let _ = app.update(Message::AwwwSessionPath(image_one.display().to_string()));
+    let _ = app.update(Message::AwwwSessionApply);
+    let first = confirm_window(&mut app, ConfirmKind::ApplyAwwwSession);
+    let _ = app.update(Message::WindowClosed(first));
+    assert!(!app.has_pending_awww_session());
+    let _ = app.update(Message::AwwwSessionPath(image_two.display().to_string()));
+    let _ = app.update(Message::AwwwSessionApply);
+    assert!(app.has_pending_awww_session());
+    let _ = app.update(Message::WindowClosed(first));
+    assert!(
+        app.has_pending_awww_session(),
+        "old window close must not clear a newer pending request"
+    );
+    let second = confirm_window(&mut app, ConfirmKind::ApplyAwwwSession);
+    let _ = app.update(Message::Cancel(second));
+    assert!(!app.has_pending_awww_session());
+}
+
+#[test]
+fn stale_session_confirmation_fails_visibly() {
+    let root = temp_root("session-stale-confirm");
+    let image = root.join("wall.png");
+    std::fs::write(&image, b"png").unwrap();
+    let mut app = App::for_test_deferred(
+        args(),
+        Detection {
+            awww_session: Some(PathBuf::from("/bin/awww")),
+            ..Detection::default()
+        },
+    );
+    let _ = app.update(Message::AwwwSessionPath(image.display().to_string()));
+    let _ = app.update(Message::AwwwSessionApply);
+    let confirm = confirm_window(&mut app, ConfirmKind::ApplyAwwwSession);
+    app.set_detection(Detection::default());
+    let _ = app.update(Message::Confirm(confirm));
+    assert!(
+        app.awww_session_error().is_some(),
+        "stale confirmation must surface an error"
+    );
+    assert!(app.pending_phase(Component::AwwwSession).is_none());
+    assert!(!app.has_pending_awww_session());
+}
+
+#[cfg(unix)]
+#[test]
+fn validation_cache_invalidates_when_included_files_change() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = temp_root("validation-deps-niri");
+    let calls = root.join("niri-calls");
+    let script = root.join("niri");
+    std::fs::write(
+        &script,
+        format!("#!/bin/sh\nprintf x >> '{}'\nexit 0\n", calls.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let config = root.join("config.kdl");
+    std::fs::write(
+        &config,
+        b"include \"extra.kdl\"\ninclude \"nested/outer.kdl\"\nlayout {\n    gaps 8\n}\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(root.join("nested")).unwrap();
+    std::fs::write(root.join("extra.kdl"), b"prefer-no-csd\n").unwrap();
+    std::fs::write(root.join("nested/outer.kdl"), b"include \"inner.kdl\"\n").unwrap();
+    std::fs::write(
+        root.join("nested/inner.kdl"),
+        b"environment {\n    FOO \"1\"\n}\n",
+    )
+    .unwrap();
+    let mut test_args = args();
+    test_args.niri_config = Some(config);
+    let detection = Detection {
+        niri: Some(script),
+        ..Detection::default()
+    };
+    let mut app = App::for_test(test_args, detection);
+    let _ = app.update(Message::SelectComponent(Component::Niri));
+    let _ = app.update(Message::ValidateCurrent);
+    assert_eq!(validation_calls(&calls), 1);
+    let _ = app.update(Message::ValidateCurrent);
+    assert_eq!(validation_calls(&calls), 1, "unchanged includes hit cache");
+    std::fs::write(
+        root.join("nested/inner.kdl"),
+        b"environment {\n    FOO \"2\"\n}\n",
+    )
+    .unwrap();
+    let _ = app.update(Message::ValidateCurrent);
+    assert_eq!(
+        validation_calls(&calls),
+        2,
+        "nested include change invalidates cache"
+    );
+    let _ = app.update(Message::ValidateCurrent);
+    assert_eq!(validation_calls(&calls), 2);
+}
+
+#[cfg(unix)]
+#[test]
+fn validation_cache_invalidates_when_veila_theme_changes() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = temp_root("validation-deps-veila");
+    let calls = root.join("veila-calls");
+    let script = root.join("veila-validate");
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nprintf x >> '{}'\necho '{{\"valid\":true,\"errors\":[],\"warnings\":[]}}'\n",
+            calls.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::create_dir_all(root.join("themes")).unwrap();
+    std::fs::write(root.join("themes/custom.toml"), b"background = {}\n").unwrap();
+    let config = root.join("config.toml");
+    std::fs::write(&config, b"theme = \"custom\"\n").unwrap();
+    let mut test_args = args();
+    test_args.veila_config = Some(config);
+    let detection = Detection {
+        veila: Some(PathBuf::from("/bin/veila")),
+        veila_validate: Some(script),
+        ..Detection::default()
+    };
+    let mut app = App::for_test(test_args, detection);
+    let _ = app.update(Message::SelectComponent(Component::Veila));
+    let _ = app.update(Message::ValidateCurrent);
+    assert_eq!(validation_calls(&calls), 1);
+    let _ = app.update(Message::ValidateCurrent);
+    assert_eq!(validation_calls(&calls), 1);
+    std::fs::write(root.join("themes/custom.toml"), b"background = {}\n").unwrap();
+    let _ = app.update(Message::ValidateCurrent);
+    assert_eq!(validation_calls(&calls), 1, "unchanged theme hits cache");
+    std::fs::write(
+        root.join("themes/custom.toml"),
+        b"[appearance]\nopacity = 0.5\n",
+    )
+    .unwrap();
+    let _ = app.update(Message::ValidateCurrent);
+    assert_eq!(
+        validation_calls(&calls),
+        2,
+        "theme change invalidates cache"
+    );
+}
+
+#[test]
+fn out_of_order_validation_results_stay_per_component() {
+    let ashell_path = temp_config("out-of-order-ashell", b"position = \"Top\"\n");
+    let niri_path = temp_niri("out-of-order-niri", b"layout {\n    gaps 8\n}\n");
+    let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut test_args = args();
+    test_args.ashell_config = Some(ashell_path);
+    test_args.niri_config = Some(niri_path);
+    let detection = Detection {
+        ashell: Some(PathBuf::from("/bin/ashell")),
+        ashell_validate: Some(validator()),
+        niri: Some(workspace.join("tests/desktop-settings-cli/fixtures/fake-bin/niri")),
+        ..Detection::default()
+    };
+    let mut app = App::for_test_deferred(test_args, detection.clone());
+    let _ = app.update(Message::SelectComponent(Component::Niri));
+    let _ = app.update(Message::NiriText(NiriField::LayoutGaps, "12".to_owned()));
+    let _ = app.update(Message::ValidateCurrent);
+    let niri_id = app.pending_operation_id(Component::Niri).expect("niri id");
+    let niri_draft = app.draft(Component::Niri).unwrap().to_vec();
+
+    let _ = app.update(Message::SelectComponent(Component::Ashell));
+    let _ = app.update(Message::AshellText(
+        AshellField::Position,
+        "Bottom".to_owned(),
+    ));
+    let _ = app.update(Message::ValidateCurrent);
+    let ashell_id = app
+        .pending_operation_id(Component::Ashell)
+        .expect("ashell id");
+    let ashell_draft = app.draft(Component::Ashell).unwrap().to_vec();
+
+    let valid_report = desktop_settings_core::validate::ValidationReport {
+        exit_code: Some(0),
+        stdout: String::new(),
+        stderr: String::new(),
+        truncated: false,
+    };
+    let invalid_report = desktop_settings_core::validate::ValidationReport {
+        exit_code: Some(1),
+        stdout: String::new(),
+        stderr: "invalid".to_owned(),
+        truncated: false,
+    };
+    let _ = app.update(Message::ValidationFinished {
+        id: niri_id,
+        component: Component::Niri,
+        draft: niri_draft,
+        detection: Box::new(detection.clone()),
+        purpose: ValidationPurpose::Validate,
+        fingerprint: Default::default(),
+        fingerprint_stable: true,
+        result: Ok(valid_report),
+    });
+    let _ = app.update(Message::ValidationFinished {
+        id: ashell_id,
+        component: Component::Ashell,
+        draft: ashell_draft,
+        detection: Box::new(detection),
+        purpose: ValidationPurpose::Validate,
+        fingerprint: Default::default(),
+        fingerprint_stable: true,
+        result: Ok(invalid_report),
+    });
+
+    let _ = app.update(Message::SelectComponent(Component::Niri));
+    let niri_state = app.validation().expect("niri state");
+    assert_eq!(niri_state.component, Component::Niri);
+    assert!(
+        niri_state
+            .result
+            .as_ref()
+            .is_ok_and(|report| report.is_valid()),
+        "stale Ashell result must not overwrite newer Niri validation"
+    );
+    let _ = app.update(Message::SelectComponent(Component::Ashell));
+    let ashell_state = app.validation().expect("ashell state");
+    assert_eq!(ashell_state.component, Component::Ashell);
+    assert!(
+        ashell_state
+            .result
+            .as_ref()
+            .is_ok_and(|report| !report.is_valid())
+    );
+}
+
+#[test]
+fn error_state_waits_for_debounced_render() {
+    let source = b"default:\n  monitor_games true\nend\n\ngaming:\n  mode \"overlay\"\nend\n\nextra:\n  alpha 1\nend\n";
+    let (mut app, _path) = stasis_app("debounce-error-state", source);
+    let _ = app.update(Message::StasisProfileSelect("gaming".to_owned()));
+    let _ = app.update(Message::StasisProfileName("extra".to_owned()));
+    let _ = app.update(Message::StasisProfileRename);
+    let _ = app.update(Message::FlushPendingDrafts);
+    assert!(
+        app.form_error(Component::Stasis)
+            .is_some_and(|error| error.contains("already exists")),
+        "{:?}",
+        app.form_error(Component::Stasis)
+    );
+    let renders_before = app.draft_render_count(Component::Stasis);
+
+    let _ = app.update(Message::StasisProfileName("gaming".to_owned()));
+    let _ = app.update(Message::StasisProfileRename);
+    assert!(
+        app.draft_render_pending(Component::Stasis),
+        "recovery must be deferred, not flushed immediately"
+    );
+    assert_eq!(
+        app.draft_render_count(Component::Stasis),
+        renders_before,
+        "error state must not bypass debounce"
+    );
+    let _ = app.update(Message::FlushPendingDrafts);
+    assert_eq!(
+        app.draft_render_count(Component::Stasis),
+        renders_before + 1
+    );
+    assert!(app.form_error(Component::Stasis).is_none());
+}
+
+#[test]
+fn stale_theming_refresh_results_are_dropped() {
+    let home = temp_root("theming-stale-refresh");
+    let config = home.join(".config/ashell/config.toml");
+    std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+    std::fs::write(&config, THEMING_SOURCE).unwrap();
+    let mut test_args = args();
+    test_args.ashell_config = Some(config.clone());
+    let mut app = App::for_test_deferred(test_args, theming_detection());
+    app.set_theming_home_for_test(home.clone());
+    let _ = app.update(Message::OpenTheming);
+    std::fs::write(&config, b"[appearance]\nprimary_color = \"#aa0000\"\n").unwrap();
+    let _ = app.update(Message::OpenTheming);
+    assert!(app.run_next_operation(), "stale refresh");
+    assert_eq!(
+        app.theming_snapshot().expect("old snapshot").colors.primary,
+        "#112233",
+        "stale refresh must not overwrite newer state"
+    );
+    assert!(app.run_next_operation(), "current refresh");
+    assert_eq!(
+        app.theming_snapshot().expect("new snapshot").colors.primary,
+        "#aa0000"
+    );
+}
+
+#[test]
+fn ashell_raw_error_survives_unrelated_flush_and_blocks_apply_until_fixed() {
+    let source = b"language = \"en-US\"\n\n[system_info]\nindicators = [\"Cpu\"]\n";
+    let (mut app, path) = ashell_app_selected("raw-error-ashell", source);
+    let _ = app.update(Message::AshellText(
+        AshellField::SystemIndicators,
+        "[broken".to_owned(),
+    ));
+    let _ = app.update(Message::FlushPendingDrafts);
+    assert_eq!(
+        app.ashell_raw_text(AshellField::SystemIndicators),
+        Some("[broken")
+    );
+    assert!(app.form_error(Component::Ashell).is_some());
+
+    let _ = app.update(Message::AshellText(
+        AshellField::SettingsLockCmd,
+        "swaylock".to_owned(),
+    ));
+    let _ = app.update(Message::FlushPendingDrafts);
+    assert_eq!(
+        app.ashell_raw_text(AshellField::SystemIndicators),
+        Some("[broken"),
+        "invalid raw text must remain visible after an unrelated flush"
+    );
+    assert!(
+        app.form_error(Component::Ashell).is_some(),
+        "unrelated flush must not clear the raw parse error"
+    );
+    let _ = app.update(Message::Apply(Component::Ashell));
+    assert!(app.pending_phase(Component::Ashell).is_none());
+    assert_eq!(std::fs::read(&path).unwrap(), source);
+
+    let _ = app.update(Message::AshellText(
+        AshellField::SystemIndicators,
+        "[\"Cpu\"]".to_owned(),
+    ));
+    let _ = app.update(Message::FlushPendingDrafts);
+    assert_eq!(
+        app.ashell_raw_text(AshellField::SystemIndicators),
+        Some("[\"Cpu\"]")
+    );
+    assert!(app.form_error(Component::Ashell).is_none());
+    let _ = app.update(Message::Apply(Component::Ashell));
+    assert!(!app.is_dirty(Component::Ashell));
+    let rendered = std::fs::read_to_string(&path).unwrap();
+    assert!(rendered.contains("swaylock"), "{rendered}");
+    assert!(rendered.contains("Cpu"), "{rendered}");
+    assert!(!rendered.contains("broken"), "{rendered}");
+}
+
+#[test]
+fn niri_raw_error_survives_unrelated_flush_and_blocks_apply_until_fixed() {
+    let source = b"layout {\n    gaps 8\n}\n";
+    let path = temp_niri("raw-error-niri", source);
+    let mut app = niri_app(path.clone());
+    let _ = app.update(Message::SelectComponent(Component::Niri));
+    let _ = app.update(Message::NiriText(NiriField::LayoutGaps, "abc".to_owned()));
+    let _ = app.update(Message::FlushPendingDrafts);
+    assert_eq!(app.niri_raw_text(NiriField::LayoutGaps), Some("abc"));
+    assert!(app.form_error(Component::Niri).is_some());
+
+    let _ = app.update(Message::NiriText(
+        NiriField::KeyboardLayout,
+        "us".to_owned(),
+    ));
+    let _ = app.update(Message::FlushPendingDrafts);
+    assert_eq!(app.niri_raw_text(NiriField::LayoutGaps), Some("abc"));
+    assert_eq!(app.niri_raw_text(NiriField::KeyboardLayout), Some("us"));
+    assert!(
+        app.form_error(Component::Niri).is_some(),
+        "unrelated Niri flush must not clear the raw parse error"
+    );
+    let _ = app.update(Message::Apply(Component::Niri));
+    assert!(app.pending_phase(Component::Niri).is_none());
+    assert_eq!(std::fs::read(&path).unwrap(), source);
+
+    let _ = app.update(Message::NiriText(NiriField::LayoutGaps, "20".to_owned()));
+    let _ = app.update(Message::FlushPendingDrafts);
+    assert_eq!(app.niri_raw_text(NiriField::LayoutGaps), Some("20"));
+    assert!(app.form_error(Component::Niri).is_none());
+    let _ = app.update(Message::Apply(Component::Niri));
+    assert!(!app.is_dirty(Component::Niri));
+    let rendered = std::fs::read_to_string(&path).unwrap();
+    assert!(rendered.contains("gaps 20"), "{rendered}");
+    assert!(rendered.contains("layout \"us\""), "{rendered}");
+    assert!(!rendered.contains("abc"), "{rendered}");
+}
+
+#[test]
+fn regreet_raw_error_survives_unrelated_flush_and_blocks_apply_until_fixed() {
+    let source = b"# regreet keep\n[background]\npath = \"/old.jpg\"\nunknown_field = \"keep\"\n\n[widget.clock]\nlabel_width = 150\n";
+    let path = temp_config("raw-error-regreet", source);
+    let mut test_args = args();
+    test_args.regreet_config = Some(path.clone());
+    let mut app = App::for_test(
+        test_args,
+        Detection {
+            regreet: Some(PathBuf::from("/bin/regreet")),
+            ..Detection::default()
+        },
+    );
+    let _ = app.update(Message::SelectComponent(Component::Regreet));
+    let _ = app.update(Message::RegreetText(
+        RegreetField::ClockLabelWidth,
+        "abc".to_owned(),
+    ));
+    let _ = app.update(Message::FlushPendingDrafts);
+    assert_eq!(
+        app.regreet_raw_text(RegreetField::ClockLabelWidth),
+        Some("abc")
+    );
+    assert!(app.form_error(Component::Regreet).is_some());
+
+    let _ = app.update(Message::RegreetText(
+        RegreetField::Greeting,
+        "Welcome".to_owned(),
+    ));
+    let _ = app.update(Message::FlushPendingDrafts);
+    assert_eq!(
+        app.regreet_raw_text(RegreetField::ClockLabelWidth),
+        Some("abc")
+    );
+    assert_eq!(
+        app.regreet_raw_text(RegreetField::Greeting),
+        Some("Welcome")
+    );
+    assert!(
+        app.form_error(Component::Regreet).is_some(),
+        "unrelated ReGreet flush must not clear the raw parse error"
+    );
+    let _ = app.update(Message::Apply(Component::Regreet));
+    assert!(app.pending_phase(Component::Regreet).is_none());
+    assert_eq!(std::fs::read(&path).unwrap(), source);
+
+    let _ = app.update(Message::RegreetText(
+        RegreetField::ClockLabelWidth,
+        "120".to_owned(),
+    ));
+    let _ = app.update(Message::FlushPendingDrafts);
+    assert_eq!(
+        app.regreet_raw_text(RegreetField::ClockLabelWidth),
+        Some("120")
+    );
+    assert!(app.form_error(Component::Regreet).is_none());
+    let _ = app.update(Message::Apply(Component::Regreet));
+    assert!(!app.is_dirty(Component::Regreet));
+    let rendered = std::fs::read_to_string(&path).unwrap();
+    assert!(rendered.contains("label_width = 120"), "{rendered}");
+    assert!(rendered.contains("Welcome"), "{rendered}");
+    assert!(!rendered.contains("abc"), "{rendered}");
+}
+
+#[test]
+fn greetd_raw_error_survives_unrelated_flush_and_blocks_apply_until_fixed() {
+    let source = b"[terminal]\nvt = 1\n\n[default_session]\ncommand = \"agreety --cmd /bin/sh\"\nuser = \"greeter\"\n";
+    let path = temp_config("raw-error-greetd", source);
+    let mut test_args = args();
+    test_args.greetd_config = Some(path.clone());
+    let mut app = App::for_test(
+        test_args,
+        Detection {
+            greetd: Some(PathBuf::from("/bin/greetd")),
+            ..Detection::default()
+        },
+    );
+    let _ = app.update(Message::SelectComponent(Component::Greetd));
+    let _ = app.update(Message::GreetdText(
+        GreetdField::TerminalVt,
+        "bogus".to_owned(),
+    ));
+    let _ = app.update(Message::FlushPendingDrafts);
+    assert_eq!(app.greetd_raw_text(GreetdField::TerminalVt), Some("bogus"));
+    assert!(app.form_error(Component::Greetd).is_some());
+
+    let _ = app.update(Message::GreetdText(
+        GreetdField::DefaultUser,
+        "nobody".to_owned(),
+    ));
+    let _ = app.update(Message::FlushPendingDrafts);
+    assert_eq!(app.greetd_raw_text(GreetdField::TerminalVt), Some("bogus"));
+    assert_eq!(
+        app.greetd_raw_text(GreetdField::DefaultUser),
+        Some("nobody")
+    );
+    assert!(
+        app.form_error(Component::Greetd).is_some(),
+        "unrelated Greetd flush must not clear the invalid raw error"
+    );
+    let _ = app.update(Message::Apply(Component::Greetd));
+    assert!(app.pending_phase(Component::Greetd).is_none());
+    assert_eq!(std::fs::read(&path).unwrap(), source);
+
+    let _ = app.update(Message::GreetdText(
+        GreetdField::TerminalVt,
+        "next".to_owned(),
+    ));
+    let _ = app.update(Message::FlushPendingDrafts);
+    assert_eq!(app.greetd_raw_text(GreetdField::TerminalVt), Some("next"));
+    assert!(app.form_error(Component::Greetd).is_none());
+    let _ = app.update(Message::Apply(Component::Greetd));
+    assert!(!app.is_dirty(Component::Greetd));
+    let rendered = std::fs::read_to_string(&path).unwrap();
+    assert!(rendered.contains("vt = \"next\""), "{rendered}");
+    assert!(rendered.contains("nobody"), "{rendered}");
+    assert!(!rendered.contains("bogus"), "{rendered}");
+}
+
+#[test]
+fn niri_structural_edits_flush_and_preserve_pending_raw_rows() {
+    let path = temp_niri("structural-raw", b"layout {\n    gaps 8\n}\n");
+    let mut app = niri_app(path.clone());
+    let _ = app.update(Message::SelectComponent(Component::Niri));
+
+    let _ = app.update(Message::NiriSpawnAdd);
+    let _ = app.update(Message::NiriSpawnAdd);
+    let _ = app.update(Message::NiriSpawnText(1, "kitty".to_owned()));
+    let _ = app.update(Message::NiriSpawnAdd);
+    assert_eq!(
+        app.niri_spawn_raw_text(1),
+        Some("kitty"),
+        "adding another spawn row must keep pending raw text"
+    );
+    let _ = app.update(Message::NiriSpawnDelete(0));
+    assert_eq!(
+        app.niri_spawn_raw_text(0),
+        Some("kitty"),
+        "deleting an earlier spawn row must reindex pending raw text"
+    );
+
+    let _ = app.update(Message::NiriBindAdd);
+    let _ = app.update(Message::NiriBindKey(0, "Mod+A".to_owned()));
+    let _ = app.update(Message::NiriBindAdd);
+    let _ = app.update(Message::NiriBindKey(1, "Mod+B".to_owned()));
+    let _ = app.update(Message::NiriBindActions(1, "spawn kitty".to_owned()));
+    let _ = app.update(Message::NiriBindAdd);
+    let _ = app.update(Message::NiriBindKey(2, "Mod+C".to_owned()));
+    assert_eq!(app.niri_bind_actions_raw_text(1), Some("spawn kitty"));
+    let _ = app.update(Message::NiriBindDelete(0));
+    assert_eq!(
+        app.niri_bind_actions_raw_text(0),
+        Some("spawn kitty"),
+        "wire-actions raw text must follow row reindexing"
+    );
+
+    let _ = app.update(Message::NiriWindowRuleAdd);
+    let _ = app.update(Message::NiriWindowRuleAdd);
+    let _ = app.update(Message::NiriWindowRuleText(
+        0,
+        NiriWindowRuleField::AppId,
+        "foot".to_owned(),
+    ));
+    let _ = app.update(Message::NiriWindowRuleText(
+        1,
+        NiriWindowRuleField::AppId,
+        "kitty".to_owned(),
+    ));
+    let _ = app.update(Message::NiriWindowRuleAdd);
+    let _ = app.update(Message::NiriWindowRuleText(
+        2,
+        NiriWindowRuleField::AppId,
+        "rofi".to_owned(),
+    ));
+    assert_eq!(
+        app.niri_window_rule_raw_text(1, NiriWindowRuleField::AppId),
+        Some("kitty")
+    );
+    let _ = app.update(Message::NiriWindowRuleDelete(0));
+    assert_eq!(
+        app.niri_window_rule_raw_text(0, NiriWindowRuleField::AppId),
+        Some("kitty")
+    );
+    assert_eq!(
+        app.niri_window_rule_raw_text(1, NiriWindowRuleField::AppId),
+        Some("rofi")
+    );
+
+    let _ = app.update(Message::NiriLayerRuleAdd);
+    let _ = app.update(Message::NiriLayerRuleAdd);
+    let _ = app.update(Message::NiriLayerRuleText(
+        0,
+        NiriLayerRuleField::Namespace,
+        "waybar".to_owned(),
+    ));
+    let _ = app.update(Message::NiriLayerRuleText(
+        1,
+        NiriLayerRuleField::Namespace,
+        "mako".to_owned(),
+    ));
+    let _ = app.update(Message::NiriLayerRuleAdd);
+    let _ = app.update(Message::NiriLayerRuleText(
+        2,
+        NiriLayerRuleField::Namespace,
+        "swaybg".to_owned(),
+    ));
+    assert_eq!(
+        app.niri_layer_rule_raw_text(1, NiriLayerRuleField::Namespace),
+        Some("mako")
+    );
+    let _ = app.update(Message::NiriLayerRuleDelete(0));
+    assert_eq!(
+        app.niri_layer_rule_raw_text(0, NiriLayerRuleField::Namespace),
+        Some("mako")
+    );
+    assert_eq!(
+        app.niri_layer_rule_raw_text(1, NiriLayerRuleField::Namespace),
+        Some("swaybg")
+    );
+
+    let _ = app.update(Message::NiriOutputAdd);
+    let _ = app.update(Message::NiriOutputText(
+        0,
+        NiriOutputField::Name,
+        "eDP-1".to_owned(),
+    ));
+    let _ = app.update(Message::NiriOutputAdd);
+    let _ = app.update(Message::NiriOutputText(
+        1,
+        NiriOutputField::Name,
+        "HDMI-A-1".to_owned(),
+    ));
+    let _ = app.update(Message::NiriOutputText(
+        1,
+        NiriOutputField::Scale,
+        "2".to_owned(),
+    ));
+    let _ = app.update(Message::NiriOutputLayoutText(
+        1,
+        NiriLayoutField::BorderActiveGradient,
+        "from=\"#000000\" to=\"#ffffff\" angle=45".to_owned(),
+    ));
+    let _ = app.update(Message::NiriOutputAdd);
+    let _ = app.update(Message::NiriOutputText(
+        2,
+        NiriOutputField::Name,
+        "DP-1".to_owned(),
+    ));
+    assert_eq!(
+        app.niri_output_raw_text(1, NiriOutputField::Name),
+        Some("HDMI-A-1")
+    );
+    assert_eq!(
+        app.niri_output_raw_text(1, NiriOutputField::Scale),
+        Some("2")
+    );
+    let _ = app.update(Message::NiriOutputDelete(0));
+    assert_eq!(
+        app.niri_output_raw_text(0, NiriOutputField::Name),
+        Some("HDMI-A-1")
+    );
+    assert_eq!(
+        app.niri_output_raw_text(0, NiriOutputField::Scale),
+        Some("2")
+    );
+    assert_eq!(
+        app.niri_output_layout_raw_text(0, NiriLayoutField::BorderActiveGradient),
+        Some("from=\"#000000\" to=\"#ffffff\" angle=45")
+    );
+
+    let _ = app.update(Message::NiriWorkspaceAdd);
+    let _ = app.update(Message::NiriWorkspaceText(
+        0,
+        NiriWorkspaceField::Name,
+        "one".to_owned(),
+    ));
+    let _ = app.update(Message::NiriWorkspaceLayoutText(
+        0,
+        NiriLayoutField::Gaps,
+        "12".to_owned(),
+    ));
+    let _ = app.update(Message::NiriWorkspaceAdd);
+    let _ = app.update(Message::NiriWorkspaceText(
+        1,
+        NiriWorkspaceField::Name,
+        "two".to_owned(),
+    ));
+    let _ = app.update(Message::NiriWorkspaceLayoutText(
+        1,
+        NiriLayoutField::Gaps,
+        "16".to_owned(),
+    ));
+    assert_eq!(
+        app.niri_workspace_layout_raw_text(0, NiriLayoutField::Gaps),
+        Some("12")
+    );
+    let _ = app.update(Message::NiriWorkspaceDelete(0));
+    assert_eq!(
+        app.niri_workspace_layout_raw_text(0, NiriLayoutField::Gaps),
+        Some("16")
+    );
+
+    let _ = app.update(Message::Apply(Component::Niri));
+    assert!(!app.is_dirty(Component::Niri));
+    let rendered = std::fs::read_to_string(&path).unwrap();
+    assert!(rendered.contains("kitty"), "{rendered}");
+    assert!(rendered.contains("Mod+B"), "{rendered}");
+    assert!(rendered.contains("HDMI-A-1"), "{rendered}");
+    assert!(rendered.contains("scale 2"), "{rendered}");
+    assert!(rendered.contains("DP-1"), "{rendered}");
+    assert!(rendered.contains("workspace \"two\""), "{rendered}");
+    assert!(rendered.contains("gaps 16"), "{rendered}");
+    assert!(!rendered.contains("waybar"), "{rendered}");
+    assert!(!rendered.contains("eDP-1"), "{rendered}");
+}
+
+#[cfg(unix)]
+#[test]
+fn replace_detection_invalidates_stale_refresh_detection() {
+    let settings_path = temp_settings("stale-refresh-generation", "features:\n  ashell: true\n");
+    let ashell_path = temp_config("stale-refresh-ashell", b"position = \"Top\"\n");
+    let mut test_args = args();
+    test_args.settings_config = Some(settings_path.clone());
+    test_args.ashell_config = Some(ashell_path);
+    let initial = Detection {
+        ashell: Some(PathBuf::from("/bin/ashell")),
+        ashell_validate: Some(PathBuf::from("/bin/ashell-validate")),
+        system_config: SystemConfig::parse("features:\n  ashell: true\n").unwrap(),
+        system_config_path: settings_path.clone(),
+        ..Detection::default()
+    };
+    let mut app = App::for_test_deferred(test_args, initial);
+    let _ = app.update(Message::RefreshDetection);
+    std::fs::write(&settings_path, "features:\n  ashell: false\n").unwrap();
+    let _ = app.update(Message::SettingsReload);
+    let stale = Detection {
+        ashell: Some(PathBuf::from("/bin/ashell")),
+        ashell_validate: Some(PathBuf::from("/bin/ashell-validate")),
+        system_config: SystemConfig::parse("features:\n  ashell: true\n").unwrap(),
+        system_config_path: settings_path.clone(),
+        ..Detection::default()
+    };
+    let _ = app.update(Message::DetectionLoaded {
+        generation: 1,
+        detection: Box::new(stale),
+    });
+    let _ = app.update(Message::SelectComponent(Component::Ashell));
+    assert_eq!(
+        app.section(),
+        Section::Overview,
+        "stale detection refresh must be ignored after a synchronous settings reload"
+    );
+}
+
+#[test]
+fn overlapping_picker_opens_get_distinct_states_and_unique_generations() {
+    let root = temp_root("picker-overlap");
+    let session_dir = root.join("session");
+    let wallpaper_dir = root.join("wallpaper");
+    std::fs::create_dir_all(&session_dir).unwrap();
+    std::fs::create_dir_all(&wallpaper_dir).unwrap();
+    let session_image = session_dir.join("session-only.png");
+    let wallpaper_image = wallpaper_dir.join("wallpaper-only.png");
+    std::fs::write(&session_image, b"png").unwrap();
+    std::fs::write(&wallpaper_image, b"png").unwrap();
+    let session_canonical = std::fs::canonicalize(&session_dir).unwrap();
+    let wallpaper_canonical = std::fs::canonicalize(&wallpaper_dir).unwrap();
+    let mut app = App::for_test_deferred(
+        args(),
+        Detection {
+            awww: Some(PathBuf::from("/bin/awww")),
+            awww_session: Some(PathBuf::from("/bin/awww")),
+            ..Detection::default()
+        },
+    );
+    let _ = app.update(Message::AwwwSessionPath(
+        session_dir.join("current.png").display().to_string(),
+    ));
+    let _ = app.update(Message::AwwwSessionBrowse);
+    let _ = app.update(Message::AwwwPath(
+        wallpaper_dir.join("current.png").display().to_string(),
+    ));
+    let _ = app.update(Message::AwwwBrowse);
+
+    let session_picker = iced::window::Id::unique();
+    let wallpaper_picker = iced::window::Id::unique();
+    let _ = app.update(Message::ChildOpened(session_picker, WindowKind::AwwwPicker));
+    let _ = app.update(Message::ChildOpened(
+        wallpaper_picker,
+        WindowKind::AwwwPicker,
+    ));
+    assert!(app.run_next_operation(), "first scan runs");
+    assert!(app.run_next_operation(), "second scan runs");
+    assert_eq!(
+        app.awww_picker_dir_for_window_for_test(session_picker),
+        Some(session_canonical.as_path()),
+        "session picker must receive the session scan result"
+    );
+    assert_eq!(
+        app.awww_picker_dir_for_window_for_test(wallpaper_picker),
+        Some(wallpaper_canonical.as_path()),
+        "wallpaper picker must receive the wallpaper scan result"
+    );
+    assert!(
+        app.awww_picker_entries_for_window_for_test(session_picker)
+            .is_some_and(
+                |entries| entries.contains(&std::fs::canonicalize(&session_image).unwrap())
+            )
+    );
+    assert!(
+        app.awww_picker_entries_for_window_for_test(wallpaper_picker)
+            .is_some_and(
+                |entries| entries.contains(&std::fs::canonicalize(&wallpaper_image).unwrap())
+            )
+    );
+
+    let _ = app.update(Message::AwwwPickerPick(
+        session_picker,
+        session_image.clone(),
+    ));
+    let _ = app.update(Message::AwwwPickerPick(
+        wallpaper_picker,
+        wallpaper_image.clone(),
+    ));
+    assert_eq!(
+        app.awww_session_path_for_test(),
+        session_image.display().to_string()
+    );
+    assert_eq!(
+        app.awww_path_for_test(),
+        wallpaper_image.display().to_string()
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn validation_cache_skips_store_when_dependency_changes_during_validation() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = temp_root("validation-deps-race");
+    let calls = root.join("calls");
+    let flag = root.join("changed");
+    let include = root.join("extra.kdl");
+    std::fs::write(&include, b"prefer-no-csd\n").unwrap();
+    let script = root.join("niri");
+    let body = format!(
+        "#!/bin/sh\nprintf x >> '{}'\nif [ ! -f '{}' ]; then printf 'environment {{\\n    FOO \"2\"\\n}}\\n' > '{}'; : > '{}'; fi\nexit 0\n",
+        calls.display(),
+        flag.display(),
+        include.display(),
+        flag.display()
+    );
+    std::fs::write(&script, body).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let config = root.join("config.kdl");
+    std::fs::write(&config, b"include \"extra.kdl\"\nlayout {\n    gaps 8\n}\n").unwrap();
+    let mut test_args = args();
+    test_args.niri_config = Some(config);
+    let detection = Detection {
+        niri: Some(script),
+        ..Detection::default()
+    };
+    let mut app = App::for_test(test_args, detection);
+    let _ = app.update(Message::SelectComponent(Component::Niri));
+    let _ = app.update(Message::ValidateCurrent);
+    assert_eq!(validation_calls(&calls), 1);
+    assert!(
+        app.validation()
+            .is_some_and(|state| state.result.as_ref().is_ok_and(|report| report.is_valid()))
+    );
+    let _ = app.update(Message::ValidateCurrent);
+    assert_eq!(
+        validation_calls(&calls),
+        2,
+        "report validated across an include change must not be cached"
+    );
+    let _ = app.update(Message::ValidateCurrent);
+    assert_eq!(
+        validation_calls(&calls),
+        2,
+        "stable dependency fingerprint is cached"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn validation_dependency_hash_is_bounded_for_special_and_huge_includes() {
+    let root = temp_root("validation-deps-bounded");
+    let fifo = root.join("pipe.kdl");
+    let status = std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .expect("mkfifo must run");
+    assert!(status.success());
+    let huge = root.join("huge.kdl");
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(&huge)
+        .unwrap();
+    file.set_len(256 * 1024 * 1024).unwrap();
+    drop(file);
+    let normal = root.join("extra.kdl");
+    std::fs::write(&normal, b"prefer-no-csd\n").unwrap();
+    let config = root.join("config.kdl");
+    let path = config.clone();
+    let draft: &'static [u8] = b"include \"pipe.kdl\"\ninclude \"/dev/zero\"\ninclude \"huge.kdl\"\ninclude \"extra.kdl\"\nlayout {\n    gaps 8\n}\n";
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let first =
+            validation_dependencies_hash_for_test(Component::Niri, draft, Some(&path), None);
+        let second =
+            validation_dependencies_hash_for_test(Component::Niri, draft, Some(&path), None);
+        let _ = sender.send((first, second));
+    });
+    let (first, second) = receiver
+        .recv_timeout(Duration::from_secs(5))
+        .expect("dependency probe must not hang on nonregular or huge files");
+    assert!(worker.join().is_ok());
+    assert_eq!(first, second);
+    std::fs::write(&normal, b"prefer-no-csd\nchanged\n").unwrap();
+    let third = validation_dependencies_hash_for_test(Component::Niri, draft, Some(&config), None);
+    assert_ne!(first, third, "regular include changes must change the hash");
+}
+
+#[cfg(unix)]
+#[test]
+fn validation_cache_invalidates_when_veila_relative_include_changes() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = temp_root("validation-deps-veila-include");
+    let calls = root.join("veila-calls");
+    let script = root.join("veila-validate");
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nprintf x >> '{}'\necho '{{\"valid\":true,\"errors\":[],\"warnings\":[]}}'\n",
+            calls.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let extra = root.join("extra.toml");
+    std::fs::write(&extra, b"background = {}\n").unwrap();
+    let config = root.join("config.toml");
+    std::fs::write(&config, b"include = \"extra.toml\"\n").unwrap();
+    let mut test_args = args();
+    test_args.veila_config = Some(config);
+    let detection = Detection {
+        veila: Some(PathBuf::from("/bin/veila")),
+        veila_validate: Some(script),
+        ..Detection::default()
+    };
+    let mut app = App::for_test(test_args, detection);
+    let _ = app.update(Message::SelectComponent(Component::Veila));
+    let _ = app.update(Message::ValidateCurrent);
+    assert_eq!(validation_calls(&calls), 1);
+    let _ = app.update(Message::ValidateCurrent);
+    assert_eq!(validation_calls(&calls), 1, "unchanged include hits cache");
+    std::fs::write(&extra, b"background = { color = [1, 2, 3] }\n").unwrap();
+    let _ = app.update(Message::ValidateCurrent);
+    assert_eq!(
+        validation_calls(&calls),
+        2,
+        "relative include change invalidates the Veila cache"
+    );
+    let _ = app.update(Message::ValidateCurrent);
+    assert_eq!(validation_calls(&calls), 2);
+}
+
+#[test]
+fn validation_dependency_hash_resolves_veila_tilde_include() {
+    let root = temp_root("validation-deps-veila-tilde");
+    let home = root.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let layer = home.join("layer.toml");
+    std::fs::write(&layer, b"background = {}\n").unwrap();
+    let config = root.join("config.toml");
+    let draft = b"include = \"~/layer.toml\"\n";
+    let first =
+        validation_dependencies_hash_for_test(Component::Veila, draft, Some(&config), Some(&home));
+    let second =
+        validation_dependencies_hash_for_test(Component::Veila, draft, Some(&config), Some(&home));
+    assert_eq!(first, second);
+    std::fs::write(&layer, b"background = { color = [4, 5, 6] }\n").unwrap();
+    let third =
+        validation_dependencies_hash_for_test(Component::Veila, draft, Some(&config), Some(&home));
+    assert_ne!(
+        first, third,
+        "tilde include change must change the dependency hash"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn awww_apply_flushes_pending_niri_raw_edit_once() {
+    let (mut app, niri, image, marker) = awww_harness("awww-pending-raw", AWWW_BASE_NIRI, false);
+    let _ = app.update(Message::NiriText(NiriField::LayoutGaps, "20".to_owned()));
+    assert_eq!(app.draft_render_count(Component::Niri), 0);
+    let _ = app.update(Message::AwwwApply);
+    run_all_deferred(&mut app, 5);
+    assert_eq!(
+        app.draft_render_count(Component::Niri),
+        1,
+        "wallpaper apply must flush and render pending Niri edits only once"
+    );
+    assert!(!app.is_dirty(Component::Niri));
+    let rendered = std::fs::read_to_string(&niri).unwrap();
+    let canonical = std::fs::canonicalize(&image).unwrap();
+    assert!(rendered.contains("gaps 20"), "{rendered}");
+    assert!(
+        rendered.contains(&canonical.display().to_string()),
+        "{rendered}"
+    );
+    assert!(marker.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn disabled_niri_feature_skips_version_probe() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = temp_root("disabled-niri-probe");
+    let marker = directory.join("probed");
+    let script = directory.join("niri");
+    let body = format!(
+        "#!/bin/sh\nprintf probed > '{}'\nprintf 'niri 25.11.0\\n'\n",
+        marker.display()
+    );
+    std::fs::write(&script, body).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut app = App::for_test_deferred(args(), Detection::default());
+    app.set_detection(Detection {
+        niri: Some(script),
+        ..Detection::default().with_feature(Feature::Niri, false)
+    });
+    assert!(
+        !marker.exists(),
+        "disabled Niri feature must not spawn the version probe"
+    );
+    assert_eq!(app.niri_version(), None);
+    assert!(!app.run_next_operation(), "no probe worker may be queued");
+}
+
+#[test]
+fn disabled_theming_feature_rejects_stale_confirmation_without_worker() {
+    let home = temp_root("theming-stale-disabled");
+    let config = home.join(".config/ashell/config.toml");
+    std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+    std::fs::write(&config, THEMING_SOURCE).unwrap();
+    let mut test_args = args();
+    test_args.ashell_config = Some(config);
+    let mut app = App::for_test_deferred(test_args, theming_detection());
+    app.set_theming_home_for_test(home.clone());
+    let _ = app.update(Message::OpenTheming);
+    assert!(app.run_next_operation(), "initial theming refresh");
+    let _ = app.update(Message::ApplyTheming);
+    let confirm = confirm_window(&mut app, ConfirmKind::ApplyTheming);
+    app.set_detection(theming_detection().with_feature(Feature::Theming, false));
+    let _ = app.update(Message::Confirm(confirm));
+    assert!(
+        app.theming_error().is_some(),
+        "disabled theming must reject a stale confirmation visibly"
+    );
+    assert!(!app.theming_pending());
+    assert!(!app.run_next_operation(), "no theming worker may be queued");
+    assert!(!home.join(".config/gtk-3.0/settings.ini").exists());
+}
+
+#[test]
+fn disabled_awww_session_feature_rejects_before_confirmation() {
+    let root = temp_root("awww-session-disabled");
+    let image = root.join("wall.png");
+    std::fs::write(&image, b"png").unwrap();
+    let detection = (Detection {
+        awww_session: Some(PathBuf::from("/bin/awww")),
+        ..Detection::default()
+    })
+    .with_feature(Feature::AwwwSession, false);
+    let mut app = App::for_test_deferred(args(), detection);
+    app.set_home_for_test(root);
+    let _ = app.update(Message::AwwwSessionPath(image.display().to_string()));
+    let _ = app.update(Message::AwwwSessionApply);
+    assert!(app.awww_session_error().is_some());
+    assert!(!app.has_pending_awww_session());
+    assert!(!app.run_next_operation());
+}
+
+#[test]
+fn disabled_legacy_awww_feature_rejects_apply_without_worker() {
+    let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let source = b"layout {\n    gaps 8\n}\n";
+    let niri = temp_niri("disabled-legacy-awww", source);
+    let image = temp_root("disabled-legacy-awww-image").join("wall.png");
+    std::fs::create_dir_all(image.parent().unwrap()).unwrap();
+    std::fs::write(&image, b"png").unwrap();
+    let mut test_args = args();
+    test_args.niri_config = Some(niri.clone());
+    let detection = (Detection {
+        niri: Some(workspace.join("tests/desktop-settings-cli/fixtures/fake-bin/niri")),
+        awww: Some(workspace.join("tests/desktop-settings-cli/fixtures/fake-bin/awww")),
+        ..Detection::default()
+    })
+    .with_feature(Feature::LegacyAwww, false);
+    let mut app = App::for_test_deferred(test_args, detection);
+    let _ = app.update(Message::AwwwPath(image.display().to_string()));
+    let _ = app.update(Message::AwwwApply);
+    assert!(app.awww_error().is_some());
+    assert!(app.pending_phase(Component::Niri).is_none());
+    assert!(!app.has_pending_work());
+    assert_eq!(std::fs::read(&niri).unwrap(), source);
+}
+
+#[test]
+fn disabled_niri_feature_rejects_start_apply_without_worker() {
+    let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let source = b"layout {\n    gaps 8\n}\n";
+    let path = temp_niri("disabled-niri-apply", source);
+    let mut test_args = args();
+    test_args.niri_config = Some(path.clone());
+    let detection = Detection {
+        niri: Some(workspace.join("tests/desktop-settings-cli/fixtures/fake-bin/niri")),
+        ..Detection::default()
+    };
+    let disabled = detection.clone().with_feature(Feature::Niri, false);
+    let mut app = App::for_test_deferred(test_args, detection);
+    let _ = app.update(Message::SelectComponent(Component::Niri));
+    let _ = app.update(Message::NiriText(NiriField::LayoutGaps, "20".to_owned()));
+    app.set_detection(disabled);
+    let _ = app.update(Message::Apply(Component::Niri));
+    assert!(
+        app.validation().is_some_and(|state| state.result.is_err()),
+        "disabled feature must surface a validation error"
+    );
+    assert!(app.pending_phase(Component::Niri).is_none());
+    assert!(
+        !app.run_next_operation(),
+        "no validation worker may be queued"
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), source);
+}
+
+#[test]
+fn disabled_applications_feature_rejects_write_without_worker() {
+    let root = temp_root("disabled-apps-write");
+    let mimeapps = root.join("mimeapps.list");
+    std::fs::write(&mimeapps, b"").unwrap();
+    write_desktop(&root, "firefox.desktop", "Firefox", "text/html;");
+    let mut app = apps_app(&root, apps_detection());
+    let _ = app.update(Message::OpenApps);
+    app.set_detection(apps_detection().with_feature(Feature::Applications, false));
+    let _ = app.update(Message::AppsSetRole(0, "firefox.desktop".to_owned()));
+    assert!(app.apps_error().is_some());
+    assert!(app.apps_write_pending_id_for_test().is_none());
+    assert_eq!(std::fs::read_to_string(&mimeapps).unwrap(), "");
 }

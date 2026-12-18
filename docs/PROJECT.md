@@ -19,14 +19,16 @@ validation, press Apply. Files remain human-editable TOML, KDL, RUNE, and YAML.
 - Secondary: ashell and Niri users who want a graphical config editor without
   a background service.
 - Not for: Hyprland users, users who want live runtime control of ashell, or
-  users who want to edit Niri window and layer rules.
+  users who want raw Niri text editing or include editing.
 
 ## 3. Goals
 
 1. Full configuration coverage for pinned ashell tag `0.12.1` (upstream
    manifest version `0.12.1`).
-2. Ursine-parity Niri coverage for the managed subset.
-3. Hide a component section when its binary is absent from `PATH`.
+2. Ursine-parity plus extended Niri coverage for the managed subset; deferred
+   items are listed in `docs/coverage/niri.md`.
+3. Hide a component section when its required binaries are absent from `PATH`
+   or its feature flag is disabled.
 4. Lossless edits: comments, ordering, includes, and unknown keys survive.
 5. Blocking validation before any write.
 6. Explicit Apply per component, with backup and atomic replace.
@@ -37,7 +39,8 @@ validation, press Apply. Files remain human-editable TOML, KDL, RUNE, and YAML.
 
 ## 4. Non-Goals
 
-- Niri window rules, layer rules, debug options, includes, or raw text editing.
+- Niri include editing, raw text editing, or unmanaged/unknown Niri nodes and
+  fields (see `docs/coverage/niri.md`).
 - Hyprland or other compositors.
 - Ashell process control or IPC actions.
 - Auto-save.
@@ -95,23 +98,29 @@ validation, press Apply. Files remain human-editable TOML, KDL, RUNE, and YAML.
 
 ### 5.3 Niri editor
 
-- **DS-020** Cover exactly the Ursine managed subset:
+- **DS-020** Cover the managed Niri subset documented in
+  [`docs/coverage/niri.md`](coverage/niri.md):
 
-| Section | Fields |
-|---------|--------|
-| `layout` | `gaps`, `border.width`, `focus-ring.width`, `struts` left/right/top/bottom |
-| `animations` | `off`, `slowdown`, `window-open` duration and curve, `window-close` duration and curve |
-| `input.keyboard` | `xkb.layout`, `repeat-delay`, `repeat-rate`, `track-layout`, `numlock` |
-| `input.touchpad` | `tap`, `natural-scroll`, `dwt`, `accel-speed`, `accel-profile` |
-| `input.mouse` | `accel-speed`, `accel-profile`, `natural-scroll` |
-| `cursor` | `size`, `theme` |
-| `screenshot` | `path` |
-| `hotkey-overlay` | `skip-at-startup` |
-| `outputs` | name, mode, scale, position, transform, variable refresh rate |
-| `environment` | name/value pairs |
-| `spawn-at-startup` | argv lists |
-| `binds` | key plus one action from the Ursine list or a custom action, with args |
-| `gestures` | hot corners, `hot-corners-off`, `dnd-edge-view-scroll`, `dnd-edge-workspace-switch` |
+| Group | Fields |
+|-------|--------|
+| `layout` | gaps, struts, border/focus-ring/shadow/tab-indicator/insert-hint styles and gradients, flags, presets, default column display, background color; per-output and per-workspace `layout {}` overrides |
+| `animations` | off/on/slowdown, window-open/close, workspace-switch, horizontal-view-movement, window-movement, window-resize, config-notification-open-close, exit-confirmation-open-close, screenshot-ui-open, overview-open-close, recent-windows-close (durations, curves, springs, custom shaders) |
+| `input.keyboard` | xkb layout/rules/model/variant/options/file, repeat-delay, repeat-rate, track-layout, numlock |
+| `input.touchpad` | off, tap, natural-scroll, dwt/dwtp, drag/drag-lock, accel-speed/profile, click-method, scroll-method/button/lock, tap-button-map, left-handed, disabled-on-external-mouse, middle-emulation, scroll-factor |
+| `input.mouse` | off, accel-speed/profile, natural-scroll, scroll-method/button/lock, left-handed, middle-emulation, scroll-factor |
+| other `input` | focus-follows-mouse and max-scroll-amount, warp-mouse-to-focus and mode, trackpoint, trackball, tablet calibration/map/left-handed, touch extras, disable-power-key-handling, workspace-auto-back-and-forth, mod keys |
+| `cursor` | size/theme, hide-when-typing, hide-after-inactive-ms |
+| `outputs` | name, off, mode/custom mode, scale, position, transform, variable-refresh-rate, focus-at-startup, background/backdrop color, hot corners, modeline, per-output `layout {}` override |
+| misc | screenshot path, `hotkey-overlay` skip-at-startup/hide-not-bound, overview zoom/backdrop/workspace shadow, `xwayland-satellite` off/on/path, `clipboard` disable-primary, `environment`, `spawn-at-startup`, `binds`, `gestures`, named `workspaces` with layout overrides, `switch-events`, `recent-windows` settings and binds |
+| `window-rules` | match predicates, excludes, open behavior, sizes, border/focus-ring/tab-indicator color/gradient overrides, draw-border-with-background, corner radius/clip, float/block-out/VRR, column display/floating position, scroll factor, tiled state, defaults, opacity, shadow |
+| `layer-rules` | namespace and at-startup match, excludes, opacity, block-out, radius, backdrop, float, shadow |
+| `touchscreen` | off, map-to-output, calibration-matrix |
+| `debug` | 17 flags, preview-render, DRM device paths and ignore list |
+
+Deferred and preserved-untouched Niri items (unmanaged nodes, unknown rule
+predicates, split `scroll-factor` forms, invalid gradient forms) are listed in
+`docs/coverage/niri.md`; Raffi launchers remain deferred in
+`docs/coverage/raffi.md`.
 
 - **DS-021** Load `~/.config/niri/config.kdl` by default. A missing file loads
   defaults. The path can be overridden with `--niri-config` for tests.
@@ -193,9 +202,12 @@ validation, press Apply. Files remain human-editable TOML, KDL, RUNE, and YAML.
   the pin changes. `scripts/upstream-check.sh` verifies the pinned manifest
   checksum.
 - **DS-064** A scheduled workflow runs `scripts/upstream-check.sh` weekly. It
-  verifies the pinned ashell and Niri file checksums, reports newer upstream
-  release tags, and opens or updates one issue when a pin check fails. It does
-  not diff schema fields automatically and never pushes code.
+  verifies the pinned ashell and Niri file checksums, reports newer ashell and
+  Niri release tags, and opens or updates one issue when a pin check fails. It
+  does not diff schema fields automatically and never pushes code. Veila and
+  Stasis pins are recorded in `UPSTREAM.toml` and are not fetched or
+  hash-checked by this script; review them manually when their upstream sources
+  change.
 - **DS-065** `scripts/upstream-update.sh ashell|niri <tag>` prints the manual
   update steps and exits non-zero. Maintainers update `UPSTREAM.toml` pins,
   review the derived parser or model against upstream source, and run the
@@ -206,11 +218,13 @@ validation, press Apply. Files remain human-editable TOML, KDL, RUNE, and YAML.
 
 ### 5.8 Default applications
 
-- **DS-067** The Applications tab sets XDG default associations for common
-  roles and individual MIME types. It edits only
-  `${XDG_CONFIG_HOME}/mimeapps.list`.
-- **DS-068** The tab is visible only when `niri` is detected. Terminal
-  associations are out of scope; there is no portable XDG role for terminals.
+- **DS-067** The Applications section and `dsctl apps list|show|set|reset`
+  set XDG default associations for common roles and individual MIME types.
+  They edit only `${XDG_CONFIG_HOME}/mimeapps.list`.
+- **DS-068** The section and CLI commands require `niri` on `PATH` plus
+  `features.niri` and `features.applications` enabled (both default true).
+  Terminal associations are out of scope; there is no portable XDG role for
+  terminals.
 - **DS-069** Only `[Default Applications]` is written. Comments, ordering,
   unknown declarations, and the `[Added Associations]` and
   `[Removed Associations]` sections are preserved byte-for-byte.
@@ -229,12 +243,16 @@ validation, press Apply. Files remain human-editable TOML, KDL, RUNE, and YAML.
   Wezterm (safe generated config only when no user config exists), Cava,
   Electron (including Flatpak Logseq), and galculator with marker-protected
   atomic writes, backup rotation, `0600` new files, per-target reports, and a
-  three-button minimize toggle. Existing LibreOffice
-  `registrymodifications.xcu` is preserved untouched with a no-safe-merge note
-  (deferred). The Ashell config and shell config are never modified.
+  three-button minimize toggle. VSCodium/Code merges `settings.json` in place
+  as JSONC, preserving comments, formatting, trailing commas, key order, and
+  unrelated or duplicate members. LibreOffice color schemes are written into a
+  marker-owned XML block in native and Flatpak `registrymodifications.xcu`,
+  preserving foreign XML and comments; absent profile directories are skipped.
+  The Ashell config and shell config are never modified.
 - **DS-087** The GUI Theming section is visible only when the Ashell component
-  is detected (`ashell` plus `ashell-validate`) and resolves the config path
-  through `ConfigPaths` overrides. Missing configs show an inactive state;
+  is detected (`ashell` plus `ashell-validate`) and `features.theming` is
+  enabled (default true), and resolves the config path through `ConfigPaths`
+  overrides. Missing configs show an inactive state;
   invalid/reload errors are shown and the theme falls back to `Theme::Dark`.
   The section shows palette swatches/values, fonts, dark/light, target
   availability, the Show minimize checkbox, Reload, and Apply. Apply requires
@@ -250,15 +268,24 @@ validation, press Apply. Files remain human-editable TOML, KDL, RUNE, and YAML.
 - **DS-089** `dsctl theming` provides CLI parity: `status [--config PATH]
   [--json]`, `show [--config PATH] [--json]`, and `apply [--config PATH]
   [--json] [--show-minimize true|false] [--no-minimize]`. All commands require
-  the Ashell component (`ashell` plus `ashell-validate`) like the GUI, resolve
+  `features.theming` enabled and the Ashell component (`ashell` plus
+  `ashell-validate`) like the GUI, resolve
   HOME and `ConfigPaths` with the optional Ashell override, print per-target
   availability/report rows, and serialize typed JSON. Invalid palette/parse/
   config/HOME/missing-component errors exit `2`; failed target results exit `1`;
   written/skipped results exit `0`.
-- **DS-090** Theming writes stay strictly under the validated absolute
-  non-root `HOME` (rejecting `/`, canonical `/`, and non-normal components),
-  reject symlinks and `..` in parent components, validate/normalize snapshot
-  colors and labels at the public apply boundary, escape target syntax
+- **DS-090** Theming writes stay strictly under validated absolute non-root
+  user-owned roots: `HOME`, `config_home` (absolute non-empty
+  `XDG_CONFIG_HOME`, else `~/.config`), and `data_home` (absolute non-empty
+  `XDG_DATA_HOME`, else `~/.local/share`), each checked separately (rejecting
+  `/`, canonical `/`, and non-normal components; relative/empty XDG values fall
+  back to defaults). Writes are confined per owning root: COSMIC, GTK3/GTK4,
+  Qt, Environment, and native LibreOffice use `config_home`; KDE/Konsole data
+  files and Flatpak overrides use `data_home` (KDE/Konsole `kdeglobals` and
+  `konsolerc` use `config_home`); GTK2 and other home-relative targets use
+  `HOME`.
+  Writes reject symlinks and `..` in parent components, validate/normalize
+  snapshot colors and labels at the public apply boundary, escape target syntax
   (Wezterm Lua, RON) and reject newline/`=` in INI/env values, and require
   explicit confirmation in the GUI. Tests use temp homes and never write host
   `/tmp` or outside the workspace.
@@ -283,7 +310,9 @@ validation, press Apply. Files remain human-editable TOML, KDL, RUNE, and YAML.
   name and removed on failure.
 - **DS-076** The app never writes outside the component config paths, the
   preferences file, and the confirmed uniform-theming targets confined under
-  the validated user home.
+  their validated user-owned roots: `HOME`, `config_home` (absolute non-empty
+  `XDG_CONFIG_HOME`, else `~/.config`), and `data_home` (absolute non-empty
+  `XDG_DATA_HOME`, else `~/.local/share`).
 - **DS-077** Every GUI capability has a headless `dsctl` equivalent. List
   editors expose per-item add, update, delete, and move commands; a
   whole-document JSON replacement is not sufficient. A feature is not complete
@@ -357,7 +386,10 @@ validation, press Apply. Files remain human-editable TOML, KDL, RUNE, and YAML.
   atomically replaces with the shared helpers. The polkit policy text covers
   greeter and system feature configuration.
 - **DS-080** Validators run in their own process group. A timeout terminates
-  the group and returns without waiting for blocked output readers.
+  the group and returns without waiting for blocked output readers. Subprocess
+  stdout/stderr are capped per stream (64 KiB default) with truncation surfaced;
+  each validator report caps `errors` and `warnings` at 200 issues plus the
+  `additional issues omitted; report truncated` marker.
 - **DS-081** Bounded regular-file reads apply to configs, preferences, desktop
   entries, and mimeapps files. Application discovery ignores relative XDG
   paths, directory symlinks, cycles, and entries over 1 MiB.
@@ -369,18 +401,24 @@ validation, press Apply. Files remain human-editable TOML, KDL, RUNE, and YAML.
   `legacy_awww`, `theming`, and `applications` (all default true except
   `legacy_awww` false). Parsing uses `yaml-rust2`; unknown keys/nested custom
   configuration/comments/ordering are preserved by line-preserving updates.
-  Missing files use defaults. Real-path loads reject symlinks, non-regular
-  files, >1 MiB files, group/world-writable modes, and non-root ownership;
-  explicit override paths keep the non-owner checks. Invalid YAML returns a
-  clear error while detection falls back to defaults and the Settings page
-  surfaces the error. Disabled features hide GUI sections, make components
-  unavailable, and refuse CLI operations with clear messages; `detect` keeps
-  raw binary paths and reports disabled availability. The always-visible
-  Settings GUI page toggles features (labels/descriptions in en-US and it-IT)
-  with path/load error display, Reload, confirmation, worker pending/error/
-  notice states, and post-save refresh without restart; `dsctl settings
-  show|set` and global `--settings-config PATH` provide CLI parity. Writes use
-  the direct atomic/backup path for writable overrides and pkexec helper for
+  Empty/comment-only documents, a YAML `null`/`~` root, and `features: null`/`~`
+  yield defaults; other non-mapping roots/`features` values, multiple YAML
+  documents, and non-boolean known feature values return clear errors. Missing
+  files use defaults. Real-path loads reject symlinks, non-regular files, >1 MiB
+  files, group/world-writable modes, and non-root ownership; explicit override
+  paths keep the non-owner checks. Invalid or unreadable configuration fails
+  closed: `Detection` uses `SystemConfig::disabled()` (all gated features
+  disabled) and surfaces the error in Settings; `dsctl detect` warns and
+  continues disabled. Disabled features hide GUI sections, make components
+  unavailable, and refuse CLI operations; every component CLI command (`show`,
+  `validate`, `set`, `item`, `apply`, `reset`) requires both its feature flag
+  and component/validator availability. `detect` keeps raw binary paths and
+  reports disabled availability. The always-visible Settings GUI page toggles
+  features (labels/descriptions in en-US and it-IT) with path/load error
+  display, Reload, confirmation, worker pending/error/notice states, and
+  post-save refresh without restart; `dsctl settings show|set` and global
+  `--settings-config PATH` provide CLI parity (invalid config exits `2`). Writes
+  use the direct atomic/backup path for writable overrides and pkexec helper for
   root-owned `/etc`, with `assets/desktop-settings-config.yaml` as the default
   packaging asset. See `docs/system-settings.md`.
 
@@ -395,8 +433,8 @@ See [ADR 0004](adr/0004-validator-and-model-workspace.md).
 | Crate | Kind | Ships | Contains |
 |-------|------|-------|----------|
 | `desktop-settings-gui` | lib + thin bin `desktop-settings` | GUI binary | iced UI, app state, Ashell-derived global theme |
-| `desktop-settings-cli` | lib + thin bin `dsctl` | headless CLI | detect, show, validate, set, apply, reset, preferences, about, per-item item, awww-session, config-gated awww, settings show/set, theming status/show/apply |
-| `desktop-settings-core` | library only | nothing | detection, paths, prefs, system feature config, validation orchestration, backup/atomic/apply pipeline, uniform theming snapshot/targets/writers |
+| `desktop-settings-cli` | lib + thin bin `dsctl` | headless CLI | detect, show, validate, apps list/show/set/reset, settings show/set, theming status/show/apply, set, apply, reset, preferences, about, per-item item, awww-session, config-gated awww |
+| `desktop-settings-core` | library only | nothing | detection, paths, prefs, system feature config, validation orchestration, backup/atomic/apply pipeline, uniform theming snapshot/targets/writers, XDG application discovery/mimeapps, wallpaper runtime, privileged helper |
 | `desktop-settings-model` | library only | nothing | hand-written typed models + lossless readers/appliers |
 | `desktop-settings-i18n` | library only | nothing | Fluent catalogs + loader |
 | `ashell-validate` | lib + thin bin `ashell-validate` | validator CLI | ashell-derived schema + validation (PR candidate) |
@@ -421,40 +459,68 @@ fixtures live in the workspace `tests/` tree. Shared versions come from
 src/
 ├── desktop-settings-gui/        # GUI crate (bin: desktop-settings)
 │   ├── Cargo.toml
-│   ├── lib.rs                   # run(), app, view wiring
-│   ├── main.rs                  # thin: parse CLI, init logging, run
+│   ├── lib.rs                   # run(), module exports
+│   ├── main.rs                  # thin: parse args, init logging, run
 │   ├── app.rs                   # App state, update, view, subscriptions
 │   ├── cli.rs                   # GUI argument surface
-│   └── ui/                      # shell, dialogs, lists, typed sections
+│   └── theme.rs                 # global iced theme from Ashell snapshot
 ├── desktop-settings-cli/        # headless CLI crate (bin: dsctl)
 │   ├── Cargo.toml
-│   ├── lib.rs                   # run(): command dispatch
-│   └── main.rs                  # thin: parse args, init logging, run
+│   ├── lib.rs                   # run(): clap commands and dispatch
+│   └── main.rs                  # thin: call run()
 ├── desktop-settings-core/       # framework-agnostic logic
 │   ├── Cargo.toml
 │   ├── lib.rs
-│   ├── detect.rs                # binary/validator detection
+│   ├── applications.rs          # XDG desktop-entry discovery + effective defaults
+│   ├── detect.rs                # binary/validator/feature detection
 │   ├── paths.rs                 # config path resolution + overrides
 │   ├── prefs.rs                 # app preferences file
-│   ├── validate.rs              # subprocess wrappers: validator binaries, niri validate
+│   ├── privilege.rs             # root-owned helper + pkexec integration
+│   ├── subprocess.rs            # bounded validator subprocess orchestration
+│   ├── system_config.rs         # /etc/desktop-settings/config.yaml feature flags
+│   ├── validate.rs              # validator and Niri validation orchestration
+│   ├── wallpaper.rs             # awww-session/legacy awww runtime helpers
 │   ├── theming/                 # Ashell palette snapshot + target writers (Ursine-derived)
-│   └── fs/                      # atomic write, backup rotation, conflict guards
+│   │   ├── mod.rs
+│   │   ├── apply.rs
+│   │   ├── apps.rs
+│   │   ├── ashell.rs
+│   │   ├── color.rs
+│   │   ├── cosmic.rs
+│   │   ├── libreoffice.rs
+│   │   └── write.rs
+│   └── fs/                      # atomic write, backups, guards, private temp files
+│       ├── mod.rs
+│       ├── apply.rs
+│       ├── atomic.rs
+│       ├── backup.rs
+│       ├── guard.rs
+│       └── private.rs
 ├── desktop-settings-model/      # typed models + lossless readers/appliers
 │   ├── Cargo.toml
 │   ├── lib.rs
 │   ├── error.rs
-│   ├── ashell/{values,read,apply}.rs
-│   └── niri/{values,read,apply}.rs
+│   ├── lines.rs
+│   ├── mimeapps.rs
+│   ├── toml.rs
+│   ├── ashell/{apply,mod,read,values}.rs
+│   ├── greetd/{apply,mod,read,values}.rs
+│   ├── niri/{apply,mod,read,values,wallpaper}.rs
+│   ├── raffi/{addons,apply,mod,read,values,websearch,yaml}.rs
+│   ├── regreet/{apply,mod,read,values}.rs
+│   ├── stasis/{apply,mod,read,rune,values}.rs
+│   └── veila/{apply,color,mod,read,validation,values,visuals}.rs
 ├── desktop-settings-i18n/       # Fluent catalogs + loader
 │   ├── Cargo.toml
 │   ├── lib.rs
-│   └── locales/                 # en-US, it-IT (include_str!, compiled in)
+│   └── locales/{en-US,it-IT}/desktop-settings.ftl
 ├── ashell-validate/             # validator crate (ashell-derived code lives here only)
 │   ├── Cargo.toml
 │   ├── lib.rs                   # exposes parse_and_validate + report types
 │   ├── main.rs                  # thin CLI: <path> [--json], exit codes
 │   ├── config.rs                # pinned ashell tag schema + validation, no GUI deps
-│   └── report.rs                # ValidationReport, JSON types
+│   ├── report.rs                # ValidationReport, JSON types
+│   └── shim.rs                  # local shim types
 ├── veila-validate/              # Veila-derived validator crate
 │   ├── Cargo.toml
 │   ├── lib.rs
@@ -462,12 +528,14 @@ src/
 │   ├── schema.rs                # typed schema + unknown-key warnings
 │   ├── validate.rs              # theme/include layering + semantic checks
 │   ├── color.rs                 # upstream color syntax
+│   ├── io.rs                    # bounded non-blocking file reads
 │   └── report.rs
 └── stasis-validate/             # Stasis-derived validator crate (GPL-3.0-only)
     ├── Cargo.toml
     ├── lib.rs
     ├── main.rs                  # <path> [--json]
     ├── rune.rs                  # strict RUNE subset parser + schema
+    ├── io.rs                    # bounded non-blocking file reads
     └── report.rs
 ```
 
@@ -481,18 +549,37 @@ tests/
 ├── ashell-validate/
 │   ├── parser.rs           # parser + report tests (crate: ashell-validate)
 │   ├── cli.rs              # exit codes, JSON report (crate: ashell-validate)
+│   ├── fixtures.rs         # fixture checks
+│   ├── upstream.rs         # pinned upstream fixture checks
 │   └── fixtures/
 │       ├── ashell-full.toml
-│       ├── invalid-syntax.toml
+│       ├── feralos-config.toml
 │       ├── invalid-enum.toml
-│       ├── invalid-type.toml
+│       ├── invalid-post-tag.toml
+│       ├── invalid-syntax.toml
+│       ├── normalization.toml
+│       ├── post-tag-only.toml
 │       └── unknown-field.toml
 ├── desktop-settings-model/
-│   ├── niri.rs             # KDL read/apply tests (crate: desktop-settings-model)
 │   ├── ashell.rs           # TOML read/apply tests (crate: desktop-settings-model)
-│   ├── sync.rs             # model <-> ashell-validate sync tests
+│   ├── greetd.rs           # greetd model tests
+│   ├── niri.rs             # KDL read/apply tests
+│   ├── raffi.rs            # Raffi model tests
+│   ├── raffi_addons.rs     # Raffi addon tests
+│   ├── raffi_indent.rs     # Raffi indentation tests
+│   ├── raffi_nested.rs     # Raffi nested config tests
+│   ├── raffi_websearch.rs  # Raffi web-search tests
+│   ├── regreet.rs          # ReGreet model tests
+│   ├── stasis.rs           # Stasis model tests
+│   ├── veila.rs            # Veila model tests
+│   ├── mimeapps.rs         # mimeapps model tests
+│   ├── toml_cache.rs       # TOML render-cache tests
+│   ├── wallpaper.rs        # wallpaper entry tests
 │   └── fixtures/
-│       └── niri/*.kdl
+│       ├── extra.kdl
+│       ├── feralos-niri-base.kdl
+│       ├── feralos-niri-config.kdl
+│       └── niri-full.kdl
 ├── veila-validate/
 │   ├── parser.rs           # schema/semantic tests (crate: veila-validate)
 │   ├── fixtures.rs         # fixture checks
@@ -504,14 +591,31 @@ tests/
 │   ├── cli.rs              # exit codes, JSON report, bounds
 │   └── fixtures/           # valid/invalid RUNE
 ├── desktop-settings-core/
-│   ├── detect.rs           # detection matrix (crate: desktop-settings-core)
-│   ├── pipeline.rs         # backup/atomic/conflict tests
+│   ├── applications.rs     # app discovery + mimeapps tests
+│   ├── apply.rs            # apply/conflict tests
+│   ├── atomic.rs           # atomic replace tests
+│   ├── backup.rs           # backup rotation tests
+│   ├── detect.rs           # detection matrix
+│   ├── guard.rs            # file guard tests
+│   ├── paths.rs            # path resolution tests
+│   ├── prefs.rs            # preferences tests
+│   ├── privilege.rs        # privileged helper tests
+│   ├── system_config.rs    # system feature config tests
+│   ├── theming.rs          # palette + target writer tests
 │   ├── validate.rs         # subprocess orchestration with fake binaries
-│   └── fixtures/fake-bin/  # fake validator / niri executables
+│   ├── wallpaper.rs        # wallpaper runtime tests
+│   └── fixtures/           # appearance fixtures + fake-bin scripts
 ├── desktop-settings-cli/
-│   └── cli.rs              # dsctl commands (crate: desktop-settings-cli)
-└── desktop-settings-gui/
-    └── app.rs              # selection/refresh state (crate: desktop-settings-gui)
+│   ├── cli.rs              # dsctl commands (crate: desktop-settings-cli)
+│   └── fixtures/fake-bin/  # fake component/validator executables
+├── desktop-settings-gui/
+│   └── app.rs              # GUI state/refresh/section tests
+├── desktop-settings-i18n/
+│   └── i18n.rs             # catalog key-parity tests
+└── support/
+    ├── controls.rs
+    ├── temp.rs
+    └── validator.rs
 ```
 
 Each crate declares its tests with `[[test]] name = "..." path =
@@ -565,19 +669,29 @@ Each crate declares its tests with `[[test]] name = "..." path =
 
 ### 7.5 Dependencies
 
-- GUI: `iced` 0.14, `clap`, `toml_edit` via the model, `fluent-bundle`,
-  `unic-langid`, `log`, `anyhow`, `thiserror`.
-- Model: `serde`, `toml`, `toml_edit`, `kdl`, `thiserror`.
-- Validators: `serde`, `toml`, `serde_ignored`, `regex`, `hex_color`,
-  `serde_json`; Veila adds `toml`, Stasis adds `regex`. No `rune-cfg` crate
-  dependency.
-- Exact versions are pinned in each crate and in `Cargo.lock`.
+- GUI: `iced` 0.14, `clap`, `env_logger`, `serde_json`, `toml`; depends on
+  `desktop-settings-core`, `desktop-settings-model`, and `desktop-settings-i18n`.
+- CLI: `clap`, `serde`, `serde_ignored`, `serde_json`, `toml`, `toml_edit`;
+  depends on `desktop-settings-core`, `desktop-settings-model`, and
+  `desktop-settings-i18n`.
+- Core: `libc`, `rustix`, `serde`, `serde_json`, `thiserror`, `toml`,
+  `toml_edit`, `yaml-rust2`; depends on `desktop-settings-model`.
+- Model: `kdl` (`=6.5.0` with `v1-fallback`), `serde`, `thiserror`, `toml`,
+  `toml_edit` (`serde`), `yaml-rust2`.
+- i18n: `fluent-bundle`, `thiserror`, `unic-langid`.
+- `ashell-validate`: `hex_color`, `regex`, `serde`, `serde_ignored`,
+  `serde_json`, `toml`.
+- `veila-validate`: `libc`, `serde`, `serde_json`, `toml`.
+- `stasis-validate`: `libc`, `regex`, `serde`, `serde_json` (no `rune-cfg`
+  dependency).
+- Shared dependency versions live in `[workspace.dependencies]`; `Cargo.lock`
+  pins the exact resolved versions.
 - No dependency may add a daemon, network listener, or background service.
 
 ## 8. Quality Gates
 
 The gate is the same blocking sequence used by Ursine, run in the Alpine
-container:
+container. `scripts/verify.sh` is the definitive CI sequence:
 
 1. `cargo fmt --all -- --check`
 2. clippy and tests in one pass:
@@ -606,9 +720,13 @@ container:
     (blocking; version drift, unknown crates, and stale rows fail; see
     `docs/coverage/dependency-duplicates.md`)
 20. `cargo cyclonedx` SBOM (normalized refs/timestamp/serial for determinism)
-21. `markdownlint-cli2`
-22. release build
-23. Nix flake checks and package build (tag-only `nix.yml`, outside this gate
+21. `scripts/docs-check.sh` (version/status consistency and `markdownlint-cli2`)
+22. release build (`cargo clean --release`, `cargo build --release --locked`) and
+    binary smoke (all five release binaries `--version`, static-pie and musl
+    checks)
+23. `scripts/release-package-smoke.sh <version>` (deterministic tarballs,
+    checksums, modes, notices, and source-archive exclusions)
+24. Nix flake checks and package build (tag-only `nix.yml`, outside this gate
     and not a dependency of release publish)
 
 A missing blocking tool is a failure. The vulnerability reports are
@@ -633,13 +751,14 @@ Additional application tests:
 
 ## 9. Build and Release
 
-- Alpine 3.24 container, pinned Rust 1.89. The `@edge` repositories are used
-  only for tools absent from the base release and for the musl/musl-dev/
-  musl-utils `1.2.6-r7` overlay fixing CVE-2026-107891; edge packages are not
-  version-pinned. The image copies the system musl `libc.a`/CRT objects into
-  rustup's self-contained musl sysroot so the static-pie release binary links
-  system musl 1.2.6-r7; `scripts/verify.sh` asserts the binary strings and
-  rejects the older bundled musl 1.2.3.
+- Alpine 3.24 container, pinned Rust 1.89. The `@edge` repositories supply
+  tools absent from the base release plus the pinned `niri=25.11-r2` and
+  `musl`/`musl-dev`/`musl-utils` `1.2.6-r7` overlay fixing CVE-2026-107891;
+  other edge tools remain unversioned. The image copies the system musl
+  `libc.a`/CRT objects into
+  rustup's self-contained musl sysroot so the static-pie release binaries link
+  system musl 1.2.6-r7; `scripts/verify.sh` verifies all five release binaries
+  are static-pie and rejects legacy musl 1.2.3 strings in the sysroot.
 - `ci/Containerfile` is the single build, test, static-analysis, and packaging
   image. It installs the Rust toolchain under `/opt/rustup` and `/opt/cargo`
   and runs as non-root `builder` (UID/GID 1000); Makefile and GitHub CI,
@@ -684,12 +803,13 @@ Additional application tests:
 
 ## 10. Acceptance Criteria
 
-- [x] App starts on Niri 25.11-r2 and shows both sections.
+- [x] App starts on Niri 25.11-r2 and shows enabled component sections.
 - [x] Ashell section is absent when `ashell` or `ashell-validate` is not on
       `PATH`; Veila and Stasis sections are absent when their validator is
       missing; Niri section is absent when `niri` is not on `PATH`.
 - [x] Every pinned ashell tag field is reachable in the UI and round-trips.
-- [x] Every Ursine Niri managed field is reachable and round-trips.
+- [x] Every managed Niri group in `docs/coverage/niri.md` is reachable and
+      round-trips.
 - [x] Comments, includes, ordering, and unknown nodes survive both editors.
 - [x] Invalid TOML, invalid enum values, and invalid KDL never reach disk.
 - [x] `niri validate` failure blocks Niri Apply; Veila and Stasis validator
@@ -699,8 +819,9 @@ Additional application tests:
 - [x] English and Italian catalogs are complete.
 - [x] Uniform theming from the Ashell palette is available in GUI and CLI,
       uses a confirm-gated global GUI theme with `Theme::Dark` fallback, writes
-      COSMIC RON and safe Wezterm config, and preserves LibreOffice registry
-      with a no-safe-merge note.
+      COSMIC RON and safe Wezterm config, and writes LibreOffice color schemes
+      through a marker-owned `registrymodifications.xcu` block for native and
+      Flatpak profiles.
 - [x] Full blocking gate and Nix package pass.
 - [x] Tagged release contains the musl binary tarball and checksum.
 - [x] Repository is public at `skea999/desktop-settings`.

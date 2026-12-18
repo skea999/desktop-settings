@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::env;
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc::{self, Receiver};
@@ -57,6 +58,11 @@ use crate::theme;
 const DRAFT_DEBOUNCE_INTERVAL: Duration = Duration::from_millis(120);
 const NIRI_VERSION_TIMEOUT: Duration = Duration::from_secs(2);
 const NIRI_VERSION_OUTPUT_LIMIT: usize = 8 * 1024;
+const AWWW_PICKER_LIMIT: usize = 400;
+const AWWW_PICKER_SCAN_LIMIT: usize = 4096;
+const VALIDATION_DEPENDENCY_MAX_FILES: usize = 64;
+const VALIDATION_DEPENDENCY_MAX_FILE_BYTES: usize = 128 * 1024;
+const VALIDATION_DEPENDENCY_MAX_TOTAL_BYTES: usize = 512 * 1024;
 
 macro_rules! parsed_value {
     ($error:ident, $parser:path, $value:expr, $name:expr) => {
@@ -88,6 +94,7 @@ struct ThemingState {
     error: Option<String>,
     notice: Option<String>,
     show_minimize: bool,
+    show_minimize_baseline: bool,
     pending_apply: Option<u64>,
 }
 
@@ -100,9 +107,33 @@ impl Default for ThemingState {
             error: None,
             notice: None,
             show_minimize: true,
+            show_minimize_baseline: true,
             pending_apply: None,
         }
     }
+}
+
+#[doc(hidden)]
+#[derive(Debug, Clone)]
+pub struct ThemingData {
+    status: Option<ThemingStatus>,
+    snapshot: Option<ThemeSnapshot>,
+    error: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PickerTarget {
+    Wallpaper,
+    Session,
+}
+
+#[derive(Debug, Clone)]
+struct PickerState {
+    target: PickerTarget,
+    dir: PathBuf,
+    entries: Vec<PathBuf>,
+    dirs: BTreeSet<PathBuf>,
+    generation: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -173,20 +204,24 @@ pub struct App {
     stasis_form: Option<StasisForm>,
     raffi_form: Option<RaffiForm>,
     awww_path: String,
-    awww_dir: PathBuf,
-    awww_entries: Vec<PathBuf>,
+    awww_pickers: BTreeMap<window::Id, PickerState>,
     awww_picker: Option<window::Id>,
-    awww_picker_session: bool,
+    awww_pending_pickers: VecDeque<PickerState>,
+    awww_scan_generation: u64,
     awww_notice: Option<String>,
     awww_error: Option<String>,
     pending_awww: Option<PendingAwww>,
+    overwrite_payloads: BTreeMap<window::Id, Option<PendingAwww>>,
     awww_session_path: String,
     awww_session_notice: Option<String>,
     awww_session_error: Option<String>,
     awww_session_pending: Option<PathBuf>,
+    awww_session_payloads: BTreeMap<window::Id, PathBuf>,
     apps_write_pending: Option<u64>,
     apps_load_pending: Option<u64>,
     apps_cache: Option<AppsCache>,
+    apps_cache_revision: u64,
+    apps_load_revision: u64,
     apps_cache_loads: u64,
     apps_index_builds: u64,
     apps_mime_refreshes: u64,
@@ -197,9 +232,11 @@ pub struct App {
     apps_error: Option<String>,
     niri_version: Option<String>,
     niri_version_generation: u64,
+    niri_version_probe: Option<(PathBuf, u64)>,
     niri_version_timeout: Duration,
     awww_timeout: Duration,
     validation: Option<ValidationState>,
+    validations: BTreeMap<Component, ValidationState>,
     validation_cache: BTreeMap<Component, ValidationCacheEntry>,
     pending_operations: BTreeMap<Component, PendingOperation>,
     next_operation_id: u64,
@@ -209,6 +246,9 @@ pub struct App {
     draft_render_count: BTreeMap<Component, u64>,
     form_cache_builds: BTreeMap<Component, u64>,
     custom_module_generation: u64,
+    detection_generation: u64,
+    theming_data_generation: u64,
+    in_raw_commit: bool,
     shutdown_refused: bool,
 }
 
@@ -422,10 +462,23 @@ pub struct AppsViewSnapshot {
     pub pages: usize,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct ValidatorIdentity {
     path: Option<PathBuf>,
     fingerprint: Option<(u64, u64, u64, i64, i64, i64, i64)>,
+}
+
+struct ValidationCompletion {
+    result: Result<ValidationReport, ValidationFailure>,
+    fingerprint: ValidationFingerprint,
+    fingerprint_stable: bool,
+}
+
+#[doc(hidden)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ValidationFingerprint {
+    validator: ValidatorIdentity,
+    dependencies: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -434,6 +487,7 @@ struct ValidationCacheEntry {
     draft: Vec<u8>,
     detection: Detection,
     validator: ValidatorIdentity,
+    dependencies: u64,
     report: ValidationReport,
 }
 
@@ -443,12 +497,13 @@ impl ValidationCacheEntry {
         component: Component,
         draft: &[u8],
         detection: &Detection,
-        validator: &ValidatorIdentity,
+        fingerprint: &ValidationFingerprint,
     ) -> bool {
         self.component == component
             && self.draft.as_slice() == draft
             && self.detection == *detection
-            && self.validator == *validator
+            && self.validator == fingerprint.validator
+            && self.dependencies == fingerprint.dependencies
     }
 }
 
@@ -607,6 +662,9 @@ struct AshellForm {
     values: AshellValues,
     render_cache: TomlRenderCache,
     error: Option<String>,
+    raw: BTreeMap<String, (AshellField, String)>,
+    raw_dirty: BTreeSet<String>,
+    raw_error: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -614,6 +672,61 @@ struct NiriForm {
     baseline: NiriConfig,
     values: NiriValues,
     error: Option<String>,
+    raw_main: BTreeMap<String, (NiriField, String)>,
+    raw_dirty_main: BTreeSet<String>,
+    raw_spawn: BTreeMap<usize, String>,
+    raw_dirty_spawn: BTreeSet<usize>,
+    raw_bind_actions: BTreeMap<usize, String>,
+    raw_dirty_bind_actions: BTreeSet<usize>,
+    raw_window_rules: BTreeMap<(usize, NiriWindowRuleField), String>,
+    raw_dirty_window_rules: BTreeSet<(usize, NiriWindowRuleField)>,
+    raw_layer_rules: BTreeMap<(usize, NiriLayerRuleField), String>,
+    raw_dirty_layer_rules: BTreeSet<(usize, NiriLayerRuleField)>,
+    raw_outputs: BTreeMap<(usize, NiriOutputField), String>,
+    raw_dirty_outputs: BTreeSet<(usize, NiriOutputField)>,
+    raw_output_layouts: BTreeMap<(usize, NiriLayoutField), String>,
+    raw_dirty_output_layouts: BTreeSet<(usize, NiriLayoutField)>,
+    raw_workspace_layouts: BTreeMap<(usize, NiriLayoutField), String>,
+    raw_dirty_workspace_layouts: BTreeSet<(usize, NiriLayoutField)>,
+    raw_error: bool,
+}
+
+impl NiriForm {
+    fn has_raw_entries(&self) -> bool {
+        !self.raw_main.is_empty()
+            || !self.raw_spawn.is_empty()
+            || !self.raw_bind_actions.is_empty()
+            || !self.raw_window_rules.is_empty()
+            || !self.raw_layer_rules.is_empty()
+            || !self.raw_outputs.is_empty()
+            || !self.raw_output_layouts.is_empty()
+            || !self.raw_workspace_layouts.is_empty()
+    }
+
+    fn new(baseline: NiriConfig, values: NiriValues, error: Option<String>) -> Self {
+        Self {
+            baseline,
+            values,
+            error,
+            raw_main: BTreeMap::new(),
+            raw_dirty_main: BTreeSet::new(),
+            raw_spawn: BTreeMap::new(),
+            raw_dirty_spawn: BTreeSet::new(),
+            raw_bind_actions: BTreeMap::new(),
+            raw_dirty_bind_actions: BTreeSet::new(),
+            raw_window_rules: BTreeMap::new(),
+            raw_dirty_window_rules: BTreeSet::new(),
+            raw_layer_rules: BTreeMap::new(),
+            raw_dirty_layer_rules: BTreeSet::new(),
+            raw_outputs: BTreeMap::new(),
+            raw_dirty_outputs: BTreeSet::new(),
+            raw_output_layouts: BTreeMap::new(),
+            raw_dirty_output_layouts: BTreeSet::new(),
+            raw_workspace_layouts: BTreeMap::new(),
+            raw_dirty_workspace_layouts: BTreeSet::new(),
+            raw_error: false,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -622,6 +735,9 @@ struct GreetdForm {
     values: GreetdValues,
     render_cache: TomlRenderCache,
     error: Option<String>,
+    raw: BTreeMap<String, (GreetdField, String)>,
+    raw_dirty: BTreeSet<String>,
+    raw_error: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -631,6 +747,9 @@ struct RegreetForm {
     env_rows: Vec<(String, String)>,
     render_cache: TomlRenderCache,
     error: Option<String>,
+    raw: BTreeMap<String, (RegreetField, String)>,
+    raw_dirty: BTreeSet<String>,
+    raw_error: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -640,6 +759,7 @@ struct VeilaForm {
     json: JsonValue,
     render_cache: TomlRenderCache,
     error: Option<String>,
+    json_dirty: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -1167,14 +1287,14 @@ pub enum GreetdField {
 }
 
 #[doc(hidden)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum NiriEnvField {
     Name,
     Value,
 }
 
 #[doc(hidden)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum NiriRecentBindField {
     Key,
     Action,
@@ -1205,7 +1325,7 @@ impl NiriRecentBindField {
 }
 
 #[doc(hidden)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum NiriOutputField {
     Name,
     Mode,
@@ -1224,7 +1344,7 @@ pub enum NiriOutputField {
 }
 
 #[doc(hidden)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum NiriAnimationKind {
     WorkspaceSwitch,
     HorizontalViewMovement,
@@ -1240,7 +1360,7 @@ pub enum NiriAnimationKind {
 }
 
 #[doc(hidden)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum NiriAnimationField {
     Off,
     DurationMs,
@@ -1252,7 +1372,7 @@ pub enum NiriAnimationField {
 }
 
 #[doc(hidden)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum NiriField {
     LayoutGaps,
     BorderWidth,
@@ -1621,14 +1741,14 @@ impl NiriOutputField {
 }
 
 #[doc(hidden)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum NiriWorkspaceField {
     Name,
     OpenOnOutput,
 }
 
 #[doc(hidden)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum NiriLayoutField {
     Gaps,
     BorderOff,
@@ -1961,7 +2081,7 @@ impl NiriLayoutField {
 }
 
 #[doc(hidden)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum NiriRuleMatchField {
     AppId,
     Title,
@@ -1976,7 +2096,7 @@ pub enum NiriRuleMatchField {
 }
 
 #[doc(hidden)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum NiriWindowRuleField {
     AppId,
     Title,
@@ -2042,7 +2162,7 @@ pub enum NiriWindowRuleField {
 }
 
 #[doc(hidden)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum NiriLayerRuleField {
     Namespace,
     Opacity,
@@ -2592,6 +2712,10 @@ pub enum Message {
     WindowClosed(window::Id),
     WindowCloseRequested(window::Id),
     RefreshDetection,
+    DetectionLoaded {
+        generation: u64,
+        detection: Box<Detection>,
+    },
     ShowOverview,
     SelectComponent(Component),
     ValidateCurrent,
@@ -2603,6 +2727,8 @@ pub enum Message {
         draft: Vec<u8>,
         detection: Box<Detection>,
         purpose: ValidationPurpose,
+        fingerprint: ValidationFingerprint,
+        fingerprint_stable: bool,
         result: Result<ValidationReport, ValidationFailure>,
     },
     ApplyFinished {
@@ -2685,6 +2811,14 @@ pub enum Message {
     AwwwBrowse,
     AwwwEnter(PathBuf),
     AwwwPick(PathBuf),
+    AwwwPickerEnter(window::Id, PathBuf),
+    AwwwPickerPick(window::Id, PathBuf),
+    AwwwPickerScanned {
+        generation: u64,
+        directory: Option<PathBuf>,
+        entries: Vec<PathBuf>,
+        dirs: BTreeSet<PathBuf>,
+    },
     AwwwApply,
     AwwwRemove,
     AwwwSessionPath(String),
@@ -2705,6 +2839,12 @@ pub enum Message {
         result: Result<ApplyOutcome, String>,
     },
     ReloadTheming,
+    ThemingDataLoaded {
+        generation: u64,
+        reset_show_minimize: bool,
+        preserve_error: bool,
+        data: Box<ThemingData>,
+    },
     ThemingShowMinimize(bool),
     ApplyTheming,
     ThemingApplyFinished {
@@ -2789,6 +2929,91 @@ pub enum Message {
     Quit,
 }
 
+fn compute_theming_data(
+    home: Option<PathBuf>,
+    config: Result<PathBuf, String>,
+    fallback_show_minimize: bool,
+) -> ThemingData {
+    let config = match config {
+        Ok(path) => path,
+        Err(error) => {
+            return ThemingData {
+                status: None,
+                snapshot: None,
+                error: Some(error),
+            };
+        }
+    };
+    let (snapshot, snapshot_error) = match theming::snapshot_in(&config) {
+        Ok(snapshot) => (Some(snapshot), None),
+        Err(theming::ThemingError::Unavailable(_)) => (None, None),
+        Err(error) => (None, Some(error.to_string())),
+    };
+    let status = if let Some(home) = &home {
+        theming::status_in(home, &config)
+    } else {
+        let available = config.is_file();
+        ThemingStatus {
+            available,
+            source: available.then_some(theming::ThemeSource::Ashell),
+            targets: Vec::new(),
+            show_minimize: fallback_show_minimize,
+        }
+    };
+    ThemingData {
+        status: Some(status),
+        snapshot,
+        error: snapshot_error,
+    }
+}
+
+fn wallpaper_picker_start_directory(raw_path: &str) -> PathBuf {
+    Path::new(raw_path)
+        .parent()
+        .filter(|parent| parent.is_dir())
+        .map(Path::to_path_buf)
+        .or_else(|| env::var_os("HOME").map(PathBuf::from))
+        .unwrap_or_else(|| PathBuf::from("/"))
+}
+
+fn session_picker_start_directory(raw_path: &str, home: Option<PathBuf>) -> PathBuf {
+    Path::new(raw_path)
+        .parent()
+        .filter(|parent| parent.is_dir())
+        .map(Path::to_path_buf)
+        .or_else(|| home.filter(|home| home.is_dir()))
+        .unwrap_or_else(|| PathBuf::from("/"))
+}
+
+fn scan_awww_directory(directory: PathBuf) -> Option<(PathBuf, Vec<PathBuf>, BTreeSet<PathBuf>)> {
+    let directory = directory.canonicalize().unwrap_or(directory);
+    let read_dir = std::fs::read_dir(&directory).ok()?;
+    let mut collected: Vec<(bool, PathBuf)> = Vec::new();
+    for entry in read_dir.take(AWWW_PICKER_SCAN_LIMIT).filter_map(Result::ok) {
+        let path = entry.path();
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        let is_dir = file_type.is_dir();
+        if is_dir || is_image_path(&path) {
+            collected.push((is_dir, path));
+        }
+    }
+    collected.sort_by(|(left_dir, left), (right_dir, right)| {
+        right_dir
+            .cmp(left_dir)
+            .then_with(|| left.file_name().cmp(&right.file_name()))
+    });
+    collected.truncate(AWWW_PICKER_LIMIT);
+    let dirs = collected
+        .iter()
+        .filter(|(is_dir, _)| *is_dir)
+        .map(|(_, path)| path.clone())
+        .collect();
+    let entries = collected.into_iter().map(|(_, path)| path).collect();
+    Some((directory, entries, dirs))
+}
+
 impl App {
     fn new(args: Args) -> (Self, Task<Message>) {
         let (id, open) = window::open(window::Settings {
@@ -2835,20 +3060,24 @@ impl App {
             stasis_form: None,
             raffi_form: None,
             awww_path: String::new(),
-            awww_dir: PathBuf::from("/"),
-            awww_entries: Vec::new(),
+            awww_pickers: BTreeMap::new(),
             awww_picker: None,
-            awww_picker_session: false,
+            awww_pending_pickers: VecDeque::new(),
+            awww_scan_generation: 0,
             awww_notice: None,
             awww_error: None,
             pending_awww: None,
+            overwrite_payloads: BTreeMap::new(),
             awww_session_path: String::new(),
             awww_session_notice: None,
             awww_session_error: None,
             awww_session_pending: None,
+            awww_session_payloads: BTreeMap::new(),
             apps_write_pending: None,
             apps_load_pending: None,
             apps_cache: None,
+            apps_cache_revision: 0,
+            apps_load_revision: 0,
             apps_cache_loads: 0,
             apps_index_builds: 0,
             apps_mime_refreshes: 0,
@@ -2859,9 +3088,11 @@ impl App {
             apps_error: None,
             niri_version: None,
             niri_version_generation: 0,
+            niri_version_probe: None,
             niri_version_timeout: NIRI_VERSION_TIMEOUT,
             awww_timeout: wallpaper::AWWW_TIMEOUT,
             validation: None,
+            validations: BTreeMap::new(),
             validation_cache: BTreeMap::new(),
             pending_operations: BTreeMap::new(),
             next_operation_id: 0,
@@ -2871,6 +3102,9 @@ impl App {
             draft_render_count: BTreeMap::new(),
             form_cache_builds: BTreeMap::new(),
             custom_module_generation: 0,
+            detection_generation: 0,
+            theming_data_generation: 0,
+            in_raw_commit: false,
             shutdown_refused: false,
         };
         app.refresh_theming_data();
@@ -2960,20 +3194,24 @@ impl App {
             stasis_form: None,
             raffi_form: None,
             awww_path: String::new(),
-            awww_dir: PathBuf::from("/"),
-            awww_entries: Vec::new(),
+            awww_pickers: BTreeMap::new(),
             awww_picker: None,
-            awww_picker_session: false,
+            awww_pending_pickers: VecDeque::new(),
+            awww_scan_generation: 0,
             awww_notice: None,
             awww_error: None,
             pending_awww: None,
+            overwrite_payloads: BTreeMap::new(),
             awww_session_path: String::new(),
             awww_session_notice: None,
             awww_session_error: None,
             awww_session_pending: None,
+            awww_session_payloads: BTreeMap::new(),
             apps_write_pending: None,
             apps_load_pending: None,
             apps_cache: None,
+            apps_cache_revision: 0,
+            apps_load_revision: 0,
             apps_cache_loads: 0,
             apps_index_builds: 0,
             apps_mime_refreshes: 0,
@@ -2984,9 +3222,11 @@ impl App {
             apps_error: None,
             niri_version: None,
             niri_version_generation: 0,
+            niri_version_probe: None,
             niri_version_timeout: NIRI_VERSION_TIMEOUT,
             awww_timeout: wallpaper::AWWW_TIMEOUT,
             validation: None,
+            validations: BTreeMap::new(),
             validation_cache: BTreeMap::new(),
             pending_operations: BTreeMap::new(),
             next_operation_id: 0,
@@ -2996,6 +3236,9 @@ impl App {
             draft_render_count: BTreeMap::new(),
             form_cache_builds: BTreeMap::new(),
             custom_module_generation: 0,
+            detection_generation: 0,
+            theming_data_generation: 0,
+            in_raw_commit: false,
             shutdown_refused: false,
         };
         app.refresh_theming_data();
@@ -3011,28 +3254,30 @@ impl App {
             }
             Message::ChildOpened(id, kind) => {
                 self.windows.insert(id, kind);
-                if kind == WindowKind::AwwwPicker {
-                    self.awww_picker = Some(id);
+                match kind {
+                    WindowKind::AwwwPicker => self.register_picker_window(id),
+                    WindowKind::Confirm(ConfirmKind::Overwrite(Component::Niri)) => {
+                        let payload = self.pending_awww.take();
+                        self.overwrite_payloads.insert(id, payload);
+                    }
+                    WindowKind::Confirm(ConfirmKind::ApplyAwwwSession) => {
+                        if let Some(image) = self.awww_session_pending.take() {
+                            self.awww_session_payloads.insert(id, image);
+                        }
+                    }
+                    _ => {}
                 }
                 Task::none()
             }
             Message::WindowClosed(id) => {
                 let removed = self.windows.remove(&id);
-                if matches!(
-                    removed,
-                    Some(WindowKind::Confirm(ConfirmKind::Overwrite(Component::Niri)))
-                ) {
-                    self.pending_awww = None;
-                }
-                if matches!(
-                    removed,
-                    Some(WindowKind::Confirm(ConfirmKind::ApplyAwwwSession))
-                ) {
-                    self.awww_session_pending = None;
-                }
-                if self.awww_picker == Some(id) {
-                    self.awww_picker = None;
-                    self.awww_picker_session = false;
+                self.overwrite_payloads.remove(&id);
+                self.awww_session_payloads.remove(&id);
+                if matches!(removed, Some(WindowKind::AwwwPicker)) {
+                    self.awww_pickers.remove(&id);
+                    if self.awww_picker == Some(id) {
+                        self.awww_picker = self.awww_pickers.keys().next_back().copied();
+                    }
                 }
                 if self.main_window == Some(id) {
                     self.main_window = None;
@@ -3056,22 +3301,42 @@ impl App {
                 }
             },
             Message::RefreshDetection => {
+                self.detection_generation = self.detection_generation.wrapping_add(1);
+                let generation = self.detection_generation;
                 let path = self.settings.path.clone();
-                self.replace_detection(Detection::detect_with_settings(&path))
+                let fallback_detection = self.detection.clone();
+                let fallback = Message::DetectionLoaded {
+                    generation,
+                    detection: Box::new(fallback_detection),
+                };
+                self.spawn_job(
+                    move || Message::DetectionLoaded {
+                        generation,
+                        detection: Box::new(Detection::detect_with_settings(&path)),
+                    },
+                    fallback,
+                )
+            }
+            Message::DetectionLoaded {
+                generation,
+                detection,
+            } => {
+                if generation != self.detection_generation {
+                    return Task::none();
+                }
+                self.replace_detection(*detection)
             }
             Message::ShowOverview => {
                 self.section = Section::Overview;
                 Task::none()
             }
             Message::SelectComponent(component) => {
+                let mut task: Task<Message> = Task::none();
                 if self.component_available(component) {
                     match component {
                         Component::Awww => self.open_awww(),
                         Component::AwwwSession => self.open_awww_session(),
                         _ => self.ensure_editor(component),
-                    }
-                    if component == Component::Ashell {
-                        self.refresh_theming_data();
                     }
                     self.section = match component {
                         Component::Ashell => Section::Ashell,
@@ -3084,8 +3349,11 @@ impl App {
                         Component::Awww => Section::Awww,
                         Component::AwwwSession => Section::AwwwSession,
                     };
+                    if component == Component::Ashell {
+                        task = self.request_theming_refresh_for_selection();
+                    }
                 }
-                Task::none()
+                task
             }
             Message::ValidateCurrent => self.validate_current(),
             Message::Apply(component) => self.apply_component(component, false),
@@ -3099,8 +3367,21 @@ impl App {
                 draft,
                 detection,
                 purpose,
+                fingerprint,
+                fingerprint_stable,
                 result,
-            } => self.handle_validation_finished(id, component, draft, *detection, purpose, result),
+            } => self.handle_validation_finished(
+                id,
+                component,
+                draft,
+                *detection,
+                purpose,
+                ValidationCompletion {
+                    result,
+                    fingerprint,
+                    fingerprint_stable,
+                },
+            ),
             Message::ApplyFinished {
                 id,
                 component,
@@ -3128,6 +3409,13 @@ impl App {
             } => {
                 if generation == self.niri_version_generation {
                     self.niri_version = version;
+                    if self
+                        .niri_version_probe
+                        .as_ref()
+                        .is_some_and(|(_, probe_generation)| *probe_generation == generation)
+                    {
+                        self.niri_version_probe = None;
+                    }
                 }
                 Task::none()
             }
@@ -3135,8 +3423,7 @@ impl App {
                 if self.is_pending_operation(component) {
                     return Task::none();
                 }
-                self.reload_component(component);
-                Task::none()
+                self.reload_component(component)
             }
             Message::OpenTheming => self.open_theming(),
             Message::OpenSettings => {
@@ -3158,10 +3445,22 @@ impl App {
             }
             Message::ReloadTheming => {
                 if self.theming.pending_apply.is_none() {
-                    self.reload_theming();
+                    self.reload_theming()
+                } else {
+                    Task::none()
                 }
-                Task::none()
             }
+            Message::ThemingDataLoaded {
+                generation,
+                reset_show_minimize,
+                preserve_error,
+                data,
+            } => self.handle_theming_data_loaded(
+                generation,
+                reset_show_minimize,
+                preserve_error,
+                *data,
+            ),
             Message::ThemingShowMinimize(value) => {
                 if self.theming.pending_apply.is_none() {
                     self.theming.show_minimize = value;
@@ -3377,11 +3676,19 @@ impl App {
                 Task::none()
             }
             Message::AwwwBrowse => self.awww_open_picker(),
-            Message::AwwwEnter(path) => {
-                self.awww_enter(path);
+            Message::AwwwEnter(path) => self.awww_enter(path),
+            Message::AwwwPick(path) => self.awww_pick(path),
+            Message::AwwwPickerEnter(id, path) => self.awww_picker_enter(id, path),
+            Message::AwwwPickerPick(id, path) => self.awww_picker_pick(id, path),
+            Message::AwwwPickerScanned {
+                generation,
+                directory,
+                entries,
+                dirs,
+            } => {
+                self.handle_picker_scanned(generation, directory, entries, dirs);
                 Task::none()
             }
-            Message::AwwwPick(path) => self.awww_pick(path),
             Message::AwwwApply => self.apply_awww(),
             Message::AwwwRemove => self.remove_awww(),
             Message::AwwwSessionPath(value) => {
@@ -3658,11 +3965,20 @@ impl App {
             }
             Message::Confirm(id) => self.confirm(id),
             Message::Cancel(id) => {
-                if matches!(
-                    self.windows.get(&id),
-                    Some(WindowKind::Confirm(ConfirmKind::ApplyAwwwSession))
-                ) {
-                    self.awww_session_pending = None;
+                match self.windows.get(&id).copied() {
+                    Some(WindowKind::Confirm(ConfirmKind::ApplyAwwwSession)) => {
+                        self.awww_session_payloads.remove(&id);
+                    }
+                    Some(WindowKind::Confirm(ConfirmKind::Overwrite(Component::Niri))) => {
+                        self.overwrite_payloads.remove(&id);
+                    }
+                    Some(WindowKind::AwwwPicker) => {
+                        self.awww_pickers.remove(&id);
+                        if self.awww_picker == Some(id) {
+                            self.awww_picker = self.awww_pickers.keys().next_back().copied();
+                        }
+                    }
+                    _ => {}
                 }
                 window::close(id)
             }
@@ -3687,10 +4003,12 @@ impl App {
     }
 
     fn replace_detection(&mut self, detection: Detection) -> Task<Message> {
+        self.detection_generation = self.detection_generation.wrapping_add(1);
         self.detection = detection;
         self.validation_cache.clear();
-        self.pending_awww = None;
-        self.awww_session_pending = None;
+        self.clear_all_validations();
+        self.clear_pending_awww();
+        self.clear_pending_awww_session();
         if self.settings.pending.is_none() && !self.settings.dirty() {
             self.refresh_settings_state();
         }
@@ -3701,12 +4019,28 @@ impl App {
     }
 
     fn request_niri_version(&mut self) -> Task<Message> {
+        let niri = if self.detection.is_available(Component::Niri) {
+            self.detection.niri.clone()
+        } else {
+            None
+        };
+        let Some(niri) = niri else {
+            self.niri_version_generation = self.niri_version_generation.wrapping_add(1);
+            self.niri_version_probe = None;
+            self.niri_version = None;
+            return Task::none();
+        };
+        if self
+            .niri_version_probe
+            .as_ref()
+            .is_some_and(|(probed, _)| probed == &niri)
+        {
+            return Task::none();
+        }
         self.niri_version_generation = self.niri_version_generation.wrapping_add(1);
         let generation = self.niri_version_generation;
         self.niri_version = None;
-        let Some(niri) = self.detection.niri.clone() else {
-            return Task::none();
-        };
+        self.niri_version_probe = Some((niri.clone(), generation));
         let timeout = self.niri_version_timeout;
         let fallback = Message::NiriVersionLoaded {
             generation,
@@ -3779,6 +4113,27 @@ impl App {
     #[must_use]
     pub fn apps_defaults(&self) -> Option<&MimeappsValues> {
         self.apps_cache.as_ref().map(|cache| &cache.values)
+    }
+
+    /// Pending load worker id, exposed for tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn apps_load_pending_id_for_test(&self) -> Option<u64> {
+        self.apps_load_pending
+    }
+
+    /// Pending write worker id, exposed for tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn apps_write_pending_id_for_test(&self) -> Option<u64> {
+        self.apps_write_pending
+    }
+
+    /// Cloned Apps cache, exposed for tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn apps_cache_for_test(&self) -> Option<AppsCache> {
+        self.apps_cache.clone()
     }
 
     /// Rendered Apps view data derived from the cache, exposed for tests.
@@ -3977,7 +4332,10 @@ impl App {
     /// Last validation result, exposed for tests.
     #[must_use]
     pub fn validation(&self) -> Option<&ValidationState> {
-        self.validation.as_ref()
+        self.section
+            .component()
+            .and_then(|component| self.validation_for(component))
+            .or(self.validation.as_ref())
     }
 
     /// Whether any background operation is still running.
@@ -4003,6 +4361,10 @@ impl App {
     #[must_use]
     pub fn has_pending_awww(&self) -> bool {
         self.pending_awww.is_some()
+            || self
+                .overwrite_payloads
+                .values()
+                .any(|payload| payload.is_some())
     }
 
     /// Custom-module generation used to pin delete confirmations in tests.
@@ -4026,6 +4388,15 @@ impl App {
     #[must_use]
     pub fn is_pending_operation(&self, component: Component) -> bool {
         self.pending_operations.contains_key(&component)
+    }
+
+    /// Active operation id for one component, exposed for tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn pending_operation_id(&self, component: Component) -> Option<u64> {
+        self.pending_operations
+            .get(&component)
+            .map(|pending| pending.id)
     }
 
     /// Whether a debounced draft render is waiting for one component.
@@ -4126,6 +4497,20 @@ impl App {
             .and_then(|editor| editor.notice.as_deref())
     }
 
+    /// Current legacy wallpaper path, exposed for tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn awww_path_for_test(&self) -> &str {
+        self.awww_path.as_str()
+    }
+
+    /// Current awww-session image path, exposed for tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn awww_session_path_for_test(&self) -> &str {
+        self.awww_session_path.as_str()
+    }
+
     /// Visible awww error, exposed for tests.
     #[doc(hidden)]
     #[must_use]
@@ -4158,21 +4543,188 @@ impl App {
     #[doc(hidden)]
     #[must_use]
     pub fn awww_picker_dir_for_test(&self) -> &Path {
-        &self.awww_dir
+        self.active_picker_state()
+            .map_or(Path::new("/"), |state| state.dir.as_path())
     }
 
     /// Current wallpaper picker entries, exposed for tests.
     #[doc(hidden)]
     #[must_use]
     pub fn awww_picker_entries_for_test(&self) -> &[PathBuf] {
-        &self.awww_entries
+        self.active_picker_state()
+            .map_or(&[], |state| state.entries.as_slice())
+    }
+
+    fn active_picker_state(&self) -> Option<&PickerState> {
+        self.awww_picker
+            .and_then(|id| self.awww_pickers.get(&id))
+            .or_else(|| self.awww_pending_pickers.back())
+    }
+
+    /// Current wallpaper picker directory for one window, exposed for tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn awww_picker_dir_for_window_for_test(&self, id: window::Id) -> Option<&Path> {
+        self.awww_pickers.get(&id).map(|state| state.dir.as_path())
+    }
+
+    /// Current wallpaper picker entries for one window, exposed for tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn awww_picker_entries_for_window_for_test(&self, id: window::Id) -> Option<&[PathBuf]> {
+        self.awww_pickers
+            .get(&id)
+            .map(|state| state.entries.as_slice())
     }
 
     /// Whether a FeralOS awww-session confirmation is pending, for tests.
     #[doc(hidden)]
     #[must_use]
     pub fn has_pending_awww_session(&self) -> bool {
-        self.awww_session_pending.is_some()
+        self.awww_session_pending.is_some() || !self.awww_session_payloads.is_empty()
+    }
+
+    /// Initial read error for one component, exposed for tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn read_error(&self, component: Component) -> Option<&str> {
+        self.editors
+            .get(&component)
+            .and_then(|editor| editor.read_error.as_deref())
+    }
+
+    /// Override the preferences file used by language selection in tests.
+    #[doc(hidden)]
+    pub fn set_preferences_path_for_test(&mut self, path: PathBuf) {
+        if let Ok(paths) = &mut self.paths {
+            paths.preferences = path;
+        }
+    }
+
+    /// Raw Ashell input text, exposed for tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn ashell_raw_text(&self, field: AshellField) -> Option<&str> {
+        self.ashell_form
+            .as_ref()
+            .and_then(|form| form.raw.get(&ashell_raw_key(field)))
+            .map(|(_, value)| value.as_str())
+    }
+
+    /// Raw Greetd input text, exposed for tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn greetd_raw_text(&self, field: GreetdField) -> Option<&str> {
+        self.greetd_form
+            .as_ref()
+            .and_then(|form| form.raw.get(&greetd_raw_key(field)))
+            .map(|(_, value)| value.as_str())
+    }
+
+    /// Raw ReGreet input text, exposed for tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn regreet_raw_text(&self, field: RegreetField) -> Option<&str> {
+        self.regreet_form
+            .as_ref()
+            .and_then(|form| form.raw.get(&regreet_raw_key(field)))
+            .map(|(_, value)| value.as_str())
+    }
+
+    /// Raw Niri field input text, exposed for tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn niri_raw_text(&self, field: NiriField) -> Option<&str> {
+        self.niri_form
+            .as_ref()
+            .and_then(|form| form.raw_main.get(&niri_raw_key(field)))
+            .map(|(_, value)| value.as_str())
+    }
+
+    /// Raw Niri spawn input text, exposed for tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn niri_spawn_raw_text(&self, index: usize) -> Option<&str> {
+        self.niri_form
+            .as_ref()
+            .and_then(|form| form.raw_spawn.get(&index))
+            .map(String::as_str)
+    }
+
+    /// Raw Niri bind actions input text, exposed for tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn niri_bind_actions_raw_text(&self, index: usize) -> Option<&str> {
+        self.niri_form
+            .as_ref()
+            .and_then(|form| form.raw_bind_actions.get(&index))
+            .map(String::as_str)
+    }
+
+    /// Raw Niri window rule input text, exposed for tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn niri_window_rule_raw_text(
+        &self,
+        index: usize,
+        field: NiriWindowRuleField,
+    ) -> Option<&str> {
+        self.niri_form
+            .as_ref()
+            .and_then(|form| form.raw_window_rules.get(&(index, field)))
+            .map(String::as_str)
+    }
+
+    /// Raw Niri layer rule input text, exposed for tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn niri_layer_rule_raw_text(
+        &self,
+        index: usize,
+        field: NiriLayerRuleField,
+    ) -> Option<&str> {
+        self.niri_form
+            .as_ref()
+            .and_then(|form| form.raw_layer_rules.get(&(index, field)))
+            .map(String::as_str)
+    }
+
+    /// Raw Niri output input text, exposed for tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn niri_output_raw_text(&self, index: usize, field: NiriOutputField) -> Option<&str> {
+        self.niri_form
+            .as_ref()
+            .and_then(|form| form.raw_outputs.get(&(index, field)))
+            .map(String::as_str)
+    }
+
+    /// Raw Niri output layout input text, exposed for tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn niri_output_layout_raw_text(
+        &self,
+        index: usize,
+        field: NiriLayoutField,
+    ) -> Option<&str> {
+        self.niri_form
+            .as_ref()
+            .and_then(|form| form.raw_output_layouts.get(&(index, field)))
+            .map(String::as_str)
+    }
+
+    /// Raw Niri workspace layout input text, exposed for tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn niri_workspace_layout_raw_text(
+        &self,
+        index: usize,
+        field: NiriLayoutField,
+    ) -> Option<&str> {
+        self.niri_form
+            .as_ref()
+            .and_then(|form| form.raw_workspace_layouts.get(&(index, field)))
+            .map(String::as_str)
     }
 
     /// Visible form error for one component, exposed for tests.
@@ -4226,7 +4778,7 @@ impl App {
             self.rebuild_ashell_form();
         }
         if component == Component::Niri {
-            self.pending_awww = None;
+            self.clear_pending_awww();
             self.rebuild_niri_form();
         }
         if component == Component::Greetd {
@@ -4258,6 +4810,17 @@ impl App {
         Self::open_child(WindowKind::Confirm(kind), (460.0, 220.0))
     }
 
+    fn clear_pending_awww(&mut self) {
+        self.pending_awww = None;
+        self.overwrite_payloads
+            .retain(|_, payload| payload.is_none());
+    }
+
+    fn clear_pending_awww_session(&mut self) {
+        self.awww_session_pending = None;
+        self.awww_session_payloads.clear();
+    }
+
     fn confirm(&mut self, id: window::Id) -> Task<Message> {
         let Some(WindowKind::Confirm(kind)) = self.windows.get(&id).copied() else {
             return Task::none();
@@ -4266,7 +4829,11 @@ impl App {
         match kind {
             ConfirmKind::Overwrite(component) => {
                 let request = if component == Component::Niri {
-                    match self.pending_awww.take() {
+                    let Some(payload) = self.overwrite_payloads.remove(&id) else {
+                        self.awww_error = Some(self.tr("awww-superseded", &[]));
+                        return close;
+                    };
+                    match payload {
                         Some(PendingAwww::Apply { awww, image }) => {
                             ApplyRequest::AwwwConfirm { awww, image }
                         }
@@ -4304,12 +4871,19 @@ impl App {
             }
             ConfirmKind::ApplyAwwwSession => {
                 if self.is_pending_operation(Component::AwwwSession) {
-                    self.awww_session_pending = None;
+                    self.awww_session_payloads.remove(&id);
                     return close;
                 }
-                let Some(image) = self.awww_session_pending.take() else {
+                let Some(image) = self.awww_session_payloads.remove(&id) else {
+                    let superseded = self.tr("awww-superseded", &[]);
+                    self.awww_session_error =
+                        Some(self.tr("awww-session-error", &[("error", superseded.as_str())]));
                     return close;
                 };
+                if !self.detection.is_available(Component::AwwwSession) {
+                    self.awww_session_error = Some(self.tr("awww-session-not-found", &[]));
+                    return close;
+                }
                 let Some(awww) = self.detection.awww_session.clone() else {
                     self.awww_session_error = Some(self.tr("awww-session-not-found", &[]));
                     return close;
@@ -4332,6 +4906,7 @@ impl App {
                 }
                 self.editors.clear();
                 self.settings.draft = self.settings.config.clone();
+                self.theming.show_minimize = self.theming.show_minimize_baseline;
                 Task::batch([close, iced::exit()])
             }
         }
@@ -4366,17 +4941,17 @@ impl App {
         }
     }
 
-    fn reload_component(&mut self, component: Component) {
+    fn reload_component(&mut self, component: Component) -> Task<Message> {
         let editor = self.load_editor(component);
         self.editors.insert(component, editor);
-        self.validation = None;
+        self.clear_validation(component);
         self.validation_cache.remove(&component);
         if component == Component::Ashell {
             self.rebuild_ashell_form();
-            self.refresh_theming_data();
+            return self.request_theming_refresh(false, false);
         }
         if component == Component::Niri {
-            self.pending_awww = None;
+            self.clear_pending_awww();
             self.rebuild_niri_form();
         }
         if component == Component::Greetd {
@@ -4394,6 +4969,7 @@ impl App {
         if component == Component::Raffi {
             self.rebuild_raffi_form();
         }
+        Task::none()
     }
 
     fn open_theming(&mut self) -> Task<Message> {
@@ -4401,14 +4977,13 @@ impl App {
             return Task::none();
         }
         self.section = Section::Theming;
-        self.refresh_theming_data();
-        Task::none()
+        self.request_theming_refresh(false, false)
     }
 
-    fn reload_theming(&mut self) {
-        self.refresh_theming_data();
+    fn reload_theming(&mut self) -> Task<Message> {
         self.theming.report = None;
         self.theming.notice = None;
+        self.request_theming_refresh(true, false)
     }
 
     fn refresh_settings_state(&mut self) {
@@ -4427,10 +5002,11 @@ impl App {
         self.refresh_settings_state();
         self.settings.notice = None;
         self.settings.error = None;
-        self.refresh_theming_data();
+        let refresh = self.request_theming_refresh(false, false);
         let path = self.settings.path.clone();
         let detection = self.detection.clone().reload_settings(&path);
-        self.replace_detection(detection)
+        let detection_task = self.replace_detection(detection);
+        Task::batch([refresh, detection_task])
     }
 
     fn request_settings_apply(&mut self) -> Task<Message> {
@@ -4493,10 +5069,11 @@ impl App {
                 self.settings.notice = Some(self.tr("settings-applied", &[]));
                 self.settings.error = None;
                 self.refresh_settings_state();
-                self.refresh_theming_data();
+                let refresh = self.request_theming_refresh(false, false);
                 let path = self.settings.path.clone();
                 let detection = self.detection.clone().reload_settings(&path);
-                self.replace_detection(detection)
+                let detection_task = self.replace_detection(detection);
+                Task::batch([refresh, detection_task])
             }
             Err(error) => {
                 let message = self.settings_apply_failed(&error);
@@ -4512,37 +5089,84 @@ impl App {
     }
 
     fn refresh_theming_data(&mut self) {
+        self.theming_data_generation = self.theming_data_generation.wrapping_add(1);
+        let data = compute_theming_data(
+            self.home.clone(),
+            self.component_path(Component::Ashell),
+            self.theming.show_minimize_baseline,
+        );
+        self.apply_theming_data(data, false, false);
+    }
+
+    fn request_theming_refresh(
+        &mut self,
+        reset_show_minimize: bool,
+        preserve_error: bool,
+    ) -> Task<Message> {
+        self.theming_data_generation = self.theming_data_generation.wrapping_add(1);
+        let generation = self.theming_data_generation;
+        let home = self.home.clone();
+        let config = self.component_path(Component::Ashell);
+        let fallback_show_minimize = self.theming.show_minimize_baseline;
+        let fallback = Message::ThemingDataLoaded {
+            generation,
+            reset_show_minimize,
+            preserve_error,
+            data: Box::new(ThemingData {
+                status: None,
+                snapshot: None,
+                error: Some("theming worker failed".to_owned()),
+            }),
+        };
+        self.spawn_job(
+            move || {
+                let data = compute_theming_data(home, config, fallback_show_minimize);
+                Message::ThemingDataLoaded {
+                    generation,
+                    reset_show_minimize,
+                    preserve_error,
+                    data: Box::new(data),
+                }
+            },
+            fallback,
+        )
+    }
+
+    fn request_theming_refresh_for_selection(&mut self) -> Task<Message> {
+        if matches!(self.operation_runtime, OperationRuntime::TestManual { .. }) {
+            self.refresh_theming_data();
+            Task::none()
+        } else {
+            self.request_theming_refresh(false, false)
+        }
+    }
+
+    fn apply_theming_data(
+        &mut self,
+        data: ThemingData,
+        reset_show_minimize: bool,
+        preserve_error: bool,
+    ) {
         self.theming.status = None;
         self.theming.snapshot = None;
-        self.theming.error = None;
-        let config = match self.component_path(Component::Ashell) {
-            Ok(path) => path,
-            Err(error) => {
+        if !preserve_error {
+            self.theming.error = None;
+        }
+        let Some(status) = data.status else {
+            if let Some(error) = data.error {
                 self.theming.error = Some(error);
-                self.theme = Theme::Dark;
-                return;
             }
+            self.theme = Theme::Dark;
+            return;
         };
-        let (snapshot, snapshot_error) = match theming::snapshot_in(&config) {
-            Ok(snapshot) => (Some(snapshot), None),
-            Err(theming::ThemingError::Unavailable(_)) => (None, None),
-            Err(error) => (None, Some(error.to_string())),
-        };
-        let status = if let Some(home) = &self.home {
-            theming::status_in(home, &config)
-        } else {
-            let available = config.is_file();
-            ThemingStatus {
-                available,
-                source: available.then_some(theming::ThemeSource::Ashell),
-                targets: Vec::new(),
-                show_minimize: self.theming.show_minimize,
-            }
-        };
-        self.theming.show_minimize = status.show_minimize;
+        let was_dirty = self.theming.show_minimize != self.theming.show_minimize_baseline;
+        self.theming.show_minimize_baseline = status.show_minimize;
+        if reset_show_minimize || !was_dirty {
+            self.theming.show_minimize = status.show_minimize;
+        }
         self.theming.status = Some(status);
         let invalid_colors = self.tr("theming-invalid-colors", &[]);
-        self.theme = match &snapshot {
+        self.theme = match &data.snapshot {
             Some(snapshot) => match theme::from_theming_snapshot(snapshot) {
                 Some(theme) => theme,
                 None => {
@@ -4552,20 +5176,44 @@ impl App {
             },
             None => Theme::Dark,
         };
-        self.theming.snapshot = snapshot;
-        if let Some(error) = snapshot_error {
+        self.theming.snapshot = data.snapshot;
+        if let Some(error) = data.error {
             self.theming.error = Some(error);
         }
     }
 
+    fn handle_theming_data_loaded(
+        &mut self,
+        generation: u64,
+        reset_show_minimize: bool,
+        preserve_error: bool,
+        data: ThemingData,
+    ) -> Task<Message> {
+        if generation != self.theming_data_generation {
+            return Task::none();
+        }
+        self.apply_theming_data(data, reset_show_minimize, preserve_error);
+        Task::none()
+    }
+
     fn request_theming_apply(&mut self) -> Task<Message> {
-        if self.theming.pending_apply.is_some()
-            || !self.component_available(Component::Ashell)
-            || !self
-                .theming
-                .status
-                .as_ref()
-                .is_some_and(|status| status.available)
+        if self.theming.pending_apply.is_some() {
+            return Task::none();
+        }
+        if self.is_pending_operation(Component::Ashell) {
+            self.theming.error =
+                Some("Theming apply is blocked while an Ashell apply is running.".to_owned());
+            return Task::none();
+        }
+        if !self.theming_available() {
+            self.theming.error = Some("Theming is disabled or unavailable.".to_owned());
+            return Task::none();
+        }
+        if !self
+            .theming
+            .status
+            .as_ref()
+            .is_some_and(|status| status.available)
         {
             return Task::none();
         }
@@ -4573,7 +5221,22 @@ impl App {
     }
 
     fn start_theming_apply(&mut self) -> Task<Message> {
-        if self.theming.pending_apply.is_some() {
+        if self.theming.pending_apply.is_some() || self.is_pending_operation(Component::Ashell) {
+            self.theming.error =
+                Some("Theming apply is blocked while an Ashell apply is running.".to_owned());
+            return Task::none();
+        }
+        if !self.theming_available() {
+            self.theming.error = Some("Theming is disabled or unavailable.".to_owned());
+            return Task::none();
+        }
+        if !self
+            .theming
+            .status
+            .as_ref()
+            .is_some_and(|status| status.available)
+        {
+            self.theming.error = Some(self.tr("theming-inactive", &[]));
             return Task::none();
         }
         let Some(home) = self.home.clone() else {
@@ -4624,7 +5287,7 @@ impl App {
                     .iter()
                     .filter(|result| result.outcome == ThemingOutcome::Failed)
                     .count();
-                self.refresh_theming_data();
+                let refresh = self.request_theming_refresh(failed == 0, true);
                 if failed == 0 {
                     self.theming.error = None;
                     self.theming.notice = Some(self.tr("theming-apply-success", &[]));
@@ -4637,16 +5300,17 @@ impl App {
                     self.theming.notice = None;
                 }
                 self.theming.report = Some(report);
+                refresh
             }
             Err(error) => {
-                self.refresh_theming_data();
+                let refresh = self.request_theming_refresh(false, true);
                 let message = self.tr("theming-apply-failed", &[("error", error.as_str())]);
                 self.theming.report = None;
                 self.theming.notice = None;
                 self.theming.error = Some(message);
+                refresh
             }
         }
-        Task::none()
     }
 
     fn load_editor(&self, component: Component) -> EditorState {
@@ -4772,6 +5436,32 @@ impl App {
         }
     }
 
+    fn set_validation(&mut self, component: Component, result: Result<ValidationReport, String>) {
+        let state = ValidationState { component, result };
+        self.validations.insert(component, state.clone());
+        self.validation = Some(state);
+    }
+
+    fn clear_validation(&mut self, component: Component) {
+        self.validations.remove(&component);
+        if self
+            .validation
+            .as_ref()
+            .is_some_and(|state| state.component == component)
+        {
+            self.validation = None;
+        }
+    }
+
+    fn clear_all_validations(&mut self) {
+        self.validations.clear();
+        self.validation = None;
+    }
+
+    fn validation_for(&self, component: Component) -> Option<&ValidationState> {
+        self.validations.get(&component)
+    }
+
     fn validation_failure_text(&self, failure: ValidationFailure) -> String {
         match failure {
             ValidationFailure::MissingBinary(binary) => {
@@ -4782,10 +5472,12 @@ impl App {
     }
 
     fn validation_cache_hit(&self, component: Component, draft: &[u8]) -> Option<ValidationReport> {
-        let validator = validator_identity(component, &self.detection);
+        let config_path = self.component_path(component).ok();
+        let fingerprint =
+            validation_fingerprint(component, draft, config_path.as_deref(), &self.detection);
         self.validation_cache.get(&component).and_then(|entry| {
             entry
-                .matches(component, draft, &self.detection, &validator)
+                .matches(component, draft, &self.detection, &fingerprint)
                 .then(|| entry.report.clone())
         })
     }
@@ -4795,16 +5487,17 @@ impl App {
         component: Component,
         draft: &[u8],
         detection: &Detection,
+        fingerprint: ValidationFingerprint,
         report: &ValidationReport,
     ) {
-        let validator = validator_identity(component, detection);
         self.validation_cache.insert(
             component,
             ValidationCacheEntry {
                 component,
                 draft: draft.to_vec(),
                 detection: detection.clone(),
-                validator,
+                validator: fingerprint.validator,
+                dependencies: fingerprint.dependencies,
                 report: report.clone(),
             },
         );
@@ -4830,17 +5523,11 @@ impl App {
             .get(&component)
             .and_then(|editor| editor.read_error.clone())
         {
-            self.validation = Some(ValidationState {
-                component,
-                result: Err(error),
-            });
+            self.set_validation(component, Err(error));
             return Task::none();
         }
         if let Some(error) = self.form_error(component).map(str::to_owned) {
-            self.validation = Some(ValidationState {
-                component,
-                result: Err(error),
-            });
+            self.set_validation(component, Err(error));
             return Task::none();
         }
         let draft = self
@@ -4848,10 +5535,7 @@ impl App {
             .get(&component)
             .map_or_else(Vec::new, |editor| editor.draft.clone());
         if let Some(report) = self.validation_cache_hit(component, &draft) {
-            self.validation = Some(ValidationState {
-                component,
-                result: Ok(report),
-            });
+            self.set_validation(component, Ok(report));
             return Task::none();
         }
         let detection = self.detection.clone();
@@ -4895,24 +5579,41 @@ impl App {
             draft: draft_fallback,
             detection: Box::new(detection_fallback),
             purpose: purpose_fallback,
+            fingerprint: ValidationFingerprint::default(),
+            fingerprint_stable: false,
             result: Err(ValidationFailure::Message(
                 "validation worker failed".to_owned(),
             )),
         };
         self.spawn_job(
             move || {
+                let fingerprint_before = validation_fingerprint(
+                    component,
+                    &draft_job,
+                    config_path_job.as_deref(),
+                    &detection_job,
+                );
                 let result = run_validation_job(
                     component,
                     &draft_job,
                     &detection_job,
                     config_path_job.as_deref(),
                 );
+                let fingerprint_after = validation_fingerprint(
+                    component,
+                    &draft_job,
+                    config_path_job.as_deref(),
+                    &detection_job,
+                );
+                let fingerprint_stable = fingerprint_before == fingerprint_after;
                 Message::ValidationFinished {
                     id,
                     component,
                     draft: draft_job,
                     detection: Box::new(detection_job),
                     purpose: purpose_job,
+                    fingerprint: fingerprint_before,
+                    fingerprint_stable,
                     result,
                 }
             },
@@ -4980,6 +5681,11 @@ impl App {
         awww: PathBuf,
         image: PathBuf,
     ) -> Task<Message> {
+        if !self.component_available(Component::Awww) {
+            self.awww_notice = None;
+            self.awww_error = Some(self.tr("awww-not-found", &[]));
+            return Task::none();
+        }
         self.pending_operations.insert(
             component,
             PendingOperation {
@@ -5017,8 +5723,13 @@ impl App {
         draft: Vec<u8>,
         detection: Detection,
         purpose: ValidationPurpose,
-        result: Result<ValidationReport, ValidationFailure>,
+        completion: ValidationCompletion,
     ) -> Task<Message> {
+        let ValidationCompletion {
+            result,
+            fingerprint,
+            fingerprint_stable,
+        } = completion;
         let Some(pending) = self.pending_operations.get(&component) else {
             return Task::none();
         };
@@ -5036,33 +5747,27 @@ impl App {
                 let current_matches = draft_matches && form_error.is_none();
                 match result {
                     Ok(report) => {
-                        if form_error.is_none() {
-                            self.store_validation_result(component, &draft, &detection, &report);
+                        if form_error.is_none() && fingerprint_stable {
+                            self.store_validation_result(
+                                component,
+                                &draft,
+                                &detection,
+                                fingerprint,
+                                &report,
+                            );
                         }
                         if let Some(error) = form_error {
-                            self.validation = Some(ValidationState {
-                                component,
-                                result: Err(error),
-                            });
+                            self.set_validation(component, Err(error));
                         } else if current_matches {
-                            self.validation = Some(ValidationState {
-                                component,
-                                result: Ok(report),
-                            });
+                            self.set_validation(component, Ok(report));
                         }
                     }
                     Err(failure) => {
                         let error = self.validation_failure_text(failure);
                         if let Some(form_error) = form_error {
-                            self.validation = Some(ValidationState {
-                                component,
-                                result: Err(form_error),
-                            });
+                            self.set_validation(component, Err(form_error));
                         } else if current_matches {
-                            self.validation = Some(ValidationState {
-                                component,
-                                result: Err(error),
-                            });
+                            self.set_validation(component, Err(error));
                         }
                     }
                 }
@@ -5077,7 +5782,15 @@ impl App {
                 let draft_matches = self.editor_draft_matches(component, &draft);
                 match result {
                     Ok(report) => {
-                        self.store_validation_result(component, &draft, &detection, &report);
+                        if fingerprint_stable && form_error.is_none() {
+                            self.store_validation_result(
+                                component,
+                                &draft,
+                                &detection,
+                                fingerprint,
+                                &report,
+                            );
+                        }
                         if !draft_matches {
                             self.pending_operations.remove(&component);
                             self.restore_request_after_abandon(component, context.request, None);
@@ -5085,20 +5798,14 @@ impl App {
                         }
                         if !report.is_valid() {
                             self.pending_operations.remove(&component);
-                            self.validation = Some(ValidationState {
-                                component,
-                                result: Ok(report),
-                            });
+                            self.set_validation(component, Ok(report));
                             let message = self.validation_error(component);
                             self.handle_apply_request_failure(component, context.request, message);
                             return Task::none();
                         }
                         if let Some(error) = form_error {
                             self.pending_operations.remove(&component);
-                            self.validation = Some(ValidationState {
-                                component,
-                                result: Err(error.clone()),
-                            });
+                            self.set_validation(component, Err(error.clone()));
                             self.restore_request_after_abandon(
                                 component,
                                 context.request,
@@ -5118,11 +5825,7 @@ impl App {
                             return Task::none();
                         }
                         let error = self.validation_failure_text(failure);
-                        self.validation = Some(ValidationState {
-                            component,
-                            result: Err(error.clone()),
-                        });
-                        self.set_read_error(component, error.clone());
+                        self.set_validation(component, Err(error.clone()));
                         self.handle_apply_request_failure(component, context.request, Some(error));
                         Task::none()
                     }
@@ -5150,27 +5853,30 @@ impl App {
         match result {
             ApplyJobResult::Applied(outcome) => {
                 self.finish_apply(component, draft, report, outcome);
-                if component == Component::Ashell {
-                    self.refresh_theming_data();
-                }
-                match context.request {
+                let refresh = if component == Component::Ashell {
+                    self.request_theming_refresh(false, false)
+                } else {
+                    Task::none()
+                };
+                let follow = match context.request {
                     ApplyRequest::AwwwApply { awww, image } => {
-                        self.pending_awww = None;
+                        self.clear_pending_awww();
                         self.begin_awww_runtime(id, component, true, awww, image)
                     }
                     ApplyRequest::AwwwConfirm { awww, image } => {
-                        self.pending_awww = None;
+                        self.clear_pending_awww();
                         self.begin_awww_runtime(id, component, true, awww, image)
                     }
                     ApplyRequest::AwwwRemove => {
-                        self.pending_awww = None;
+                        self.clear_pending_awww();
                         self.awww_notice = Some(self.tr("awww-removed", &[]));
                         Task::none()
                     }
                     ApplyRequest::RaffiAddon { .. }
                     | ApplyRequest::User
                     | ApplyRequest::Overwrite => Task::none(),
-                }
+                };
+                Task::batch([refresh, follow])
             }
             ApplyJobResult::ExternalChange => {
                 match context.request {
@@ -5185,18 +5891,14 @@ impl App {
                     | ApplyRequest::User
                     | ApplyRequest::Overwrite => {
                         if component == Component::Niri {
-                            self.pending_awww = None;
+                            self.clear_pending_awww();
                         }
                     }
                 }
                 self.open_confirm(ConfirmKind::Overwrite(component))
             }
             ApplyJobResult::Failed(error) => {
-                self.validation = Some(ValidationState {
-                    component,
-                    result: Err(error.clone()),
-                });
-                self.set_read_error(component, error.clone());
+                self.set_validation(component, Err(error.clone()));
                 self.handle_apply_request_failure(component, context.request, Some(error));
                 Task::none()
             }
@@ -5267,7 +5969,7 @@ impl App {
             ApplyRequest::AwwwApply { .. }
             | ApplyRequest::AwwwRemove
             | ApplyRequest::AwwwConfirm { .. } => {
-                self.pending_awww = None;
+                self.clear_pending_awww();
                 self.awww_notice = None;
                 let error = message.unwrap_or_else(|| self.tr("awww-persist-failed", &[]));
                 self.awww_error = Some(error);
@@ -5334,13 +6036,43 @@ impl App {
     ) -> Task<Message> {
         self.flush_component_draft(component);
         if component == Component::Niri && !request.requires_apply() {
-            self.pending_awww = None;
+            self.clear_pending_awww();
         }
         if self.is_pending_operation(component) {
             self.restore_request_after_abandon(component, request, None);
             return Task::none();
         }
+        let request_component_available = self.component_available(component)
+            && match &request {
+                ApplyRequest::AwwwApply { .. }
+                | ApplyRequest::AwwwRemove
+                | ApplyRequest::AwwwConfirm { .. } => self.component_available(Component::Awww),
+                ApplyRequest::RaffiAddon { .. } | ApplyRequest::User | ApplyRequest::Overwrite => {
+                    true
+                }
+            };
+        if !request_component_available {
+            let error = "Component is disabled or unavailable.".to_owned();
+            self.set_validation(component, Err(error.clone()));
+            self.handle_apply_request_failure(component, request, Some(error));
+            return Task::none();
+        }
+        if component == Component::Ashell && self.theming.pending_apply.is_some() {
+            let error = "Ashell apply is blocked while theming apply is running.".to_owned();
+            self.set_validation(component, Err(error.clone()));
+            self.handle_apply_request_failure(component, request, Some(error));
+            return Task::none();
+        }
         self.ensure_editor(component);
+        if let Some(error) = self
+            .editors
+            .get(&component)
+            .and_then(|editor| editor.read_error.clone())
+        {
+            self.set_validation(component, Err(error.clone()));
+            self.handle_apply_request_failure(component, request, Some(error));
+            return Task::none();
+        }
         if let Some(error) = self.form_error(component).map(str::to_owned) {
             self.handle_apply_request_failure(component, request, Some(error));
             return Task::none();
@@ -5355,8 +6087,8 @@ impl App {
         let path = match self.component_path(component) {
             Ok(path) => path,
             Err(error) => {
-                self.set_read_error(component, error);
-                self.handle_apply_request_failure(component, request, None);
+                self.set_validation(component, Err(error.clone()));
+                self.handle_apply_request_failure(component, request, Some(error));
                 return Task::none();
             }
         };
@@ -5364,10 +6096,7 @@ impl App {
         let draft = editor.draft.clone();
         if let Some(report) = self.validation_cache_hit(component, &draft) {
             if !report.is_valid() {
-                self.validation = Some(ValidationState {
-                    component,
-                    result: Ok(report),
-                });
+                self.set_validation(component, Ok(report));
                 let message = self.validation_error(component);
                 self.handle_apply_request_failure(component, request, message);
                 return Task::none();
@@ -5406,10 +6135,7 @@ impl App {
     }
 
     fn validation_error(&self, component: Component) -> Option<String> {
-        let state = self
-            .validation
-            .as_ref()
-            .filter(|state| state.component == component)?;
+        let state = self.validation_for(component)?;
         match &state.result {
             Ok(report) if !report.is_valid() => {
                 let details = if report.stderr.trim().is_empty() {
@@ -5463,10 +6189,7 @@ impl App {
             editor.notice = Some(format!("{success} {note}"));
         }
         if current_matches {
-            self.validation = Some(ValidationState {
-                component,
-                result: Ok(report),
-            });
+            self.set_validation(component, Ok(report));
             self.rebuild_component_form(component);
         }
         current_matches
@@ -5502,6 +6225,9 @@ impl App {
                         values,
                         render_cache,
                         error: None,
+                        raw: BTreeMap::new(),
+                        raw_dirty: BTreeSet::new(),
+                        raw_error: false,
                     }
                 }
                 Err(error) => {
@@ -5513,6 +6239,9 @@ impl App {
                         values,
                         render_cache,
                         error: Some(error.to_string()),
+                        raw: BTreeMap::new(),
+                        raw_dirty: BTreeSet::new(),
+                        raw_error: false,
                     }
                 }
             },
@@ -5525,6 +6254,9 @@ impl App {
                     values,
                     render_cache,
                     error: Some(error.to_string()),
+                    raw: BTreeMap::new(),
+                    raw_dirty: BTreeSet::new(),
+                    raw_error: false,
                 }
             }
         };
@@ -5542,27 +6274,39 @@ impl App {
         let source = String::from_utf8(editor.draft.clone());
         let form = match source {
             Ok(source) => match NiriConfig::parse(source) {
-                Ok(baseline) => NiriForm {
-                    values: baseline.values().clone(),
-                    baseline,
-                    error: None,
-                },
-                Err(error) => NiriForm {
-                    baseline: NiriConfig::parse("").expect("empty config parses"),
-                    values: NiriValues::default(),
-                    error: Some(error.to_string()),
-                },
+                Ok(baseline) => {
+                    let values = baseline.values().clone();
+                    NiriForm::new(baseline, values, None)
+                }
+                Err(error) => NiriForm::new(
+                    NiriConfig::parse("").expect("empty config parses"),
+                    NiriValues::default(),
+                    Some(error.to_string()),
+                ),
             },
-            Err(error) => NiriForm {
-                baseline: NiriConfig::parse("").expect("empty config parses"),
-                values: NiriValues::default(),
-                error: Some(error.to_string()),
-            },
+            Err(error) => NiriForm::new(
+                NiriConfig::parse("").expect("empty config parses"),
+                NiriValues::default(),
+                Some(error.to_string()),
+            ),
         };
         self.niri_form = Some(form);
     }
 
     fn update_niri_text(&mut self, field: NiriField, value: &str) {
+        if field.options().is_some() {
+            self.apply_niri_text_now(field, value);
+            return;
+        }
+        if let Some(form) = &mut self.niri_form {
+            let key = niri_raw_key(field);
+            form.raw_main.insert(key.clone(), (field, value.to_owned()));
+            form.raw_dirty_main.insert(key);
+            self.mark_draft_render_pending(Component::Niri);
+        }
+    }
+
+    fn apply_niri_text_now(&mut self, field: NiriField, value: &str) {
         let Some(form) = &mut self.niri_form else {
             return;
         };
@@ -6302,7 +7046,12 @@ impl App {
             NiriField::ClipboardDisablePrimary => {
                 values.clipboard_disable_primary = Some(value);
             }
-            NiriField::XwaylandOff => values.xwayland_satellite_off = Some(value),
+            NiriField::XwaylandOff => {
+                values.xwayland_satellite_off = Some(value);
+                if value {
+                    values.xwayland_satellite_on = None;
+                }
+            }
             NiriField::InputDisablePowerKey => values.input_disable_power_key = Some(value),
             NiriField::InputWorkspaceBackAndForth => {
                 values.input_workspace_back_and_forth = Some(value);
@@ -6401,7 +7150,12 @@ impl App {
             NiriField::WarpMouseToFocus => values.input_warp_mouse_to_focus = Some(value),
             NiriField::CursorHideWhenTyping => values.cursor_hide_when_typing = Some(value),
             NiriField::HotkeyHideNotBound => values.hotkey_overlay_hide_not_bound = Some(value),
-            NiriField::XwaylandOn => values.xwayland_satellite_on = Some(value),
+            NiriField::XwaylandOn => {
+                values.xwayland_satellite_on = Some(value);
+                if value {
+                    values.xwayland_satellite_off = None;
+                }
+            }
             NiriField::OverviewShadowOn => {
                 values
                     .overview_workspace_shadow
@@ -6426,21 +7180,149 @@ impl App {
     }
 
     fn render_niri_draft(&mut self) {
-        if self.niri_form.is_none() {
+        if self.in_raw_commit {
             return;
         }
-        if self
-            .niri_form
-            .as_ref()
-            .is_some_and(|form| form.error.is_some())
+        let Some(form) = &mut self.niri_form else {
+            return;
+        };
+        if !form.raw_error {
+            form.error = None;
+        }
+        self.mark_draft_render_pending(Component::Niri);
+    }
+
+    fn commit_niri_raw(&mut self) {
+        let (
+            main,
+            spawn,
+            bind_actions,
+            window_rules,
+            layer_rules,
+            outputs,
+            output_layouts,
+            workspace_layouts,
+        ) = {
+            let Some(form) = self.niri_form.as_mut() else {
+                return;
+            };
+            form.error = None;
+            form.raw_error = false;
+            form.raw_dirty_main.clear();
+            form.raw_dirty_spawn.clear();
+            form.raw_dirty_bind_actions.clear();
+            form.raw_dirty_window_rules.clear();
+            form.raw_dirty_layer_rules.clear();
+            form.raw_dirty_outputs.clear();
+            form.raw_dirty_output_layouts.clear();
+            form.raw_dirty_workspace_layouts.clear();
+            (
+                form.raw_main.values().cloned().collect::<Vec<_>>(),
+                form.raw_spawn
+                    .iter()
+                    .map(|(index, value)| (*index, value.clone()))
+                    .collect::<Vec<_>>(),
+                form.raw_bind_actions
+                    .iter()
+                    .map(|(index, value)| (*index, value.clone()))
+                    .collect::<Vec<_>>(),
+                form.raw_window_rules
+                    .iter()
+                    .map(|(key, value)| (*key, value.clone()))
+                    .collect::<Vec<_>>(),
+                form.raw_layer_rules
+                    .iter()
+                    .map(|(key, value)| (*key, value.clone()))
+                    .collect::<Vec<_>>(),
+                form.raw_outputs
+                    .iter()
+                    .map(|(key, value)| (*key, value.clone()))
+                    .collect::<Vec<_>>(),
+                form.raw_output_layouts
+                    .iter()
+                    .map(|(key, value)| (*key, value.clone()))
+                    .collect::<Vec<_>>(),
+                form.raw_workspace_layouts
+                    .iter()
+                    .map(|(key, value)| (*key, value.clone()))
+                    .collect::<Vec<_>>(),
+            )
+        };
+        self.in_raw_commit = true;
+        let mut first_error = None;
+        for (field, value) in main {
+            if let Some(form) = &mut self.niri_form {
+                form.error = None;
+            }
+            self.apply_niri_text_now(field, &value);
+            self.record_niri_raw_error(&mut first_error);
+        }
+        for (index, value) in spawn {
+            if let Some(form) = &mut self.niri_form {
+                form.error = None;
+            }
+            self.apply_niri_spawn_now(index, &value);
+            self.record_niri_raw_error(&mut first_error);
+        }
+        for (index, value) in bind_actions {
+            if let Some(form) = &mut self.niri_form {
+                form.error = None;
+            }
+            self.apply_niri_bind_actions_now(index, &value);
+            self.record_niri_raw_error(&mut first_error);
+        }
+        for ((index, field), value) in window_rules {
+            if let Some(form) = &mut self.niri_form {
+                form.error = None;
+            }
+            self.apply_niri_window_rule_text_now(index, field, &value);
+            self.record_niri_raw_error(&mut first_error);
+        }
+        for ((index, field), value) in layer_rules {
+            if let Some(form) = &mut self.niri_form {
+                form.error = None;
+            }
+            self.apply_niri_layer_rule_text_now(index, field, &value);
+            self.record_niri_raw_error(&mut first_error);
+        }
+        for ((index, field), value) in outputs {
+            if let Some(form) = &mut self.niri_form {
+                form.error = None;
+            }
+            self.apply_niri_output_now(index, field, &value);
+            self.record_niri_raw_error(&mut first_error);
+        }
+        for ((index, field), value) in output_layouts {
+            if let Some(form) = &mut self.niri_form {
+                form.error = None;
+            }
+            self.apply_niri_output_layout_text_now(index, field, &value);
+            self.record_niri_raw_error(&mut first_error);
+        }
+        for ((index, field), value) in workspace_layouts {
+            if let Some(form) = &mut self.niri_form {
+                form.error = None;
+            }
+            self.apply_niri_workspace_layout_text_now(index, field, &value);
+            self.record_niri_raw_error(&mut first_error);
+        }
+        self.in_raw_commit = false;
+        if let Some(form) = &mut self.niri_form {
+            form.error = first_error;
+            form.raw_error = form.error.is_some();
+        }
+    }
+
+    fn record_niri_raw_error(&mut self, first_error: &mut Option<String>) {
+        if first_error.is_none()
+            && let Some(error) = self.niri_form.as_ref().and_then(|form| form.error.clone())
         {
-            self.flush_niri_draft(true);
-        } else {
-            self.mark_draft_render_pending(Component::Niri);
+            *first_error = Some(error);
         }
     }
 
     fn flush_niri_draft(&mut self, clear_error: bool) {
+        self.commit_niri_raw();
         self.draft_render_pending.remove(&Component::Niri);
         self.validation_cache.remove(&Component::Niri);
         *self.draft_render_count.entry(Component::Niri).or_default() += 1;
@@ -6454,6 +7336,7 @@ impl App {
             Ok(draft) => {
                 if let Some(form) = &mut self.niri_form
                     && clear_error
+                    && !form.raw_error
                 {
                     form.error = None;
                 }
@@ -6466,6 +7349,7 @@ impl App {
             Err(error) => {
                 if let Some(form) = &mut self.niri_form {
                     form.error = Some(error.to_string());
+                    form.raw_error = form.has_raw_entries();
                 }
             }
         }
@@ -6488,6 +7372,9 @@ impl App {
                         values,
                         render_cache,
                         error: None,
+                        raw: BTreeMap::new(),
+                        raw_dirty: BTreeSet::new(),
+                        raw_error: false,
                     }
                 }
                 Err(error) => {
@@ -6500,6 +7387,9 @@ impl App {
                         values,
                         render_cache,
                         error: Some(error.to_string()),
+                        raw: BTreeMap::new(),
+                        raw_dirty: BTreeSet::new(),
+                        raw_error: false,
                     }
                 }
             },
@@ -6513,6 +7403,9 @@ impl App {
                     values,
                     render_cache,
                     error: Some(error.to_string()),
+                    raw: BTreeMap::new(),
+                    raw_dirty: BTreeSet::new(),
+                    raw_error: false,
                 }
             }
         };
@@ -6521,6 +7414,15 @@ impl App {
     }
 
     fn update_greetd_text(&mut self, field: GreetdField, value: &str) {
+        if let Some(form) = &mut self.greetd_form {
+            let key = greetd_raw_key(field);
+            form.raw.insert(key.clone(), (field, value.to_owned()));
+            form.raw_dirty.insert(key);
+            self.mark_draft_render_pending(Component::Greetd);
+        }
+    }
+
+    fn apply_greetd_text_now(&mut self, field: GreetdField, value: &str) {
         let Some(form) = &mut self.greetd_form else {
             return;
         };
@@ -6609,21 +7511,53 @@ impl App {
     }
 
     fn render_greetd_draft(&mut self) {
-        if self.greetd_form.is_none() {
+        if self.in_raw_commit {
             return;
         }
-        if self
-            .greetd_form
-            .as_ref()
-            .is_some_and(|form| form.error.is_some())
-        {
-            self.flush_greetd_draft(true);
-        } else {
-            self.mark_draft_render_pending(Component::Greetd);
+        let Some(form) = &mut self.greetd_form else {
+            return;
+        };
+        if !form.raw_error {
+            form.error = None;
+        }
+        self.mark_draft_render_pending(Component::Greetd);
+    }
+
+    fn commit_greetd_raw(&mut self) {
+        let entries: Vec<(GreetdField, String)> = {
+            let Some(form) = self.greetd_form.as_mut() else {
+                return;
+            };
+            form.error = None;
+            form.raw_error = false;
+            form.raw_dirty.clear();
+            form.raw.values().cloned().collect()
+        };
+        self.in_raw_commit = true;
+        let mut first_error = None;
+        for (field, value) in entries {
+            if let Some(form) = &mut self.greetd_form {
+                form.error = None;
+            }
+            self.apply_greetd_text_now(field, &value);
+            if first_error.is_none()
+                && let Some(error) = self
+                    .greetd_form
+                    .as_ref()
+                    .and_then(|form| form.error.clone())
+            {
+                first_error = Some(error);
+            }
+        }
+        self.in_raw_commit = false;
+        if let Some(form) = &mut self.greetd_form {
+            form.error = first_error;
+            form.raw_error = form.error.is_some();
         }
     }
 
     fn flush_greetd_draft(&mut self, clear_error: bool) {
+        self.commit_greetd_raw();
         self.draft_render_pending.remove(&Component::Greetd);
         self.validation_cache.remove(&Component::Greetd);
         *self
@@ -6646,6 +7580,7 @@ impl App {
             Ok(draft) => {
                 if let Some(form) = &mut self.greetd_form
                     && clear_error
+                    && !form.raw_error
                 {
                     form.error = None;
                 }
@@ -6658,6 +7593,7 @@ impl App {
             Err(error) => {
                 if let Some(form) = &mut self.greetd_form {
                     form.error = Some(error.to_string());
+                    form.raw_error = !form.raw.is_empty();
                 }
             }
         }
@@ -6697,6 +7633,9 @@ impl App {
             env_rows,
             render_cache,
             error,
+            raw: BTreeMap::new(),
+            raw_dirty: BTreeSet::new(),
+            raw_error: false,
         });
         *self
             .form_cache_builds
@@ -6705,6 +7644,25 @@ impl App {
     }
 
     fn update_regreet_text(&mut self, field: RegreetField, value: &str) {
+        if matches!(
+            field,
+            RegreetField::BackgroundFit
+                | RegreetField::ClockJustification
+                | RegreetField::ClockValign
+                | RegreetField::ClockHalign
+        ) {
+            self.apply_regreet_text_now(field, value);
+            return;
+        }
+        if let Some(form) = &mut self.regreet_form {
+            let key = regreet_raw_key(field);
+            form.raw.insert(key.clone(), (field, value.to_owned()));
+            form.raw_dirty.insert(key);
+            self.mark_draft_render_pending(Component::Regreet);
+        }
+    }
+
+    fn apply_regreet_text_now(&mut self, field: RegreetField, value: &str) {
         let Some(form) = &mut self.regreet_form else {
             return;
         };
@@ -6884,21 +7842,53 @@ impl App {
     }
 
     fn render_regreet_draft(&mut self) {
-        if self.regreet_form.is_none() {
+        if self.in_raw_commit {
             return;
         }
-        if self
-            .regreet_form
-            .as_ref()
-            .is_some_and(|form| form.error.is_some())
-        {
-            self.flush_regreet_draft(true);
-        } else {
-            self.mark_draft_render_pending(Component::Regreet);
+        let Some(form) = &mut self.regreet_form else {
+            return;
+        };
+        if !form.raw_error {
+            form.error = None;
+        }
+        self.mark_draft_render_pending(Component::Regreet);
+    }
+
+    fn commit_regreet_raw(&mut self) {
+        let entries: Vec<(RegreetField, String)> = {
+            let Some(form) = self.regreet_form.as_mut() else {
+                return;
+            };
+            form.error = None;
+            form.raw_error = false;
+            form.raw_dirty.clear();
+            form.raw.values().cloned().collect()
+        };
+        self.in_raw_commit = true;
+        let mut first_error = None;
+        for (field, value) in entries {
+            if let Some(form) = &mut self.regreet_form {
+                form.error = None;
+            }
+            self.apply_regreet_text_now(field, &value);
+            if first_error.is_none()
+                && let Some(error) = self
+                    .regreet_form
+                    .as_ref()
+                    .and_then(|form| form.error.clone())
+            {
+                first_error = Some(error);
+            }
+        }
+        self.in_raw_commit = false;
+        if let Some(form) = &mut self.regreet_form {
+            form.error = first_error;
+            form.raw_error = form.error.is_some();
         }
     }
 
     fn flush_regreet_draft(&mut self, clear_error: bool) {
+        self.commit_regreet_raw();
         self.draft_render_pending.remove(&Component::Regreet);
         self.validation_cache.remove(&Component::Regreet);
         *self
@@ -6930,6 +7920,7 @@ impl App {
             Ok(draft) => {
                 if let Some(form) = &mut self.regreet_form
                     && clear_error
+                    && !form.raw_error
                 {
                     form.error = None;
                 }
@@ -6942,6 +7933,7 @@ impl App {
             Err(error) => {
                 if let Some(form) = &mut self.regreet_form {
                     form.error = Some(error.to_string());
+                    form.raw_error = !form.raw.is_empty();
                 }
             }
         }
@@ -6976,6 +7968,7 @@ impl App {
             json,
             render_cache,
             error,
+            json_dirty: false,
         });
         *self.form_cache_builds.entry(Component::Veila).or_default() += 1;
     }
@@ -6991,6 +7984,7 @@ impl App {
             values,
             error,
             json,
+            json_dirty,
             ..
         } = form;
         let option = (!value.is_empty()).then(|| value.to_owned());
@@ -7144,6 +8138,7 @@ impl App {
             _ => {}
         }
         mirror_veila_text_json(field, values, json);
+        *json_dirty = false;
         self.render_veila_draft();
     }
 
@@ -7229,8 +8224,14 @@ impl App {
             }
             _ => {}
         }
-        let VeilaForm { values, json, .. } = form;
+        let VeilaForm {
+            values,
+            json,
+            json_dirty,
+            ..
+        } = form;
         mirror_veila_bool_json(field, values, json);
+        *json_dirty = false;
         self.render_veila_draft();
     }
 
@@ -7361,6 +8362,7 @@ impl App {
     fn set_veila_path_value(&mut self, path: &'static str, value: Option<JsonValue>) {
         if let Some(form) = &mut self.veila_form {
             let _ = json_set_static(&mut form.json, path, value);
+            form.json_dirty = true;
         }
         self.render_veila_draft();
     }
@@ -7374,6 +8376,7 @@ impl App {
     ) {
         if let Some(form) = &mut self.veila_form {
             let _ = json_set_row_static(&mut form.json, base, index, field_name, value);
+            form.json_dirty = true;
         }
         self.render_veila_draft();
     }
@@ -7397,6 +8400,7 @@ impl App {
         };
         if let Some(form) = &mut self.veila_form {
             form.values = updated;
+            form.json_dirty = false;
         }
         self.render_veila_draft();
     }
@@ -7420,18 +8424,11 @@ impl App {
     }
 
     fn render_veila_draft(&mut self) {
-        if self.veila_form.is_none() {
+        let Some(form) = &mut self.veila_form else {
             return;
-        }
-        if self
-            .veila_form
-            .as_ref()
-            .is_some_and(|form| form.error.is_some())
-        {
-            self.flush_veila_draft(true);
-        } else {
-            self.mark_draft_render_pending(Component::Veila);
-        }
+        };
+        form.error = None;
+        self.mark_draft_render_pending(Component::Veila);
     }
 
     fn flush_veila_draft(&mut self, clear_error: bool) {
@@ -7442,11 +8439,16 @@ impl App {
             let Some(form) = &mut self.veila_form else {
                 return;
             };
-            match serde_json::from_value::<VeilaValues>(form.json.clone()) {
-                Ok(values) => form.values = values,
-                Err(error) => {
-                    form.error = Some(format!("invalid Veila value: {error}"));
-                    return;
+            if form.json_dirty {
+                match serde_json::from_value::<VeilaValues>(form.json.clone()) {
+                    Ok(values) => {
+                        form.values = values;
+                        form.json_dirty = false;
+                    }
+                    Err(error) => {
+                        form.error = Some(format!("invalid Veila value: {error}"));
+                        return;
+                    }
                 }
             }
             let VeilaForm {
@@ -7948,17 +8950,14 @@ impl App {
     }
 
     fn render_stasis_draft(&mut self) {
-        let Some(form) = &self.stasis_form else {
+        let Some(form) = &mut self.stasis_form else {
             return;
         };
         if form.baseline.is_none() {
             return;
         }
-        if form.error.is_some() {
-            self.flush_stasis_draft(true);
-        } else {
-            self.mark_draft_render_pending(Component::Stasis);
-        }
+        form.error = None;
+        self.mark_draft_render_pending(Component::Stasis);
     }
 
     fn flush_stasis_draft(&mut self, clear_error: bool) {
@@ -8270,18 +9269,11 @@ impl App {
     }
 
     fn render_raffi_draft(&mut self) {
-        if self.raffi_form.is_none() {
+        let Some(form) = &mut self.raffi_form else {
             return;
-        }
-        if self
-            .raffi_form
-            .as_ref()
-            .is_some_and(|form| form.error.is_some())
-        {
-            self.flush_raffi_draft(true);
-        } else {
-            self.mark_draft_render_pending(Component::Raffi);
-        }
+        };
+        form.error = None;
+        self.mark_draft_render_pending(Component::Raffi);
     }
 
     fn flush_raffi_draft(&mut self, clear_error: bool) {
@@ -8327,23 +9319,69 @@ impl App {
                 self.awww_path = image;
             }
         }
-        if self.awww_entries.is_empty() {
-            let start = Path::new(&self.awww_path)
-                .parent()
-                .filter(|parent| parent.is_dir())
-                .map(Path::to_path_buf)
-                .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
-                .unwrap_or_else(|| PathBuf::from("/"));
-            self.awww_enter(start);
+    }
+
+    fn next_picker_generation(&mut self) -> u64 {
+        self.awww_scan_generation = self.awww_scan_generation.wrapping_add(1);
+        self.awww_scan_generation
+    }
+
+    fn spawn_picker_scan(
+        &mut self,
+        generation: u64,
+        start: impl FnOnce() -> PathBuf + Send + 'static,
+    ) -> Task<Message> {
+        let failed = move || Message::AwwwPickerScanned {
+            generation,
+            directory: None,
+            entries: Vec::new(),
+            dirs: BTreeSet::new(),
+        };
+        let fallback = failed();
+        self.spawn_job(
+            move || match scan_awww_directory(start()) {
+                Some((directory, entries, dirs)) => Message::AwwwPickerScanned {
+                    generation,
+                    directory: Some(directory),
+                    entries,
+                    dirs,
+                },
+                None => failed(),
+            },
+            fallback,
+        )
+    }
+
+    fn new_picker_state(&mut self, target: PickerTarget) -> PickerState {
+        let generation = self.next_picker_generation();
+        PickerState {
+            target,
+            dir: PathBuf::from("/"),
+            entries: Vec::new(),
+            dirs: BTreeSet::new(),
+            generation,
         }
     }
 
+    fn register_picker_window(&mut self, id: window::Id) {
+        let state = if let Some(state) = self.awww_pending_pickers.pop_front() {
+            state
+        } else {
+            self.new_picker_state(PickerTarget::Wallpaper)
+        };
+        self.awww_pickers.insert(id, state);
+        self.awww_picker = Some(id);
+    }
+
     fn awww_open_picker(&mut self) -> Task<Message> {
-        if self.awww_entries.is_empty() {
-            self.open_awww();
-        }
-        self.awww_picker_session = false;
-        Self::open_child(WindowKind::AwwwPicker, (540.0, 600.0))
+        let state = self.new_picker_state(PickerTarget::Wallpaper);
+        let generation = state.generation;
+        self.awww_pending_pickers.push_back(state);
+        let raw = self.awww_path.clone();
+        let scan =
+            self.spawn_picker_scan(generation, move || wallpaper_picker_start_directory(&raw));
+        let open = Self::open_child(WindowKind::AwwwPicker, (540.0, 600.0));
+        Task::batch([scan, open])
     }
 
     fn open_awww_session(&mut self) {
@@ -8353,59 +9391,135 @@ impl App {
     }
 
     fn awww_session_open_picker(&mut self) -> Task<Message> {
-        self.awww_entries.clear();
-        let start = Path::new(&self.awww_session_path)
-            .parent()
-            .filter(|parent| parent.is_dir())
-            .map(Path::to_path_buf)
-            .or_else(|| self.home.clone().filter(|home| home.is_dir()))
-            .unwrap_or_else(|| PathBuf::from("/"));
-        self.awww_enter(start);
         self.awww_session_error = None;
-        self.awww_picker_session = true;
-        Self::open_child(WindowKind::AwwwPicker, (540.0, 600.0))
+        let state = self.new_picker_state(PickerTarget::Session);
+        let generation = state.generation;
+        self.awww_pending_pickers.push_back(state);
+        let raw = self.awww_session_path.clone();
+        let home = self.home.clone();
+        let scan = self.spawn_picker_scan(generation, move || {
+            session_picker_start_directory(&raw, home)
+        });
+        let open = Self::open_child(WindowKind::AwwwPicker, (540.0, 600.0));
+        Task::batch([scan, open])
     }
 
-    fn awww_enter(&mut self, directory: PathBuf) {
-        let directory = directory.canonicalize().unwrap_or(directory);
-        let Ok(read_dir) = std::fs::read_dir(&directory) else {
+    fn awww_enter(&mut self, directory: PathBuf) -> Task<Message> {
+        let generation = self.next_picker_generation();
+        if let Some(id) = self.awww_picker
+            && let Some(state) = self.awww_pickers.get_mut(&id)
+        {
+            state.generation = generation;
+        } else if let Some(state) = self.awww_pending_pickers.back_mut() {
+            state.generation = generation;
+        } else {
+            self.awww_pending_pickers.push_back(PickerState {
+                target: PickerTarget::Wallpaper,
+                dir: PathBuf::from("/"),
+                entries: Vec::new(),
+                dirs: BTreeSet::new(),
+                generation,
+            });
+        }
+        self.spawn_picker_scan(generation, move || directory)
+    }
+
+    fn awww_enter_for_target_target(
+        &mut self,
+        id: Option<window::Id>,
+        directory: PathBuf,
+    ) -> Task<Message> {
+        let generation = self.next_picker_generation();
+        if let Some(id) = id {
+            let Some(state) = self.awww_pickers.get_mut(&id) else {
+                return Task::none();
+            };
+            state.generation = generation;
+        } else if let Some(state) = self.awww_pending_pickers.back_mut() {
+            state.generation = generation;
+        } else {
+            return Task::none();
+        }
+        self.spawn_picker_scan(generation, move || directory)
+    }
+
+    fn awww_picker_enter(&mut self, id: window::Id, directory: PathBuf) -> Task<Message> {
+        self.awww_enter_for_target_target(Some(id), directory)
+    }
+
+    fn handle_picker_scanned(
+        &mut self,
+        generation: u64,
+        directory: Option<PathBuf>,
+        entries: Vec<PathBuf>,
+        dirs: BTreeSet<PathBuf>,
+    ) {
+        let Some(directory) = directory else {
             return;
         };
-        let mut entries: Vec<PathBuf> = read_dir
-            .filter_map(Result::ok)
-            .map(|entry| entry.path())
-            .filter(|path| path.is_dir() || is_image_path(path))
-            .collect();
-        entries.sort_by(|left, right| {
-            let left_dir = left.is_dir();
-            let right_dir = right.is_dir();
-            right_dir
-                .cmp(&left_dir)
-                .then_with(|| left.file_name().cmp(&right.file_name()))
-        });
-        entries.truncate(400);
-        self.awww_dir = directory;
-        self.awww_entries = entries;
+        let mut matched = false;
+        for state in self.awww_pickers.values_mut() {
+            if state.generation == generation {
+                state.dir = directory.clone();
+                state.entries = entries.clone();
+                state.dirs = dirs.clone();
+                matched = true;
+                break;
+            }
+        }
+        if !matched {
+            for state in &mut self.awww_pending_pickers {
+                if state.generation == generation {
+                    state.dir = directory;
+                    state.entries = entries;
+                    state.dirs = dirs;
+                    break;
+                }
+            }
+        }
     }
 
-    fn awww_pick(&mut self, path: PathBuf) -> Task<Message> {
-        if self.awww_picker_session {
+    fn finish_picker_pick(&mut self, target: PickerTarget, path: PathBuf) {
+        if target == PickerTarget::Session {
             self.awww_session_path = path.display().to_string();
             self.awww_session_error = None;
         } else {
             self.awww_path = path.display().to_string();
             self.awww_error = None;
         }
-        self.awww_picker_session = false;
-        match self.awww_picker {
-            Some(id) => window::close(id),
-            None => Task::none(),
+    }
+
+    fn awww_pick(&mut self, path: PathBuf) -> Task<Message> {
+        let Some(id) = self.awww_picker else {
+            let target = self
+                .awww_pending_pickers
+                .pop_front()
+                .map_or(PickerTarget::Wallpaper, |state| state.target);
+            self.finish_picker_pick(target, path);
+            return Task::none();
+        };
+        let target = self
+            .awww_pickers
+            .remove(&id)
+            .map_or(PickerTarget::Wallpaper, |state| state.target);
+        self.awww_picker = self.awww_pickers.keys().next_back().copied();
+        self.finish_picker_pick(target, path);
+        window::close(id)
+    }
+
+    fn awww_picker_pick(&mut self, id: window::Id, path: PathBuf) -> Task<Message> {
+        let Some(state) = self.awww_pickers.remove(&id) else {
+            return window::close(id);
+        };
+        if self.awww_picker == Some(id) {
+            self.awww_picker = self.awww_pickers.keys().next_back().copied();
         }
+        self.finish_picker_pick(state.target, path);
+        window::close(id)
     }
 
     fn apply_awww_session(&mut self) -> Task<Message> {
-        if self.is_pending_operation(Component::AwwwSession) || self.awww_session_pending.is_some()
-        {
+        if self.is_pending_operation(Component::AwwwSession) || self.has_pending_awww_session() {
             return Task::none();
         }
         self.awww_session_notice = None;
@@ -8422,7 +9536,7 @@ impl App {
                 return Task::none();
             }
         };
-        if self.detection.awww_session.is_none() {
+        if !self.detection.is_available(Component::AwwwSession) {
             self.awww_session_error = Some(self.tr("awww-session-not-found", &[]));
             return Task::none();
         }
@@ -8436,6 +9550,11 @@ impl App {
         awww: PathBuf,
         image: PathBuf,
     ) -> Task<Message> {
+        if !self.detection.is_available(Component::AwwwSession) {
+            self.awww_session_notice = None;
+            self.awww_session_error = Some(self.tr("awww-session-not-found", &[]));
+            return Task::none();
+        }
         self.pending_operations.insert(
             Component::AwwwSession,
             PendingOperation {
@@ -8503,7 +9622,11 @@ impl App {
         }
         self.awww_notice = None;
         self.awww_error = None;
-        self.pending_awww = None;
+        if !self.component_available(Component::Awww) {
+            self.awww_error = Some(self.tr("awww-not-found", &[]));
+            return Task::none();
+        }
+        self.clear_pending_awww();
         let raw_image = PathBuf::from(self.awww_path.trim());
         if raw_image.as_os_str().is_empty() {
             self.awww_error = Some(self.tr("awww-missing-image", &[]));
@@ -8523,39 +9646,20 @@ impl App {
 
         if self.detection.is_available(Component::Niri) {
             self.ensure_editor(Component::Niri);
-            self.flush_component_draft(Component::Niri);
-            if let Some(error) = self.form_error(Component::Niri).map(str::to_owned) {
+            if let Some(error) = self
+                .editors
+                .get(&Component::Niri)
+                .and_then(|editor| editor.read_error.clone())
+            {
                 self.awww_error = Some(error);
                 return Task::none();
             }
             let image_text = image.display().to_string();
-            let persist_error = self.tr("awww-persist-failed", &[]);
-            let outcome: Result<Option<String>, String> = match self.niri_form.as_mut() {
-                Some(form) => {
-                    if niri::wallpaper::set_image(&mut form.values, &image_text) {
-                        niri::apply::apply_full(&form.baseline, &form.values)
-                            .map(Some)
-                            .map_err(|error| error.to_string())
-                    } else {
-                        Ok(None)
-                    }
-                }
-                None => Err(persist_error),
-            };
-            match outcome {
-                Ok(Some(proposed)) => {
-                    if let Some(editor) = self.editors.get_mut(&Component::Niri) {
-                        editor.draft = proposed.into_bytes();
-                        editor.dirty = editor.draft != editor.original;
-                        editor.notice = None;
-                    }
-                    self.rebuild_niri_form();
-                }
-                Ok(None) => {}
-                Err(error) => {
-                    self.awww_error = Some(error);
-                    return Task::none();
-                }
+            if let Err(error) = self.prepare_niri_wallpaper_draft(|values| {
+                niri::wallpaper::set_image(values, &image_text)
+            }) {
+                self.awww_error = Some(error);
+                return Task::none();
             }
             return self.start_apply(
                 Component::Niri,
@@ -8568,6 +9672,55 @@ impl App {
         self.begin_awww_runtime(id, Component::Awww, false, awww, image)
     }
 
+    fn prepare_niri_wallpaper_draft(
+        &mut self,
+        mutate: impl FnOnce(&mut NiriValues) -> bool,
+    ) -> Result<bool, String> {
+        let had_pending = self.draft_render_pending.contains(&Component::Niri);
+        if had_pending {
+            self.commit_niri_raw();
+        }
+        if let Some(error) = self.niri_form.as_ref().and_then(|form| form.error.clone()) {
+            return Err(error);
+        }
+        let missing_form_error = self.tr("awww-persist-failed", &[]);
+        let changed = match self.niri_form.as_mut() {
+            Some(form) => mutate(&mut form.values),
+            None => return Err(missing_form_error),
+        };
+        if !changed && !had_pending {
+            return Ok(false);
+        }
+        let rendered = {
+            let Some(form) = self.niri_form.as_ref() else {
+                return Ok(changed);
+            };
+            niri::apply::apply_full(&form.baseline, &form.values)
+        };
+        let draft = match rendered {
+            Ok(draft) => draft,
+            Err(error) => {
+                let message = error.to_string();
+                if let Some(form) = &mut self.niri_form {
+                    form.error = Some(message.clone());
+                }
+                return Err(message);
+            }
+        };
+        self.draft_render_pending.remove(&Component::Niri);
+        self.validation_cache.remove(&Component::Niri);
+        *self.draft_render_count.entry(Component::Niri).or_default() += 1;
+        if let Some(editor) = self.editors.get_mut(&Component::Niri) {
+            editor.draft = draft.into_bytes();
+            editor.dirty = editor.draft != editor.original;
+            editor.notice = None;
+        }
+        if let Some(form) = &mut self.niri_form {
+            form.error = None;
+        }
+        Ok(changed)
+    }
+
     fn remove_awww(&mut self) -> Task<Message> {
         if self.is_pending_operation(Component::Niri) || self.is_pending_operation(Component::Awww)
         {
@@ -8575,41 +9728,23 @@ impl App {
         }
         self.awww_notice = None;
         self.awww_error = None;
-        self.pending_awww = None;
+        self.clear_pending_awww();
         if !self.component_available(Component::Awww) {
             self.awww_error = Some(self.tr("awww-not-found", &[]));
             return Task::none();
         }
         self.ensure_editor(Component::Niri);
-        self.flush_component_draft(Component::Niri);
-        if let Some(error) = self.form_error(Component::Niri).map(str::to_owned) {
+        if let Some(error) = self
+            .editors
+            .get(&Component::Niri)
+            .and_then(|editor| editor.read_error.clone())
+        {
             self.awww_error = Some(error);
             return Task::none();
         }
-        let persist_error = self.tr("awww-persist-failed", &[]);
-        let outcome: Result<Option<String>, String> = match self.niri_form.as_mut() {
-            Some(form) => {
-                if niri::wallpaper::remove_entries(&mut form.values) {
-                    niri::apply::apply_full(&form.baseline, &form.values)
-                        .map(Some)
-                        .map_err(|error| error.to_string())
-                } else {
-                    Ok(None)
-                }
-            }
-            None => Err(persist_error),
-        };
-        match outcome {
-            Ok(Some(proposed)) => {
-                if let Some(editor) = self.editors.get_mut(&Component::Niri) {
-                    editor.draft = proposed.into_bytes();
-                    editor.dirty = editor.draft != editor.original;
-                    editor.notice = None;
-                }
-                self.rebuild_niri_form();
-                self.start_apply(Component::Niri, false, ApplyRequest::AwwwRemove)
-            }
-            Ok(None) => {
+        match self.prepare_niri_wallpaper_draft(niri::wallpaper::remove_entries) {
+            Ok(true) => self.start_apply(Component::Niri, false, ApplyRequest::AwwwRemove),
+            Ok(false) => {
                 let dirty = self
                     .editors
                     .get(&Component::Niri)
@@ -8640,6 +9775,7 @@ impl App {
         }
         let id = self.allocate_operation_id();
         self.apps_load_pending = Some(id);
+        self.apps_load_revision = self.apps_cache_revision;
         let roots = self.apps_roots.clone();
         let mimeapps = self.paths.as_ref().ok().map(|paths| paths.mimeapps.clone());
         let search = self.apps_search.clone();
@@ -8678,15 +9814,27 @@ impl App {
             return Task::none();
         }
         self.apps_load_pending = None;
+        let stale_revision = self.apps_load_revision != self.apps_cache_revision;
         match result {
             Ok(mut cache) => {
-                cache.apply_search(&self.apps_search);
+                if stale_revision && let Some(current) = self.apps_cache.as_ref() {
+                    let values = current.values.clone();
+                    cache.refresh_mime(values, &self.apps_search);
+                } else {
+                    cache.apply_search(&self.apps_search);
+                }
                 self.apps_cache = Some(*cache);
+                self.apps_cache_revision = self.apps_cache_revision.wrapping_add(1);
                 self.apps_cache_loads = self.apps_cache_loads.saturating_add(1);
                 self.apps_index_builds = self.apps_index_builds.saturating_add(1);
                 self.apps_error = None;
             }
-            Err(error) => self.apps_error = Some(error),
+            Err(error) => {
+                if stale_revision {
+                    return self.refresh_apps();
+                }
+                self.apps_error = Some(error);
+            }
         }
         Task::none()
     }
@@ -8695,6 +9843,7 @@ impl App {
         let search = self.apps_search.clone();
         if let Some(cache) = self.apps_cache.as_mut() {
             cache.refresh_mime(values, &search);
+            self.apps_cache_revision = self.apps_cache_revision.wrapping_add(1);
             self.apps_cache_loads = self.apps_cache_loads.saturating_add(1);
             self.apps_mime_refreshes = self.apps_mime_refreshes.saturating_add(1);
         }
@@ -8705,7 +9854,21 @@ impl App {
         mutate: impl FnOnce(&mut MimeappsValues) + Send + 'static,
         notice: Option<String>,
     ) -> Task<Message> {
+        if !self.apps_available() {
+            self.apps_notice = None;
+            self.apps_error = Some("Applications are disabled or unavailable.".to_owned());
+            return Task::none();
+        }
         if self.apps_write_pending.is_some() {
+            self.apps_notice = None;
+            self.apps_error = Some("An applications write is already in progress.".to_owned());
+            return Task::none();
+        }
+        if self.apps_load_pending.is_some() {
+            self.apps_notice = None;
+            self.apps_error = Some(
+                "Wait for applications to finish loading before changing defaults.".to_owned(),
+            );
             return Task::none();
         }
         self.apps_notice = None;
@@ -8755,6 +9918,7 @@ impl App {
             AppsApplyResult::Applied(_) => {
                 self.apps_error = None;
                 self.apps_notice = Some(notice.unwrap_or_else(|| self.tr("apps-applied", &[])));
+                self.apps_cache_revision = self.apps_cache_revision.wrapping_add(1);
                 if let Some(values) = values {
                     self.refresh_apps_mime(values);
                 } else {
@@ -8856,6 +10020,19 @@ impl App {
     }
 
     fn update_ashell_text(&mut self, field: AshellField, value: &str) {
+        if field.options().is_some() {
+            self.apply_ashell_text_now(field, value);
+            return;
+        }
+        if let Some(form) = &mut self.ashell_form {
+            let key = ashell_raw_key(field);
+            form.raw.insert(key.clone(), (field, value.to_owned()));
+            form.raw_dirty.insert(key);
+            self.mark_draft_render_pending(Component::Ashell);
+        }
+    }
+
+    fn apply_ashell_text_now(&mut self, field: AshellField, value: &str) {
         let Some(form) = &mut self.ashell_form else {
             return;
         };
@@ -9914,6 +11091,16 @@ impl App {
     }
 
     fn update_ashell_outputs(&mut self, value: &str) {
+        if let Some(form) = &mut self.ashell_form {
+            let key = ashell_raw_key(AshellField::Outputs);
+            form.raw
+                .insert(key.clone(), (AshellField::Outputs, value.to_owned()));
+            form.raw_dirty.insert(key);
+            self.mark_draft_render_pending(Component::Ashell);
+        }
+    }
+
+    fn apply_ashell_outputs_now(&mut self, value: &str) {
         let parsed = {
             let Some(form) = &mut self.ashell_form else {
                 return;
@@ -9933,21 +11120,57 @@ impl App {
     }
 
     fn render_ashell_draft(&mut self) {
-        if self.ashell_form.is_none() {
+        if self.in_raw_commit {
             return;
         }
-        if self
-            .ashell_form
-            .as_ref()
-            .is_some_and(|form| form.error.is_some())
-        {
-            self.flush_ashell_draft(true);
-        } else {
-            self.mark_draft_render_pending(Component::Ashell);
+        let Some(form) = &mut self.ashell_form else {
+            return;
+        };
+        if !form.raw_error {
+            form.error = None;
+        }
+        self.mark_draft_render_pending(Component::Ashell);
+    }
+
+    fn commit_ashell_raw(&mut self) {
+        let entries: Vec<(AshellField, String)> = {
+            let Some(form) = self.ashell_form.as_mut() else {
+                return;
+            };
+            form.error = None;
+            form.raw_error = false;
+            form.raw_dirty.clear();
+            form.raw.values().cloned().collect()
+        };
+        self.in_raw_commit = true;
+        let mut first_error = None;
+        for (field, value) in entries {
+            if let Some(form) = &mut self.ashell_form {
+                form.error = None;
+            }
+            if field == AshellField::Outputs {
+                self.apply_ashell_outputs_now(&value);
+            } else {
+                self.apply_ashell_text_now(field, &value);
+            }
+            if first_error.is_none()
+                && let Some(error) = self
+                    .ashell_form
+                    .as_ref()
+                    .and_then(|form| form.error.clone())
+            {
+                first_error = Some(error);
+            }
+        }
+        self.in_raw_commit = false;
+        if let Some(form) = &mut self.ashell_form {
+            form.error = first_error;
+            form.raw_error = form.error.is_some();
         }
     }
 
     fn flush_ashell_draft(&mut self, clear_error: bool) {
+        self.commit_ashell_raw();
         self.draft_render_pending.remove(&Component::Ashell);
         self.validation_cache.remove(&Component::Ashell);
         *self
@@ -9970,6 +11193,7 @@ impl App {
             Ok(draft) => {
                 if let Some(form) = &mut self.ashell_form
                     && clear_error
+                    && !form.raw_error
                 {
                     form.error = None;
                 }
@@ -9982,14 +11206,9 @@ impl App {
             Err(error) => {
                 if let Some(form) = &mut self.ashell_form {
                     form.error = Some(error.to_string());
+                    form.raw_error = !form.raw.is_empty();
                 }
             }
-        }
-    }
-
-    fn set_read_error(&mut self, component: Component, error: String) {
-        if let Some(editor) = self.editors.get_mut(&component) {
-            editor.read_error = Some(error);
         }
     }
 
@@ -9997,6 +11216,7 @@ impl App {
         self.editors.values().any(|editor| editor.dirty)
             || !self.draft_render_pending.is_empty()
             || self.settings.dirty()
+            || self.theming.show_minimize != self.theming.show_minimize_baseline
     }
 
     fn set_language(&mut self, tag: &str) {
@@ -10354,11 +11574,13 @@ impl App {
             }
         }
 
-        items = items.push(
-            checkbox(self.theming.show_minimize)
-                .label(self.tr("theming-show-minimize", &[]))
-                .on_toggle(Message::ThemingShowMinimize),
-        );
+        let minimize_toggle =
+            checkbox(self.theming.show_minimize).label(self.tr("theming-show-minimize", &[]));
+        items = items.push(if pending {
+            minimize_toggle
+        } else {
+            minimize_toggle.on_toggle(Message::ThemingShowMinimize)
+        });
         items = items.push(text(self.tr("theming-show-minimize-hint", &[])));
 
         if let Some(status) = status
@@ -10488,9 +11710,7 @@ impl App {
         }));
 
         items = items.push(self.view_editor_actions(component, dirty));
-        if let Some(state) = &self.validation
-            && state.component == component
-        {
+        if let Some(state) = self.validation_for(component) {
             items = items.push(text(self.validation_text(state)));
         }
         if let Some(notice) = editor.and_then(|editor| editor.notice.as_deref()) {
@@ -10502,13 +11722,19 @@ impl App {
 
     fn view_editor_actions(&self, component: Component, dirty: bool) -> Element<'_, Message> {
         let pending = self.is_pending_operation(component);
+        let read_error = self
+            .editors
+            .get(&component)
+            .is_some_and(|editor| editor.read_error.is_some());
         let mut actions = row![
             button(text(self.tr("validate-current", &[])))
                 .style(theme::sidebar_button)
                 .on_press_maybe((!pending).then_some(Message::ValidateCurrent)),
             button(text(self.tr("apply", &[])))
                 .style(theme::primary_button)
-                .on_press_maybe((!pending && dirty).then_some(Message::Apply(component))),
+                .on_press_maybe(
+                    (!pending && dirty && !read_error).then_some(Message::Apply(component)),
+                ),
             button(text(self.tr("reload", &[])))
                 .style(theme::sidebar_button)
                 .on_press_maybe((!pending).then_some(Message::Reload(component))),
@@ -10525,6 +11751,7 @@ impl App {
     }
 
     fn add_niri_workspace(&mut self) {
+        self.flush_component_draft(Component::Niri);
         if let Some(form) = &mut self.niri_form {
             form.values.workspaces.push(NiriWorkspace {
                 name: String::new(),
@@ -10536,10 +11763,13 @@ impl App {
     }
 
     fn delete_niri_workspace(&mut self, index: usize) {
+        self.flush_component_draft(Component::Niri);
         if let Some(form) = &mut self.niri_form
             && index < form.values.workspaces.len()
         {
             form.values.workspaces.remove(index);
+            remove_and_shift_row_map(&mut form.raw_workspace_layouts, index);
+            remove_and_shift_row_set(&mut form.raw_dirty_workspace_layouts, index);
         }
         self.render_niri_draft();
     }
@@ -10559,6 +11789,20 @@ impl App {
     }
 
     fn update_niri_workspace_layout_text(
+        &mut self,
+        index: usize,
+        field: NiriLayoutField,
+        value: &str,
+    ) {
+        if let Some(form) = &mut self.niri_form {
+            form.raw_workspace_layouts
+                .insert((index, field), value.to_owned());
+            form.raw_dirty_workspace_layouts.insert((index, field));
+            self.mark_draft_render_pending(Component::Niri);
+        }
+    }
+
+    fn apply_niri_workspace_layout_text_now(
         &mut self,
         index: usize,
         field: NiriLayoutField,
@@ -10597,15 +11841,20 @@ impl App {
     }
 
     fn clear_niri_workspace_layout(&mut self, index: usize) {
-        if let Some(form) = &mut self.niri_form
-            && let Some(workspace) = form.values.workspaces.get_mut(index)
-        {
-            workspace.layout = None;
+        if let Some(form) = &mut self.niri_form {
+            form.raw_workspace_layouts
+                .retain(|(workspace_index, _), _| *workspace_index != index);
+            form.raw_dirty_workspace_layouts
+                .retain(|(workspace_index, _)| *workspace_index != index);
+            if let Some(workspace) = form.values.workspaces.get_mut(index) {
+                workspace.layout = None;
+            }
         }
         self.render_niri_draft();
     }
 
     fn add_niri_window_rule(&mut self) {
+        self.flush_component_draft(Component::Niri);
         if let Some(form) = &mut self.niri_form {
             form.values.window_rules.push(NiriWindowRule::default());
         }
@@ -10613,15 +11862,32 @@ impl App {
     }
 
     fn delete_niri_window_rule(&mut self, index: usize) {
+        self.flush_component_draft(Component::Niri);
         if let Some(form) = &mut self.niri_form
             && index < form.values.window_rules.len()
         {
             form.values.window_rules.remove(index);
+            remove_and_shift_row_map(&mut form.raw_window_rules, index);
+            remove_and_shift_row_set(&mut form.raw_dirty_window_rules, index);
         }
         self.render_niri_draft();
     }
 
     fn update_niri_window_rule_text(
+        &mut self,
+        index: usize,
+        field: NiriWindowRuleField,
+        value: &str,
+    ) {
+        if let Some(form) = &mut self.niri_form {
+            form.raw_window_rules
+                .insert((index, field), value.to_owned());
+            form.raw_dirty_window_rules.insert((index, field));
+            self.mark_draft_render_pending(Component::Niri);
+        }
+    }
+
+    fn apply_niri_window_rule_text_now(
         &mut self,
         index: usize,
         field: NiriWindowRuleField,
@@ -10940,6 +12206,7 @@ impl App {
     }
 
     fn add_niri_layer_rule(&mut self) {
+        self.flush_component_draft(Component::Niri);
         if let Some(form) = &mut self.niri_form {
             form.values.layer_rules.push(NiriLayerRule::default());
         }
@@ -10947,15 +12214,32 @@ impl App {
     }
 
     fn delete_niri_layer_rule(&mut self, index: usize) {
+        self.flush_component_draft(Component::Niri);
         if let Some(form) = &mut self.niri_form
             && index < form.values.layer_rules.len()
         {
             form.values.layer_rules.remove(index);
+            remove_and_shift_row_map(&mut form.raw_layer_rules, index);
+            remove_and_shift_row_set(&mut form.raw_dirty_layer_rules, index);
         }
         self.render_niri_draft();
     }
 
     fn update_niri_layer_rule_text(
+        &mut self,
+        index: usize,
+        field: NiriLayerRuleField,
+        value: &str,
+    ) {
+        if let Some(form) = &mut self.niri_form {
+            form.raw_layer_rules
+                .insert((index, field), value.to_owned());
+            form.raw_dirty_layer_rules.insert((index, field));
+            self.mark_draft_render_pending(Component::Niri);
+        }
+    }
+
+    fn apply_niri_layer_rule_text_now(
         &mut self,
         index: usize,
         field: NiriLayerRuleField,
@@ -11148,6 +12432,7 @@ impl App {
     }
 
     fn add_niri_output(&mut self) {
+        self.flush_component_draft(Component::Niri);
         if let Some(form) = &mut self.niri_form {
             form.values.outputs.push(NiriOutput {
                 name: "eDP-1".to_owned(),
@@ -11158,15 +12443,32 @@ impl App {
     }
 
     fn delete_niri_output(&mut self, index: usize) {
+        self.flush_component_draft(Component::Niri);
         if let Some(form) = &mut self.niri_form
             && index < form.values.outputs.len()
         {
             form.values.outputs.remove(index);
+            remove_and_shift_row_map(&mut form.raw_outputs, index);
+            remove_and_shift_row_set(&mut form.raw_dirty_outputs, index);
+            remove_and_shift_row_map(&mut form.raw_output_layouts, index);
+            remove_and_shift_row_set(&mut form.raw_dirty_output_layouts, index);
         }
         self.render_niri_draft();
     }
 
     fn update_niri_output(&mut self, index: usize, field: NiriOutputField, value: &str) {
+        if field.options().is_some() {
+            self.apply_niri_output_now(index, field, value);
+            return;
+        }
+        if let Some(form) = &mut self.niri_form {
+            form.raw_outputs.insert((index, field), value.to_owned());
+            form.raw_dirty_outputs.insert((index, field));
+            self.mark_draft_render_pending(Component::Niri);
+        }
+    }
+
+    fn apply_niri_output_now(&mut self, index: usize, field: NiriOutputField, value: &str) {
         let Some(form) = &mut self.niri_form else {
             return;
         };
@@ -11263,6 +12565,20 @@ impl App {
         field: NiriLayoutField,
         value: &str,
     ) {
+        if let Some(form) = &mut self.niri_form {
+            form.raw_output_layouts
+                .insert((index, field), value.to_owned());
+            form.raw_dirty_output_layouts.insert((index, field));
+            self.mark_draft_render_pending(Component::Niri);
+        }
+    }
+
+    fn apply_niri_output_layout_text_now(
+        &mut self,
+        index: usize,
+        field: NiriLayoutField,
+        value: &str,
+    ) {
         let Some(form) = &mut self.niri_form else {
             return;
         };
@@ -11296,10 +12612,14 @@ impl App {
     }
 
     fn clear_niri_output_layout(&mut self, index: usize) {
-        if let Some(form) = &mut self.niri_form
-            && let Some(output) = form.values.outputs.get_mut(index)
-        {
-            output.layout = None;
+        if let Some(form) = &mut self.niri_form {
+            form.raw_output_layouts
+                .retain(|(output_index, _), _| *output_index != index);
+            form.raw_dirty_output_layouts
+                .retain(|(output_index, _)| *output_index != index);
+            if let Some(output) = form.values.outputs.get_mut(index) {
+                output.layout = None;
+            }
         }
         self.render_niri_draft();
     }
@@ -11311,7 +12631,11 @@ impl App {
         index: usize,
         field: NiriOutputField,
     ) -> Element<'_, Message> {
-        let value: String = value.into();
+        let value: String = self
+            .niri_form
+            .as_ref()
+            .and_then(|form| form.raw_outputs.get(&(index, field)).cloned())
+            .unwrap_or_else(|| value.into());
         if let Some(options) = field.options() {
             let options: Vec<String> = options.iter().map(|option| (*option).to_owned()).collect();
             let selected = (!value.is_empty()).then_some(value);
@@ -11339,6 +12663,8 @@ impl App {
         &'a self,
         part: Option<&NiriLayoutPart>,
         workspace: bool,
+        raw: Option<&'a BTreeMap<(usize, NiriLayoutField), String>>,
+        index: usize,
         text_message: impl Fn(NiriLayoutField, String) -> Message + Copy + 'a,
         bool_message: impl Fn(NiriLayoutField, bool) -> Message + Copy + 'a,
     ) -> Vec<Element<'a, Message>> {
@@ -11356,9 +12682,12 @@ impl App {
                         .into(),
                 );
             } else {
-                let value = part
-                    .map(|part| part.display_path(field.path()))
-                    .unwrap_or_default();
+                let value = raw
+                    .and_then(|raw| raw.get(&(index, field)).cloned())
+                    .unwrap_or_else(|| {
+                        part.map(|part| part.display_path(field.path()))
+                            .unwrap_or_default()
+                    });
                 items.push(
                     row![
                         text(self.tr(field.label(), &[])),
@@ -11408,6 +12737,7 @@ impl App {
     }
 
     fn add_niri_spawn(&mut self) {
+        self.flush_component_draft(Component::Niri);
         if let Some(form) = &mut self.niri_form {
             form.values.spawn_at_startup.push(NiriSpawn {
                 command: vec!["command".to_owned()],
@@ -11417,15 +12747,26 @@ impl App {
     }
 
     fn delete_niri_spawn(&mut self, index: usize) {
+        self.flush_component_draft(Component::Niri);
         if let Some(form) = &mut self.niri_form
             && index < form.values.spawn_at_startup.len()
         {
             form.values.spawn_at_startup.remove(index);
+            remove_and_shift_usize_map(&mut form.raw_spawn, index);
+            remove_and_shift_usize_set(&mut form.raw_dirty_spawn, index);
         }
         self.render_niri_draft();
     }
 
     fn update_niri_spawn(&mut self, index: usize, value: &str) {
+        if let Some(form) = &mut self.niri_form {
+            form.raw_spawn.insert(index, value.to_owned());
+            form.raw_dirty_spawn.insert(index);
+            self.mark_draft_render_pending(Component::Niri);
+        }
+    }
+
+    fn apply_niri_spawn_now(&mut self, index: usize, value: &str) {
         let Some(form) = &mut self.niri_form else {
             return;
         };
@@ -11455,6 +12796,7 @@ impl App {
     }
 
     fn add_niri_bind(&mut self) {
+        self.flush_component_draft(Component::Niri);
         if let Some(form) = &mut self.niri_form {
             form.values.keybinds.push(NiriKeybind {
                 key: "Mod+Return".to_owned(),
@@ -11468,10 +12810,13 @@ impl App {
     }
 
     fn delete_niri_bind(&mut self, index: usize) {
+        self.flush_component_draft(Component::Niri);
         if let Some(form) = &mut self.niri_form
             && index < form.values.keybinds.len()
         {
             form.values.keybinds.remove(index);
+            remove_and_shift_usize_map(&mut form.raw_bind_actions, index);
+            remove_and_shift_usize_set(&mut form.raw_dirty_bind_actions, index);
         }
         self.render_niri_draft();
     }
@@ -11486,6 +12831,14 @@ impl App {
     }
 
     fn update_niri_bind_actions(&mut self, index: usize, value: &str) {
+        if let Some(form) = &mut self.niri_form {
+            form.raw_bind_actions.insert(index, value.to_owned());
+            form.raw_dirty_bind_actions.insert(index);
+            self.mark_draft_render_pending(Component::Niri);
+        }
+    }
+
+    fn apply_niri_bind_actions_now(&mut self, index: usize, value: &str) {
         if let Some(form) = &mut self.niri_form
             && let Some(bind) = form.values.keybinds.get_mut(index)
         {
@@ -11624,7 +12977,12 @@ impl App {
 
     fn view_validation(&self, id: window::Id) -> Element<'_, Message> {
         let mut items = column![text(self.tr("validation-title", &[])).size(24)].spacing(10);
-        match &self.validation {
+        let state = self
+            .section
+            .component()
+            .and_then(|component| self.validation_for(component))
+            .or(self.validation.as_ref());
+        match state {
             Some(state) => match &state.result {
                 Ok(report) if report.is_valid() => {
                     items = items.push(text(self.tr("validate-valid", &[])));
@@ -11663,24 +13021,29 @@ impl App {
         ]
         .spacing(10);
         for (index, bind) in binds.iter().enumerate() {
-            let actions = bind
-                .actions
-                .iter()
-                .map(|action| {
-                    if action.args.is_empty() {
-                        action.name.clone()
-                    } else {
-                        let args = action
-                            .args
-                            .iter()
-                            .map(NiriBindArg::render)
-                            .collect::<Vec<_>>()
-                            .join(" ");
-                        format!("{} {args}", action.name)
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join("; ");
+            let actions = self
+                .niri_form
+                .as_ref()
+                .and_then(|form| form.raw_bind_actions.get(&index).cloned())
+                .unwrap_or_else(|| {
+                    bind.actions
+                        .iter()
+                        .map(|action| {
+                            if action.args.is_empty() {
+                                action.name.clone()
+                            } else {
+                                let args = action
+                                    .args
+                                    .iter()
+                                    .map(NiriBindArg::render)
+                                    .collect::<Vec<_>>()
+                                    .join(" ");
+                                format!("{} {args}", action.name)
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                });
             items = items.push(
                 row![
                     text(self.tr("niri-bind-key", &[])),
@@ -11765,7 +13128,11 @@ impl App {
         );
         items = items.push(text(self.tr("niri-spawn", &[])).size(20));
         for (index, entry) in spawn.iter().enumerate() {
-            let value = entry.command.join(" ");
+            let value = self
+                .niri_form
+                .as_ref()
+                .and_then(|form| form.raw_spawn.get(&index).cloned())
+                .unwrap_or_else(|| entry.command.join(" "));
             items = items.push(
                 row![
                     text(self.tr("niri-spawn-command", &[])),
@@ -12021,9 +13388,12 @@ impl App {
                 items = items.push(self.niri_output_field(label, value, index, field));
             }
             items = items.push(text(self.tr("niri-output-layout", &[])).size(16));
+            let raw = self.niri_form.as_ref().map(|form| &form.raw_output_layouts);
             for control in self.niri_layout_part_controls(
                 output.layout.as_ref(),
                 false,
+                raw,
+                index,
                 move |field, value| Message::NiriOutputLayoutText(index, field, value),
                 move |field, value| Message::NiriOutputLayoutBool(index, field, value),
             ) {
@@ -12070,6 +13440,13 @@ impl App {
         ]
         .spacing(10);
         if let Some(error) = &form.error {
+            items = items.push(text(self.tr("read-error", &[("error", error)])));
+        }
+        if let Some(error) = self
+            .editors
+            .get(&Component::Raffi)
+            .and_then(|editor| editor.read_error.as_deref())
+        {
             items = items.push(text(self.tr("read-error", &[("error", error)])));
         }
         for (label, options, value, field) in [
@@ -12348,8 +13725,7 @@ impl App {
             );
         }
         items = items.push(self.view_editor_actions(Component::Raffi, dirty));
-        if let Some(state) = &self.validation
-            && state.component == Component::Raffi
+        if let Some(state) = self.validation_for(Component::Raffi)
             && !matches!(&state.result, Ok(report) if report.is_valid())
         {
             items = items.push(
@@ -12409,6 +13785,7 @@ impl App {
             }
             return scrollable(items).height(Fill).into();
         };
+        let busy = loading || self.apps_write_pending.is_some();
         let mut items = column![
             text(self.tr("section-apps-title", &[])).size(32),
             text(self.tr("apps-common", &[])).size(20),
@@ -12421,16 +13798,22 @@ impl App {
             let role_row = cache.roles.get(index);
             let current = role_row.and_then(|row| row.current.as_ref());
             let options = role_row.map_or(&[][..], |row| row.options.as_ref());
+            let control: Element<'_, Message> = if busy {
+                text(current.cloned().unwrap_or_else(|| "-".to_owned())).into()
+            } else {
+                pick_list(options, current, move |desktop| {
+                    Message::AppsSetRole(index, desktop)
+                })
+                .width(Fill)
+                .into()
+            };
             items = items.push(
                 row![
                     text(self.tr(&format!("apps-{role}"), &[])),
-                    pick_list(options, current, move |desktop| Message::AppsSetRole(
-                        index, desktop
-                    ))
-                    .width(Fill),
+                    control,
                     button(text(self.tr("apps-reset", &[])))
                         .style(theme::danger_button)
-                        .on_press(Message::AppsResetRole(index)),
+                        .on_press_maybe((!busy).then_some(Message::AppsResetRole(index))),
                 ]
                 .spacing(8),
             );
@@ -12448,16 +13831,22 @@ impl App {
             let row = &cache.mime_rows[row_index];
             let mime_for_set = row.mime.clone();
             let mime_for_reset = row.mime.clone();
+            let control: Element<'_, Message> = if busy {
+                text(row.current.clone().unwrap_or_else(|| "-".to_owned())).into()
+            } else {
+                pick_list(row.options.as_ref(), row.current.as_ref(), move |desktop| {
+                    Message::AppsSetType(mime_for_set.clone(), desktop)
+                })
+                .width(Fill)
+                .into()
+            };
             items = items.push(
                 row![
                     text(row.mime.as_str()).width(Length::Fixed(260.0)),
-                    pick_list(row.options.as_ref(), row.current.as_ref(), move |desktop| {
-                        Message::AppsSetType(mime_for_set.clone(), desktop)
-                    },)
-                    .width(Fill),
+                    control,
                     button(text(self.tr("apps-unset", &[])))
                         .style(theme::danger_button)
-                        .on_press(Message::AppsResetType(mime_for_reset)),
+                        .on_press_maybe((!busy).then_some(Message::AppsResetType(mime_for_reset))),
                 ]
                 .spacing(8),
             );
@@ -12541,8 +13930,8 @@ impl App {
     }
 
     fn view_awww_session(&self) -> Element<'_, Message> {
-        let pending = self.is_pending_operation(Component::AwwwSession)
-            || self.awww_session_pending.is_some();
+        let pending =
+            self.is_pending_operation(Component::AwwwSession) || self.has_pending_awww_session();
         let mut items = column![
             text(self.component_name(Component::AwwwSession)).size(32),
             text(self.tr("awww-session-subtitle", &[])),
@@ -12573,34 +13962,39 @@ impl App {
     }
 
     fn view_awww_picker(&self, id: window::Id) -> Element<'_, Message> {
+        let cancel = || {
+            button(text(self.tr("cancel", &[])))
+                .style(theme::sidebar_button)
+                .on_press(Message::Cancel(id))
+        };
+        let Some(state) = self.awww_pickers.get(&id) else {
+            return container(cancel()).padding(20).width(Fill).into();
+        };
         let mut items = column![
             text(self.tr("awww-browse-title", &[])).size(24),
-            text(self.awww_dir.display().to_string()),
+            text(state.dir.display().to_string()),
         ]
         .spacing(8);
-        if let Some(parent) = self.awww_dir.parent() {
+        if let Some(parent) = state.dir.parent() {
             items = items.push(
                 button(text(".."))
                     .style(theme::sidebar_button)
                     .width(Fill)
-                    .on_press(Message::AwwwEnter(parent.to_path_buf())),
+                    .on_press(Message::AwwwPickerEnter(id, parent.to_path_buf())),
             );
         }
         let mut listing = column![].spacing(4);
-        for entry in &self.awww_entries {
+        for entry in &state.entries {
             let label = entry.file_name().map_or_else(
                 || entry.display().to_string(),
                 |name| name.to_string_lossy().into_owned(),
             );
-            let label = if entry.is_dir() {
-                format!("{label}/")
+            let is_dir = state.dirs.contains(entry);
+            let label = if is_dir { format!("{label}/") } else { label };
+            let message = if is_dir {
+                Message::AwwwPickerEnter(id, entry.clone())
             } else {
-                label
-            };
-            let message = if entry.is_dir() {
-                Message::AwwwEnter(entry.clone())
-            } else {
-                Message::AwwwPick(entry.clone())
+                Message::AwwwPickerPick(id, entry.clone())
             };
             listing = listing.push(
                 button(text(label))
@@ -12610,11 +14004,7 @@ impl App {
             );
         }
         items = items.push(scrollable(listing).height(Fill));
-        items = items.push(
-            button(text(self.tr("cancel", &[])))
-                .style(theme::sidebar_button)
-                .on_press(Message::Cancel(id)),
-        );
+        items = items.push(cancel());
         container(items).padding(20).width(Fill).height(Fill).into()
     }
 
@@ -12634,6 +14024,13 @@ impl App {
         ]
         .spacing(10);
         if let Some(error) = &form.error {
+            items = items.push(text(self.tr("read-error", &[("error", error)])));
+        }
+        if let Some(error) = self
+            .editors
+            .get(&Component::Stasis)
+            .and_then(|editor| editor.read_error.as_deref())
+        {
             items = items.push(text(self.tr("read-error", &[("error", error)])));
         }
         for item in self.stasis_defaults_fields(StasisTarget::Default, defaults) {
@@ -12722,8 +14119,7 @@ impl App {
             }
         }
         items = items.push(self.view_editor_actions(Component::Stasis, dirty));
-        if let Some(state) = &self.validation
-            && state.component == Component::Stasis
+        if let Some(state) = self.validation_for(Component::Stasis)
             && !matches!(&state.result, Ok(report) if report.is_valid())
         {
             items = items.push(
@@ -12993,6 +14389,13 @@ impl App {
         ]
         .spacing(10);
         if let Some(error) = &form.error {
+            items = items.push(text(self.tr("read-error", &[("error", error)])));
+        }
+        if let Some(error) = self
+            .editors
+            .get(&Component::Veila)
+            .and_then(|editor| editor.read_error.as_deref())
+        {
             items = items.push(text(self.tr("read-error", &[("error", error)])));
         }
         items = items.push(self.veila_text_field(
@@ -14982,8 +16385,7 @@ impl App {
             ));
         }
         items = items.push(self.view_editor_actions(Component::Veila, dirty));
-        if let Some(state) = &self.validation
-            && state.component == Component::Veila
+        if let Some(state) = self.validation_for(Component::Veila)
             && !matches!(&state.result, Ok(report) if report.is_valid())
         {
             items = items.push(
@@ -15187,6 +16589,13 @@ impl App {
         if let Some(error) = &form.error {
             items = items.push(text(self.tr("read-error", &[("error", error)])));
         }
+        if let Some(error) = self
+            .editors
+            .get(&Component::Regreet)
+            .and_then(|editor| editor.read_error.as_deref())
+        {
+            items = items.push(text(self.tr("read-error", &[("error", error)])));
+        }
         items = items.push(
             checkbox(values.skip_selection.unwrap_or(false))
                 .label(self.tr("regreet-skip-selection", &[]))
@@ -15358,8 +16767,7 @@ impl App {
                 .on_press(Message::RegreetEnvAdd),
         );
         items = items.push(self.view_editor_actions(Component::Regreet, dirty));
-        if let Some(state) = &self.validation
-            && state.component == Component::Regreet
+        if let Some(state) = self.validation_for(Component::Regreet)
             && !matches!(&state.result, Ok(report) if report.is_valid())
         {
             items = items.push(
@@ -15377,7 +16785,15 @@ impl App {
         value: impl Into<String>,
         field: RegreetField,
     ) -> Element<'_, Message> {
-        let value: String = value.into();
+        let value: String = self
+            .regreet_form
+            .as_ref()
+            .and_then(|form| {
+                form.raw
+                    .get(&regreet_raw_key(field))
+                    .map(|(_, value)| value.clone())
+            })
+            .unwrap_or_else(|| value.into());
         row![
             text(self.tr(label, &[])),
             text_input(field.placeholder(), &value)
@@ -15443,6 +16859,13 @@ impl App {
         ]
         .spacing(10);
         if let Some(error) = &form.error {
+            items = items.push(text(self.tr("read-error", &[("error", error)])));
+        }
+        if let Some(error) = self
+            .editors
+            .get(&Component::Greetd)
+            .and_then(|editor| editor.read_error.as_deref())
+        {
             items = items.push(text(self.tr("read-error", &[("error", error)])));
         }
         items = items.push(
@@ -15545,8 +16968,7 @@ impl App {
             items = items.push(self.greetd_text_field(label, value, field));
         }
         items = items.push(self.view_editor_actions(Component::Greetd, dirty));
-        if let Some(state) = &self.validation
-            && state.component == Component::Greetd
+        if let Some(state) = self.validation_for(Component::Greetd)
             && !matches!(&state.result, Ok(report) if report.is_valid())
         {
             items = items.push(
@@ -15564,7 +16986,15 @@ impl App {
         value: impl Into<String>,
         field: GreetdField,
     ) -> Element<'_, Message> {
-        let value: String = value.into();
+        let value: String = self
+            .greetd_form
+            .as_ref()
+            .and_then(|form| {
+                form.raw
+                    .get(&greetd_raw_key(field))
+                    .map(|(_, value)| value.clone())
+            })
+            .unwrap_or_else(|| value.into());
         row![
             text(self.tr(label, &[])),
             text_input(field.placeholder(), &value)
@@ -15713,6 +17143,13 @@ impl App {
         ]
         .spacing(10);
         if let Some(error) = &form.error {
+            items = items.push(text(self.tr("read-error", &[("error", error)])));
+        }
+        if let Some(error) = self
+            .editors
+            .get(&Component::Niri)
+            .and_then(|editor| editor.read_error.as_deref())
+        {
             items = items.push(text(self.tr("read-error", &[("error", error)])));
         }
         if let Some(path) = self.args.niri_config.as_deref() {
@@ -17206,9 +18643,15 @@ impl App {
             }
             items = items.push(text(self.tr("niri-workspace-layout", &[])).size(16));
             items = items.push(text(self.tr("niri-workspace-layout-hint", &[])));
+            let raw = self
+                .niri_form
+                .as_ref()
+                .map(|form| &form.raw_workspace_layouts);
             for control in self.niri_layout_part_controls(
                 workspace.layout.as_ref(),
                 true,
+                raw,
+                index,
                 move |field, value| Message::NiriWorkspaceLayoutText(index, field, value),
                 move |field, value| Message::NiriWorkspaceLayoutBool(index, field, value),
             ) {
@@ -17493,6 +18936,11 @@ impl App {
                     NiriWindowRuleField::ShadowColor,
                 ),
             ] {
+                let value = self
+                    .niri_form
+                    .as_ref()
+                    .and_then(|form| form.raw_window_rules.get(&(index, field)).cloned())
+                    .unwrap_or(value);
                 items = items.push(
                     row![
                         text(self.tr(label, &[])),
@@ -17693,6 +19141,11 @@ impl App {
                     NiriLayerRuleField::ShadowColor,
                 ),
             ] {
+                let value = self
+                    .niri_form
+                    .as_ref()
+                    .and_then(|form| form.raw_layer_rules.get(&(index, field)).cloned())
+                    .unwrap_or(value);
                 items = items.push(
                     row![
                         text(self.tr(label, &[])),
@@ -17827,8 +19280,7 @@ impl App {
                 .style(theme::sidebar_button)
                 .on_press(Message::OpenNiriBinds),
         );
-        if let Some(state) = &self.validation
-            && state.component == Component::Niri
+        if let Some(state) = self.validation_for(Component::Niri)
             && !matches!(&state.result, Ok(report) if report.is_valid())
         {
             items = items.push(
@@ -17838,9 +19290,7 @@ impl App {
             );
         }
         items = items.push(self.view_editor_actions(Component::Niri, dirty));
-        if let Some(state) = &self.validation
-            && state.component == Component::Niri
-        {
+        if let Some(state) = self.validation_for(Component::Niri) {
             items = items.push(text(self.validation_text(state)));
         }
         items.into()
@@ -17852,7 +19302,15 @@ impl App {
         value: impl Into<String>,
         field: NiriField,
     ) -> Element<'_, Message> {
-        let value: String = value.into();
+        let value: String = self
+            .niri_form
+            .as_ref()
+            .and_then(|form| {
+                form.raw_main
+                    .get(&niri_raw_key(field))
+                    .map(|(_, value)| value.clone())
+            })
+            .unwrap_or_else(|| value.into());
         if let Some(options) = field.options() {
             let options: Vec<String> = options.iter().map(|option| (*option).to_owned()).collect();
             let selected = (!value.is_empty()).then_some(value);
@@ -17895,6 +19353,13 @@ impl App {
         if let Some(error) = &form.error {
             items = items.push(text(self.tr("read-error", &[("error", error)])));
         }
+        if let Some(error) = self
+            .editors
+            .get(&Component::Ashell)
+            .and_then(|editor| editor.read_error.as_deref())
+        {
+            items = items.push(text(self.tr("read-error", &[("error", error)])));
+        }
         if let Some(path) = self.args.ashell_config.as_deref() {
             items = items.push(text(
                 self.tr("section-override", &[("path", &path.display().to_string())]),
@@ -17921,14 +19386,24 @@ impl App {
             values.layer.as_deref().unwrap_or_default(),
             AshellField::Layer,
         ));
-        let outputs = values
-            .outputs
+        let outputs = self
+            .ashell_form
             .as_ref()
-            .map(|value| match value {
-                toml::Value::String(value) => format!("\"{value}\""),
-                value => toml::to_string(value).unwrap_or_default().trim().to_owned(),
+            .and_then(|form| {
+                form.raw
+                    .get(&ashell_raw_key(AshellField::Outputs))
+                    .map(|(_, value)| value.clone())
             })
-            .unwrap_or_default();
+            .unwrap_or_else(|| {
+                values
+                    .outputs
+                    .as_ref()
+                    .map(|value| match value {
+                        toml::Value::String(value) => format!("\"{value}\""),
+                        value => toml::to_string(value).unwrap_or_default().trim().to_owned(),
+                    })
+                    .unwrap_or_default()
+            });
         items = items.push(
             row![
                 text(self.tr("ashell-outputs", &[])),
@@ -19324,8 +20799,7 @@ impl App {
         }
 
         items = items.push(text(self.tr("ashell-more", &[])).size(12));
-        if let Some(state) = &self.validation
-            && state.component == Component::Ashell
+        if let Some(state) = self.validation_for(Component::Ashell)
             && !matches!(&state.result, Ok(report) if report.is_valid())
         {
             items = items.push(
@@ -19350,9 +20824,7 @@ impl App {
                 .style(theme::sidebar_button)
                 .on_press(Message::OpenAshellButtons),
         );
-        if let Some(state) = &self.validation
-            && state.component == Component::Ashell
-        {
+        if let Some(state) = self.validation_for(Component::Ashell) {
             items = items.push(text(self.validation_text(state)));
         }
         items.into()
@@ -19364,7 +20836,15 @@ impl App {
         value: impl Into<String>,
         field: AshellField,
     ) -> Element<'_, Message> {
-        let value: String = value.into();
+        let value: String = self
+            .ashell_form
+            .as_ref()
+            .and_then(|form| {
+                form.raw
+                    .get(&ashell_raw_key(field))
+                    .map(|(_, value)| value.clone())
+            })
+            .unwrap_or_else(|| value.into());
         if let Some(options) = field.options() {
             let options: Vec<String> = options.iter().map(|option| (*option).to_owned()).collect();
             let selected = (!value.is_empty()).then_some(value);
@@ -20020,9 +21500,7 @@ impl App {
                     },
                     &[],
                 ));
-            } else if let Some(state) = &self.validation
-                && state.component == component
-            {
+            } else if let Some(state) = self.validation_for(component) {
                 parts.push(self.validation_text(state));
             }
         }
@@ -21316,6 +22794,388 @@ fn json_array_len(root: &JsonValue, path: &'static str) -> usize {
     json_get_static(root, path)
         .and_then(JsonValue::as_array)
         .map_or(0, Vec::len)
+}
+
+fn validation_fingerprint(
+    component: Component,
+    draft: &[u8],
+    config_path: Option<&Path>,
+    detection: &Detection,
+) -> ValidationFingerprint {
+    ValidationFingerprint {
+        validator: validator_identity(component, detection),
+        dependencies: validation_dependencies_hash(component, draft, config_path),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum DependencySnapshot {
+    Missing,
+    NonRegular,
+    Oversized { len: u64, modified: u128 },
+    Bytes(Vec<u8>),
+}
+
+fn dependency_file_stamp(metadata: &std::fs::Metadata) -> u128 {
+    metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |duration| duration.as_nanos())
+}
+
+fn read_dependency_snapshot(path: &Path, remaining_bytes: &mut usize) -> DependencySnapshot {
+    let metadata = match std::fs::metadata(path) {
+        Ok(metadata) => metadata,
+        Err(_) => return DependencySnapshot::Missing,
+    };
+    if !metadata.is_file() {
+        return DependencySnapshot::NonRegular;
+    }
+    let len = metadata.len();
+    let max_bytes = VALIDATION_DEPENDENCY_MAX_FILE_BYTES.min(*remaining_bytes);
+    if len > max_bytes as u64 {
+        return DependencySnapshot::Oversized {
+            len,
+            modified: dependency_file_stamp(&metadata),
+        };
+    }
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return DependencySnapshot::Missing;
+    };
+    let Ok(opened) = file.metadata() else {
+        return DependencySnapshot::Missing;
+    };
+    if !opened.is_file() {
+        return DependencySnapshot::NonRegular;
+    }
+    let cap = VALIDATION_DEPENDENCY_MAX_FILE_BYTES.min(*remaining_bytes);
+    let mut bytes = Vec::new();
+    let read_limit = (cap as u64).saturating_add(1);
+    let read_result = {
+        let mut limited = (&mut file).take(read_limit);
+        limited.read_to_end(&mut bytes)
+    };
+    if read_result.is_err() {
+        return DependencySnapshot::Missing;
+    }
+    if bytes.len() > cap {
+        return DependencySnapshot::Oversized {
+            len: opened.len(),
+            modified: dependency_file_stamp(&opened),
+        };
+    }
+    *remaining_bytes -= bytes.len();
+    DependencySnapshot::Bytes(bytes)
+}
+
+fn probe_dependency_file(
+    path: &Path,
+    files: &mut BTreeMap<PathBuf, DependencySnapshot>,
+    remaining_bytes: &mut usize,
+) -> Option<DependencySnapshot> {
+    if let Some(snapshot) = files.get(path) {
+        return Some(snapshot.clone());
+    }
+    if files.len() >= VALIDATION_DEPENDENCY_MAX_FILES {
+        return None;
+    }
+    let snapshot = read_dependency_snapshot(path, remaining_bytes);
+    files.insert(path.to_path_buf(), snapshot.clone());
+    Some(snapshot)
+}
+
+fn hash_dependency_files(files: &BTreeMap<PathBuf, DependencySnapshot>) -> u64 {
+    use std::hash::{Hash, Hasher};
+
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    for (path, snapshot) in files {
+        path.hash(&mut hasher);
+        match snapshot {
+            DependencySnapshot::Missing => 0u8.hash(&mut hasher),
+            DependencySnapshot::NonRegular => 1u8.hash(&mut hasher),
+            DependencySnapshot::Oversized { len, modified } => {
+                2u8.hash(&mut hasher);
+                len.hash(&mut hasher);
+                modified.hash(&mut hasher);
+            }
+            DependencySnapshot::Bytes(bytes) => {
+                3u8.hash(&mut hasher);
+                bytes.hash(&mut hasher);
+            }
+        }
+    }
+    hasher.finish()
+}
+
+fn validation_dependencies_hash(
+    component: Component,
+    draft: &[u8],
+    config_path: Option<&Path>,
+) -> u64 {
+    let home = env::var_os("HOME").map(PathBuf::from);
+    validation_dependencies_hash_with_home(component, draft, config_path, home.as_deref())
+}
+
+#[doc(hidden)]
+#[must_use]
+pub fn validation_dependencies_hash_for_test(
+    component: Component,
+    draft: &[u8],
+    config_path: Option<&Path>,
+    home: Option<&Path>,
+) -> u64 {
+    validation_dependencies_hash_with_home(component, draft, config_path, home)
+}
+
+fn validation_dependencies_hash_with_home(
+    component: Component,
+    draft: &[u8],
+    config_path: Option<&Path>,
+    home: Option<&Path>,
+) -> u64 {
+    let mut files = BTreeMap::new();
+    let mut remaining_bytes = VALIDATION_DEPENDENCY_MAX_TOTAL_BYTES;
+    if let Some(config_path) = config_path
+        && let Ok(source) = std::str::from_utf8(draft)
+    {
+        let base = config_path.parent().unwrap_or_else(|| Path::new("."));
+        match component {
+            Component::Niri => {
+                let mut seen = BTreeSet::new();
+                collect_niri_include_dependencies(
+                    source,
+                    base,
+                    &mut seen,
+                    &mut files,
+                    &mut remaining_bytes,
+                    0,
+                );
+            }
+            Component::Veila => {
+                collect_veila_layer_dependencies(
+                    source,
+                    base,
+                    home,
+                    &mut files,
+                    &mut remaining_bytes,
+                );
+            }
+            _ => {}
+        }
+    }
+    hash_dependency_files(&files)
+}
+
+fn collect_niri_include_dependencies(
+    source: &str,
+    base: &Path,
+    seen: &mut BTreeSet<PathBuf>,
+    files: &mut BTreeMap<PathBuf, DependencySnapshot>,
+    remaining_bytes: &mut usize,
+    depth: usize,
+) {
+    if depth > 32 {
+        return;
+    }
+    for line in source.lines() {
+        let trimmed = line.trim_start();
+        if !trimmed.starts_with("include") {
+            continue;
+        }
+        let rest = &trimmed["include".len()..];
+        if !rest.chars().next().is_some_and(char::is_whitespace) {
+            continue;
+        }
+        let rest = rest.trim_start();
+        let Some(rest) = rest.strip_prefix('"') else {
+            continue;
+        };
+        let mut value = String::new();
+        let mut escaped = false;
+        for character in rest.chars() {
+            if escaped {
+                value.push(character);
+                escaped = false;
+                continue;
+            }
+            match character {
+                '\\' => escaped = true,
+                '"' => break,
+                other => value.push(other),
+            }
+        }
+        if value.is_empty() {
+            continue;
+        }
+        let include = Path::new(&value);
+        let resolved = if include.is_absolute() {
+            include.to_path_buf()
+        } else {
+            base.join(include)
+        };
+        let Some(snapshot) = probe_dependency_file(&resolved, files, remaining_bytes) else {
+            continue;
+        };
+        if !seen.insert(resolved.clone()) {
+            continue;
+        }
+        if let DependencySnapshot::Bytes(bytes) = snapshot
+            && let Ok(text) = String::from_utf8(bytes)
+        {
+            let parent = resolved.parent().unwrap_or(base);
+            collect_niri_include_dependencies(
+                &text,
+                parent,
+                seen,
+                files,
+                remaining_bytes,
+                depth + 1,
+            );
+        }
+    }
+}
+
+fn collect_veila_layer_dependencies(
+    source: &str,
+    base: &Path,
+    home: Option<&Path>,
+    files: &mut BTreeMap<PathBuf, DependencySnapshot>,
+    remaining_bytes: &mut usize,
+) {
+    let Ok(table) = toml::from_str::<toml::Table>(source) else {
+        return;
+    };
+    let root = base.canonicalize().unwrap_or_else(|_| base.to_path_buf());
+    if let Some(theme) = table.get("theme").and_then(toml::Value::as_str) {
+        let name = theme.trim();
+        if !name.is_empty()
+            && name.chars().all(|character| {
+                character.is_ascii_alphanumeric() || matches!(character, '-' | '_')
+            })
+        {
+            let file_name = format!("{name}.toml");
+            let local = root.join("themes").join(&file_name);
+            if local.exists() {
+                let _ = probe_dependency_file(&local, files, remaining_bytes);
+            } else {
+                let mut found = false;
+                if let Some(asset) = env::var_os("VEILA_ASSET_DIR")
+                    && !asset.is_empty()
+                {
+                    let candidate = PathBuf::from(asset).join("themes").join(&file_name);
+                    if candidate.exists() {
+                        let _ = probe_dependency_file(&candidate, files, remaining_bytes);
+                        found = true;
+                    }
+                }
+                if !found {
+                    for dir in ["/usr/local/share/veila/themes", "/usr/share/veila/themes"] {
+                        let candidate = Path::new(dir).join(&file_name);
+                        if candidate.exists() {
+                            let _ = probe_dependency_file(&candidate, files, remaining_bytes);
+                            found = true;
+                            break;
+                        }
+                    }
+                }
+                if !found {
+                    let _ = probe_dependency_file(&local, files, remaining_bytes);
+                }
+            }
+        }
+    }
+    let mut add_include = |raw: &str| {
+        if raw.trim().is_empty() {
+            return;
+        }
+        let expanded = if let Some(rest) = raw.strip_prefix('~') {
+            match home {
+                Some(home) if rest.is_empty() => home.to_path_buf(),
+                Some(home) => home.join(rest.trim_start_matches('/')),
+                None => PathBuf::from(raw),
+            }
+        } else {
+            PathBuf::from(raw)
+        };
+        let resolved = if expanded.is_absolute() {
+            expanded
+        } else {
+            root.join(expanded)
+        };
+        let _ = probe_dependency_file(&resolved, files, remaining_bytes);
+    };
+    match table.get("include") {
+        Some(toml::Value::String(path)) => add_include(path),
+        Some(toml::Value::Array(items)) => {
+            for item in items {
+                if let Some(path) = item.as_str() {
+                    add_include(path);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn remove_and_shift_usize_map<V>(map: &mut BTreeMap<usize, V>, removed: usize) {
+    let old = std::mem::take(map);
+    for (index, value) in old {
+        if index < removed {
+            map.insert(index, value);
+        } else if index > removed {
+            map.insert(index - 1, value);
+        }
+    }
+}
+
+fn remove_and_shift_usize_set(set: &mut BTreeSet<usize>, removed: usize) {
+    let old = std::mem::take(set);
+    for index in old {
+        if index < removed {
+            set.insert(index);
+        } else if index > removed {
+            set.insert(index - 1);
+        }
+    }
+}
+
+fn remove_and_shift_row_map<V, F: Ord>(map: &mut BTreeMap<(usize, F), V>, removed: usize) {
+    let old = std::mem::take(map);
+    for ((row, field), value) in old {
+        if row < removed {
+            map.insert((row, field), value);
+        } else if row > removed {
+            map.insert((row - 1, field), value);
+        }
+    }
+}
+
+fn remove_and_shift_row_set<F: Ord>(set: &mut BTreeSet<(usize, F)>, removed: usize) {
+    let old = std::mem::take(set);
+    for (row, field) in old {
+        if row < removed {
+            set.insert((row, field));
+        } else if row > removed {
+            set.insert((row - 1, field));
+        }
+    }
+}
+
+fn ashell_raw_key(field: AshellField) -> String {
+    format!("{field:?}")
+}
+
+fn greetd_raw_key(field: GreetdField) -> String {
+    format!("{field:?}")
+}
+
+fn regreet_raw_key(field: RegreetField) -> String {
+    format!("{field:?}")
+}
+
+fn niri_raw_key(field: NiriField) -> String {
+    format!("{field:?}")
 }
 
 fn is_image_path(path: &std::path::Path) -> bool {

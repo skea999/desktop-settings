@@ -135,6 +135,33 @@ fn ensure_seed_marker_creates_parent_and_empty_marker() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn ensure_seed_marker_rejects_fifo_without_blocking() {
+    use std::os::unix::fs::FileTypeExt;
+
+    let home = temp::case_dir("wallpaper", "marker-fifo");
+    fs::create_dir_all(home.join(".config/wayle")).expect("create wayle dir");
+    let marker = home.join(wallpaper::SEED_MARKER_RELATIVE);
+    let status = std::process::Command::new("mkfifo")
+        .arg(&marker)
+        .status()
+        .expect("run mkfifo");
+    assert!(status.success(), "mkfifo must succeed");
+
+    let start = std::time::Instant::now();
+    let error = wallpaper::ensure_seed_marker(&home).expect_err("FIFO marker must fail");
+
+    assert!(error.contains("not a regular file"), "{error}");
+    assert!(start.elapsed() < std::time::Duration::from_secs(2));
+    assert!(
+        fs::symlink_metadata(&marker)
+            .expect("marker metadata")
+            .file_type()
+            .is_fifo()
+    );
+}
+
 #[test]
 fn validate_home_path_rejects_root_and_non_normal_components() {
     use desktop_settings_core::paths::validate_home_path;

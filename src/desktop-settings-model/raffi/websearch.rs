@@ -76,8 +76,8 @@ fn render_block(
     Ok(rendered)
 }
 
-/// Replace the whole `addons.web_searches` block. Comments inside the block
-/// are not preserved; comments elsewhere are.
+/// Replace the whole `addons.web_searches` block. Comment-only lines and
+/// inline comments inside the replaced block are preserved.
 pub fn replace(source: &str, items: &[WebSearch]) -> Result<String, Error> {
     let (mut lines_list, trailing, newline) = lines::split_for_edit(source)?;
     let step = yaml::indent_step(&lines_list);
@@ -101,14 +101,23 @@ pub fn replace(source: &str, items: &[WebSearch]) -> Result<String, Error> {
         "web_searches",
     ) {
         let header_indent = lines::indent_of(&lines_list[header]);
+        let header_comment = yaml::line_comment_text(&lines_list[header]).map(str::to_owned);
         let end = yaml::value_block_end(&lines_list, header);
-        lines_list.drain(header..end);
-        if !items.is_empty() {
-            let rendered = render_block(items, header_indent, header_indent + step)?;
-            for (offset, line) in rendered.into_iter().enumerate() {
-                lines_list.insert(header + offset, line);
+        let block_comments = yaml::preserved_comment_lines(&lines_list, header + 1, end);
+        let mut replacement = if items.is_empty() {
+            header_comment
+                .map(|comment| vec![format!("{}{}", " ".repeat(header_indent), comment)])
+                .unwrap_or_default()
+        } else {
+            let mut rendered = render_block(items, header_indent, header_indent + step)?;
+            if let Some(comment) = header_comment {
+                rendered[0].push(' ');
+                rendered[0].push_str(&comment);
             }
-        }
+            rendered
+        };
+        replacement.extend(block_comments);
+        lines_list.splice(header..end, replacement);
         return yaml::finish_edit(&lines_list, trailing, newline);
     }
     if items.is_empty() {

@@ -10,6 +10,15 @@
 > validator pattern for Veila `0.6.0` and FeralOS Stasis `1.6.3` (the Stasis
 > crate/binary is GPL-3.0-only as a separate derivative aggregate). See
 > `docs/validators.md` and `UPSTREAM.toml` for pins and licensing.
+>
+> **Historical body note:** The decision text below records the original
+> 2026-12-04 six-crate, three-binary split and the then-current
+> `detect`/`show`/`validate` CLI scope. The amendment above supersedes those
+> counts and the CLI list: the workspace now has eight crates and five shipped
+> binaries (`desktop-settings`, `dsctl`, `ashell-validate`, `veila-validate`,
+> `stasis-validate`), and `dsctl` exposes the full command surface documented in
+> `docs/PROJECT.md`. Upstream pin checks verify recorded hashes and report latest
+> tags; managed-field review remains manual.
 
 ## Context
 
@@ -136,6 +145,7 @@ Three binaries ship: `desktop-settings` (GUI), `dsctl` (headless), and
 - Model and parser can drift; every Apply is validated by
   `ashell-validate`, so drift surfaces as a visible rejection.
 - Coverage tests need an ashell fixture that touches every documented field.
-- Upstream drift report must be checked before touching either side.
+- Upstream pin verification must be checked before touching either side;
+  managed fields are reviewed manually.
 - The upstream PR is smaller: `ashell-validate` internals stay close to
   upstream `config.rs`.

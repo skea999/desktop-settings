@@ -104,7 +104,7 @@ pub struct Detection {
     pub system_config: SystemConfig,
     /// System configuration path used for this detection.
     pub system_config_path: PathBuf,
-    /// Load or parse error; detection falls back to safe defaults.
+    /// Load or parse error; present-but-invalid configuration fails closed.
     pub system_config_error: Option<String>,
 }
 
@@ -160,7 +160,7 @@ impl Detection {
             ),
             Err(error) => Self::from_path_var_and_state(
                 path,
-                SystemConfig::defaults(),
+                SystemConfig::disabled(),
                 settings_path.to_path_buf(),
                 Some(error.to_string()),
             ),
@@ -252,7 +252,7 @@ impl Detection {
                 self.system_config_error = None;
             }
             Err(error) => {
-                self.system_config = SystemConfig::defaults();
+                self.system_config = SystemConfig::disabled();
                 self.system_config_path = settings_path.to_path_buf();
                 self.system_config_error = Some(error.to_string());
             }
@@ -278,7 +278,8 @@ impl Detection {
         &self.system_config_path
     }
 
-    /// System configuration load error, when defaults were used as fallback.
+    /// System configuration load error; present-but-invalid configuration is
+    /// fail-closed with gated features disabled.
     #[must_use]
     pub fn system_config_error(&self) -> Option<&str> {
         self.system_config_error.as_deref()
@@ -340,6 +341,7 @@ pub fn find_in_path(component: Component, path: &OsStr) -> Option<PathBuf> {
 #[must_use]
 pub fn find_executable(binary: &str, path: &OsStr) -> Option<PathBuf> {
     env::split_paths(path)
+        .filter(|directory| directory.is_absolute() && !directory.as_os_str().is_empty())
         .map(|directory| directory.join(binary))
         .find(|candidate| is_executable(candidate))
 }
@@ -351,7 +353,9 @@ fn find_executables<const N: usize>(binaries: [&str; N], path: &OsStr) -> [Optio
         return found;
     }
     let mut remaining = N;
-    for directory in env::split_paths(path) {
+    for directory in env::split_paths(path)
+        .filter(|directory| directory.is_absolute() && !directory.as_os_str().is_empty())
+    {
         for (index, binary) in binaries.iter().enumerate() {
             if found[index].is_some() {
                 continue;
@@ -379,8 +383,13 @@ fn is_executable(path: &Path) -> bool {
 
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        metadata.permissions().mode() & 0o111 != 0
+        rustix::fs::accessat(
+            rustix::fs::CWD,
+            path,
+            rustix::fs::Access::EXEC_OK,
+            rustix::fs::AtFlags::EACCESS,
+        )
+        .is_ok()
     }
     #[cfg(not(unix))]
     {

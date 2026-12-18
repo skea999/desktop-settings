@@ -2095,6 +2095,791 @@ fn merge_user_prefs_preserves_comments_and_inline_suffixes() {
     );
 }
 
+#[test]
+fn gtk_theme_probe_controls_adw_choice_for_present_and_absent() {
+    for (name, present) in [("gtk-adw-present", true), ("gtk-adw-absent", false)] {
+        let home = case(name);
+        let config = config_in(
+            &home,
+            "[appearance]\nbackground_color = \"#ffffff\"\ntext_color = \"#000000\"\n",
+        );
+        let probe = move |path: &str| present && path == "/usr/share/themes/adw-gtk3-dark/gtk-3.0";
+        let report = theming::apply_in_with(&home, &config, true, &probe).expect("apply");
+        assert_eq!(
+            result(&report, ThemingTarget::Gtk3).outcome,
+            ApplyOutcome::Written
+        );
+        let gtk3 = read_to_string(&home.join(".config/gtk-3.0/settings.ini"));
+        let expected = if present { "adw-gtk3-dark" } else { "Adwaita" };
+        assert!(
+            gtk3.contains(&format!("gtk-theme-name={expected}")),
+            "{gtk3}"
+        );
+        assert!(
+            gtk3.contains("gtk-application-prefer-dark-theme=false"),
+            "{gtk3}"
+        );
+        let gtk4 = read_to_string(&home.join(".config/gtk-4.0/settings.ini"));
+        assert!(gtk4.contains("gtk-theme-name=Adwaita"), "{gtk4}");
+        assert!(
+            gtk4.contains("gtk-application-prefer-dark-theme=false"),
+            "{gtk4}"
+        );
+    }
+}
+
+#[test]
+fn xdg_roots_outside_home_config_drive_status_apply_and_wezterm() {
+    let root = case("xdg-outside-home");
+    let home = root.join("home");
+    let config_home = root.join("xdg-config");
+    let data_home = root.join("xdg-data");
+    fs::create_dir_all(&home).expect("create home");
+    for dir in [
+        "ashell",
+        "qt5ct",
+        "qt6ct",
+        "VSCodium/User",
+        "alacritty",
+        "kitty",
+        "ghostty",
+        "foot",
+        "wezterm",
+        "cava",
+        "galculator",
+        "xdg-desktop-portal",
+        "libreoffice/4/user",
+        "obs-studio",
+    ] {
+        fs::create_dir_all(config_home.join(dir)).expect("create custom config dir");
+    }
+    for dir in ["color-schemes", "konsole"] {
+        fs::create_dir_all(data_home.join(dir)).expect("create custom data dir");
+    }
+    let config = config_home.join("ashell/config.toml");
+    write(&config, SIMPLE);
+    write(
+        &config_home.join("VSCodium/User/settings.json"),
+        "{\n  // custom config root\n  \"files.autoSave\": \"afterDelay\",\n}\n",
+    );
+    write(
+        &config_home.join("galculator/galculator.conf"),
+        "[general]\nmode=0\n",
+    );
+    write(&config_home.join("electron-flags.conf"), "--disable-gpu\n");
+    write(
+        &config_home.join("gtk-4.0/settings.ini"),
+        "[Settings]\ngtk-decoration-layout=:maximize,close\n",
+    );
+
+    let roots = theming::ThemeRoots::resolve(&home, Some(&config_home), Some(&data_home), None)
+        .expect("resolve XDG roots");
+    assert_eq!(roots.config_home, config_home);
+    assert_eq!(roots.data_home, data_home);
+
+    let status = theming::status_in_with_roots(&roots, &config, &flatpak_probe);
+    assert!(status.available);
+    assert!(!status.show_minimize);
+    let names = available_names(&status);
+    assert!(names.contains(&"wezterm"), "{names:?}");
+    assert!(names.contains(&"gtk3"));
+    assert!(names.contains(&"qt5"));
+    assert!(names.contains(&"kde"));
+    assert!(names.contains(&"libreoffice"));
+    assert!(!home.join(".config/wezterm").exists());
+
+    let report =
+        theming::apply_in_with_roots(&roots, &config, true, &flatpak_probe).expect("apply");
+    assert_eq!(
+        result(&report, ThemingTarget::Wezterm).outcome,
+        ApplyOutcome::Written
+    );
+    let wezterm = read_to_string(&config_home.join("wezterm/wezterm.lua"));
+    assert!(wezterm.contains("background = '#050607'"), "{wezterm}");
+    assert!(!home.join(".config/wezterm/wezterm.lua").exists());
+    assert!(
+        !home.join(".config").exists(),
+        "home/.config must stay untouched"
+    );
+
+    for rel in [
+        "gtk-3.0/settings.ini",
+        "gtk-4.0/settings.ini",
+        "qt5ct/qt5ct.conf",
+        "VSCodium/User/settings.json",
+        "alacritty/alacritty.toml",
+        "kitty/kitty.conf",
+        "ghostty/config",
+        "foot/foot.ini",
+        "cava/config",
+        "galculator/galculator.conf",
+        "electron-flags.conf",
+        "kdeglobals",
+        "konsolerc",
+        "environment.d/95-desktop-settings-theme.conf",
+        "cosmic/com.system76.CosmicTheme.Mode/v1/is_dark",
+        "libreoffice/4/user/registrymodifications.xcu",
+        "obs-studio/themes/desktop-settings.ovt",
+    ] {
+        assert!(
+            config_home.join(rel).is_file(),
+            "missing custom config file {rel}"
+        );
+    }
+    for rel in [
+        "color-schemes/desktop-settings-ashell.colors",
+        "konsole/desktop-settings.colorscheme",
+        "flatpak/overrides/global",
+    ] {
+        assert!(
+            data_home.join(rel).is_file(),
+            "missing custom data file {rel}"
+        );
+    }
+    assert!(home.join(".gtkrc-2.0").is_file());
+    assert!(
+        !home.join(".config").exists(),
+        "home/.config created by writers"
+    );
+    let vscodium = read_to_string(&config_home.join("VSCodium/User/settings.json"));
+    assert!(vscodium.contains("// custom config root"), "{vscodium}");
+    assert!(
+        vscodium.contains("workbench.colorCustomizations"),
+        "{vscodium}"
+    );
+}
+
+#[test]
+fn theme_roots_validate_xdg_and_reject_degenerate_roots() {
+    let root = case("theme-roots-validation");
+    let home = root.join("home");
+    fs::create_dir_all(&home).expect("create home");
+
+    let fallback = theming::ThemeRoots::resolve(
+        &home,
+        Some(Path::new("relative-config")),
+        Some(Path::new("")),
+        Some(Path::new("")),
+    )
+    .expect("relative/empty XDG falls back");
+    assert_eq!(fallback.config_home, home.join(".config"));
+    assert_eq!(fallback.data_home, home.join(".local/share"));
+    assert_eq!(fallback.wezterm_config_file, None);
+
+    let config_home = root.join("config");
+    let data_home = root.join("data");
+    let custom_wez = root.join("explicit-wezterm.lua");
+    let custom = theming::ThemeRoots::resolve(
+        &home,
+        Some(&config_home),
+        Some(&data_home),
+        Some(&custom_wez),
+    )
+    .expect("absolute XDG roots");
+    assert_eq!(custom.config_home, config_home);
+    assert_eq!(custom.data_home, data_home);
+    assert_eq!(
+        custom.wezterm_config_file.as_deref(),
+        Some(custom_wez.as_path())
+    );
+
+    assert!(theming::ThemeRoots::resolve(Path::new("/"), None, None, None).is_err());
+    assert!(theming::ThemeRoots::resolve(&home, Some(Path::new("/")), None, None).is_err());
+    assert!(
+        theming::ThemeRoots::resolve(&home, None, Some(&home.join("../outside")), None).is_err()
+    );
+}
+
+#[test]
+fn apply_rejects_root_home_and_invalid_explicit_roots() {
+    let home = case("apply-validation");
+    let config = config_in(&home, SIMPLE);
+    let snapshot = theming::snapshot_from_str(SIMPLE).expect("snapshot");
+
+    let error =
+        theming::apply_in(Path::new("/"), &config, true).expect_err("root home must be rejected");
+    assert!(matches!(error, theming::ThemingError::Invalid(_)));
+    assert!(error.to_string().contains("/"), "{error}");
+
+    let error = theming::apply_snapshot_in(Path::new("/"), &snapshot, true)
+        .expect_err("root home must be rejected for snapshots");
+    assert!(matches!(error, theming::ThemingError::Invalid(_)));
+
+    let invalid_roots = theming::ThemeRoots {
+        home: home.clone(),
+        config_home: PathBuf::from("/"),
+        data_home: home.join(".local/share"),
+        wezterm_config_file: None,
+    };
+    let error = theming::apply_snapshot_with_roots(&invalid_roots, &snapshot, true, &|_| false)
+        .expect_err("root config must be rejected");
+    assert!(matches!(error, theming::ThemingError::Invalid(_)));
+    assert!(!home.join(".config/gtk-3.0/settings.ini").exists());
+}
+
+#[test]
+fn invalid_utf8_file_is_rejected_without_modification() {
+    let home = case("invalid-utf8");
+    let config = config_in(&home, SIMPLE);
+    fs::create_dir_all(home.join(".config/VSCodium/User")).expect("create vscodium user dir");
+    let path = home.join(".config/VSCodium/User/settings.json");
+    let original = vec![
+        b'{', b'"', b'k', b'"', b':', b' ', b'"', 0xff, 0xfe, b'"', b'}', b'\n',
+    ];
+    fs::write(&path, &original).expect("write invalid utf8 fixture");
+
+    let report = theming::apply_in_with(&home, &config, true, &|_| false).expect("apply");
+    let failed = result(&report, ThemingTarget::Vscodium);
+    assert_eq!(failed.outcome, ApplyOutcome::Failed);
+    assert!(
+        failed
+            .detail
+            .as_deref()
+            .unwrap_or("")
+            .contains("not valid UTF-8"),
+        "{failed:?}"
+    );
+    assert_eq!(fs::read(&path).expect("read settings after"), original);
+}
+
+#[cfg(unix)]
+#[test]
+fn final_symlink_is_not_followed_on_read_or_replaced() {
+    use std::os::unix::fs::symlink;
+
+    let root = case("final-symlink");
+    let home = root.join("home");
+    let outside = root.join("outside");
+    fs::create_dir_all(home.join(".config/gtk-3.0")).expect("create gtk3 dir");
+    fs::create_dir_all(&outside).expect("create outside dir");
+    let outside_file = outside.join("settings.ini");
+    let outside_contents =
+        "[Settings]\ngtk-decoration-layout=:minimize,maximize,close\n# OUTSIDE-SECRET\n";
+    write(&outside_file, outside_contents);
+    let outside_env = outside.join("env.conf");
+    write(&outside_env, "# OUTSIDE-ENV\n");
+    let config = config_in(&home, SIMPLE);
+    let link = home.join(".config/gtk-3.0/settings.ini");
+    symlink(&outside_file, &link).expect("symlink gtk settings");
+    let env_link = home.join(".config/environment.d/95-desktop-settings-theme.conf");
+    fs::create_dir_all(env_link.parent().expect("env parent")).expect("create env dir");
+    symlink(&outside_env, &env_link).expect("symlink environment file");
+
+    let report = theming::apply_in_with(&home, &config, true, &|_| false).expect("apply");
+    let gtk3 = result(&report, ThemingTarget::Gtk3);
+    assert_eq!(gtk3.outcome, ApplyOutcome::Failed);
+    let detail = gtk3.detail.as_deref().unwrap_or("");
+    assert!(
+        detail.contains("refusing symlinked theming file"),
+        "{detail}"
+    );
+    assert!(!detail.contains("OUTSIDE-SECRET"), "{detail}");
+    assert_eq!(read_to_string(&outside_file), outside_contents);
+    assert!(
+        fs::symlink_metadata(&link)
+            .expect("link metadata")
+            .file_type()
+            .is_symlink()
+    );
+    assert!(!home.join(".config/gtk-3.0/gtk.css").exists());
+
+    let environment = result(&report, ThemingTarget::Environment);
+    assert_eq!(environment.outcome, ApplyOutcome::Failed);
+    let detail = environment.detail.as_deref().unwrap_or("");
+    assert!(
+        detail.contains("refusing symlinked theming file"),
+        "{detail}"
+    );
+    assert_eq!(read_to_string(&outside_env), "# OUTSIDE-ENV\n");
+    assert!(
+        fs::symlink_metadata(&env_link)
+            .expect("env link metadata")
+            .file_type()
+            .is_symlink()
+    );
+}
+
+#[test]
+fn wezterm_safe_config_rule_with_explicit_roots() {
+    let root = case("wezterm-roots-safe");
+    let home = root.join("home");
+    let config_home = root.join("config");
+    let data_home = root.join("data");
+    fs::create_dir_all(&home).expect("create home");
+    fs::create_dir_all(config_home.join("ashell")).expect("create ashell dir");
+    let config = config_home.join("ashell/config.toml");
+    write(&config, SIMPLE);
+    let foreign = config_home.join("wezterm/wezterm.lua");
+    write(&foreign, "return { custom = true }\n");
+
+    let roots = theming::ThemeRoots::resolve(&home, Some(&config_home), Some(&data_home), None)
+        .expect("roots");
+    let status = theming::status_in_with_roots(&roots, &config, &|_| false);
+    assert!(available_names(&status).contains(&"wezterm"));
+    let report = theming::apply_in_with_roots(&roots, &config, true, &|_| false).expect("apply");
+    let wezterm = result(&report, ThemingTarget::Wezterm);
+    assert_eq!(wezterm.outcome, ApplyOutcome::Skipped);
+    assert!(wezterm.detail.as_deref().unwrap_or("").contains("existing"));
+    assert_eq!(read_to_string(&foreign), "return { custom = true }\n");
+    assert!(!home.join(".config/wezterm/wezterm.lua").exists());
+
+    let root2 = case("wezterm-roots-env");
+    let home2 = root2.join("home");
+    let config_home2 = root2.join("config");
+    fs::create_dir_all(&home2).expect("create home2");
+    fs::create_dir_all(config_home2.join("ashell")).expect("create ashell2");
+    let config2 = config_home2.join("ashell/config.toml");
+    write(&config2, SIMPLE);
+    let custom = root2.join("custom-wezterm.lua");
+    write(&custom, "return { mine = true }\n");
+    let roots2 = theming::ThemeRoots::resolve(&home2, Some(&config_home2), None, Some(&custom))
+        .expect("roots2");
+    let report =
+        theming::apply_in_with_roots(&roots2, &config2, true, &|_| false).expect("apply env");
+    let wezterm = result(&report, ThemingTarget::Wezterm);
+    assert_eq!(wezterm.outcome, ApplyOutcome::Skipped);
+    assert!(
+        wezterm
+            .detail
+            .as_deref()
+            .unwrap_or("")
+            .contains(custom.to_str().unwrap())
+    );
+    assert_eq!(read_to_string(&custom), "return { mine = true }\n");
+    assert!(!config_home2.join("wezterm/wezterm.lua").exists());
+    assert!(!home2.join(".wezterm.lua").exists());
+}
+
+#[test]
+fn vscodium_jsonc_merge_preserves_comments_order_and_trailing_commas() {
+    let home = case("vscodium-jsonc-update");
+    let config = config_in(&home, SIMPLE);
+    let path = home.join(".config/VSCodium/User/settings.json");
+    write(
+        &path,
+        concat!(
+            "{\n",
+            "  // top comment\n",
+            "  \"editor.fontSize\": 14,\n",
+            "  /* block comment */\n",
+            "  \"files.autoSave\": \"afterDelay\",\n",
+            "  \"workbench.colorCustomizations\": {\n",
+            "    // keep custom override\n",
+            "    \"editor.background\": \"#000000\",\n",
+            "    \"custom.key\": \"#123456\",\n",
+            "  },\n",
+            "  \"workbench.colorTheme\": \"Default Dark+\",\n",
+            "}\n",
+        ),
+    );
+    let report = theming::apply_in_with(&home, &config, true, &|_| false).expect("apply");
+    assert_eq!(
+        result(&report, ThemingTarget::Vscodium).outcome,
+        ApplyOutcome::Written
+    );
+    let merged = read_to_string(&path);
+    for needle in [
+        "// top comment",
+        "/* block comment */",
+        "// keep custom override",
+        "\"files.autoSave\": \"afterDelay\",",
+        "\"workbench.colorTheme\": \"Default Dark+\",",
+        "\"custom.key\": \"#123456\",",
+        "\"editor.background\": \"#050607\"",
+        "\"terminal.ansiRed\": \"#445566\"",
+    ] {
+        assert!(merged.contains(needle), "missing {needle}:\n{merged}");
+    }
+    let pos = |needle: &str| {
+        merged
+            .find(needle)
+            .unwrap_or_else(|| panic!("missing {needle}:\n{merged}"))
+    };
+    assert!(pos("\"editor.fontSize\"") < pos("\"files.autoSave\""));
+    assert!(pos("\"files.autoSave\"") < pos("\"workbench.colorCustomizations\""));
+    assert!(pos("\"workbench.colorCustomizations\"") < pos("\"workbench.colorTheme\""));
+    assert!(pos("\"editor.background\"") < pos("\"custom.key\""));
+    assert!(pos("\"custom.key\"") < pos("\"terminal.ansiRed\""));
+    assert!(merged.contains("\"workbench.colorTheme\": \"Default Dark+\",\n}"));
+    assert!(merged.contains(",\n  },\n  \"workbench.colorTheme\""));
+    let before = fs::read(&path).expect("read merged settings");
+    theming::apply_in_with(&home, &config, true, &|_| false).expect("re-apply");
+    assert_eq!(fs::read(&path).expect("read re-applied settings"), before);
+
+    let insert_home = case("vscodium-jsonc-insert");
+    let insert_config = config_in(&insert_home, SIMPLE);
+    let insert_path = insert_home.join(".config/VSCodium/User/settings.json");
+    write(
+        &insert_path,
+        concat!(
+            "{\n",
+            "  // keep autosave\n",
+            "  \"files.autoSave\": \"afterDelay\",\n",
+            "  \"workbench.colorTheme\": \"Default Dark+\",\n",
+            "}\n",
+        ),
+    );
+    let report =
+        theming::apply_in_with(&insert_home, &insert_config, true, &|_| false).expect("insert");
+    assert_eq!(
+        result(&report, ThemingTarget::Vscodium).outcome,
+        ApplyOutcome::Written
+    );
+    let inserted = read_to_string(&insert_path);
+    assert!(inserted.contains("// keep autosave"), "{inserted}");
+    assert!(
+        inserted.contains("workbench.colorCustomizations"),
+        "{inserted}"
+    );
+    let insert_pos = |needle: &str| {
+        inserted
+            .find(needle)
+            .unwrap_or_else(|| panic!("missing {needle}:\n{inserted}"))
+    };
+    assert!(insert_pos("// keep autosave") < insert_pos("\"files.autoSave\""));
+    assert!(insert_pos("\"files.autoSave\"") < insert_pos("\"workbench.colorTheme\""));
+    assert!(
+        insert_pos("\"workbench.colorTheme\"") < insert_pos("\"workbench.colorCustomizations\"")
+    );
+    assert!(
+        inserted.contains(
+            "\"workbench.colorTheme\": \"Default Dark+\",\n  \"workbench.colorCustomizations\": {"
+        ),
+        "{inserted}"
+    );
+    assert!(inserted.contains("\"workbench.colorCustomizations\""));
+    let before = fs::read(&insert_path).expect("read inserted settings");
+    theming::apply_in_with(&insert_home, &insert_config, true, &|_| false).expect("re-insert");
+    assert_eq!(
+        fs::read(&insert_path).expect("read re-inserted settings"),
+        before
+    );
+}
+
+#[test]
+fn vscodium_jsonc_duplicate_keys_update_effective_last_and_stay_idempotent() {
+    let home = case("vscodium-jsonc-duplicate-keys");
+    let config = config_in(&home, SIMPLE);
+    let path = home.join(".config/VSCodium/User/settings.json");
+    write(
+        &path,
+        concat!(
+            "{\n",
+            "  \"workbench.colorCustomizations\": {\n",
+            "    \"editor.background\": \"#111111\",\n",
+            "    \"custom.keep\": \"#abcdef\"\n",
+            "  },\n",
+            "  \"editor.fontSize\": 14,\n",
+            "  \"workbench.colorCustomizations\": {\n",
+            "    \"editor.background\": \"#999999\",\n",
+            "    \"editor.background\": \"#000000\",\n",
+            "    \"custom.keep\": \"#fedcba\"\n",
+            "  }\n",
+            "}\n",
+        ),
+    );
+    let report = theming::apply_in_with(&home, &config, true, &|_| false).expect("apply");
+    let vscodium = result(&report, ThemingTarget::Vscodium);
+    assert_eq!(vscodium.outcome, ApplyOutcome::Written, "{vscodium:?}");
+    let merged = read_to_string(&path);
+    let value: serde_json::Value = serde_json::from_str(&merged).expect("parse merged settings");
+    assert_eq!(
+        value["workbench.colorCustomizations"]["editor.background"],
+        "#050607"
+    );
+    assert_eq!(
+        value["workbench.colorCustomizations"]["custom.keep"],
+        "#fedcba"
+    );
+    assert!(
+        merged.contains("\"editor.background\": \"#111111\""),
+        "{merged}"
+    );
+    assert!(
+        merged.contains("\"editor.background\": \"#999999\""),
+        "{merged}"
+    );
+    assert_eq!(
+        merged.matches("\"workbench.colorCustomizations\"").count(),
+        2
+    );
+    let before = fs::read(&path).expect("read first merge");
+    theming::apply_in_with(&home, &config, true, &|_| false).expect("re-apply");
+    assert_eq!(fs::read(&path).expect("read second merge"), before);
+}
+
+#[test]
+fn vscodium_light_then_dark_matches_dark_only_and_stays_stable() {
+    let light_source = "[appearance]\nbackground_color = \"#ffffff\"\ntext_color = \"#000000\"\n";
+    let initial = "{\n  // keep formatting\n  \"editor.fontSize\": 14,\n}\n";
+
+    let sequence = case("vscodium-light-then-dark");
+    let sequence_config = config_in(&sequence, light_source);
+    let sequence_path = sequence.join(".config/VSCodium/User/settings.json");
+    write(&sequence_path, initial);
+    let report =
+        theming::apply_in_with(&sequence, &sequence_config, true, &|_| false).expect("apply light");
+    assert_eq!(
+        result(&report, ThemingTarget::Vscodium).outcome,
+        ApplyOutcome::Written
+    );
+    let light = read_to_string(&sequence_path);
+    assert!(light.contains("// keep formatting"), "{light}");
+    assert!(
+        light.contains("\"editorLineNumber.foreground\": \"#808080\""),
+        "{light}"
+    );
+
+    write(&sequence_config, SIMPLE);
+    theming::apply_in_with(&sequence, &sequence_config, true, &|_| false).expect("apply dark");
+    let after_dark = read_to_string(&sequence_path);
+
+    let dark_only = case("vscodium-dark-only");
+    let dark_config = config_in(&dark_only, SIMPLE);
+    let dark_path = dark_only.join(".config/VSCodium/User/settings.json");
+    write(&dark_path, initial);
+    let report = theming::apply_in_with(&dark_only, &dark_config, true, &|_| false)
+        .expect("apply dark only");
+    assert_eq!(
+        result(&report, ThemingTarget::Vscodium).outcome,
+        ApplyOutcome::Written
+    );
+    let dark = read_to_string(&dark_path);
+    assert_eq!(after_dark, dark, "apply history changed dark output");
+    assert!(
+        dark.contains("\"editorLineNumber.foreground\": \"#7"),
+        "{dark}"
+    );
+    assert!(
+        !dark.contains("\"editorLineNumber.foreground\": \"#808080\""),
+        "{dark}"
+    );
+
+    let before = fs::read(&dark_path).expect("read dark settings");
+    theming::apply_in_with(&dark_only, &dark_config, true, &|_| false).expect("re-apply dark");
+    assert_eq!(
+        fs::read(&dark_path).expect("read re-applied dark settings"),
+        before
+    );
+}
+
+#[test]
+fn snapshot_missing_muted_deserializes_and_applies_derived_color() {
+    let snapshot = theming::snapshot_from_str(SIMPLE).expect("snapshot");
+    let mut value = serde_json::to_value(&snapshot).expect("serialize snapshot");
+    value["colors"]
+        .as_object_mut()
+        .expect("colors object")
+        .remove("muted")
+        .expect("muted field present");
+    let missing: ThemeSnapshot =
+        serde_json::from_value(value).expect("deserialize snapshot without muted");
+    assert_eq!(missing.colors.muted, "");
+    let normalized = theming::normalize_snapshot(&missing).expect("normalize missing muted");
+    assert_eq!(normalized.colors.muted, "#868787");
+
+    let home = case("missing-muted-apply");
+    fs::create_dir_all(home.join(".config/libreoffice/4/user")).expect("create profile dir");
+    let report = theming::apply_snapshot_with(&home, &missing, true, &|_| false).expect("apply");
+    let libreoffice = result(&report, ThemingTarget::Libreoffice);
+    assert_eq!(
+        libreoffice.outcome,
+        ApplyOutcome::Written,
+        "{libreoffice:?}"
+    );
+    let xcu = read_to_string(&home.join(".config/libreoffice/4/user/registrymodifications.xcu"));
+    assert!(
+        xcu.contains(&format!("<value>{}</value>", li_decimal("#868787"))),
+        "{xcu}"
+    );
+}
+
+#[test]
+fn invalid_roots_report_unavailable_statuses() {
+    let root = case("invalid-roots-status");
+    let home = root.join("home");
+    fs::create_dir_all(&home).expect("create home");
+    let config = config_in(&home, SIMPLE);
+    let invalid_config_root = theming::ThemeRoots {
+        home: home.clone(),
+        config_home: PathBuf::from("/"),
+        data_home: home.join(".local/share"),
+        wezterm_config_file: None,
+    };
+    let status = theming::status_in_roots(&invalid_config_root, &config);
+    assert!(!status.available);
+    assert_eq!(status.source, None);
+    assert!(status.targets.is_empty());
+    let rows = theming::target_statuses_with_roots(&invalid_config_root, &|_| true);
+    assert_eq!(rows.len(), ThemingTarget::ALL.len());
+    assert!(rows.iter().all(|row| !row.available), "{rows:?}");
+    assert!(
+        rows.iter().all(|row| row
+            .detail
+            .as_deref()
+            .unwrap_or("")
+            .contains("invalid theming roots")),
+        "{rows:?}"
+    );
+
+    let invalid_parent_root = theming::ThemeRoots {
+        home: home.clone(),
+        config_home: home.join("../outside"),
+        data_home: home.join(".local/share"),
+        wezterm_config_file: None,
+    };
+    let status = theming::status_in_with_roots(&invalid_parent_root, &config, &|_| true);
+    assert!(!status.available);
+    assert_eq!(status.source, None);
+    assert!(status.targets.is_empty());
+    let rows = theming::target_statuses_with_roots(&invalid_parent_root, &|_| true);
+    assert!(rows.iter().all(|row| !row.available), "{rows:?}");
+
+    let snapshot = theming::snapshot_from_str(SIMPLE).expect("snapshot");
+    let error =
+        theming::apply_snapshot_with_roots(&invalid_config_root, &snapshot, true, &|_| false)
+            .expect_err("invalid roots must be rejected by apply");
+    assert!(matches!(error, theming::ThemingError::Invalid(_)));
+}
+
+#[test]
+fn jsonc_deep_nesting_is_rejected_without_modification() {
+    let home = case("jsonc-deep-nesting");
+    let config = config_in(&home, SIMPLE);
+    let path = home.join(".config/VSCodium/User/settings.json");
+    let depth = 1024;
+    let original = format!(
+        "{{\"workbench.colorCustomizations\": {}{}}}\n",
+        "[".repeat(depth),
+        "]".repeat(depth)
+    );
+    write(&path, &original);
+    let report = theming::apply_in_with(&home, &config, true, &|_| false).expect("apply report");
+    let vscodium = result(&report, ThemingTarget::Vscodium);
+    assert_eq!(vscodium.outcome, ApplyOutcome::Failed, "{vscodium:?}");
+    let detail = vscodium.detail.as_deref().unwrap_or("");
+    assert!(detail.contains("nesting"), "{detail}");
+    assert_eq!(read_to_string(&path), original);
+}
+
+#[test]
+fn jsonc_merge_handles_strings_escapes_arrays_and_trailing_commas() {
+    let home = case("jsonc-edge-valid");
+    let config = config_in(&home, SIMPLE);
+    let path = home.join(".config/VSCodium/User/settings.json");
+    write(
+        &path,
+        concat!(
+            "{\n",
+            "  // line comment with /* not a block */ and ://\n",
+            "  \"url\": \"https://example.invalid/a://b/*still-string*/\\\"quoted\\\"\",\n",
+            "  \"escaped\": \"say \\\"hi\\\" and \\\\ backslash\",\n",
+            "  \"array\": [1, 2, /* inline */ [3,], \"x\",],\n",
+            "  \"files.autoSave\": \"afterDelay\",\n",
+            "}\n",
+        ),
+    );
+    let report = theming::apply_in_with(&home, &config, true, &|_| false).expect("apply");
+    assert_eq!(
+        result(&report, ThemingTarget::Vscodium).outcome,
+        ApplyOutcome::Written
+    );
+    let merged = read_to_string(&path);
+    for needle in [
+        r#"// line comment with /* not a block */ and ://"#,
+        r#""url": "https://example.invalid/a://b/*still-string*/\"quoted\"","#,
+        r#""escaped": "say \"hi\" and \\ backslash","#,
+        r#""array": [1, 2, /* inline */ [3,], "x",],"#,
+    ] {
+        assert!(merged.contains(needle), "missing {needle}:\n{merged}");
+    }
+    assert!(
+        merged.contains("\"workbench.colorCustomizations\""),
+        "{merged}"
+    );
+    let before = fs::read(&path).expect("read merged settings");
+    theming::apply_in_with(&home, &config, true, &|_| false).expect("re-apply");
+    assert_eq!(fs::read(&path).expect("read re-applied settings"), before);
+}
+
+#[test]
+fn jsonc_malformed_documents_are_rejected_without_modification() {
+    let home = case("jsonc-malformed");
+    let config = config_in(&home, SIMPLE);
+    let path = home.join(".config/VSCodium/User/settings.json");
+    for (source, needle) in [
+        (
+            "{\n  \"files.autoSave\": \"off\" /* unterminated\n",
+            "unterminated block comment",
+        ),
+        ("{\n  \"files.autoSave\": \"off", "unterminated string"),
+        ("[1, 2, 3]\n", "root is not an object"),
+    ] {
+        write(&path, source);
+        let report =
+            theming::apply_in_with(&home, &config, true, &|_| false).expect("apply report");
+        let vscodium = result(&report, ThemingTarget::Vscodium);
+        assert_eq!(vscodium.outcome, ApplyOutcome::Failed, "{vscodium:?}");
+        let detail = vscodium.detail.as_deref().unwrap_or("");
+        assert!(detail.contains(needle), "{detail}");
+        assert_eq!(read_to_string(&path), source);
+    }
+}
+
+#[test]
+fn invalid_utf8_ini_xml_and_ashell_inputs_are_rejected_without_modification() {
+    let home = case("invalid-utf8-shared-inputs");
+    let config = config_in(&home, SIMPLE);
+    let ini = home.join(".config/gtk-3.0/settings.ini");
+    let ini_original = b"[Settings]\ngtk-theme-name=\xffBad\n".to_vec();
+    fs::create_dir_all(ini.parent().expect("gtk3 parent")).expect("create gtk3 dir");
+    fs::write(&ini, &ini_original).expect("write invalid utf8 ini");
+    let xcu = home.join(".config/libreoffice/4/user/registrymodifications.xcu");
+    let xcu_original = b"<oor:items>\xff</oor:items>\n".to_vec();
+    fs::create_dir_all(xcu.parent().expect("libreoffice parent")).expect("create libreoffice dir");
+    fs::write(&xcu, &xcu_original).expect("write invalid utf8 xml");
+
+    let report = theming::apply_in_with(&home, &config, true, &|_| false).expect("apply report");
+    let gtk3 = result(&report, ThemingTarget::Gtk3);
+    assert_eq!(gtk3.outcome, ApplyOutcome::Failed, "{gtk3:?}");
+    assert!(
+        gtk3.detail
+            .as_deref()
+            .unwrap_or("")
+            .contains("not valid UTF-8"),
+        "{gtk3:?}"
+    );
+    assert_eq!(fs::read(&ini).expect("read ini after"), ini_original);
+    let libreoffice = result(&report, ThemingTarget::Libreoffice);
+    assert_eq!(libreoffice.outcome, ApplyOutcome::Failed, "{libreoffice:?}");
+    assert!(
+        libreoffice
+            .detail
+            .as_deref()
+            .unwrap_or("")
+            .contains("not valid UTF-8"),
+        "{libreoffice:?}"
+    );
+    assert_eq!(fs::read(&xcu).expect("read xcu after"), xcu_original);
+
+    let ashell_home = case("invalid-utf8-ashell");
+    let ashell_config = ashell_home.join(".config/ashell/config.toml");
+    let ashell_original = b"[appearance]\nbackground_color = \"\xff\"\n".to_vec();
+    fs::create_dir_all(ashell_config.parent().expect("ashell parent")).expect("create ashell dir");
+    fs::write(&ashell_config, &ashell_original).expect("write invalid utf8 ashell");
+    let error = theming::snapshot_in(&ashell_config).expect_err("invalid ashell utf8");
+    assert!(matches!(error, theming::ThemingError::Invalid(_)));
+    assert!(error.to_string().contains("not UTF-8"), "{error}");
+    let error = theming::apply_in_with(&ashell_home, &ashell_config, true, &|_| false)
+        .expect_err("apply rejects invalid ashell utf8");
+    assert!(matches!(error, theming::ThemingError::Invalid(_)));
+    assert_eq!(
+        fs::read(&ashell_config).expect("read ashell after"),
+        ashell_original
+    );
+    assert!(!ashell_home.join(".config/gtk-3.0").exists());
+}
+
 fn read_to_string(path: &Path) -> String {
     fs::read_to_string(path).unwrap_or_else(|error| panic!("read {}: {error}", path.display()))
 }

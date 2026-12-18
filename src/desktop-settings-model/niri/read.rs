@@ -570,6 +570,16 @@ fn rule_text(node: &KdlNode, key: &str) -> Option<String> {
     string(node.children().and_then(|children| children.get(key)))
 }
 
+fn single_rule_match_node(node: &KdlNode) -> Option<&KdlNode> {
+    let mut matches = node
+        .children()?
+        .nodes()
+        .iter()
+        .filter(|child| child.name().value() == "match");
+    let first = matches.next()?;
+    matches.next().is_none().then_some(first)
+}
+
 fn parse_rule_match(node: &KdlNode, layer: bool) -> Option<NiriRuleMatch> {
     let mut matched = NiriRuleMatch::default();
     for entry in node.entries() {
@@ -654,7 +664,7 @@ fn layer_rules(doc: &KdlDocument) -> Vec<NiriLayerRule> {
         .iter()
         .filter(|node| node.name().value() == "layer-rule")
         .filter_map(|node| {
-            let matched = parse_rule_match(node.children()?.get("match")?, true)?;
+            let matched = parse_rule_match(single_rule_match_node(node)?, true)?;
             let namespace = matched.namespace.clone()?;
             let excludes = rule_excludes(node, true)?;
             let number_value = |key: &str| {
@@ -697,7 +707,7 @@ fn window_rules(doc: &KdlDocument) -> Vec<NiriWindowRule> {
         .iter()
         .filter(|node| node.name().value() == "window-rule")
         .filter_map(|node| {
-            let matched = parse_rule_match(node.children()?.get("match")?, false)?;
+            let matched = parse_rule_match(single_rule_match_node(node)?, false)?;
             if matched.app_id.is_none() && matched.title.is_none() {
                 return None;
             }

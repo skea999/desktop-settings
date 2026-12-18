@@ -41,10 +41,12 @@ Known feature keys are typed booleans:
 | `applications` | `true` | Applications section and `dsctl apps` commands (also requires Niri) |
 
 Missing keys use their defaults. All features default to enabled except
-`legacy_awww`. Unknown feature keys, unknown top-level namespaces, nested custom
-configuration, comments, and ordering are accepted and preserved when the file
-is edited. A known feature value that is not a YAML boolean, a non-mapping root,
-a non-mapping `features`, or malformed YAML returns a clear error.
+`legacy_awww`. An empty/comment-only document, a YAML `null`/`~` root, or
+`features: null`/`~` is treated as empty and yields defaults; other non-mapping
+roots or `features` values are rejected. Unknown feature keys, unknown top-level
+namespaces, nested custom configuration, comments, and ordering are accepted and
+preserved when the file is edited. A known feature value that is not a YAML
+boolean, malformed YAML, or multiple YAML documents returns a clear error.
 
 Administrators may edit the file manually; properties such as ordering and
 comments survive Settings page saves and `dsctl settings set` updates. The
@@ -60,9 +62,10 @@ the legacy flow with `features.legacy_awww: true` instead.
   regular-file, no-symlink, size, and mode checks without requiring root
   ownership.
 - Invalid or unreadable configuration returns a clear error. Detection callers
-  fall back to defaults and expose the error in the Settings page; `dsctl
-  detect` warns on stderr and continues with defaults, while `dsctl settings
-  show`/`set` fail with exit code `2` and the error.
+  fail closed: all gated features are disabled and the error is exposed in the
+  Settings page; `dsctl detect` warns on stderr and continues with gated
+  features disabled, while `dsctl settings show`/`set` fail with exit code `2`
+  and the error.
 - Raw binary detection still reports executables on `PATH` while availability
   becomes false/disabled for a feature set to false.
 
@@ -119,7 +122,7 @@ creation with an empty original-byte external-change check. New files use mode
 backup rotation.
 
 The polkit policy description and message cover system feature configuration
-alongside root-owned greeter configuration. Packaging installs
-`assets/desktop-settings-config.yaml` as the initial
-`/etc/desktop-settings/config.yaml` asset; release tooling wiring is tracked in
-`TODO.md`.
+alongside root-owned greeter configuration. Packaging already installs
+`assets/desktop-settings-config.yaml` in the release tarball
+(`etc/desktop-settings/config.yaml`, mode `0640`), the Nix package, and the
+FeralOS APKBUILD.

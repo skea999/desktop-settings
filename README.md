@@ -6,11 +6,11 @@ wallpaper session, written in Rust with iced. It edits configuration files
 directly. No daemon, no IPC, no background service.
 
 **Status:** alpha; v0.67.0 released. The Ashell editor, Niri managed subset,
-greetd, ReGreet, Veila, Stasis, and Raffi config-subset editors, plus the awww
-wallpaper picker, uniform theming from the Ashell palette (GUI + CLI), global
-GUI theme, validation/apply pipeline, CLI, i18n, packaging, and release
-automation are implemented. Niri and Raffi still have explicitly deferred
-coverage documented in `docs/coverage/`.
+greetd, ReGreet, Veila, Stasis, and Raffi config-subset editors, the
+Applications editor, the FeralOS awww wallpaper session, uniform theming from
+the Ashell palette (GUI + CLI), global GUI theme, validation/apply pipeline,
+CLI, i18n, packaging, and release automation are implemented. Niri and Raffi
+still have explicitly deferred coverage documented in `docs/coverage/`.
 
 ## Features
 
@@ -29,54 +29,75 @@ coverage documented in `docs/coverage/`.
 - Editor for the Stasis `~/.config/stasis/stasis.rune` managed subset,
   validated by the standalone `stasis-validate` binary (FeralOS schema
   `1.6.3`, forward-compatible with reference `1.7.0` lid/game keys).
-- FeralOS awww wallpaper session, shown whenever `awww` is on `PATH` without
-  requiring Niri: image path input/picker, confirmation, and worker execution
-  of only `awww img -- <canonical path>`; after success it ensures the empty
+- FeralOS awww wallpaper session, shown when `awww` is on `PATH` and
+  `features.awww_session` is enabled (default true), without requiring Niri:
+  image path input/picker, confirmation, and worker execution of only
+  `awww img -- <canonical path>`; after success it ensures the empty
   `~/.config/wayle/.wallpaper-seeded` seed-guard marker and surfaces marker
   failures. It never edits Niri config or startup entries. Feature availability
   is controlled by `/etc/desktop-settings/config.yaml` (`features.awww_session`
-  defaults to true). The legacy awww/Niri `spawn-at-startup` picker
-  remains available only with `features.legacy_awww: true`; otherwise the
-  legacy section is hidden and `dsctl awww` refuses with a clear message.
+  defaults to true). The legacy awww/Niri `spawn-at-startup` picker remains
+  available only with `features.legacy_awww: true`; otherwise the legacy
+  section is hidden and `dsctl awww` refuses with a clear message.
 - System feature configuration in `/etc/desktop-settings/config.yaml`
   (`features:` booleans, all true by default except `legacy_awww: false`).
   Unknown keys/comments/ordering are preserved; the file is root-owned, loaded
-  with regular-file/no-symlink/size/mode checks, and edited through the
-  Settings page or `dsctl settings set` via the privileged helper when `/etc`
-  is not writable. The Settings page lists every feature with labels and
+  with regular-file/no-symlink/size/mode checks, and invalid or unreadable
+  config fails closed with all gated features disabled. Edits use the Settings
+  page or `dsctl settings set` via the privileged helper when `/etc` is not
+  writable. The Settings page lists every feature with labels and
   descriptions, shows load errors, reloads, and applies without restart while
   remaining accessible when all features are disabled. See
   `docs/system-settings.md`.
+- Applications editor for XDG default associations in
+  `${XDG_CONFIG_HOME}/mimeapps.list`: common roles (browser, mail, files,
+  image, video, audio, PDF, editor) and individual MIME types, with lossless
+  `[Default Applications]` writes. Visible only when `niri` is on `PATH` and
+  the `niri` and `applications` feature flags are enabled (both default true);
+  CLI `dsctl apps list|show|set|reset` exposes the same operations (`--search`,
+  `--role`, `--type`, and `--desktop` where applicable).
 - Uniform theming adapted from Ursine (ISC): reads the read-only Ashell
   `[appearance]` palette and applies it to GTK3/4/2, Qt5/6, KDE/Konsole,
-  Flatpak, COSMIC (direct RON config), environment.d, Firefox/Thunderbird,
-  VSCodium/Code, Alacritty, Kitty, Ghostty, Foot, Wezterm (safe generated
-  config only), Cava, Electron (including Flatpak Logseq), OBS Studio, and
-  galculator with marker-protected atomic writes, backups, home containment,
-  a three-button minimize toggle, and per-target reports. Existing LibreOffice
-  `registrymodifications.xcu` is preserved untouched with a no-safe-merge
-  note. The GUI Theming section shows swatches/palette/fonts/targets, gates
-  Apply behind confirmation, runs writes off the UI thread, and themes the
-  whole GUI with the Ashell palette (falling back to `Theme::Dark`). The
-  Ashell config is never modified. See `docs/coverage/theming.md`.
+  Flatpak, COSMIC (direct RON config), environment.d, Portal (reported only),
+  Firefox/Thunderbird, VSCodium/Code, Alacritty, Kitty, Ghostty, Foot, Wezterm
+  (safe generated config only), Cava, Electron (including Flatpak Logseq), OBS
+  Studio, and galculator with marker-protected atomic writes, backups, and
+  containment under validated user-owned roots (`HOME` plus absolute
+  `XDG_CONFIG_HOME`/`XDG_DATA_HOME` overrides; defaults `~/.config` and
+  `~/.local/share`), a three-button minimize toggle, and per-target reports.
+  LibreOffice color schemes are written into a marker-owned XML block in native
+  and Flatpak `registrymodifications.xcu` files, preserving foreign XML and
+  comments. The GUI Theming section (gated by `features.theming`, default true)
+  shows swatches/palette/fonts/targets, gates Apply behind confirmation, runs
+  writes off the UI thread, and themes the whole GUI with the Ashell palette
+  (falling back to `Theme::Dark`). The Ashell config is never modified. See
+  `docs/coverage/theming.md`.
 - Sections are hidden when their required binaries are absent: `ashell` plus
   `ashell-validate`, `veila` plus `veila-validate`, `stasis` plus
   `stasis-validate`, `niri`, `greetd`, `regreet`, `raffi`, or `awww` (FeralOS
   session, no Niri requirement). Feature flags also hide disabled sections and
-  make CLI operations refuse; the legacy awww section requires `awww`, `niri`,
-  and `features.legacy_awww: true`.
-- Lossless edits: comments, ordering, includes, and unknown keys are preserved.
-- Blocking validation before every write.
+  make CLI operations refuse; every `dsctl` component command (`show`,
+  `validate`, `set`, `item`, `apply`, `reset`) requires its feature flag plus
+  component/validator availability. Applications requires `niri` plus the
+  `niri` and `applications` feature flags, Theming requires `ashell` plus
+  `ashell-validate` and `features.theming: true`, and the legacy awww section
+  requires `awww`, `niri`, and `features.legacy_awww: true`.
+- Lossless edits: comments, ordering, includes, and unknown keys are preserved;
+  VSCodium/Code JSONC merges preserve comments, formatting, trailing commas,
+  key order, and unrelated or duplicate members.
+- Blocking validation before every write; validator reports cap each
+  errors/warnings list at 200 issues plus a truncation marker, and capped
+  subprocess output reports truncation.
 - Explicit Apply per component, timestamped backup, atomic replace.
 - Main window plus child windows for confirmations and long lists.
 - English and Italian interface, ready for more translations.
 - Headless `dsctl` with `detect`, `show`, `validate`, `set`, `apply`, `reset`,
-  `preferences`, `about`, per-item `item`, `awww-session --image`, `settings
-  show|set`, config-gated legacy `awww`, and `theming status|show|apply`
-  commands; every GUI capability has a CLI equivalent. `--settings-config PATH`
-  overrides the system feature file globally. `dsctl theming apply` prints
-  per-target results and exits `1` on target failures or `2` on palette/parse/
-  config errors.
+  `preferences`, `about`, per-item `item`, `apps list|show|set|reset`,
+  `awww-session --image`, `settings show|set`, config-gated legacy `awww`, and
+  `theming status|show|apply` commands; every GUI capability has a CLI
+  equivalent. `--settings-config PATH` overrides the system feature file
+  globally. `dsctl theming apply` prints per-target results and exits `1` on
+  target failures or `2` on palette/parse/config errors.
 
 ## Stack
 
@@ -116,7 +137,7 @@ make build       # release binary in artifacts/target/release/
 make check       # full blocking gate
 ```
 
-The release binary is currently a static-pie musl executable.
+The release binaries are currently static-pie musl executables.
 
 Nix:
 

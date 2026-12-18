@@ -34,7 +34,7 @@ TARBALL="$DIST/$PACKAGE.tar.gz"
 SOURCE_TARBALL="$DIST/$SOURCE_PACKAGE.tar.gz"
 
 for file in "$TARBALL" "$TARBALL.sha256" "$SOURCE_TARBALL" \
-  "$SOURCE_TARBALL.sha256"; do
+  "$SOURCE_TARBALL.sha256" "$DIST/SHA256SUMS"; do
   [ -f "$file" ] || fail "missing release asset: $file"
 done
 NOTICE_ASSET="$DIST/desktop-settings-${VERSION}-third-party-notices.md"
@@ -95,6 +95,16 @@ notice_headings=$(grep -cF "### License text \`sha256:" "$NOTICE_ASSET" || true)
   fail "binary tarball checksum mismatch"
 (cd "$DIST" && sha256sum -c "$SOURCE_PACKAGE.tar.gz.sha256" >/dev/null) ||
   fail "source tarball checksum mismatch"
+(cd "$DIST" && sha256sum -c SHA256SUMS >/dev/null) ||
+  fail "aggregate checksum manifest mismatch"
+for asset in \
+  "$PACKAGE.tar.gz" "$PACKAGE.tar.gz.sha256" \
+  "$SOURCE_PACKAGE.tar.gz" "$SOURCE_PACKAGE.tar.gz.sha256" \
+  "desktop-settings-${VERSION}-third-party-notices.md"; do
+  awk -v name="$asset" '$2 == name { found = 1 } END { exit(found ? 0 : 1) }' \
+    "$DIST/SHA256SUMS" ||
+    fail "aggregate checksum manifest missing $asset"
+done
 
 tar --no-same-owner -xzf "$TARBALL" -C "$EXTRACT"
 PKG="$EXTRACT/$PACKAGE"
@@ -130,14 +140,34 @@ cmp -s "$PKG/bin/dsctl" "$PKG/libexec/desktop-settings-privileged" ||
 cmp -s "$PKG/THIRD-PARTY-NOTICES.md" "$NOTICE_ASSET" ||
   fail "bundled third-party notices differ from release asset"
 
+expect_static_pie() {
+  path=$1
+  case "$(file "$path")" in
+  *"static-pie linked"* | *"pie executable"*"statically linked"* | *"statically linked"*"pie executable"*) ;;
+  *) fail "packaged binary is not static-pie: $path" ;;
+  esac
+  musl_refs=$(strings "$path" | grep -Eo 'musl/src/musl-[0-9][0-9.]*' | sort -u || true)
+  if [ -n "$musl_refs" ] && [ "$musl_refs" != "musl/src/musl-1.2.6" ]; then
+    fail "packaged binary references unexpected musl: $path ($musl_refs)"
+  fi
+}
+
 for binary in desktop-settings dsctl ashell-validate veila-validate stasis-validate; do
   output=$("$PKG/bin/$binary" --version)
   case "$output" in
   *"$VERSION"*) ;;
   *) fail "$binary --version did not report $VERSION: $output" ;;
   esac
+  expect_static_pie "$PKG/bin/$binary"
 done
 
+ASHELL_VALID="$ROOT/tests/ashell-validate/fixtures/feralos-config.toml"
+"$PKG/bin/ashell-validate" "$ASHELL_VALID" --json >/dev/null ||
+  fail "packaged ashell-validate rejected valid fixture"
+printf 'position = [\n' >"$WORK/ashell-invalid.toml"
+if "$PKG/bin/ashell-validate" "$WORK/ashell-invalid.toml" >/dev/null 2>&1; then
+  fail "packaged ashell-validate accepted invalid fixture"
+fi
 VEILA_VALID="$WORK/veila-valid.toml"
 printf 'theme = "default"\n[background]\nmode = "solid"\ncolor = "#102030"\n' >"$VEILA_VALID"
 "$PKG/bin/veila-validate" "$VEILA_VALID" --json >/dev/null ||
@@ -168,5 +198,7 @@ cmp -s "$TARBALL" "$DIST2/$PACKAGE.tar.gz" ||
   fail "binary tarball is not deterministic"
 cmp -s "$NOTICE_ASSET" "$DIST2/desktop-settings-${VERSION}-third-party-notices.md" ||
   fail "third-party notices are not deterministic"
+cmp -s "$DIST/SHA256SUMS" "$DIST2/SHA256SUMS" ||
+  fail "aggregate checksum manifest is not deterministic"
 
 printf '==> release-package-smoke: PASS\n'

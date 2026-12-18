@@ -33,7 +33,12 @@ thread_local! {
 
 macro_rules! warn {
     ($($arg:tt)*) => {{
-        VALIDATION_WARNINGS.with(|warnings| warnings.borrow_mut().push(format!($($arg)*)));
+        VALIDATION_WARNINGS.with(|warnings| {
+            let mut warnings = warnings.borrow_mut();
+            if warnings.len() <= crate::report::MAX_REPORT_ITEMS {
+                warnings.push(format!($($arg)*));
+            }
+        });
     }};
 }
 
@@ -1985,7 +1990,9 @@ pub fn parse(content: &str) -> Result<(Config, Vec<String>, Vec<String>), toml::
     let de = toml::Deserializer::parse(content)?;
     let mut unknown = Vec::new();
     let mut config: Config = serde_ignored::deserialize(de, |path| {
-        unknown.push(path.to_string());
+        if unknown.len() <= crate::report::MAX_REPORT_ITEMS {
+            unknown.push(path.to_string());
+        }
     })?;
 
     VALIDATION_WARNINGS.with(|warnings| warnings.borrow_mut().clear());

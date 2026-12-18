@@ -14,25 +14,25 @@ use super::write::{
     merge_ini, merge_json, mkdir_under_home, read_under_home, replace_block, replace_ini_section,
     write_under_home,
 };
-use super::{ThemeSnapshot, ThemingError, ThemingTarget};
+use super::{ThemeRoots, ThemeSnapshot, ThemingError, ThemingTarget};
 
 /// Route an application target (availability already checked by `apply`).
 pub(super) fn write_target(
     target: ThemingTarget,
-    home: &Path,
+    roots: &ThemeRoots,
     snap: &ThemeSnapshot,
 ) -> Result<Applied, ThemingError> {
     match target {
-        ThemingTarget::Firefox => firefox(home, snap),
-        ThemingTarget::Vscodium => vscodium(home, snap),
-        ThemingTarget::Alacritty => alacritty(home, snap),
-        ThemingTarget::Kitty => kitty(home, snap),
-        ThemingTarget::Ghostty => ghostty(home, snap),
-        ThemingTarget::Foot => foot(home, snap),
-        ThemingTarget::Wezterm => wezterm(home, snap),
-        ThemingTarget::Cava => cava(home, snap),
-        ThemingTarget::Galculator => galculator(home, snap),
-        ThemingTarget::Electron => electron(home),
+        ThemingTarget::Firefox => firefox(roots, snap),
+        ThemingTarget::Vscodium => vscodium(roots, snap),
+        ThemingTarget::Alacritty => alacritty(roots, snap),
+        ThemingTarget::Kitty => kitty(roots, snap),
+        ThemingTarget::Ghostty => ghostty(roots, snap),
+        ThemingTarget::Foot => foot(roots, snap),
+        ThemingTarget::Wezterm => wezterm(roots, snap),
+        ThemingTarget::Cava => cava(roots, snap),
+        ThemingTarget::Galculator => galculator(roots, snap),
+        ThemingTarget::Electron => electron(roots),
         _ => Err(ThemingError::Invalid(
             "not an application target".to_string(),
         )),
@@ -209,7 +209,8 @@ fn apply_mozilla_profiles(
     Ok((touched, preserved))
 }
 
-fn firefox(home: &Path, snap: &ThemeSnapshot) -> Result<Applied, ThemingError> {
+fn firefox(roots: &ThemeRoots, snap: &ThemeSnapshot) -> Result<Applied, ThemingError> {
+    let home = &roots.home;
     let firefox = firefox_profiles(home)?;
     let thunderbird = thunderbird_profiles(home)?;
     if firefox.is_empty() && thunderbird.is_empty() {
@@ -294,13 +295,13 @@ fn merge_user_prefs(existing: &str, updates: &[(&str, &str)]) -> String {
 
 // -- VSCodium / VSCode -----------------------------------------------------
 
-fn vscodium(home: &Path, snap: &ThemeSnapshot) -> Result<Applied, ThemingError> {
-    let (rel, label) = if home.join(".config/VSCodium").is_dir() {
-        (".config/VSCodium/User/settings.json", "VSCodium")
+fn vscodium(roots: &ThemeRoots, snap: &ThemeSnapshot) -> Result<Applied, ThemingError> {
+    let (rel, label) = if roots.config_home.join("VSCodium").is_dir() {
+        ("VSCodium/User/settings.json", "VSCodium")
     } else {
-        (".config/Code/User/settings.json", "VSCode")
+        ("Code/User/settings.json", "VSCode")
     };
-    let path = home.join(rel);
+    let path = roots.config_home.join(rel);
     let parent = path
         .parent()
         .ok_or_else(|| ThemingError::Invalid("vscodium settings path has no parent".to_string()))?;
@@ -392,23 +393,19 @@ fn vscodium(home: &Path, snap: &ThemeSnapshot) -> Result<Applied, ThemingError> 
     for (key, value) in pairs {
         color_overrides.insert(key.to_string(), value);
     }
-    let mut color_overrides = serde_json::Value::Object(color_overrides);
-    if !snap.dark
-        && let Some(map) = color_overrides.as_object_mut()
-    {
-        map.insert(
-            "editorLineNumber.foreground".to_string(),
-            json!(mix(&c.foreground, &c.background, 0.5)),
-        );
-    }
+    color_overrides.insert(
+        "editorLineNumber.foreground".to_string(),
+        json!(mix(&c.foreground, &c.background, 0.5)),
+    );
+    let color_overrides = serde_json::Value::Object(color_overrides);
     // Only colorCustomizations + the terminal palette; the user's chosen
     // workbench colorTheme stays untouched.
-    let existing = read_under_home(home, &path)?;
+    let existing = read_under_home(&roots.config_home, &path)?;
     let merged = merge_json(
         &existing,
         &[("workbench.colorCustomizations", color_overrides)],
     )?;
-    write_under_home(home, &path, merged.as_bytes())?;
+    write_under_home(&roots.config_home, &path, merged.as_bytes())?;
     Ok(Applied::Wrote(format!(
         "{label}: workbench.colorCustomizations + terminal palette merged"
     )))
@@ -417,14 +414,18 @@ fn vscodium(home: &Path, snap: &ThemeSnapshot) -> Result<Applied, ThemingError> 
 // -- Terminals -------------------------------------------------------------
 
 /// Alacritty: write our own generated color file and add its import.
-fn alacritty(home: &Path, snap: &ThemeSnapshot) -> Result<Applied, ThemingError> {
-    let dir = home.join(".config/alacritty");
-    mkdir_under_home(home, &dir)?;
+fn alacritty(roots: &ThemeRoots, snap: &ThemeSnapshot) -> Result<Applied, ThemingError> {
+    let dir = roots.config_home.join("alacritty");
+    mkdir_under_home(&roots.config_home, &dir)?;
     let name = format!("desktop-settings-{}.toml", snap.source.as_str());
-    write_under_home(home, &dir.join(&name), alacritty_colors(snap).as_bytes())?;
+    write_under_home(
+        &roots.config_home,
+        &dir.join(&name),
+        alacritty_colors(snap).as_bytes(),
+    )?;
 
     let config = dir.join("alacritty.toml");
-    let existing = read_under_home(home, &config)?;
+    let existing = read_under_home(&roots.config_home, &config)?;
     let mut document: toml_edit::DocumentMut = if existing.trim().is_empty() {
         toml_edit::DocumentMut::new()
     } else {
@@ -449,7 +450,7 @@ fn alacritty(home: &Path, snap: &ThemeSnapshot) -> Result<Applied, ThemingError>
         array.push(name.clone());
     }
     let rendered = document.to_string();
-    write_under_home(home, &config, rendered.as_bytes())?;
+    write_under_home(&roots.config_home, &config, rendered.as_bytes())?;
     Ok(Applied::Wrote(format!("alacritty.toml imports {name}")))
 }
 
@@ -544,9 +545,9 @@ fn alacritty_colors(snap: &ThemeSnapshot) -> String {
 }
 
 /// Kitty: colors in our own file + an uncommented exact `include` line.
-fn kitty(home: &Path, snap: &ThemeSnapshot) -> Result<Applied, ThemingError> {
-    let dir = home.join(".config/kitty");
-    mkdir_under_home(home, &dir)?;
+fn kitty(roots: &ThemeRoots, snap: &ThemeSnapshot) -> Result<Applied, ThemingError> {
+    let dir = roots.config_home.join("kitty");
+    mkdir_under_home(&roots.config_home, &dir)?;
     let c = &snap.colors;
     let accents = terminal_accents(snap);
     let mut lines = vec![
@@ -582,9 +583,9 @@ fn kitty(home: &Path, snap: &ThemeSnapshot) -> Result<Applied, ThemingError> {
     lines.push(format!("inactive_border_color {}", c.outline));
     let colors = format!("{}\n", lines.join("\n"));
     let theme_name = "desktop-settings-theme.conf";
-    let changed = write_under_home(home, &dir.join(theme_name), colors.as_bytes())?;
+    let changed = write_under_home(&roots.config_home, &dir.join(theme_name), colors.as_bytes())?;
     let conf = dir.join("kitty.conf");
-    let existing = read_under_home(home, &conf)?;
+    let existing = read_under_home(&roots.config_home, &conf)?;
     let include_line = format!("include {theme_name}");
     let included = existing.lines().any(|line| {
         let line = line.trim();
@@ -606,44 +607,42 @@ fn kitty(home: &Path, snap: &ThemeSnapshot) -> Result<Applied, ThemingError> {
     }
     updated.push_str(&include_line);
     updated.push('\n');
-    write_under_home(home, &conf, updated.as_bytes())?;
+    write_under_home(&roots.config_home, &conf, updated.as_bytes())?;
     Ok(Applied::Wrote(
         "kitty: desktop-settings-theme.conf written + included".to_string(),
     ))
 }
 
 /// WezTerm: write a complete config only when no user config exists yet;
-/// any foreign config (host, XDG, or `~/.wezterm.lua`) stays untouched.
-fn wezterm(home: &Path, snap: &ThemeSnapshot) -> Result<Applied, ThemingError> {
+/// any foreign config (WEZTERM_CONFIG_FILE, XDG config, legacy host config,
+/// or `~/.wezterm.lua`) stays untouched.
+fn wezterm(roots: &ThemeRoots, snap: &ThemeSnapshot) -> Result<Applied, ThemingError> {
     const LUA_MARKER: &str = "-- Written by desktop-settings (uniform theming)";
-    let default_path = home.join(".config/wezterm/wezterm.lua");
-    if let Some(env_path) = std::env::var_os("WEZTERM_CONFIG_FILE")
-        && !env_path.is_empty()
+    let default_path = roots.config_home.join("wezterm/wezterm.lua");
+    if let Some(env_path) = roots
+        .wezterm_config_file
+        .as_ref()
+        .filter(|path| !path.as_os_str().is_empty())
     {
         return Ok(Applied::Kept(format!(
             "existing WezTerm config preserved: {}",
-            PathBuf::from(env_path).display()
+            env_path.display()
         )));
     }
-    if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
-        let xdg = PathBuf::from(xdg);
-        if xdg.is_absolute() {
-            let candidate = xdg.join("wezterm/wezterm.lua");
-            if candidate != default_path && std::fs::symlink_metadata(&candidate).is_ok() {
-                return Ok(Applied::Kept(format!(
-                    "existing WezTerm config preserved: {}",
-                    candidate.display()
-                )));
-            }
-        }
+    let legacy_path = roots.home.join(".config/wezterm/wezterm.lua");
+    if legacy_path != default_path && std::fs::symlink_metadata(&legacy_path).is_ok() {
+        return Ok(Applied::Kept(format!(
+            "existing WezTerm config preserved: {}",
+            legacy_path.display()
+        )));
     }
-    let root_config = home.join(".wezterm.lua");
+    let root_config = roots.home.join(".wezterm.lua");
     if std::fs::symlink_metadata(&root_config).is_ok() {
         return Ok(Applied::Kept(
             "existing ~/.wezterm.lua preserved".to_string(),
         ));
     }
-    let existing = read_under_home(home, &default_path)?;
+    let existing = read_under_home(&roots.config_home, &default_path)?;
     let exists = std::fs::symlink_metadata(&default_path).is_ok();
     if exists && !existing.contains(LUA_MARKER) {
         return Ok(Applied::Kept(format!(
@@ -652,7 +651,7 @@ fn wezterm(home: &Path, snap: &ThemeSnapshot) -> Result<Applied, ThemingError> {
         )));
     }
     let content = wezterm_lua(snap, LUA_MARKER);
-    write_under_home(home, &default_path, content.as_bytes())?;
+    write_under_home(&roots.config_home, &default_path, content.as_bytes())?;
     Ok(Applied::Wrote("wezterm.lua: colors written".to_string()))
 }
 
@@ -707,10 +706,10 @@ fn wezterm_lua(snap: &ThemeSnapshot, marker: &str) -> String {
     format!("{}\n", lines.join("\n"))
 }
 
-/// Ghostty: marked block in `~/.config/ghostty/config`.
-fn ghostty(home: &Path, snap: &ThemeSnapshot) -> Result<Applied, ThemingError> {
-    let dir = home.join(".config/ghostty");
-    mkdir_under_home(home, &dir)?;
+/// Ghostty: marked block in `<config>/ghostty/config`.
+fn ghostty(roots: &ThemeRoots, snap: &ThemeSnapshot) -> Result<Applied, ThemingError> {
+    let dir = roots.config_home.join("ghostty");
+    mkdir_under_home(&roots.config_home, &dir)?;
     let path = dir.join("config");
     let c = &snap.colors;
     let accents = terminal_accents(snap);
@@ -727,20 +726,20 @@ fn ghostty(home: &Path, snap: &ThemeSnapshot) -> Result<Applied, ThemingError> {
         format!("palette = 7={}", c.foreground),
     ];
     let body = format!("{}\n", lines.join("\n"));
-    let existing = read_under_home(home, &path)?;
+    let existing = read_under_home(&roots.config_home, &path)?;
     let merged = replace_block(&existing, BEGIN, END, &body);
-    write_under_home(home, &path, merged.as_bytes())?;
+    write_under_home(&roots.config_home, &path, merged.as_bytes())?;
     Ok(Applied::Wrote(
         "ghostty config: desktop-settings-theme block written".to_string(),
     ))
 }
 
 /// foot: replace the `[colors]` section only when absent or marker-owned.
-fn foot(home: &Path, snap: &ThemeSnapshot) -> Result<Applied, ThemingError> {
-    let dir = home.join(".config/foot");
-    mkdir_under_home(home, &dir)?;
+fn foot(roots: &ThemeRoots, snap: &ThemeSnapshot) -> Result<Applied, ThemingError> {
+    let dir = roots.config_home.join("foot");
+    mkdir_under_home(&roots.config_home, &dir)?;
     let path = dir.join("foot.ini");
-    let existing = read_under_home(home, &path)?;
+    let existing = read_under_home(&roots.config_home, &path)?;
     if let Some(body) = section_bodies(&existing).get("colors")
         && !body.contains(MARKER)
     {
@@ -770,18 +769,18 @@ fn foot(home: &Path, snap: &ThemeSnapshot) -> Result<Applied, ThemingError> {
     ];
     let body = format!("{}\n", lines.join("\n"));
     let merged = replace_ini_section(&existing, "colors", &body);
-    write_under_home(home, &path, merged.as_bytes())?;
+    write_under_home(&roots.config_home, &path, merged.as_bytes())?;
     Ok(Applied::Wrote(
         "foot.ini: [colors] section written".to_string(),
     ))
 }
 
 /// cava: replace the `[color]` section only when absent or marker-owned.
-fn cava(home: &Path, snap: &ThemeSnapshot) -> Result<Applied, ThemingError> {
-    let dir = home.join(".config/cava");
-    mkdir_under_home(home, &dir)?;
+fn cava(roots: &ThemeRoots, snap: &ThemeSnapshot) -> Result<Applied, ThemingError> {
+    let dir = roots.config_home.join("cava");
+    mkdir_under_home(&roots.config_home, &dir)?;
     let path = dir.join("config");
-    let existing = read_under_home(home, &path)?;
+    let existing = read_under_home(&roots.config_home, &path)?;
     if let Some(body) = section_bodies(&existing).get("color")
         && !body.contains(MARKER)
     {
@@ -799,7 +798,7 @@ fn cava(home: &Path, snap: &ThemeSnapshot) -> Result<Applied, ThemingError> {
     ];
     let body = format!("{}\n", lines.join("\n"));
     let merged = replace_ini_section(&existing, "color", &body);
-    write_under_home(home, &path, merged.as_bytes())?;
+    write_under_home(&roots.config_home, &path, merged.as_bytes())?;
     Ok(Applied::Wrote("cava: [color] section written".to_string()))
 }
 
@@ -828,11 +827,11 @@ fn section_bodies(existing: &str) -> std::collections::HashMap<String, String> {
 /// galculator paints its display from its OWN config (`display_bkg_color`
 /// etc.) — the shell theme never reaches it. Merge the five display colors
 /// from the palette; everything else in the file is preserved.
-fn galculator(home: &Path, snap: &ThemeSnapshot) -> Result<Applied, ThemingError> {
-    let dir = home.join(".config/galculator");
-    mkdir_under_home(home, &dir)?;
+fn galculator(roots: &ThemeRoots, snap: &ThemeSnapshot) -> Result<Applied, ThemingError> {
+    let dir = roots.config_home.join("galculator");
+    mkdir_under_home(&roots.config_home, &dir)?;
     let path = dir.join("galculator.conf");
-    let existing = read_under_home(home, &path)?;
+    let existing = read_under_home(&roots.config_home, &path)?;
     let c = &snap.colors;
     let (bg, fg) = (c.background.as_str(), c.foreground.as_str());
     let updates = [
@@ -850,7 +849,7 @@ fn galculator(home: &Path, snap: &ThemeSnapshot) -> Result<Applied, ThemingError
         .map(|(key, value)| (*key, value.as_str()))
         .collect();
     let merged = merge_ini(&existing, "general", &refs)?;
-    write_under_home(home, &path, merged.as_bytes())?;
+    write_under_home(&roots.config_home, &path, merged.as_bytes())?;
     Ok(Applied::Wrote(
         "galculator display colors from Ashell palette".to_string(),
     ))
@@ -858,14 +857,23 @@ fn galculator(home: &Path, snap: &ThemeSnapshot) -> Result<Applied, ThemingError
 
 /// Electron: keep Chromium on GTK4 so the GTK layers drive its colors.
 /// Also covers the flatpak Logseq app when its config directory exists.
-fn electron(home: &Path) -> Result<Applied, ThemingError> {
-    let mut paths = vec![home.join(".config/electron-flags.conf")];
-    if home.join(".var/app/com.logseq.Logseq").is_dir() {
-        paths.push(home.join(".var/app/com.logseq.Logseq/config/electron-flags.conf"));
+fn electron(roots: &ThemeRoots) -> Result<Applied, ThemingError> {
+    let mut paths = vec![(
+        roots.config_home.clone(),
+        roots.config_home.join("electron-flags.conf"),
+    )];
+    if roots.home.join(".var/app/com.logseq.Logseq").is_dir() {
+        paths.push((
+            roots.home.clone(),
+            roots
+                .home
+                .join(".var/app/com.logseq.Logseq/config/electron-flags.conf"),
+        ));
     }
     let mut wrote = false;
-    for path in &paths {
-        let existing = read_under_home(home, path)?;
+    let count = paths.len();
+    for (root, path) in &paths {
+        let existing = read_under_home(root, path)?;
         if existing
             .lines()
             .any(|line| line.trim() == "--gtk-version=4")
@@ -877,7 +885,7 @@ fn electron(home: &Path) -> Result<Applied, ThemingError> {
             text.push('\n');
         }
         text.push_str(&format!("{MARKER}\n--gtk-version=4\n"));
-        write_under_home(home, path, text.as_bytes())?;
+        write_under_home(root, path, text.as_bytes())?;
         wrote = true;
     }
     if !wrote {
@@ -885,7 +893,7 @@ fn electron(home: &Path) -> Result<Applied, ThemingError> {
             "electron-flags.conf already requests GTK4".to_string(),
         ));
     }
-    if paths.len() > 1 {
+    if count > 1 {
         Ok(Applied::Wrote(
             "electron-flags.conf: --gtk-version=4 appended (+ Logseq flatpak)".to_string(),
         ))
@@ -902,27 +910,27 @@ const OBS_THEME_ID: &str = "com.desktop-settings.ashell";
 
 /// OBS Studio: marker-owned `.ovt` variant extending the bundled Yami base,
 /// selected through `user.ini` `[Appearance] Theme=<id>`.
-pub(super) fn obs(home: &Path, snap: &ThemeSnapshot) -> Result<Applied, ThemingError> {
-    let obs_dir = home.join(".config/obs-studio");
+pub(super) fn obs(roots: &ThemeRoots, snap: &ThemeSnapshot) -> Result<Applied, ThemingError> {
+    let obs_dir = roots.config_home.join("obs-studio");
     if !obs_dir.is_dir() {
         return Ok(Applied::Kept(
             "OBS Studio config dir absent; skipped".to_string(),
         ));
     }
     let themes_dir = obs_dir.join("themes");
-    mkdir_under_home(home, &themes_dir)?;
+    mkdir_under_home(&roots.config_home, &themes_dir)?;
     let theme_path = themes_dir.join("desktop-settings.ovt");
-    let existing_theme = read_under_home(home, &theme_path)?;
+    let existing_theme = read_under_home(&roots.config_home, &theme_path)?;
     if std::fs::symlink_metadata(&theme_path).is_ok() && !existing_theme.contains(CSS_MARKER) {
         return Ok(Applied::Kept(
             "foreign OBS theme file preserved (no marker)".to_string(),
         ));
     }
-    write_under_home(home, &theme_path, obs_theme(snap).as_bytes())?;
+    write_under_home(&roots.config_home, &theme_path, obs_theme(snap).as_bytes())?;
     let ini_path = obs_dir.join("user.ini");
-    let existing_ini = read_under_home(home, &ini_path)?;
+    let existing_ini = read_under_home(&roots.config_home, &ini_path)?;
     let merged = merge_ini(&existing_ini, "Appearance", &[("Theme", OBS_THEME_ID)])?;
-    write_under_home(home, &ini_path, merged.as_bytes())?;
+    write_under_home(&roots.config_home, &ini_path, merged.as_bytes())?;
     Ok(Applied::Wrote(
         "OBS Studio theme variant + user.ini [Appearance] Theme".to_string(),
     ))

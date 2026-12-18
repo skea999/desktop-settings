@@ -34,6 +34,7 @@ jobs:
       - name: Nix lint
         run: |
           nix develop --command sh -c '
+            set -eu
             statix check .
             deadnix --fail .
             alejandra --check flake.nix

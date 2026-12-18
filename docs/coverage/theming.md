@@ -3,9 +3,10 @@
 Upstream palette source: Ashell tag `0.12.1` `[appearance]`. Theming core adapted from Ursine
 (`src/ursine-core/src/modules/theming/`, ISC; see NOTICE and UPSTREAM.toml).
 Status: **complete** (core, GUI, and CLI phase 2). COSMIC is written directly
-as RON config under `~/.config/cosmic` without adding git crates; Wezterm writes
-a generated config only when no user config exists. LibreOffice color schemes are written
-via marker-owned `registrymodifications.xcu` XML for native and Flatpak profiles.
+as RON config under the resolved config root without adding git crates; Wezterm
+writes a generated config only when no user config exists. LibreOffice color
+schemes are written via marker-owned `registrymodifications.xcu` XML for native
+and Flatpak profiles.
 
 ## Snapshot source
 
@@ -40,43 +41,56 @@ weights/scales/radius tokens, and unsafe labels fail snapshot creation.
 
 ## Targets
 
-All writes are under the resolved home directory, atomic and idempotent, with
-the core backup rotation (five siblings), `desktop-settings` markers where
-content is merged, parent path containment checks, and symlink rejection on
-every parent component. HOME must be absolute with only normal components and
-must not be or canonicalize to `/`. The public apply boundary validates and
-normalizes snapshot colors (`#rrggbb`/`#rrggbbaa`), labels (no controls, `=`,
-or quotes), cursor/icon fields, weight/scale, and radius bounds; writers also
-escape Wezterm Lua single-quoted strings, reject newline/`=` in INI/env
-values, and escape RON controls/quotes/backslashes. The Ashell config and all
-read-only sources are never modified.
+All writes are under validated user-owned roots: resolved `HOME`, `config_home`
+(absolute non-empty `XDG_CONFIG_HOME`, else `~/.config`), and `data_home`
+(absolute non-empty `XDG_DATA_HOME`, else `~/.local/share`). Each root must be
+absolute with only normal components and must not be or canonicalize to `/`;
+relative/empty XDG values fall back to the defaults. Writes are confined to the
+root that owns them. They are atomic and idempotent, with the core backup
+rotation (five siblings), `desktop-settings` markers where content is merged,
+parent path containment checks, and symlink/`..` rejection. The public apply
+boundary validates and normalizes snapshot colors (`#rrggbb`/`#rrggbbaa`),
+labels (no controls, `=`, or quotes), cursor/icon fields, weight/scale, and
+radius bounds; writers also escape Wezterm Lua single-quoted strings, reject
+newline/`=` in INI/env values, and escape RON controls/quotes/backslashes. The
+Ashell config and all read-only sources are never modified.
+
+In the table, `${XDG_CONFIG_HOME:-~/.config}` resolves to `config_home` and
+`${XDG_DATA_HOME:-~/.local/share}` resolves to `data_home`; `~` is the
+validated `HOME`.
 
 | Target | Written artifact | Availability |
 |---|---|---|
-| GTK3 | `~/.config/gtk-3.0/settings.ini` (`gtk-theme-name` with adw-gtk3-dark when installed, `gtk-application-prefer-dark-theme`, font, decoration layout) + generated `gtk.css` (palette, GTK3 legacy aliases, `.titlebutton` restyle); custom `gtk.css` without marker preserved; existing LibreOffice registry untouched by GTK3; LibreOffice has its own target row | always |
-| GTK4 | `~/.config/gtk-4.0/settings.ini` (`gtk-application-prefer-dark-theme`, font, decoration layout) + generated `gtk.css` (`windowcontrols` restyle); custom `gtk.css` without marker preserved | always |
+| GTK3 | `${XDG_CONFIG_HOME:-~/.config}/gtk-3.0/settings.ini` (`gtk-theme-name` with adw-gtk3-dark when installed, `gtk-application-prefer-dark-theme`, font, decoration layout) + generated `gtk.css` (palette, GTK3 legacy aliases, `.titlebutton` restyle); custom `gtk.css` without marker preserved; existing LibreOffice registry untouched by GTK3; LibreOffice has its own target row | always |
+| GTK4 | `${XDG_CONFIG_HOME:-~/.config}/gtk-4.0/settings.ini` (`gtk-application-prefer-dark-theme`, font, decoration layout) + generated `gtk.css` (`windowcontrols` restyle); custom `gtk.css` without marker preserved | always |
 | GTK2 | `~/.gtkrc-2.0` color scheme; custom file without marker preserved | always |
-| Qt5/Qt6 | `~/.config/qt5ct/colors/desktop-settings-ashell.conf` and `qt6ct` equivalent + `color_scheme` merged into `qt*ct.conf`; OBS Studio `.ovt` variant + `user.ini` merge under `~/.config/obs-studio` when present (attached to Qt6) | config dir or `/usr/bin`, `/usr/local/bin` tool present; OBS config dir for OBS |
-| KDE | `~/.local/share/color-schemes/desktop-settings-ashell.colors` + merged `kdeglobals` (`ColorScheme`, `[WM] ButtonsOnLeft=`, `ButtonsOnRight=IAX/AX`, font) + Konsole scheme/profile under `~/.local/share/konsole` and `DefaultProfile` merged into `~/.config/konsolerc` | `kwriteconfig5/6`, `kdeglobals`, color-schemes, Konsole, or `konsolerc` present |
-| Flatpak | `~/.local/share/flatpak/overrides/global` `[Context] filesystems=` read-only mounts for gtk-3.0/gtk-4.0/qt5ct/qt6ct | `/usr/bin/flatpak` |
-| Environment | `~/.config/environment.d/95-desktop-settings-theme.conf` (`QT_QPA_PLATFORMTHEME=qt6ct`/`qt5ct` when that tool is available) | always |
+| Qt5/Qt6 | `${XDG_CONFIG_HOME:-~/.config}/qt5ct/colors/desktop-settings-ashell.conf` and `qt6ct` equivalent + `color_scheme` merged into `qt*ct.conf`; OBS Studio `.ovt` variant + `user.ini` merge under `${XDG_CONFIG_HOME:-~/.config}/obs-studio` when present (attached to Qt6) | config dir or `/usr/bin`, `/usr/local/bin` tool present; OBS config dir for OBS |
+| KDE | `${XDG_DATA_HOME:-~/.local/share}/color-schemes/desktop-settings-ashell.colors` + merged `${XDG_CONFIG_HOME:-~/.config}/kdeglobals` (`ColorScheme`, `[WM] ButtonsOnLeft=`, `ButtonsOnRight=IAX/AX`, font) + Konsole scheme/profile under `${XDG_DATA_HOME:-~/.local/share}/konsole` and `DefaultProfile` merged into `${XDG_CONFIG_HOME:-~/.config}/konsolerc` | `kwriteconfig5/6`, `kdeglobals`, color-schemes, Konsole, or `konsolerc` present |
+| Flatpak | `${XDG_DATA_HOME:-~/.local/share}/flatpak/overrides/global` `[Context] filesystems=` read-only mounts for gtk-3.0/gtk-4.0/qt5ct/qt6ct | `/usr/bin/flatpak` |
+| Environment | `${XDG_CONFIG_HOME:-~/.config}/environment.d/95-desktop-settings-theme.conf` (`QT_QPA_PLATFORMTHEME=qt6ct`/`qt5ct` when that tool is available) | always |
 | Portal | no direct file; reported skipped because the portal derives color/font from GTK/Qt/KDE | portal config or `/usr/share/xdg-desktop-portal` |
 | Firefox | every Firefox and Thunderbird profile in host/flatpak `profiles.ini`: `chrome/userChrome.css` (marker-owned; custom preserved) + merged `user.js` prefs; escaped/outside profiles rejected | `profiles.ini` present |
-| VSCodium/Code | merged JSONC `User/settings.json` `workbench.colorCustomizations` + terminal palette, other keys preserved | `.config/VSCodium` or `.config/Code` |
-| Alacritty | `desktop-settings-ashell.toml` + `general.import` entry in `alacritty.toml` | config dir or binary present |
-| Kitty | `desktop-settings-theme.conf` + exact uncommented `include` in `kitty.conf` | config dir or binary present |
-| Ghostty | marker-delimited block in `~/.config/ghostty/config` | config dir or binary present |
-| Foot | marker-owned `[colors]` section in `foot.ini`; custom section without marker preserved | config dir or binary present |
-| Wezterm | marker-owned `~/.config/wezterm/wezterm.lua` with the Ashell palette and full ANSI palette (no `color_scheme`), created/updated only when no user config exists; existing `WEZTERM_CONFIG_FILE`, XDG, `~/.config/wezterm`, host, or `~/.wezterm.lua` config preserved | config dir, `~/.wezterm.lua`, or binary present |
-| Cava | marker-owned `[color]` section in `~/.config/cava/config`; custom section preserved | config dir present |
-| Electron | `--gtk-version=4` appended once to `electron-flags.conf`, including Flatpak Logseq `~/.var/app/com.logseq.Logseq/config/electron-flags.conf` | flags file, Logseq dir, or binary present |
-| Galculator | five `display_*_color` keys merged into `[general]` of `galculator.conf`, other keys preserved | binary or config present |
-| COSMIC | direct RON writer under `~/.config/cosmic/com.system76.CosmicTheme.{Dark,Light}/v2/<field>` and `com.system76.CosmicTheme.Mode/v1/{is_dark,auto_switch}`; hand-written libcosmic RON schema with `ColorRepr` `#rrggbbaa` values, no git dependencies, symlink-escape rejection | always |
-| LibreOffice | marker-owned XML block in native/Flatpak `registrymodifications.xcu` defining/selecting `desktop-settings-ashell` ColorScheme (real LO XCU items/colors, decimal RGB), preserving foreign XML/comments; skips when no profile dir exists | native or Flatpak LibreOffice profile dir |
+| VSCodium/Code | in-place JSONC merge of `User/settings.json` `workbench.colorCustomizations` + terminal palette, preserving comments, formatting, trailing commas, key order, and unrelated/duplicate members | `${XDG_CONFIG_HOME:-~/.config}/VSCodium` or `Code` |
+| Alacritty | `${XDG_CONFIG_HOME:-~/.config}/alacritty/desktop-settings-ashell.toml` + `general.import` entry in `alacritty.toml` | config dir or binary present |
+| Kitty | `${XDG_CONFIG_HOME:-~/.config}/kitty/desktop-settings-theme.conf` + exact uncommented `include` in `kitty.conf` | config dir or binary present |
+| Ghostty | marker-delimited block in `${XDG_CONFIG_HOME:-~/.config}/ghostty/config` | config dir or binary present |
+| Foot | marker-owned `[colors]` section in `${XDG_CONFIG_HOME:-~/.config}/foot/foot.ini`; custom section without marker preserved | config dir or binary present |
+| Wezterm | marker-owned `${XDG_CONFIG_HOME:-~/.config}/wezterm/wezterm.lua` with the Ashell palette and full ANSI palette (no `color_scheme`), created/updated only when no user config exists; existing `WEZTERM_CONFIG_FILE`, resolved XDG, `~/.config/wezterm`, host, or `~/.wezterm.lua` config preserved | config dir, `~/.wezterm.lua`, or binary present |
+| Cava | marker-owned `[color]` section in `${XDG_CONFIG_HOME:-~/.config}/cava/config`; custom section preserved | config dir present |
+| Electron | `--gtk-version=4` appended once to `${XDG_CONFIG_HOME:-~/.config}/electron-flags.conf`, including Flatpak Logseq `~/.var/app/com.logseq.Logseq/config/electron-flags.conf` | flags file, Logseq dir, or binary present |
+| Galculator | five `display_*_color` keys merged into `[general]` of `${XDG_CONFIG_HOME:-~/.config}/galculator/galculator.conf`, other keys preserved | binary or config present |
+| COSMIC | direct RON writer under `${XDG_CONFIG_HOME:-~/.config}/cosmic/com.system76.CosmicTheme.{Dark,Light}/v2/<field>` and `com.system76.CosmicTheme.Mode/v1/{is_dark,auto_switch}`; hand-written libcosmic RON schema with `ColorRepr` `#rrggbbaa` values, no git dependencies, symlink-escape rejection | always |
+| LibreOffice | marker-owned XML block in `${XDG_CONFIG_HOME:-~/.config}/libreoffice/4/user/registrymodifications.xcu` and Flatpak `~/.var/app/org.libreoffice.LibreOffice/.config/libreoffice/4/user/registrymodifications.xcu` defining/selecting `desktop-settings-ashell` ColorScheme (real LO XCU items/colors, decimal RGB), preserving foreign XML/comments; skips when no profile dir exists | native or Flatpak LibreOffice profile dir |
 
-## Deferred targets and reasons
+## Implementation notes
 
-- **GUI and CLI**: implemented in phase 2 over the typed core API (see below).
+- All targets in the table above are implemented; target availability still
+  decides whether a row is offered. GUI and CLI use the typed core API (see
+  below).
+- VSCodium/Code JSONC merging splices only affected values: comments,
+  whitespace, formatting, trailing commas, key order, and unrelated or duplicate
+  members stay byte-for-byte; the first matching target key is updated, and
+  malformed JSONC or invalid UTF-8 fails the target without writing.
 
 ## Three-button baseline
 
@@ -94,19 +108,21 @@ the GUI and exit `2` when either binary is missing:
 
 - `dsctl theming status [--config PATH] [--json]` reports availability,
   source, minimize toggle state, and every target row. A missing config is
-  inactive (`available: false`) and exits `0`; invalid or unreadable HOME
-  exits `2`.
+  inactive (`available: false`) and exits `0`; invalid or unreadable
+  `HOME`/XDG root exits `2`.
 - `dsctl theming show [--config PATH] [--json]` prints the normalized
   snapshot (colors, fonts, weight, scale, dark/light, radius, workspace
   colors) plus target availability and the minimize toggle.
 - `dsctl theming apply [--config PATH] [--json] [--show-minimize true|false]
   [--no-minimize]` applies to every available target and prints per-target
   results (`results[].target/outcome/detail` in JSON). Invalid colors, invalid
-  parse, missing Ashell config, or an unusable/root HOME exit `2`. A target
+  parse, missing Ashell config, or an unusable/root `HOME` or XDG root exit
+  `2`. A target
   failure is reported per target and exits `1`; written/skipped-only runs exit
   `0`.
-- Writes come only from the core writers under the validated `HOME` (never
-  root, never outside home); the Ashell config and shell config are read-only.
+- Writes come only from the core writers under the validated user-owned roots
+  (`HOME`, `config_home`, `data_home`; each non-root, normal components, never
+  outside its owning root); the Ashell config and shell config are read-only.
 
 ## GUI
 

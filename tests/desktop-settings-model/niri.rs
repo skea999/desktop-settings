@@ -2,7 +2,7 @@
 
 use desktop_settings_model::Error;
 use desktop_settings_model::niri::{
-    NiriAnimation, NiriBindAction, NiriBindArg, NiriConfig, NiriEdgeGesture, NiriEnvVar,
+    NiriAnimation, NiriBindAction, NiriBindArg, NiriConfig, NiriDebug, NiriEdgeGesture, NiriEnvVar,
     NiriFloatingPosition, NiriGestures, NiriGradient, NiriHotCorners, NiriKeybind, NiriLayerRule,
     NiriLayoutBorder, NiriLayoutInsertHint, NiriLayoutPart, NiriLayoutShadow,
     NiriLayoutTabIndicator, NiriOutput, NiriPosition, NiriRecentWindowAction, NiriRecentWindowBind,
@@ -348,6 +348,30 @@ fn invalid_values_are_rejected_before_rendering() {
 }
 
 #[test]
+fn duplicate_keybind_keys_are_rejected() {
+    let source = r#"binds {
+    Mod+Q { close-window; }
+}
+"#;
+    let config = NiriConfig::parse(source).expect("parse binds");
+    assert_eq!(config.values().keybinds.len(), 1);
+    let mut duplicate = config.values().clone();
+    duplicate.keybinds.push(NiriKeybind {
+        key: "Mod+Q".to_owned(),
+        actions: vec![NiriBindAction {
+            name: "spawn".to_owned(),
+            args: vec!["foot".into()],
+        }],
+    });
+    let error = apply(&config, &duplicate).expect_err("duplicate keybind key");
+    assert!(matches!(error, Error::Invalid(_)));
+    assert!(
+        error.to_string().contains("duplicate keybind key `Mod+Q`"),
+        "{error}"
+    );
+}
+
+#[test]
 fn malformed_keybind_is_rejected() {
     let config = NiriConfig::parse("").expect("parse empty");
     let values = NiriValues {
@@ -659,6 +683,58 @@ fn reads_and_writes_debug_flags() {
     let rendered = apply(&config, &desired).expect("apply");
     let reparsed = NiriConfig::parse(rendered).expect("reparse");
     assert_eq!(reparsed.values().debug.disable_transactions, Some(true));
+}
+
+#[test]
+fn partial_apply_preserves_unrelated_debug_values() {
+    let source = r#"debug {
+    preview-render "screencast"
+    render-drm-device "/dev/dri/renderD129"
+    enable-overlay-planes
+    disable-direct-scanout
+}
+"#;
+    let config = NiriConfig::parse(source).expect("parse debug");
+    let partial = NiriValues {
+        debug: NiriDebug {
+            disable_transactions: Some(true),
+            ..NiriDebug::default()
+        },
+        ..NiriValues::default()
+    };
+    let rendered = apply(&config, &partial).expect("partial debug apply");
+    for marker in [
+        "preview-render \"screencast\"",
+        "render-drm-device \"/dev/dri/renderD129\"",
+        "enable-overlay-planes",
+        "disable-direct-scanout",
+        "disable-transactions",
+    ] {
+        assert!(rendered.contains(marker), "missing {marker}: {rendered}");
+    }
+    let reparsed = NiriConfig::parse(&rendered).expect("reparse partial debug");
+    assert_eq!(
+        reparsed.values().debug.preview_render.as_deref(),
+        Some("screencast")
+    );
+    assert_eq!(
+        reparsed.values().debug.render_drm_device.as_deref(),
+        Some("/dev/dri/renderD129")
+    );
+    assert_eq!(reparsed.values().debug.enable_overlay_planes, Some(true));
+    assert_eq!(reparsed.values().debug.disable_direct_scanout, Some(true));
+    assert_eq!(reparsed.values().debug.disable_transactions, Some(true));
+
+    let mut desired = config.values().clone();
+    desired.debug.preview_render = None;
+    let rendered = apply_full(&config, &desired).expect("full debug apply");
+    let reparsed = NiriConfig::parse(&rendered).expect("reparse full debug");
+    assert_eq!(reparsed.values().debug.preview_render, None);
+    assert_eq!(
+        reparsed.values().debug.render_drm_device.as_deref(),
+        Some("/dev/dri/renderD129")
+    );
+    assert_eq!(reparsed.values().debug.enable_overlay_planes, Some(true));
 }
 
 #[test]
@@ -1156,6 +1232,53 @@ layer-rule {
     duplicate.layer_rules.push(duplicate.layer_rules[0].clone());
     let error = apply(&config, &duplicate).expect_err("duplicate layer identity");
     assert!(matches!(error, Error::Invalid(_)));
+}
+
+#[test]
+fn multiple_match_directives_keep_rules_unmanaged() {
+    let source = r#"window-rule {
+    match app-id="firefox"
+    match app-id="chromium"
+    opacity 0.9
+}
+window-rule {
+    match app-id="managed"
+    opacity 0.8
+}
+layer-rule {
+    match namespace="notifications"
+    match namespace="osd"
+    opacity 0.7
+}
+layout {
+    gaps 8
+}
+"#;
+    let config = NiriConfig::parse(source).expect("parse multi-match rules");
+    assert_eq!(config.values().window_rules.len(), 1);
+    assert_eq!(
+        config.values().window_rules[0].app_id.as_deref(),
+        Some("managed")
+    );
+    assert!(config.values().layer_rules.is_empty());
+    let mut desired = config.values().clone();
+    desired.layout_gaps = Some(16.0);
+    desired.window_rules[0].opacity = Some(0.5);
+    let rendered = apply(&config, &desired).expect("edit managed rule and layout");
+    let reparsed = NiriConfig::parse(&rendered).expect("reparse multi-match rules");
+    assert_eq!(reparsed.values().window_rules.len(), 1);
+    assert_eq!(reparsed.values().window_rules[0].opacity, Some(0.5));
+    assert!(reparsed.values().layer_rules.is_empty());
+    for marker in [
+        "match app-id=\"firefox\"",
+        "match app-id=\"chromium\"",
+        "match namespace=\"notifications\"",
+        "match namespace=\"osd\"",
+        "opacity 0.9",
+        "opacity 0.7",
+    ] {
+        assert!(rendered.contains(marker), "missing {marker}: {rendered}");
+    }
 }
 
 #[test]
@@ -3860,5 +3983,273 @@ fn kdl_escapes_line_and_format_separators_and_round_trips() {
     assert_eq!(
         raw_reparsed.values().spawn_at_startup[0].command[1],
         "a\u{2028}b"
+    );
+}
+
+#[test]
+fn partial_debug_edit_preserves_ignored_drm_devices_until_full_apply() {
+    let source = r#"debug {
+    // keep card comment
+    ignore-drm-device "/dev/dri/card1" reason="keep"
+    ignore-drm-device "/dev/dri/card2"
+    preview-render "screencast"
+}
+"#;
+    let config = NiriConfig::parse(source).expect("parse debug");
+    assert_eq!(config.values().debug.ignored_drm_devices.len(), 2);
+    let partial = NiriValues {
+        debug: NiriDebug {
+            disable_transactions: Some(true),
+            ..NiriDebug::default()
+        },
+        ..NiriValues::default()
+    };
+    let rendered = apply(&config, &partial).expect("partial debug apply");
+    for marker in [
+        "// keep card comment",
+        "ignore-drm-device \"/dev/dri/card1\" reason=\"keep\"",
+        "ignore-drm-device \"/dev/dri/card2\"",
+        "preview-render \"screencast\"",
+        "disable-transactions",
+    ] {
+        assert!(rendered.contains(marker), "missing {marker}: {rendered}");
+    }
+    let reparsed = NiriConfig::parse(&rendered).expect("reparse partial debug");
+    assert_eq!(
+        reparsed.values().debug.ignored_drm_devices,
+        vec!["/dev/dri/card1".to_owned(), "/dev/dri/card2".to_owned()]
+    );
+    assert_eq!(reparsed.values().debug.disable_transactions, Some(true));
+
+    let mut cleared = config.values().clone();
+    cleared.debug.ignored_drm_devices.clear();
+    let rendered = apply_full(&config, &cleared).expect("full debug apply");
+    assert!(!rendered.contains("ignore-drm-device"), "{rendered}");
+    let reparsed = NiriConfig::parse(&rendered).expect("reparse full debug");
+    assert!(reparsed.values().debug.ignored_drm_devices.is_empty());
+    assert_eq!(
+        reparsed.values().debug.preview_render.as_deref(),
+        Some("screencast")
+    );
+}
+
+#[test]
+fn partial_apply_preserves_layout_defaults_calibration_and_spring() {
+    let source = r#"layout {
+    // keep layout presets
+    preset-column-widths {
+        fixed 1000
+        proportion 0.5
+    }
+    preset-window-heights {
+        proportion 0.25
+    }
+    default-column-width {
+        fixed 1200
+    }
+    gaps 8
+}
+animations {
+    window-movement {
+        // keep spring comment
+        spring damping-ratio=1.0 stiffness=1000 epsilon=0.0001
+    }
+}
+input {
+    tablet {
+        calibration-matrix 1.0 0.0 0.0 0.0 1.0 0.0
+    }
+    touch {
+        calibration-matrix 1.0 0.0 0.0 0.0 1.0 0.0
+        map-to-output "eDP-1"
+    }
+}
+"#;
+    let config = NiriConfig::parse(source).expect("parse partial source");
+    let partial = NiriValues {
+        layout_gaps: Some(12.0),
+        animations_window_movement: NiriAnimation {
+            off: Some(true),
+            ..NiriAnimation::default()
+        },
+        ..NiriValues::default()
+    };
+    let rendered = apply(&config, &partial).expect("partial apply");
+    for marker in [
+        "gaps 12",
+        "preset-column-widths",
+        "fixed 1000",
+        "preset-window-heights",
+        "proportion 0.25",
+        "default-column-width",
+        "fixed 1200",
+        "// keep spring comment",
+        "spring damping-ratio=1.0",
+        "calibration-matrix 1.0 0.0 0.0 0.0 1.0 0.0",
+        "map-to-output \"eDP-1\"",
+    ] {
+        assert!(rendered.contains(marker), "missing {marker}: {rendered}");
+    }
+    let reparsed = NiriConfig::parse(&rendered).expect("reparse partial apply");
+    let values = reparsed.values();
+    assert_eq!(values.layout_gaps, Some(12.0));
+    assert_eq!(
+        values
+            .layout_default_column_width
+            .as_ref()
+            .and_then(|size| size.fixed),
+        Some(1200)
+    );
+    assert_eq!(
+        values.layout_preset_column_widths,
+        config.values().layout_preset_column_widths
+    );
+    assert_eq!(
+        values.layout_preset_window_heights,
+        config.values().layout_preset_window_heights
+    );
+    assert_eq!(values.animations_window_movement.off, Some(true));
+    assert_eq!(
+        values.animations_window_movement.spring,
+        config.values().animations_window_movement.spring
+    );
+    assert_eq!(values.input_tablet, config.values().input_tablet);
+    assert_eq!(values.input_touch, config.values().input_touch);
+}
+
+#[test]
+fn partial_easing_switch_removes_spring_only_when_easing_is_explicit() {
+    let source = "animations {\n    window-movement {\n        // keep spring comment\n        spring damping-ratio=1.0 stiffness=1000 epsilon=0.0001\n    }\n}\n";
+    let config = NiriConfig::parse(source).expect("parse spring");
+    let partial = NiriValues {
+        animations_window_movement: NiriAnimation {
+            duration_ms: Some(180),
+            curve: Some("linear".to_owned()),
+            ..NiriAnimation::default()
+        },
+        ..NiriValues::default()
+    };
+    let rendered = apply(&config, &partial).expect("partial easing switch");
+    assert!(!rendered.contains("spring damping-ratio"), "{rendered}");
+    assert!(rendered.contains("duration-ms 180"), "{rendered}");
+    assert!(rendered.contains("curve \"linear\""), "{rendered}");
+    let reparsed = NiriConfig::parse(&rendered).expect("reparse easing switch");
+    let movement = &reparsed.values().animations_window_movement;
+    assert_eq!(movement.duration_ms, Some(180));
+    assert_eq!(movement.curve.as_deref(), Some("linear"));
+    assert_eq!(movement.spring, None);
+}
+
+#[test]
+fn existing_duplicate_keybinds_allow_unrelated_edits_but_new_duplicates_fail() {
+    let source = r#"binds {
+    // keep first duplicate
+    Mod+Q {
+        close-window
+    }
+    // keep second duplicate
+    Mod+Q {
+        spawn "foot"
+    }
+}
+layout {
+    gaps 8
+}
+"#;
+    let config = NiriConfig::parse(source).expect("parse duplicate keybinds");
+    assert_eq!(config.values().keybinds.len(), 2);
+    let mut desired = config.values().clone();
+    desired.layout_gaps = Some(16.0);
+    let rendered = apply(&config, &desired).expect("unrelated edit with duplicate keybinds");
+    for marker in [
+        "// keep first duplicate",
+        "// keep second duplicate",
+        "close-window",
+        "spawn \"foot\"",
+        "gaps 16",
+    ] {
+        assert!(rendered.contains(marker), "missing {marker}: {rendered}");
+    }
+    let reparsed = NiriConfig::parse(&rendered).expect("reparse duplicate keybinds");
+    assert_eq!(reparsed.values().keybinds, config.values().keybinds);
+    assert_eq!(reparsed.values().layout_gaps, Some(16.0));
+
+    let mut extra = config.values().clone();
+    extra.keybinds.push(NiriKeybind {
+        key: "Mod+Q".to_owned(),
+        actions: vec![NiriBindAction {
+            name: "spawn".to_owned(),
+            args: vec!["true".into()],
+        }],
+    });
+    let error = apply(&config, &extra).expect_err("new duplicate keybind must fail");
+    assert!(matches!(error, Error::Invalid(_)));
+    assert!(
+        error.to_string().contains("duplicate keybind key `Mod+Q`"),
+        "{error}"
+    );
+}
+
+#[test]
+fn recent_bind_matching_uses_normalized_key_identity_for_comments_and_bindings() {
+    let source = r#"recent-windows {
+    binds {
+        // tab comment
+        Alt+Tab allow-inhibiting=false {
+            previous-window scope="output" filter="app-id"
+        }
+        // grave comment
+        Alt+grave hotkey-overlay-title="Switch" {
+            next-window
+        }
+    }
+}
+"#;
+    let config = NiriConfig::parse(source).expect("parse recent binds");
+    let binds = config
+        .values()
+        .recent_windows_binds
+        .as_ref()
+        .expect("binds")
+        .clone();
+    let mut tab = binds[0].clone();
+    tab.key = "alt+tab".to_owned();
+    let mut grave = binds[1].clone();
+    grave.key = "alt+grave".to_owned();
+    let mut desired = config.values().clone();
+    desired.recent_windows_binds = Some(vec![grave, tab]);
+    let rendered = apply(&config, &desired).expect("apply normalized recent binds");
+    let grave_comment = rendered.find("// grave comment").expect("grave comment");
+    let grave_key = rendered.find("alt+grave").expect("alt+grave key");
+    let tab_comment = rendered.find("// tab comment").expect("tab comment");
+    let tab_key = rendered.find("alt+tab").expect("alt+tab key");
+    assert!(
+        grave_comment < grave_key && grave_key < tab_comment && tab_comment < tab_key,
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("previous-window scope=\"output\" filter=\"app-id\""),
+        "{rendered}"
+    );
+    assert!(rendered.contains("next-window"), "{rendered}");
+    let reparsed = NiriConfig::parse(&rendered).expect("reparse normalized recent binds");
+    assert_eq!(reparsed.values(), &desired);
+}
+
+#[test]
+fn animations_on_and_off_both_true_are_rejected() {
+    let config = NiriConfig::parse("").expect("empty");
+    let values = NiriValues {
+        animations_on: Some(true),
+        animations_off: Some(true),
+        ..NiriValues::default()
+    };
+    let error = apply(&config, &values).expect_err("animations both on and off");
+    assert!(matches!(error, Error::Invalid(_)));
+    assert!(
+        error
+            .to_string()
+            .contains("animations cannot be both off and on"),
+        "{error}"
     );
 }
