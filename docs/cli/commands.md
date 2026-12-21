@@ -1,0 +1,483 @@
+# Commands
+
+Every `dsctl` command is listed here. Global options (`--lang`,
+`--settings-config`, `--help`, `--version`) also apply to every subcommand.
+
+## Shared options
+
+### Config overrides
+
+- `--config <PATH>`: override the component config path for `show`,
+  `validate`, `set`, `item`, `apply`, `reset`, `theming`, and legacy `awww`.
+  For `validate --data`, the path supplies the base directory for includes.
+- `--settings-config <PATH>`: global override of the system feature config
+  path (default `/etc/desktop-settings/config.yaml`).
+- `--overwrite`: bypass the external-change check before writing. Validation,
+  backup rotation, atomic replace, and permission checks still run.
+
+### Mutating commands matrix
+
+| Command | Supported components | Writes config | Validation before write |
+| --- | --- | --- | --- |
+| `set` | all 7 | yes | yes |
+| `item` | component-specific kinds | yes | yes |
+| `apply` | all 7 | yes | yes |
+| `reset` | Ashell only | yes | yes (empty Ashell config must validate) |
+| `apps set/reset` | mimeapps | yes | desktop/MIME validation |
+| `settings set` | system feature YAML | yes | YAML/feature validation |
+| `theming apply` | theme targets | yes | snapshot normalization |
+| `awww` | Niri startup + runtime | Niri config | Niri validation |
+| `awww-session` | runtime only | no | image/home validation |
+
+## detect
+
+```text
+dsctl detect [--lang LANG] [--settings-config PATH]
+```
+
+Reports detected binaries, validator presence, and component availability.
+
+Output lines:
+
+- `<binary>: <absolute-path>` or `<binary>: not found` for each detected
+  binary and standalone validator.
+- `<component> available: available`, `not found`, or `disabled` depending on
+  feature flags and binary requirements (status words localized).
+
+If the system feature config exists but is invalid/unreadable, a warning is
+printed to stderr and all gated features are reported disabled. Exit `0`.
+
+## about
+
+```text
+dsctl about [--lang LANG] [--settings-config PATH]
+```
+
+Prints:
+
+- `dsctl <version>`
+- `ashell schema: 0.12.1`
+- `veila schema: 0.6.0`
+- `stasis schema: 1.6.3`
+- `niri target: 25.11-r2`
+- `niri version: <detected>` when Niri is available
+- standalone validator paths when found
+- one line per component with its binary path or `not found`
+
+A Niri version outside the `25.11` range prints a warning to stderr. Exit `0`.
+
+## preferences
+
+```text
+dsctl preferences [--lang LANG]
+```
+
+- Without `--lang`: prints the stored language tag, or `en-US` when unset.
+- With `--lang LANG`: validates the supported locale (`en-US`/`it-IT`, plus
+  accepted language prefixes such as `en`/`it`), stores it in
+  `${XDG_CONFIG_HOME:-$HOME/.config}/desktop-settings/preferences.toml`, then
+  prints the stored canonical tag.
+- Unsupported tag exits `2` and leaves preferences unchanged.
+
+## show
+
+```text
+dsctl show <COMPONENT> [--config PATH] [--json]
+```
+
+Components: `ashell`, `niri`, `greetd`, `regreet`, `veila`, `stasis`, `raffi`.
+Requires the component feature flag and its binaries/validator.
+
+Reads the config and prints managed values:
+
+| Component | Default text output | `--json` |
+| --- | --- | --- |
+| `ashell` | Pretty TOML of typed values | Pretty JSON |
+| `greetd` | Pretty TOML | Pretty JSON |
+| `regreet` | Pretty TOML | Pretty JSON |
+| `veila` | Pretty TOML | Pretty JSON |
+| `niri` | Always pretty JSON | Same JSON |
+| `stasis` | Always pretty JSON | Same JSON |
+| `raffi` | Always pretty JSON | Same JSON |
+
+- `veila` and `stasis` run their standalone validator first; an invalid report
+  is printed and exits `1` without printing values.
+- Parse/read failures exit `1` or `2` with diagnostics on stderr.
+- Missing values use the component model defaults where the parser permits an
+  empty/missing file.
+
+## validate
+
+```text
+dsctl validate <COMPONENT> [--config PATH] [--data TEXT]
+```
+
+Validates an existing config file, or the draft text passed with `--data`
+instead of reading the file.
+
+- Requires the component feature flag and its binaries/validator.
+- `--data` does not write anything. It is useful with `--config PATH` to
+  provide the include base directory for Niri/Veila drafts.
+- Validation backends:
+  - Ashell: `ashell-validate` subprocess.
+  - Niri: installed `niri validate -c` (draft written to a private temp file;
+    includes resolved relative to the provided config path).
+  - Veila: `veila-validate` subprocess; includes/themes resolved relative to
+    config path.
+  - Stasis: `stasis-validate` subprocess.
+  - greetd, ReGreet, Raffi: strict built-in parsers.
+- Prints validator output passthrough. Exit `0` valid, `1` invalid, `2`
+  missing binaries/tools or runtime error. Validation reports cap each
+  errors/warnings list at 200 entries plus a truncation marker.
+
+Examples:
+
+```bash
+dsctl validate ashell --config ./config.toml
+dsctl validate niri --config ~/.config/niri/config.kdl --data 'layout { gaps 8 }'
+dsctl validate veila --data 'theme = "catppuccin"'
+```
+
+## set
+
+```text
+dsctl set <COMPONENT> --path PATH --value TOML [--config PATH] [--overwrite]
+```
+
+Changes one field, validates the result, backs up, and applies. Requires the
+component feature flag and binaries/validator. `--value` accepts TOML syntax
+and hyphenated values are allowed.
+
+Path/value behavior by component:
+
+- `ashell`, `greetd`, `regreet`: dotted TOML table path. `--value` is a TOML
+  literal (`150`, `"Bottom"`, `true`, `[ "a", "b" ]`). Unknown paths are
+  rejected; existing unknown keys remain preserved and cannot be edited.
+- `niri`: dotted path into the `NiriValues` JSON model (for example
+  `layout_gaps`, `debug.preview_render`, nested override paths). Values are
+  parsed as the target field type; booleans use `true`/`false`, numbers finite
+  decimals/integers, list fields accept comma-separated values where modeled.
+- `veila`: dotted path into the Veila typed model. `--value` is parsed as a
+  TOML value; patches are schema-validated.
+- `stasis`: dotted RUNE path. Scalar paths like `default.enable_dbus_inhibit`,
+  action paths like `default.startup.command` / `default.ac.sleep.timeout`, and
+  profile paths like `profiles.work.mode` are supported. Strings are taken
+  literally (quotes optional); `none` clears an optional value; booleans are
+  `true`/`false`; integers are non-negative decimal.
+- `raffi`: dotted YAML path, including `addons.<name>.enabled` and
+  `general.theme_colors.<key>` paths. YAML syntax is validated before write.
+
+Examples:
+
+```bash
+dsctl set ashell --path appearance.bar.surface --value '"solid"'
+dsctl set ashell --path settings.max_volume --value 150
+dsctl set niri --path layout_gaps --value 20
+dsctl set veila --path theme --value '"catppuccin"'
+dsctl set stasis --path default.startup.timeout --value 120
+dsctl set stasis --path profiles.work.mode --value overlay
+dsctl set raffi --path addons.web_search.enabled --value true
+```
+
+## item
+
+```text
+dsctl item <COMPONENT> <KIND> <ACTION> [ITEM OPTIONS]
+```
+
+Add, update, delete, move, or rename one list/map item while preserving the
+rest of the config. Requires the component feature flag and binaries/validator.
+
+Actions: `add`, `update`, `delete`, `move`, `rename`.
+
+Item options:
+
+| Option | Meaning |
+| --- | --- |
+| `--key <NAME>` | Item identity: output name, env name, bind key, custom name, workspace name, etc. Required for keyed items unless `--index` selects an item. |
+| `--index <N>` | Explicit item position for index-based operations/selection. |
+| `--rule <NAME>` | Parent window/layer rule identity for `window-excludes`/`layer-excludes`. |
+| `--rule-index <N>` | Parent rule index for ambiguous `window-excludes`/`layer-excludes`. |
+| `--data <JSON>` | JSON payload for `add`/`update`/`rename` (a JSON string is also accepted for string-list kinds). |
+| `--clear <KEY>` | For `update`, remove a top-level key from the merged object (repeatable). |
+| `--to <N>` | Destination index for `move`. |
+| `--profile <NAME>` | Stasis profile scope for profile-scoped Stasis list/action kinds. |
+| `--config PATH` | Override component config path. |
+| `--overwrite` | Bypass external-change check. |
+
+Behavior details:
+
+- `add`: parses `--data` per kind; `--key` supplies and validates identity for
+  keyed kinds (`--key` must match an identity already present in `--data`).
+  Duplicate identities are rejected. String-list kinds accept either
+  `--data '"value"'` or `--key value`. Stasis profile `add` without data
+  defaults to `{"mode":"overlay"}`.
+- `update`: selects by `--key` or `--index` (index required for index-based
+  kinds). Object items merge the JSON patch; `--clear KEY` removes top-level
+  keys. String-list items replace the selected value. Stasis `custom-modules`
+  and rule-exclude items merge fields; merges are revalidated.
+- `delete`: removes selected item; Niri list kinds may remove the containing
+  block when the last entry is deleted (e.g. `binds {}`). Deleting tokens from
+  `output-modeline` is rejected because the modeline has a fixed 11-argument
+  shape.
+- `move`: requires `--index` and `--to`; unavailable for Stasis profiles,
+  environment entries, and Stasis action blocks.
+- `rename`: available only for Stasis `profiles`; `--key OLD --data
+  '"new-name"'` or `--data '{"name":"new-name"}'`. Valid profile names are
+  enforced.
+- `--profile` is only valid for Stasis profile-scoped lists and ac/battery/
+  default action blocks.
+- `--clear` is valid only with `update`, and only for object items (not
+  string lists, number lists, environment maps, or profiles).
+
+See [items.md](items.md) for every kind, alias, identity rule, and payload
+shape.
+
+## apply
+
+```text
+dsctl apply <COMPONENT> --data JSON [--config PATH] [--overwrite]
+```
+
+Applies a JSON values document to the component, validates, backs up, and
+writes. Requires the component feature flag and binaries/validator.
+
+- `--data` must be a JSON object matching the shape printed by
+  `dsctl show <component> --json`.
+- JSON patches merge recursively onto current values, so a partial document
+  changes only supplied keys. Explicit `{}` clears an object/map; map-valued
+  fields (Stasis `profiles`, ReGreet `env`, Ashell `keyboard_layout.labels`,
+  `CustomModule[].icons`) are replaced wholesale so entries can be deleted.
+- Stasis and Veila documents are schema-checked against their templates;
+  unknown keys are rejected before validation/apply.
+- Whole-document `apply --data` is intended for bulk/recovery workflows; for
+  per-item list edits use `item` commands (CLI per-item parity).
+
+Examples:
+
+```bash
+dsctl apply ashell --data '{"position":"Bottom"}'
+dsctl apply niri --data '{"layout_gaps":20}'
+dsctl apply veila --data '{"theme":"catppuccin"}'
+dsctl apply stasis --data '{"default":{"monitor_games":false}}'
+dsctl apply regreet --data '{"env":{"SHELL":"/bin/zsh"}}'
+dsctl apply raffi --data '{"general":{"theme":"dark"}}'
+dsctl apply greetd --data '{"terminal":{"vt":1},"default_session":{"command":"agreety"}}'
+```
+
+Exit codes: `0` applied, `1` validation rejected (no write), `2` runtime or
+availability error.
+
+## reset
+
+```text
+dsctl reset <COMPONENT> [--config PATH] [--overwrite]
+```
+
+Resets Ashell config to defaults by proposing an empty Ashell config, running
+validation, backing up, and applying. Requires Ashell availability/feature.
+For any other component, exits `2` with
+`reset is only available for ashell; other configs are never emptied`.
+
+## apps
+
+Default applications editor backed by `${XDG_CONFIG_HOME:-$HOME/.config}/mimeapps.list`.
+Requires `features.applications: true`, `features.niri: true`, and `niri` on
+`PATH`.
+
+### apps list
+
+```text
+dsctl apps list [--search TEXT]
+```
+
+Lists discovered desktop applications, optionally filtering case-insensitively
+by display name or desktop ID. Output is `desktop-id<TAB>display-name`.
+
+### apps show
+
+```text
+dsctl apps show --role ROLE
+dsctl apps show --type MIME
+```
+
+Prints effective defaults (merging user/config/system sources, user file first):
+
+- `--role ROLE`: one `mime=desktop;desktop` line per MIME key mapped to that
+  role.
+- `--type MIME`: a single line with handlers joined by `;`.
+
+Roles: `browser`, `mail`, `files`, `image`, `video`, `audio`, `pdf`, `editor`.
+`--role` and `--type` are mutually exclusive; exactly one is required.
+
+### apps set
+
+```text
+dsctl apps set --desktop ID (--role ROLE | --type MIME)
+```
+
+Sets the user default for a role (all MIME keys for that role) or one MIME
+type. `--desktop` must be a valid desktop ID and currently installed. If the
+desktop entry does not declare the requested MIME type, a notice is printed to
+stderr but the association is still written. Writes are lossless and backed
+up.
+
+### apps reset
+
+```text
+dsctl apps reset (--role ROLE | --type MIME)
+```
+
+Removes the user association for the role's MIME keys or one MIME type. Writes
+are lossless and backed up.
+
+## settings
+
+System feature configuration commands. Reads `/etc/desktop-settings/config.yaml`
+unless `--settings-config PATH` overrides it.
+
+### settings show
+
+```text
+dsctl settings show [--json]
+```
+
+Text output: `path: <path>` then `<feature>: true|false` for every known
+feature. JSON output:
+
+```json
+{
+  "path": "/etc/desktop-settings/config.yaml",
+  "features": {
+    "ashell": true,
+    "niri": true,
+    "greetd": true,
+    "regreet": true,
+    "veila": true,
+    "stasis": true,
+    "raffi": true,
+    "awww_session": true,
+    "legacy_awww": false,
+    "theming": true,
+    "applications": true
+  }
+}
+```
+
+Invalid or unreadable config exits `2` with a clear error.
+
+### settings set
+
+```text
+dsctl settings set <FEATURE> <true|false>
+```
+
+Validates the feature key and boolean, edits only that key while preserving
+comments/order/unknown YAML, backs up, and applies. Uses the pkexec helper for
+the fixed `/etc/desktop-settings/config.yaml` path when the directory is not
+writable. Prints `applied <path>` or `applied <path> (backup: <backup>)`.
+Unknown feature or invalid value exits `2`.
+
+Feature keys: `ashell`, `niri`, `greetd`, `regreet`, `veila`, `stasis`,
+`raffi`, `awww_session`, `legacy_awww`, `theming`, `applications`.
+
+## theming
+
+Uniform theming reads the Ashell config `[appearance]` palette and applies it
+to available desktop targets. Requires `features.theming: true` and Ashell
+availability (`ashell` plus `ashell-validate`). The Ashell config is never
+modified.
+
+### theming status
+
+```text
+dsctl theming status [--config PATH] [--json]
+```
+
+Reports availability, source, current minimize setting read from GTK/KDE
+state, and every target row (`available` plus detail). Missing Ashell config
+is reported `available: false` with exit `0`; invalid Home/XDG roots exit `2`.
+
+JSON shape: `available`, optional `source`, `show_minimize`, and `targets`
+array of `{target, available, detail?}`.
+
+### theming show
+
+```text
+dsctl theming show [--config PATH] [--json]
+```
+
+Prints the normalized palette snapshot (background, foreground, primary,
+secondary, surface, error, success, warning, outline, muted, workspace
+colors, fonts, weight, scale, dark/light, radius) plus target availability and
+the minimize toggle. JSON adds `targets` and `show_minimize` to the snapshot.
+
+### theming apply
+
+```text
+dsctl theming apply [--config PATH] [--json]
+  [--show-minimize true|false] [--no-minimize]
+```
+
+Applies the palette to every available target with per-target reports,
+backups, markers, and atomic writes under validated `HOME`,
+`XDG_CONFIG_HOME`, and `XDG_DATA_HOME` roots.
+
+- `--show-minimize BOOL` controls the GTK/KDE decoration layout.
+- `--no-minimize` is an alias for `--show-minimize false`.
+- If both flags are omitted, the existing minimize state is preserved.
+- Target failures are reported per target; any failed target exits `1`.
+  Missing/invalid palette, config, or roots exits `2`.
+- `--json` emits `{"results":[{"target":"gtk3","outcome":"written|skipped|failed","detail":"..."}]}`.
+
+Targets (21): `gtk3`, `gtk4`, `gtk2`, `qt5`, `qt6`, `kde`, `flatpak`,
+`cosmic`, `environment`, `portal`, `firefox`, `vscodium`, `alacritty`, `kitty`,
+`ghostty`, `foot`, `wezterm`, `cava`, `electron`, `galculator`, `libreoffice`.
+See [theming coverage](../coverage/theming.md) for paths and behavior.
+
+## awww
+
+```text
+dsctl awww [--image PATH | --remove] [--config PATH] [--overwrite]
+```
+
+Legacy Niri/awww wallpaper workflow. Requires `features.legacy_awww: true`,
+`awww` on `PATH`, and Niri available (`features.niri` plus `niri` on `PATH`).
+
+- `--image PATH`: resolves the image, writes/updates the Niri startup entry so
+  `awww` starts with the image, validates/applies Niri config, then runs
+  `awww` runtime update.
+- `--remove`: removes the wallpaper/daemon startup entries from Niri config.
+- `--image` and `--remove` conflict; exactly one is required (missing both
+  exits `2`).
+- `--config PATH` overrides Niri config path.
+- `--overwrite` bypasses external-change conflict detection.
+- The Niri config is validated before publish; if the config apply succeeds
+  but runtime wallpaper update fails, the command exits `2` with a clear
+  configuration-saved/runtime-failed error.
+
+## awww-session
+
+```text
+dsctl awww-session --image PATH [--json]
+```
+
+FeralOS awww session wallpaper without editing Niri config. Requires
+`features.awww_session: true` and `awww` on `PATH`. Validates `HOME` as an
+absolute non-root path and resolves/canonicalizes the image, then runs
+`awww img -- <canonical-image>` and ensures the empty seed-guard marker
+`${HOME}/.config/wayle/.wallpaper-seeded`.
+
+- Text output: `wallpaper set: <image>`.
+- `--json` output: `{"image":"<canonical-image>","marker":"<marker-path>"}`.
+- Runtime or marker failure exits `2`; marker failure message states wallpaper
+  changed but marker could not be created.
+- Never edits Niri config or startup entries.
+
+## Internal helper
+
+`dsctl privileged-apply ...` is hidden from normal help and used at the fixed
+root-owned `/usr/libexec/desktop-settings-privileged` path by pkexec policy.
+It validates uploaded paths, component/target allowlists, root ownership, size
+limits, validation, backups, and atomic writes. Do not invoke it directly as a
+user command; use `dsctl` normally so the helper is selected automatically.

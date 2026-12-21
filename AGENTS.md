@@ -119,6 +119,8 @@ The gate runs with the project root read-only and only `artifacts/` writable.
 - `docs/validators.md` — extracted and external validator decisions.
 - `docs/system-settings.md` — system feature configuration and fail-closed
   gating.
+- `docs/cli/` — complete `dsctl` command reference, item kinds, and workflows
+  starting at `docs/cli/README.md`.
 - `docs/coverage/` — per-integration coverage and deferred items start at
   `docs/coverage/README.md`.
 - `CONTEXT.md` — domain vocabulary.

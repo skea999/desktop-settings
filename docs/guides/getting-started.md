@@ -33,8 +33,8 @@ make check
 
 The eight-crate workspace, section editors, validation/apply pipeline, CLI,
 and i18n are implemented; extracted validators are documented in
-`docs/validators.md`, and remaining Niri/Raffi items are tracked in
-`docs/coverage/`.
+`docs/validators.md`, the complete CLI reference starts at `docs/cli/README.md`,
+and remaining Niri/Raffi items are tracked in `docs/coverage/`.
 
 Read `docs/PROJECT.md` and `docs/TASKS.md` before changing code.
 

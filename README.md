@@ -98,6 +98,8 @@ still have explicitly deferred coverage documented in `docs/coverage/`.
   equivalent. `--settings-config PATH` overrides the system feature file
   globally. `dsctl theming apply` prints per-target results and exits `1` on
   target failures or `2` on palette/parse/config errors.
+- Complete `dsctl` reference, item-kind tables, and workflow examples:
+  [`docs/cli/README.md`](docs/cli/README.md).
 
 ## Stack
 
@@ -123,6 +125,7 @@ still have explicitly deferred coverage documented in `docs/coverage/`.
 - [Implementation plan](docs/TASKS.md)
 - [Decisions](docs/adr/)
 - [System feature configuration](docs/system-settings.md)
+- [CLI reference](docs/cli/README.md)
 - [Validators](docs/validators.md)
 - [Domain vocabulary](CONTEXT.md)
 - [Roadmap](ROADMAP.md)

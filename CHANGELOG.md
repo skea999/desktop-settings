@@ -4,6 +4,13 @@ All notable changes to this project are documented in this file (Keep a Changelo
 
 ## [Unreleased]
 
+### Added
+
+- Complete `dsctl` documentation package under `docs/cli/`: overview and gate
+  matrix (`README.md`), every command and option (`commands.md`), all per-item
+  kinds/actions/aliases (`items.md`), and worked workflow/JSON examples
+  (`workflows.md`).
+
 ### Changed
 
 - Theming writes are confined to validated user-owned roots: `HOME` plus

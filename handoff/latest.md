@@ -9,6 +9,8 @@
 `v0.67.0` is tagged at `23ec569`. Post-release review rounds 5 and 6 are
 committed and pushed: full container gate (`make check`) passes with zero
 clippy/typos/duplicates findings and passing release binary/package smoke.
+A complete `dsctl` documentation package lives under `docs/cli/` (overview,
+commands, all item kinds, workflows).
 
 Round 5-6 hardening shipped:
 
