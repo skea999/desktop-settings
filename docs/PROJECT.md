@@ -260,11 +260,23 @@ predicates, split `scroll-factor` forms, invalid gradient forms) are listed in
   handling, reports every target result, and reads the persisted config (never
   an unapplied draft). Loading, Reload, Ashell Reload, and successful Ashell
   Apply refresh the section from disk.
-- **DS-088** The GUI converts snapshot colors into an iced custom `Palette`
+- **DS-088** The GUI draws its own client-side iced header bar on every window
+  (title, draggable region, minimize/maximize/close controls) and follows
+  standard system appearance files rather than a custom app theme config.
+  It reads COSMIC's generated config under
+  `${XDG_CONFIG_HOME:-$HOME/.config}/cosmic/`:
+  `com.system76.CosmicTheme.Mode/v1/is_dark`,
+  `com.system76.CosmicTheme.{Dark|Light}/v2/{background,accent,success,warning,destructive,corner_radii}`,
+  `com.system76.CosmicComp/v1/decoration_preference` (`ClientSide` default;
+  `ServerSide` requests compositor decorations and hides the client bar), and
+  standard GTK `gtk-decoration-layout` (GTK3 then GTK4 `settings.ini`) for
+  button order/visibility. COSMIC colors map to an iced custom `Palette`
   (`background`, `text=foreground`, `primary`, `success`, `warning`,
-  `danger=error`) and `App::theme` applies it to every window and widget;
-  extended palette colors derive from the base so existing sidebar/button
-  styles stay readable. Unavailable or invalid snapshots use `Theme::Dark`.
+  `danger=error`); `radius_s` controls the header-bar radius. Missing or
+  invalid COSMIC files fall back to the Ashell snapshot conversion and then
+  `Theme::Dark`; appearance refreshes at startup, on Theming/Ashell
+  refresh/apply, and when a window gains focus. Unavailable or invalid
+  snapshots use `Theme::Dark`.
 - **DS-089** `dsctl theming` provides CLI parity: `status [--config PATH]
   [--json]`, `show [--config PATH] [--json]`, and `apply [--config PATH]
   [--json] [--show-minimize true|false] [--no-minimize]`. All commands require
@@ -273,7 +285,9 @@ predicates, split `scroll-factor` forms, invalid gradient forms) are listed in
   HOME and `ConfigPaths` with the optional Ashell override, print per-target
   availability/report rows, and serialize typed JSON. Invalid palette/parse/
   config/HOME/missing-component errors exit `2`; failed target results exit `1`;
-  written/skipped results exit `0`.
+  written/skipped results exit `0`. `theming apply` writes the COSMIC standard
+  files under the resolved config root that the GUI also reads for its own
+  header-bar appearance; no separate desktop-settings theme file exists.
 - **DS-090** Theming writes stay strictly under validated absolute non-root
   user-owned roots: `HOME`, `config_home` (absolute non-empty
   `XDG_CONFIG_HOME`, else `~/.config`), and `data_home` (absolute non-empty

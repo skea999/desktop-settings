@@ -124,6 +124,30 @@ the GUI and exit `2` when either binary is missing:
   (`HOME`, `config_home`, `data_home`; each non-root, normal components, never
   outside its owning root); the Ashell config and shell config are read-only.
 
+## App header bar and theme
+
+The GUI renders its own client-side iced header bar on every window (title,
+draggable area, and minimize/maximize/close buttons) and follows COSMIC's
+standard generated skin instead of a custom app-only config:
+
+- Reads `${XDG_CONFIG_HOME:-$HOME/.config}/cosmic/com.system76.CosmicTheme.Mode/v1/is_dark`
+  and selects `com.system76.CosmicTheme.Dark/v2/*` or `Light/v2/*`.
+- Maps `background.base` -> background, `background.on` -> foreground,
+  `accent.base` -> primary, `success.base` -> success, `warning.base` -> warning,
+  `destructive.base` -> danger/error, and `corner_radii.radius_s` -> header-bar
+  radius into an iced custom palette.
+- Reads `cosmic/com.system76.CosmicComp/v1/decoration_preference`: `ClientSide`
+  (default) draws the client-side bar with window decorations disabled;
+  `ServerSide` hides the client bar and requests compositor decorations.
+- Reads standard `gtk-decoration-layout` from
+  `gtk-3.0/settings.ini` then `gtk-4.0/settings.ini` for button order/count
+  (for example `:minimize,maximize,close` vs `:maximize,close` or `close:`);
+  missing/invalid values use the default right-side minimize/maximize/close
+  layout.
+- Refreshes on startup, Theming/Ashell refresh and Apply, and window focus.
+  Missing/invalid COSMIC skin files fall back to the Ashell snapshot palette
+  and then `Theme::Dark`.
+
 ## GUI
 
 The Theming section is shown when the Ashell component is detected (`ashell`
@@ -147,12 +171,16 @@ them.
   apply.
 - Loading, Reload, Ashell Reload, and successful Ashell Apply refresh the
   status, snapshot, target rows, minimize state, and GUI theme from disk.
-- Global GUI theme: core `ThemeSnapshot` colors become an iced custom
-  `Palette` (`background`, `text=foreground`, `primary`, `success`, `warning`,
-  `danger=error`) via `desktop_settings_gui::theme::from_theming_snapshot`,
-  applied through `App::theme` to every window and widget. Extended palette
-  colors derive from that base so sidebar/button styles stay readable.
-  Unavailable or invalid snapshots fall back to `Theme::Dark`.
+- Global GUI chrome: the iced header bar and theme read COSMIC's generated
+  `CosmicTheme.{Dark,Light}`, `CosmicTheme.Mode/is_dark`,
+  `CosmicComp/v1/decoration_preference`, and standard GTK
+  `gtk-decoration-layout` files. Core `ThemeSnapshot` colors also remain the
+  fallback and become an iced custom `Palette` via
+  `desktop_settings_gui::theme::from_theming_snapshot`; COSMIC colors take
+  precedence through `theme::from_cosmic_theme`. Applied through `App::theme`
+  to every window and widget; extended palette colors derive from that base so
+  sidebar/button styles stay readable. Unavailable or invalid snapshots fall
+  back to `Theme::Dark`.
 - All labels, target names, statuses, outcomes, notices, and confirmation
   strings are in both `en-US` and `it-IT` catalogs with key-parity tests.
 

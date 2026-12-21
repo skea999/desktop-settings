@@ -19,8 +19,8 @@ use desktop_settings_core::privilege::{self, PrivilegedComponent};
 use desktop_settings_core::subprocess::{self, Limits};
 use desktop_settings_core::system_config::{self, Feature, SYSTEM_CONFIG_PATH, SystemConfig};
 use desktop_settings_core::theming::{
-    self, ApplyOutcome as ThemingOutcome, ThemeApplyReport, ThemeSnapshot, ThemingStatus,
-    ThemingTarget,
+    self, ApplyOutcome as ThemingOutcome, DecorationPreference, SystemAppearance, ThemeApplyReport,
+    ThemeSnapshot, ThemingStatus, ThemingTarget, WindowButtonLayout,
 };
 use desktop_settings_core::validate::{
     self, ASHELL_SCHEMA_VERSION, NIRI_TARGET_VERSION, ValidationReport,
@@ -119,6 +119,7 @@ pub struct ThemingData {
     status: Option<ThemingStatus>,
     snapshot: Option<ThemeSnapshot>,
     error: Option<String>,
+    appearance: SystemAppearance,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -193,6 +194,9 @@ pub struct App {
     home: Option<PathBuf>,
     theming: ThemingState,
     theme: Theme,
+    system_appearance: SystemAppearance,
+    system_appearance_generation: u64,
+    decorations_enabled: bool,
     locale: Locale,
     translator: Translator,
     editors: BTreeMap<Component, EditorState>,
@@ -2711,6 +2715,15 @@ pub enum Message {
     ChildOpened(window::Id, WindowKind),
     WindowClosed(window::Id),
     WindowCloseRequested(window::Id),
+    HeaderDrag(window::Id),
+    HeaderMinimize(window::Id),
+    HeaderMaximize(window::Id),
+    HeaderClose(window::Id),
+    RefreshSystemAppearance,
+    SystemAppearanceLoaded {
+        generation: u64,
+        appearance: Box<SystemAppearance>,
+    },
     RefreshDetection,
     DetectionLoaded {
         generation: u64,
@@ -2929,11 +2942,22 @@ pub enum Message {
     Quit,
 }
 
+fn system_appearance_for_home(home: Option<&Path>) -> SystemAppearance {
+    let Some(home) = home else {
+        return SystemAppearance::default();
+    };
+    match theming::ThemeRoots::from_env(home) {
+        Ok(roots) => theming::read_system_appearance(&roots.config_home),
+        Err(_) => SystemAppearance::default(),
+    }
+}
+
 fn compute_theming_data(
     home: Option<PathBuf>,
     config: Result<PathBuf, String>,
     fallback_show_minimize: bool,
 ) -> ThemingData {
+    let appearance = system_appearance_for_home(home.as_deref());
     let config = match config {
         Ok(path) => path,
         Err(error) => {
@@ -2941,6 +2965,7 @@ fn compute_theming_data(
                 status: None,
                 snapshot: None,
                 error: Some(error),
+                appearance,
             };
         }
     };
@@ -2964,6 +2989,7 @@ fn compute_theming_data(
         status: Some(status),
         snapshot,
         error: snapshot_error,
+        appearance,
     }
 }
 
@@ -3016,9 +3042,19 @@ fn scan_awww_directory(directory: PathBuf) -> Option<(PathBuf, Vec<PathBuf>, BTr
 
 impl App {
     fn new(args: Args) -> (Self, Task<Message>) {
+        let home = theming::user_home().ok();
+        let system_appearance = system_appearance_for_home(home.as_deref());
+        let decorations_enabled = system_appearance.decoration == DecorationPreference::ServerSide;
         let (id, open) = window::open(window::Settings {
             size: Size::new(1080.0, 720.0),
             min_size: Some(Size::new(760.0, 520.0)),
+            decorations: decorations_enabled,
+            closeable: system_appearance
+                .buttons
+                .contains(theming::WindowButton::Close),
+            minimizable: system_appearance
+                .buttons
+                .contains(theming::WindowButton::Minimize),
             ..window::Settings::default()
         });
 
@@ -3037,7 +3073,6 @@ impl App {
         let settings_path = settings_path_for(&args, &paths);
         let detection = Detection::detect_with_settings(&settings_path);
         let settings = initial_settings_state(&args, &detection, &settings_path);
-        let home = theming::user_home().ok();
         let mut app = Self {
             args,
             detection,
@@ -3049,6 +3084,9 @@ impl App {
             home,
             theming: ThemingState::default(),
             theme: Theme::Dark,
+            system_appearance,
+            system_appearance_generation: 0,
+            decorations_enabled,
             locale,
             translator: translator(locale),
             editors: BTreeMap::new(),
@@ -3107,7 +3145,7 @@ impl App {
             in_raw_commit: false,
             shutdown_refused: false,
         };
-        app.refresh_theming_data();
+        let _ = app.refresh_theming_data();
         let version_task = app.request_niri_version();
         (
             app,
@@ -3183,6 +3221,9 @@ impl App {
             home: None,
             theming: ThemingState::default(),
             theme: Theme::Dark,
+            system_appearance: SystemAppearance::default(),
+            system_appearance_generation: 0,
+            decorations_enabled: false,
             locale,
             translator: translator(locale),
             editors: BTreeMap::new(),
@@ -3241,7 +3282,7 @@ impl App {
             in_raw_commit: false,
             shutdown_refused: false,
         };
-        app.refresh_theming_data();
+        let _ = app.refresh_theming_data();
         app
     }
 
@@ -3286,20 +3327,16 @@ impl App {
                     Task::none()
                 }
             }
-            Message::WindowCloseRequested(id) => match self.windows.get(&id).copied() {
-                Some(WindowKind::Main) if self.has_pending_work() => {
-                    self.shutdown_refused = true;
-                    Task::none()
-                }
-                Some(WindowKind::Main) if self.any_dirty() => {
-                    self.shutdown_refused = false;
-                    self.open_confirm(ConfirmKind::DiscardAndQuit)
-                }
-                _ => {
-                    self.shutdown_refused = false;
-                    window::close(id)
-                }
-            },
+            Message::WindowCloseRequested(id) => self.request_window_close(id),
+            Message::HeaderDrag(id) => window::drag(id),
+            Message::HeaderMinimize(id) => window::minimize(id, true),
+            Message::HeaderMaximize(id) => window::toggle_maximize(id),
+            Message::HeaderClose(id) => self.request_window_close(id),
+            Message::RefreshSystemAppearance => self.request_system_appearance_refresh(),
+            Message::SystemAppearanceLoaded {
+                generation,
+                appearance,
+            } => self.handle_system_appearance_loaded(generation, *appearance),
             Message::RefreshDetection => {
                 self.detection_generation = self.detection_generation.wrapping_add(1);
                 let generation = self.detection_generation;
@@ -3732,16 +3769,16 @@ impl App {
                 self.set_language(&tag);
                 Task::none()
             }
-            Message::OpenAbout => Self::open_child(WindowKind::About, (520.0, 420.0)),
-            Message::OpenPreferences => Self::open_child(WindowKind::Preferences, (420.0, 260.0)),
-            Message::OpenModuleLayout => Self::open_child(WindowKind::ModuleLayout, (620.0, 420.0)),
+            Message::OpenAbout => self.open_child(WindowKind::About, (520.0, 420.0)),
+            Message::OpenPreferences => self.open_child(WindowKind::Preferences, (420.0, 260.0)),
+            Message::OpenModuleLayout => self.open_child(WindowKind::ModuleLayout, (620.0, 420.0)),
             Message::OpenCustomModules => {
-                Self::open_child(WindowKind::CustomModules, (720.0, 560.0))
+                self.open_child(WindowKind::CustomModules, (720.0, 560.0))
             }
-            Message::OpenNiriOutputs => Self::open_child(WindowKind::NiriOutputs, (720.0, 560.0)),
-            Message::OpenNiriLists => Self::open_child(WindowKind::NiriLists, (720.0, 620.0)),
-            Message::OpenNiriBinds => Self::open_child(WindowKind::NiriBinds, (720.0, 620.0)),
-            Message::OpenValidation => Self::open_child(WindowKind::Validation, (620.0, 440.0)),
+            Message::OpenNiriOutputs => self.open_child(WindowKind::NiriOutputs, (720.0, 560.0)),
+            Message::OpenNiriLists => self.open_child(WindowKind::NiriLists, (720.0, 620.0)),
+            Message::OpenNiriBinds => self.open_child(WindowKind::NiriBinds, (720.0, 620.0)),
+            Message::OpenValidation => self.open_child(WindowKind::Validation, (620.0, 440.0)),
             Message::NiriBindAdd => {
                 self.add_niri_bind();
                 Task::none()
@@ -3927,7 +3964,7 @@ impl App {
                 Task::none()
             }
             Message::OpenAshellButtons => {
-                Self::open_child(WindowKind::AshellButtons, (680.0, 560.0))
+                self.open_child(WindowKind::AshellButtons, (680.0, 560.0))
             }
             Message::ButtonAdd => {
                 self.add_button();
@@ -4251,7 +4288,41 @@ impl App {
     #[doc(hidden)]
     pub fn set_theming_home_for_test(&mut self, home: PathBuf) {
         self.set_home_for_test(home);
-        self.refresh_theming_data();
+        let _ = self.refresh_theming_data();
+    }
+
+    /// Re-read COSMIC/GTK appearance files synchronously for tests.
+    #[doc(hidden)]
+    pub fn reload_system_appearance_for_test(&mut self) {
+        let appearance = system_appearance_for_home(self.home.as_deref());
+        let _ = self.apply_system_appearance(appearance);
+    }
+
+    /// Whether the client-side header bar is enabled, exposed for tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn header_bar_visible_for_test(&self) -> bool {
+        self.shows_header_bar()
+    }
+
+    /// Active header bar button layout, exposed for tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn header_button_layout_for_test(&self) -> WindowButtonLayout {
+        self.system_appearance.buttons.clone()
+    }
+
+    /// Render one window view for tests.
+    #[doc(hidden)]
+    pub fn render_window_for_test(&self, id: window::Id) {
+        let _ = self.view(id);
+    }
+
+    /// Main window ID for tests that do not open a real window.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn main_window_id_for_test(&self) -> Option<window::Id> {
+        self.main_window
     }
 
     /// Current theming status, exposed for tests.
@@ -4798,16 +4869,42 @@ impl App {
         }
     }
 
-    fn open_child(kind: WindowKind, size: (f32, f32)) -> Task<Message> {
+    fn request_window_close(&mut self, id: window::Id) -> Task<Message> {
+        match self.windows.get(&id).copied() {
+            Some(WindowKind::Main) if self.has_pending_work() => {
+                self.shutdown_refused = true;
+                Task::none()
+            }
+            Some(WindowKind::Main) if self.any_dirty() => {
+                self.shutdown_refused = false;
+                self.open_confirm(ConfirmKind::DiscardAndQuit)
+            }
+            _ => {
+                self.shutdown_refused = false;
+                window::close(id)
+            }
+        }
+    }
+
+    fn open_child(&self, kind: WindowKind, size: (f32, f32)) -> Task<Message> {
         let (_, open) = window::open(window::Settings {
             size: Size::new(size.0, size.1),
+            decorations: self.decorations_enabled,
+            closeable: self
+                .system_appearance
+                .buttons
+                .contains(theming::WindowButton::Close),
+            minimizable: self
+                .system_appearance
+                .buttons
+                .contains(theming::WindowButton::Minimize),
             ..window::Settings::default()
         });
         open.map(move |id| Message::ChildOpened(id, kind))
     }
 
     fn open_confirm(&self, kind: ConfirmKind) -> Task<Message> {
-        Self::open_child(WindowKind::Confirm(kind), (460.0, 220.0))
+        self.open_child(WindowKind::Confirm(kind), (460.0, 220.0))
     }
 
     fn clear_pending_awww(&mut self) {
@@ -5088,14 +5185,80 @@ impl App {
         self.tr("settings-apply-failed", &[("error", error)])
     }
 
-    fn refresh_theming_data(&mut self) {
+    fn refresh_theming_data(&mut self) -> Task<Message> {
         self.theming_data_generation = self.theming_data_generation.wrapping_add(1);
         let data = compute_theming_data(
             self.home.clone(),
             self.component_path(Component::Ashell),
             self.theming.show_minimize_baseline,
         );
-        self.apply_theming_data(data, false, false);
+        self.apply_theming_data(data, false, false)
+    }
+
+    fn request_system_appearance_refresh(&mut self) -> Task<Message> {
+        self.system_appearance_generation = self.system_appearance_generation.wrapping_add(1);
+        let generation = self.system_appearance_generation;
+        let home = self.home.clone();
+        let fallback = Message::SystemAppearanceLoaded {
+            generation,
+            appearance: Box::new(self.system_appearance.clone()),
+        };
+        self.spawn_job(
+            move || {
+                let appearance = system_appearance_for_home(home.as_deref());
+                Message::SystemAppearanceLoaded {
+                    generation,
+                    appearance: Box::new(appearance),
+                }
+            },
+            fallback,
+        )
+    }
+
+    fn handle_system_appearance_loaded(
+        &mut self,
+        generation: u64,
+        appearance: SystemAppearance,
+    ) -> Task<Message> {
+        if generation != self.system_appearance_generation {
+            return Task::none();
+        }
+        self.apply_system_appearance(appearance)
+    }
+
+    fn apply_system_appearance(&mut self, appearance: SystemAppearance) -> Task<Message> {
+        let old_decorations = self.decorations_enabled;
+        let new_decorations = appearance.decoration == DecorationPreference::ServerSide;
+        self.system_appearance = appearance;
+        self.decorations_enabled = new_decorations;
+        self.theme = self.computed_theme().unwrap_or(Theme::Dark);
+        if old_decorations == new_decorations {
+            Task::none()
+        } else {
+            Task::batch(
+                self.windows
+                    .keys()
+                    .map(|id| window::toggle_decorations(*id))
+                    .collect::<Vec<Task<Message>>>(),
+            )
+        }
+    }
+
+    fn computed_theme(&self) -> Option<Theme> {
+        self.system_appearance
+            .cosmic
+            .as_ref()
+            .and_then(theme::from_cosmic_theme)
+            .or_else(|| {
+                self.theming
+                    .snapshot
+                    .as_ref()
+                    .and_then(theme::from_theming_snapshot)
+            })
+    }
+
+    fn shows_header_bar(&self) -> bool {
+        self.system_appearance.decoration == DecorationPreference::ClientSide
     }
 
     fn request_theming_refresh(
@@ -5108,6 +5271,7 @@ impl App {
         let home = self.home.clone();
         let config = self.component_path(Component::Ashell);
         let fallback_show_minimize = self.theming.show_minimize_baseline;
+        let fallback_appearance = self.system_appearance.clone();
         let fallback = Message::ThemingDataLoaded {
             generation,
             reset_show_minimize,
@@ -5116,6 +5280,7 @@ impl App {
                 status: None,
                 snapshot: None,
                 error: Some("theming worker failed".to_owned()),
+                appearance: fallback_appearance,
             }),
         };
         self.spawn_job(
@@ -5134,8 +5299,7 @@ impl App {
 
     fn request_theming_refresh_for_selection(&mut self) -> Task<Message> {
         if matches!(self.operation_runtime, OperationRuntime::TestManual { .. }) {
-            self.refresh_theming_data();
-            Task::none()
+            self.refresh_theming_data()
         } else {
             self.request_theming_refresh(false, false)
         }
@@ -5146,7 +5310,7 @@ impl App {
         data: ThemingData,
         reset_show_minimize: bool,
         preserve_error: bool,
-    ) {
+    ) -> Task<Message> {
         self.theming.status = None;
         self.theming.snapshot = None;
         if !preserve_error {
@@ -5156,8 +5320,7 @@ impl App {
             if let Some(error) = data.error {
                 self.theming.error = Some(error);
             }
-            self.theme = Theme::Dark;
-            return;
+            return self.apply_system_appearance(data.appearance);
         };
         let was_dirty = self.theming.show_minimize != self.theming.show_minimize_baseline;
         self.theming.show_minimize_baseline = status.show_minimize;
@@ -5165,21 +5328,18 @@ impl App {
             self.theming.show_minimize = status.show_minimize;
         }
         self.theming.status = Some(status);
-        let invalid_colors = self.tr("theming-invalid-colors", &[]);
-        self.theme = match &data.snapshot {
-            Some(snapshot) => match theme::from_theming_snapshot(snapshot) {
-                Some(theme) => theme,
-                None => {
-                    self.theming.error = Some(invalid_colors);
-                    Theme::Dark
-                }
-            },
-            None => Theme::Dark,
-        };
+        if data
+            .snapshot
+            .as_ref()
+            .is_some_and(|snapshot| theme::from_theming_snapshot(snapshot).is_none())
+        {
+            self.theming.error = Some(self.tr("theming-invalid-colors", &[]));
+        }
         self.theming.snapshot = data.snapshot;
         if let Some(error) = data.error {
             self.theming.error = Some(error);
         }
+        self.apply_system_appearance(data.appearance)
     }
 
     fn handle_theming_data_loaded(
@@ -5192,8 +5352,7 @@ impl App {
         if generation != self.theming_data_generation {
             return Task::none();
         }
-        self.apply_theming_data(data, reset_show_minimize, preserve_error);
-        Task::none()
+        self.apply_theming_data(data, reset_show_minimize, preserve_error)
     }
 
     fn request_theming_apply(&mut self) -> Task<Message> {
@@ -9380,7 +9539,7 @@ impl App {
         let raw = self.awww_path.clone();
         let scan =
             self.spawn_picker_scan(generation, move || wallpaper_picker_start_directory(&raw));
-        let open = Self::open_child(WindowKind::AwwwPicker, (540.0, 600.0));
+        let open = self.open_child(WindowKind::AwwwPicker, (540.0, 600.0));
         Task::batch([scan, open])
     }
 
@@ -9400,7 +9559,7 @@ impl App {
         let scan = self.spawn_picker_scan(generation, move || {
             session_picker_start_directory(&raw, home)
         });
-        let open = Self::open_child(WindowKind::AwwwPicker, (540.0, 600.0));
+        let open = self.open_child(WindowKind::AwwwPicker, (540.0, 600.0));
         Task::batch([scan, open])
     }
 
@@ -11255,7 +11414,7 @@ impl App {
     }
 
     fn view(&self, window_id: window::Id) -> Element<'_, Message> {
-        match self.windows.get(&window_id) {
+        let body: Element<'_, Message> = match self.windows.get(&window_id) {
             Some(WindowKind::Main) => self.view_main(),
             Some(WindowKind::About) => self.view_about(window_id),
             Some(WindowKind::Preferences) => self.view_preferences(window_id),
@@ -11269,7 +11428,29 @@ impl App {
             Some(WindowKind::AwwwPicker) => self.view_awww_picker(window_id),
             Some(WindowKind::Confirm(kind)) => self.view_confirm(window_id, *kind),
             None => container(text("")).into(),
+        };
+        if !self.shows_header_bar() {
+            return body;
         }
+        let header = crate::header::view(
+            self.window_title(window_id),
+            window_id,
+            &self.system_appearance.buttons,
+            self.header_radius(),
+        );
+        column![header, container(body).width(Fill).height(Fill)]
+            .width(Fill)
+            .height(Fill)
+            .into()
+    }
+
+    fn header_radius(&self) -> f32 {
+        self.system_appearance
+            .cosmic
+            .as_ref()
+            .and_then(|cosmic| cosmic.corner_radius)
+            .unwrap_or(8.0)
+            .clamp(0.0, 16.0)
     }
 
     fn view_main(&self) -> Element<'_, Message> {
@@ -21522,6 +21703,10 @@ impl App {
         let mut subscriptions = vec![
             window::close_events().map(Message::WindowClosed),
             window::close_requests().map(Message::WindowCloseRequested),
+            window::events().filter_map(|(_, event)| match event {
+                window::Event::Focused => Some(Message::RefreshSystemAppearance),
+                _ => None,
+            }),
         ];
         if !self.draft_render_pending.is_empty() {
             let generation = self.draft_edit_generation;

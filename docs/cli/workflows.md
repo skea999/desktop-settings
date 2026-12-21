@@ -226,7 +226,10 @@ dsctl theming apply --show-minimize true
 - Missing/invalid palette or config/roots exits `2`.
 - Targets are confined under validated user-owned roots: `HOME`,
   `XDG_CONFIG_HOME` (default `~/.config`), `XDG_DATA_HOME` (default
-  `~/.local/share`).
+  `~/.local/share`). The GUI itself reads the generated COSMIC theme,
+  decoration preference, and GTK button-layout files, so its client-side
+  header bar and palette update after Apply/Reload/focus with no separate app
+  theme settings.
 
 JSON apply report example:
 

@@ -10401,3 +10401,88 @@ fn disabled_applications_feature_rejects_write_without_worker() {
     assert!(app.apps_write_pending_id_for_test().is_none());
     assert_eq!(std::fs::read_to_string(&mimeapps).unwrap(), "");
 }
+
+fn write_cosmic_files(home: &Path, layout: &str) {
+    let config = home.join(".config");
+    let write = |relative: &str, contents: &str| {
+        let path = config.join(relative);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("create cosmic dir");
+        std::fs::write(path, contents).expect("write cosmic file");
+    };
+    write("cosmic/com.system76.CosmicTheme.Mode/v1/is_dark", "true");
+    write(
+        "cosmic/com.system76.CosmicTheme.Dark/v2/background",
+        "(\n    base: \"#0a0b0cff\",\n    on: \"#eeeeeeff\",\n)\n",
+    );
+    write(
+        "cosmic/com.system76.CosmicTheme.Dark/v2/accent",
+        "(\n    base: \"#ff0000ff\",\n)\n",
+    );
+    write(
+        "cosmic/com.system76.CosmicTheme.Dark/v2/success",
+        "(\n    base: \"#00ff00ff\",\n)\n",
+    );
+    write(
+        "cosmic/com.system76.CosmicTheme.Dark/v2/warning",
+        "(\n    base: \"#ffff00ff\",\n)\n",
+    );
+    write(
+        "cosmic/com.system76.CosmicTheme.Dark/v2/destructive",
+        "(\n    base: \"#0000ffff\",\n)\n",
+    );
+    write(
+        "cosmic/com.system76.CosmicTheme.Dark/v2/corner_radii",
+        "(\n    radius_s: (12.0, 12.0, 12.0, 12.0),\n)\n",
+    );
+    write(
+        "gtk-3.0/settings.ini",
+        &format!("[Settings]\ngtk-decoration-layout={layout}\n"),
+    );
+}
+
+#[test]
+fn cosmic_generated_theme_and_decoration_drive_gui_header_bar() {
+    let (mut app, home, _config) = theming_app("cosmic-gui", THEMING_SOURCE);
+    write_cosmic_files(&home, "close:minimize");
+    app.reload_system_appearance_for_test();
+
+    let palette = app.current_theme().palette();
+    assert_eq!(palette.background, iced::Color::from_rgb8(0x0a, 0x0b, 0x0c));
+    assert_eq!(palette.text, iced::Color::from_rgb8(0xee, 0xee, 0xee));
+    assert_eq!(palette.primary, iced::Color::from_rgb8(0xff, 0x00, 0x00));
+    assert_eq!(palette.success, iced::Color::from_rgb8(0x00, 0xff, 0x00));
+    assert_eq!(palette.warning, iced::Color::from_rgb8(0xff, 0xff, 0x00));
+    assert_eq!(palette.danger, iced::Color::from_rgb8(0x00, 0x00, 0xff));
+    assert!(app.header_bar_visible_for_test());
+    let layout = app.header_button_layout_for_test();
+    assert_eq!(
+        layout.left,
+        vec![desktop_settings_core::theming::WindowButton::Close]
+    );
+    assert_eq!(
+        layout.right,
+        vec![desktop_settings_core::theming::WindowButton::Minimize]
+    );
+    app.render_content_for_test();
+    if let Some(id) = app.main_window_id_for_test() {
+        app.render_window_for_test(id);
+    }
+
+    write_cosmic_files(&home, ":close");
+    app.reload_system_appearance_for_test();
+    let one_button = app.header_button_layout_for_test();
+    assert!(one_button.left.is_empty());
+    assert_eq!(
+        one_button.right,
+        vec![desktop_settings_core::theming::WindowButton::Close]
+    );
+
+    let preference = home.join(".config/cosmic/com.system76.CosmicComp/v1/decoration_preference");
+    std::fs::create_dir_all(preference.parent().expect("parent")).expect("create cosmic comp dir");
+    std::fs::write(&preference, "ServerSide\n").expect("write server side preference");
+    app.reload_system_appearance_for_test();
+    assert!(!app.header_bar_visible_for_test());
+    std::fs::write(&preference, "ClientSide\n").expect("write client side preference");
+    app.reload_system_appearance_for_test();
+    assert!(app.header_bar_visible_for_test());
+}

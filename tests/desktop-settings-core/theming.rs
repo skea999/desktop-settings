@@ -2880,6 +2880,146 @@ fn invalid_utf8_ini_xml_and_ashell_inputs_are_rejected_without_modification() {
     assert!(!ashell_home.join(".config/gtk-3.0").exists());
 }
 
+fn hex6(value: &str) -> &str {
+    value.get(..7).unwrap_or(value)
+}
+
 fn read_to_string(path: &Path) -> String {
     fs::read_to_string(path).unwrap_or_else(|error| panic!("read {}: {error}", path.display()))
+}
+
+#[test]
+fn cosmic_appearance_reads_generated_theme_decoration_and_button_layout() {
+    let home = case("cosmic-appearance");
+    let config = config_in(&home, SIMPLE);
+    let report = theming::apply_in_with(&home, &config, true, &|_| false).expect("apply theme");
+    assert!(
+        report
+            .results
+            .iter()
+            .all(|item| item.outcome != ApplyOutcome::Failed)
+    );
+    let snapshot = theming::snapshot_in(&config).expect("snapshot");
+    let config_home = home.join(".config");
+
+    let appearance = theming::read_system_appearance(&config_home);
+    let cosmic = appearance.cosmic.as_ref().expect("cosmic theme read");
+    assert_eq!(cosmic.dark, snapshot.dark);
+    assert_eq!(hex6(&cosmic.background), hex6(&snapshot.colors.background));
+    assert_eq!(hex6(&cosmic.foreground), hex6(&snapshot.colors.foreground));
+    assert_eq!(hex6(&cosmic.primary), hex6(&snapshot.colors.primary));
+    assert_eq!(hex6(&cosmic.success), hex6(&snapshot.colors.success));
+    assert_eq!(hex6(&cosmic.warning), hex6(&snapshot.colors.warning));
+    assert_eq!(hex6(&cosmic.error), hex6(&snapshot.colors.error));
+    assert_eq!(
+        cosmic.corner_radius,
+        Some(snapshot.corner_radius.map_or(8.0, |radius| radius as f32))
+    );
+    assert_eq!(
+        appearance.decoration,
+        theming::DecorationPreference::ClientSide
+    );
+    assert_eq!(
+        appearance.buttons,
+        theming::WindowButtonLayout {
+            left: Vec::new(),
+            right: vec![
+                theming::WindowButton::Minimize,
+                theming::WindowButton::Maximize,
+                theming::WindowButton::Close,
+            ],
+        }
+    );
+
+    let _ = theming::apply_in_with(&home, &config, false, &|_| false).expect("apply no minimize");
+    let minimized = theming::read_system_appearance(&config_home);
+    assert_eq!(
+        minimized.buttons.right,
+        vec![
+            theming::WindowButton::Maximize,
+            theming::WindowButton::Close,
+        ]
+    );
+
+    write(
+        &config_home.join("cosmic/com.system76.CosmicTheme.Mode/v1/is_dark"),
+        "false",
+    );
+    let light = theming::read_cosmic_theme(&config_home).expect("light theme");
+    assert!(!light.dark);
+
+    let preference = config_home.join("cosmic/com.system76.CosmicComp/v1/decoration_preference");
+    write(&preference, "ServerSide\n");
+    assert_eq!(
+        theming::read_decoration_preference(&config_home),
+        theming::DecorationPreference::ServerSide
+    );
+    write(&preference, "ClientSide\n");
+    assert_eq!(
+        theming::read_decoration_preference(&config_home),
+        theming::DecorationPreference::ClientSide
+    );
+
+    write(
+        &config_home.join("gtk-3.0/settings.ini"),
+        "[Settings]\ngtk-decoration-layout=close:\n",
+    );
+    let one_button = theming::read_window_button_layout(&config_home);
+    assert_eq!(one_button.left, vec![theming::WindowButton::Close]);
+    assert!(one_button.right.is_empty());
+    write(
+        &config_home.join("gtk-3.0/settings.ini"),
+        "[Settings]\ngtk-decoration-layout=close:minimize,maximize\n",
+    );
+    let moved = theming::read_window_button_layout(&config_home);
+    assert_eq!(moved.left, vec![theming::WindowButton::Close]);
+    assert_eq!(
+        moved.right,
+        vec![
+            theming::WindowButton::Minimize,
+            theming::WindowButton::Maximize,
+        ]
+    );
+}
+
+#[test]
+fn cosmic_appearance_parses_layout_tokens_and_falls_back_when_missing_or_invalid() {
+    assert_eq!(
+        theming::WindowButtonLayout::parse(":minimize,maximize,close"),
+        Some(theming::WindowButtonLayout::default())
+    );
+    assert_eq!(
+        theming::WindowButtonLayout::parse("close:"),
+        Some(theming::WindowButtonLayout {
+            left: vec![theming::WindowButton::Close],
+            right: Vec::new(),
+        })
+    );
+    assert_eq!(theming::WindowButtonLayout::parse(""), None);
+    assert_eq!(theming::WindowButtonLayout::parse("menu:icon"), None);
+
+    let home = case("cosmic-appearance-missing");
+    fs::create_dir_all(home.join(".config")).expect("create config home");
+    let appearance = theming::read_system_appearance(&home.join(".config"));
+    assert!(appearance.cosmic.is_none());
+    assert_eq!(
+        appearance.decoration,
+        theming::DecorationPreference::ClientSide
+    );
+    assert_eq!(appearance.buttons, theming::WindowButtonLayout::default());
+
+    let config_home = home.join(".config");
+    write(
+        &config_home.join("cosmic/com.system76.CosmicTheme.Mode/v1/is_dark"),
+        "true",
+    );
+    write(
+        &config_home.join("cosmic/com.system76.CosmicTheme.Dark/v2/background"),
+        "(\n  base: \"#112233ff\",\n  on: \"#ffffff\",\n)\n",
+    );
+    write(
+        &config_home.join("cosmic/com.system76.CosmicTheme.Dark/v2/accent"),
+        "(\n  base: \"not-a-color\",\n)\n",
+    );
+    assert!(theming::read_cosmic_theme(&config_home).is_none());
 }

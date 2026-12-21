@@ -18,6 +18,7 @@ use crate::fs::guard;
 use crate::paths::{ConfigPaths, PathError, PathOverrides};
 use color::{mix, normalize_hex, sane_label};
 
+mod appearance;
 mod apply;
 mod apps;
 mod ashell;
@@ -25,6 +26,12 @@ mod color;
 mod cosmic;
 mod libreoffice;
 mod write;
+
+pub use appearance::{
+    CosmicTheme, DecorationPreference, SystemAppearance, WindowButton, WindowButtonLayout,
+    read_cosmic_theme, read_decoration_preference, read_system_appearance,
+    read_window_button_layout,
+};
 
 /// Stable source name for the Ashell palette.
 pub const SOURCE_NAME: &str = "ashell";

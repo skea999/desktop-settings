@@ -11,7 +11,10 @@ committed and pushed: full container gate (`make check`) passes with zero
 clippy/typos/duplicates findings and passing release binary/package smoke.
 A complete `dsctl` documentation package lives under `docs/cli/` (overview,
 commands, all item kinds, workflows). Development rule: GUI, CLI, and
-`docs/cli/` must always move together in the same change.
+`docs/cli/` must always move together in the same change. The GUI draws its
+own client-side iced header bar and reads COSMIC standard generated theme and
+decoration files (plus GTK button layout), refreshing on startup, theming
+apply/reload, and window focus.
 
 Round 5-6 hardening shipped:
 

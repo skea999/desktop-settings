@@ -421,7 +421,12 @@ dsctl theming apply [--config PATH] [--json]
 
 Applies the palette to every available target with per-target reports,
 backups, markers, and atomic writes under validated `HOME`,
-`XDG_CONFIG_HOME`, and `XDG_DATA_HOME` roots.
+`XDG_CONFIG_HOME`, and `XDG_DATA_HOME` roots. The GUI's own client-side iced
+header bar and theme read the generated COSMIC files
+(`CosmicTheme.{Dark,Light}/v2/*`, `CosmicTheme.Mode/v1/is_dark`,
+`CosmicComp/v1/decoration_preference`) and standard GTK
+`gtk-decoration-layout`, refreshing after apply/reload/focus; no separate
+desktop-settings theme file exists.
 
 - `--show-minimize BOOL` controls the GTK/KDE decoration layout.
 - `--no-minimize` is an alias for `--show-minimize false`.

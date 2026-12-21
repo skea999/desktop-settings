@@ -6,6 +6,13 @@ All notable changes to this project are documented in this file (Keep a Changelo
 
 ### Added
 
+- GUI client-side iced header bar on every window (title, drag region,
+  minimize/maximize/close controls) that reads COSMIC standard generated theme
+  files (`CosmicTheme.{Dark,Light}/v2/*`, `CosmicTheme.Mode/v1/is_dark`),
+  `CosmicComp/v1/decoration_preference`, and standard GTK
+  `gtk-decoration-layout`; refreshes on startup, Theming/Ashell
+  apply/reload, and window focus, falling back to the
+  Ashell snapshot palette and then `Theme::Dark`.
 - Complete `dsctl` documentation package under `docs/cli/`: overview and gate
   matrix (`README.md`), every command and option (`commands.md`), all per-item
   kinds/actions/aliases (`items.md`), and worked workflow/JSON examples

@@ -70,7 +70,10 @@ still have explicitly deferred coverage documented in `docs/coverage/`.
   comments. The GUI Theming section (gated by `features.theming`, default true)
   shows swatches/palette/fonts/targets, gates Apply behind confirmation, runs
   writes off the UI thread, and themes the whole GUI with the Ashell palette
-  (falling back to `Theme::Dark`). The Ashell config is never modified. See
+  (falling back to `Theme::Dark`). The GUI draws its own client-side iced
+  header bar and reads COSMIC's generated theme files plus standard
+  decoration/button-layout files so theme and window-button layout follow
+  COSMIC standard settings. The Ashell config is never modified. See
   `docs/coverage/theming.md`.
 - Sections are hidden when their required binaries are absent: `ashell` plus
   `ashell-validate`, `veila` plus `veila-validate`, `stasis` plus
