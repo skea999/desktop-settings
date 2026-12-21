@@ -104,6 +104,11 @@ The gate runs with the project root read-only and only `artifacts/` writable.
   containerized CI. The host is never touched.
 - All artifacts and temp files go under `artifacts/<tool-or-task>/`; `artifacts/`
   is gitignored except `.gitkeep`. Keep the last three runs per subfolder.
+- GitHub CI, release, and upstream workflows keep host-side writable
+  artifacts, caches, and uploads in a fresh
+  `${RUNNER_TEMP}/desktop-settings-artifacts` directory (reject symlink roots)
+  mounted at `/work/artifacts`; never mount or cache from a PR-controlled
+  checkout `artifacts/` path.
 - Never write host `/tmp` or paths outside the workspace.
 - Use the full Ursine blocking gate. A missing tool is a failure, never a skip.
 - Update `CHANGELOG.md` for notable changes. Never put change logs in this file.

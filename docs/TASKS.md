@@ -408,8 +408,10 @@ Unreleased review blockers addressed:
   once per locale into shared concurrent bundles reused by every translator
   and thread; path detection splits `PATH` once and resolves all binaries in
   one pass with unchanged precedence and missing-binary semantics; the CI
-  workflow restores bounded Cargo registry index/cache paths under
-  `artifacts/cargo-home` with pinned `actions/cache` v6.1.0 and an explicit
+  workflow restores bounded Cargo registry index/cache paths under the
+  runner-temp `desktop-settings-artifacts/cargo-home` directory (mounted at
+  `/work/artifacts/cargo-home`, never a PR-controlled checkout path) with pinned
+  `actions/cache` v6.1.0 and an explicit
   `push: false` image build (target excluded because the debug target is tens
   of GiB); the release workflow stays cache-free to avoid cache poisoning of
   published artifacts; dev/test dependency debuginfo is disabled while

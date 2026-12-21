@@ -1,0 +1,6 @@
+default:
+  pause-on-lid-close:
+    timeout 10
+    command "true"
+  end
+end

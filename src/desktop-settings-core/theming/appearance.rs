@@ -4,7 +4,7 @@
 //! COSMIC reads (`com.system76.CosmicTheme.{Dark,Light}/v2/*`,
 //! `com.system76.CosmicTheme.Mode/v1/is_dark`). This module reads a small
 //! subset back for the desktop-settings GUI's own header bar and palette,
-//! alongside COSMIC's standard decoration preference and GTK button layout.
+//! alongside COSMIC's standard decoration preference and GTK/KDE button layout.
 
 use std::path::Path;
 
@@ -88,7 +88,12 @@ impl WindowButtonLayout {
             return None;
         }
         let (left_text, right_text) = match trimmed.split_once(':') {
-            Some(parts) => parts,
+            Some((left, right)) => {
+                if left.contains(':') || right.contains(':') {
+                    return None;
+                }
+                (left, right)
+            }
             None => ("", trimmed),
         };
         let mut seen = [false; 3];
@@ -141,7 +146,7 @@ pub struct SystemAppearance {
     pub buttons: WindowButtonLayout,
 }
 
-/// Read the generated COSMIC theme, decoration preference, and GTK button
+/// Read the generated COSMIC theme, decoration preference, and window button
 /// layout under `config_home`.
 #[must_use]
 pub fn read_system_appearance(config_home: &Path) -> SystemAppearance {
@@ -210,17 +215,59 @@ pub fn read_decoration_preference(config_home: &Path) -> DecorationPreference {
 }
 
 /// Read the standard GTK decoration layout from GTK3 then GTK4 settings.
+///
+/// When both GTK layouts are absent or invalid, fall back to the KDE
+/// `[WM]` button layout in `kdeglobals`, then the built-in default.
 #[must_use]
 pub fn read_window_button_layout(config_home: &Path) -> WindowButtonLayout {
     for dir in ["gtk-3.0", "gtk-4.0"] {
         let path = config_home.join(dir).join("settings.ini");
-        if let Some(value) = read_ini_value(config_home, &path, "gtk-decoration-layout")
-            && let Some(layout) = WindowButtonLayout::parse(&value)
-        {
+        let raw = read_ini_value(config_home, &path, "Settings", "gtk-decoration-layout");
+        if let Some(layout) = raw.as_deref().and_then(WindowButtonLayout::parse) {
             return layout;
         }
     }
-    WindowButtonLayout::default()
+    read_kde_button_layout(config_home).unwrap_or_default()
+}
+
+fn read_kde_button_layout(config_home: &Path) -> Option<WindowButtonLayout> {
+    let path = config_home.join("kdeglobals");
+    let left = read_ini_value(config_home, &path, "WM", "ButtonsOnLeft");
+    let right = read_ini_value(config_home, &path, "WM", "ButtonsOnRight");
+    if left.is_none() && right.is_none() {
+        return None;
+    }
+    let mut seen = [false; 3];
+    let left = match left {
+        Some(value) => parse_kde_buttons(&value, &mut seen)?,
+        None => Vec::new(),
+    };
+    let right = match right {
+        Some(value) => parse_kde_buttons(&value, &mut seen)?,
+        None => Vec::new(),
+    };
+    if left.is_empty() && right.is_empty() {
+        None
+    } else {
+        Some(WindowButtonLayout { left, right })
+    }
+}
+
+fn parse_kde_buttons(text: &str, seen: &mut [bool; 3]) -> Option<Vec<WindowButton>> {
+    let mut buttons = Vec::new();
+    for letter in text.chars() {
+        let (button, index) = match letter {
+            'I' => (WindowButton::Minimize, 0),
+            'A' => (WindowButton::Maximize, 1),
+            'X' => (WindowButton::Close, 2),
+            _ => return None,
+        };
+        if !seen[index] {
+            seen[index] = true;
+            buttons.push(button);
+        }
+    }
+    Some(buttons)
 }
 
 fn read_file(config_home: &Path, path: &Path) -> Option<String> {
@@ -233,9 +280,21 @@ fn read_file(config_home: &Path, path: &Path) -> Option<String> {
     })
 }
 
-fn read_ini_value(config_home: &Path, path: &Path, key: &str) -> Option<String> {
+fn read_ini_value(config_home: &Path, path: &Path, section: &str, key: &str) -> Option<String> {
     let text = read_file(config_home, path)?;
+    let mut in_section = false;
     for line in text.lines() {
+        let trimmed = line.trim();
+        if let Some(name) = trimmed
+            .strip_prefix('[')
+            .and_then(|rest| rest.strip_suffix(']'))
+        {
+            in_section = name == section;
+            continue;
+        }
+        if !in_section {
+            continue;
+        }
         let Some((name, value)) = line.split_once('=') else {
             continue;
         };

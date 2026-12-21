@@ -1,6 +1,7 @@
 //! Wallpaper changes through `awww img`.
 
-use std::fs::{DirBuilder, OpenOptions};
+use std::fs::{DirBuilder, File, OpenOptions};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -73,33 +74,24 @@ pub fn set_with_timeout(awww: &Path, image: &Path, timeout: Duration) -> Result<
 /// The parent directory is created when missing. Existing marker contents are
 /// preserved; callers treat marker errors as best effort after wallpaper set.
 pub fn ensure_seed_marker(home: &Path) -> Result<PathBuf, String> {
+    #[cfg(unix)]
+    let expected_uid = rustix::process::geteuid().as_raw();
+    #[cfg(not(unix))]
+    let expected_uid = 0;
+    ensure_seed_marker_for_uid(home, expected_uid)
+}
+
+/// Testable marker setup with an explicit owner expectation.
+#[doc(hidden)]
+pub fn ensure_seed_marker_for_uid(home: &Path, expected_uid: u32) -> Result<PathBuf, String> {
     validate_home_path(home)?;
     let marker = home.join(SEED_MARKER_RELATIVE);
     let config_dir = home.join(".config");
     let parent = config_dir.join("wayle");
     for dir in [&config_dir, &parent] {
-        ensure_private_dir(dir)?;
+        ensure_private_dir(dir, expected_uid)?;
     }
-    let mut options = OpenOptions::new();
-    options.create(true).append(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK);
-    }
-    let handle = options
-        .open(&marker)
-        .map_err(|error| match error.raw_os_error() {
-            Some(libc::ELOOP) => {
-                format!("refusing symlinked wallpaper marker: {}", marker.display())
-            }
-            Some(libc::ENXIO) => format!(
-                "wallpaper marker is not a regular file: {}",
-                marker.display()
-            ),
-            _ => format!("cannot create {}: {error}", marker.display()),
-        })?;
+    let handle = acquire_marker(&marker)?;
     let metadata = handle
         .metadata()
         .map_err(|error| format!("cannot inspect {}: {error}", marker.display()))?;
@@ -112,7 +104,7 @@ pub fn ensure_seed_marker(home: &Path) -> Result<PathBuf, String> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
-        ensure_current_user_owner("wallpaper marker", &marker, &metadata)?;
+        ensure_current_user_owner("wallpaper marker", &marker, &metadata, expected_uid)?;
         let mode = metadata.mode() & 0o777;
         if mode != 0o600 {
             handle
@@ -125,7 +117,71 @@ pub fn ensure_seed_marker(home: &Path) -> Result<PathBuf, String> {
                 })?;
         }
     }
+    #[cfg(not(unix))]
+    let _ = expected_uid;
     Ok(marker)
+}
+
+fn marker_open_error(marker: &Path, error: io::Error) -> String {
+    match error.raw_os_error() {
+        Some(libc::ELOOP) => {
+            format!("refusing symlinked wallpaper marker: {}", marker.display())
+        }
+        Some(libc::ENXIO) => format!(
+            "wallpaper marker is not a regular file: {}",
+            marker.display()
+        ),
+        _ => format!("cannot open {}: {error}", marker.display()),
+    }
+}
+
+fn marker_open_options(read: bool) -> OpenOptions {
+    let mut options = OpenOptions::new();
+    if read {
+        options.read(true);
+    } else {
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK);
+    }
+    options
+}
+
+fn open_existing_marker(marker: &Path) -> io::Result<Option<File>> {
+    match marker_open_options(true).open(marker) {
+        Ok(handle) => Ok(Some(handle)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn create_marker(marker: &Path) -> io::Result<File> {
+    marker_open_options(false).open(marker)
+}
+
+fn acquire_marker(marker: &Path) -> Result<File, String> {
+    for attempt in 0..2 {
+        match open_existing_marker(marker) {
+            Ok(Some(handle)) => return Ok(handle),
+            Ok(None) => match create_marker(marker) {
+                Ok(handle) => return Ok(handle),
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists && attempt == 0 => {
+                    continue;
+                }
+                Err(error) => return Err(marker_open_error(marker, error)),
+            },
+            Err(error) => return Err(marker_open_error(marker, error)),
+        }
+    }
+    Err(format!("cannot create {}", marker.display()))
 }
 
 #[cfg(unix)]
@@ -133,10 +189,10 @@ fn ensure_current_user_owner(
     label: &str,
     path: &Path,
     metadata: &std::fs::Metadata,
+    expected_uid: u32,
 ) -> Result<(), String> {
     use std::os::unix::fs::MetadataExt;
-    let euid = rustix::process::geteuid().as_raw();
-    if metadata.uid() != euid {
+    if metadata.uid() != expected_uid {
         return Err(format!(
             "{label} {} must be owned by the current user",
             path.display()
@@ -145,7 +201,7 @@ fn ensure_current_user_owner(
     Ok(())
 }
 
-fn ensure_private_dir(dir: &Path) -> Result<(), String> {
+fn ensure_private_dir(dir: &Path, expected_uid: u32) -> Result<(), String> {
     match std::fs::symlink_metadata(dir) {
         Ok(metadata) if metadata.file_type().is_symlink() => Err(format!(
             "refusing symlinked wallpaper path {}",
@@ -155,7 +211,7 @@ fn ensure_private_dir(dir: &Path) -> Result<(), String> {
             #[cfg(unix)]
             {
                 use std::os::unix::fs::{MetadataExt, PermissionsExt};
-                ensure_current_user_owner("wallpaper path", dir, &metadata)?;
+                ensure_current_user_owner("wallpaper path", dir, &metadata, expected_uid)?;
                 let mode = metadata.mode() & 0o777;
                 if mode & 0o022 != 0 {
                     return Err(format!(
@@ -174,6 +230,8 @@ fn ensure_private_dir(dir: &Path) -> Result<(), String> {
                     )?;
                 }
             }
+            #[cfg(not(unix))]
+            let _ = expected_uid;
             Ok(())
         }
         Ok(_) => Err(format!(
@@ -187,6 +245,8 @@ fn ensure_private_dir(dir: &Path) -> Result<(), String> {
                 use std::os::unix::fs::DirBuilderExt;
                 builder.mode(0o700);
             }
+            #[cfg(not(unix))]
+            let _ = expected_uid;
             builder
                 .create(dir)
                 .map_err(|error| format!("cannot create {}: {error}", dir.display()))

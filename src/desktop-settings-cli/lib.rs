@@ -67,6 +67,15 @@ pub struct Cli {
     #[arg(long, global = true, value_name = "PATH")]
     pub settings_config: Option<PathBuf>,
 
+    /// Override the mimeapps.list path for tests or alternate profiles.
+    #[arg(
+        long,
+        global = true,
+        value_name = "PATH",
+        env = "DESKTOP_SETTINGS_MIMEAPPS_CONFIG"
+    )]
+    pub mimeapps_config: Option<PathBuf>,
+
     #[command(subcommand)]
     pub command: Command,
 }
@@ -541,6 +550,7 @@ fn execute(cli: Cli) -> Result<ExitCode, CliError> {
     let Cli {
         lang,
         settings_config,
+        mimeapps_config,
         command,
     } = cli;
     let settings_path = settings_config.unwrap_or_else(|| PathBuf::from(SYSTEM_CONFIG_PATH));
@@ -653,7 +663,9 @@ fn execute(cli: Cli) -> Result<ExitCode, CliError> {
             proposed,
             overwrite,
         } => privileged_apply(&component, &target, &original, &proposed, overwrite),
-        Command::Apps { command } => apps_command(command, &settings_path),
+        Command::Apps { command } => {
+            apps_command(command, &settings_path, mimeapps_config.as_deref())
+        }
         Command::Theming { command } => theming_command(command, &settings_path),
         Command::Preferences { lang } => preferences(lang.as_deref()),
         Command::About => {
@@ -802,9 +814,16 @@ fn print_values(
                 .ok_or_else(|| failure("veila-validate not found on PATH"))?;
             let report = validate::validate_veila_file(&validator, &path)
                 .map_err(|error| failure(error.to_string()))?;
-            if !report.is_valid() {
-                print_report(&report);
-                return Ok(ExitCode::from(1));
+            match validation_outcome(&report) {
+                ValidationOutcome::Valid => {}
+                ValidationOutcome::Rejected => {
+                    print_report(&report);
+                    return Ok(ExitCode::from(1));
+                }
+                ValidationOutcome::Runtime => {
+                    print_report(&report);
+                    return Err(validator_runtime_error(&report));
+                }
             }
         }
         ComponentArg::Stasis => {
@@ -813,9 +832,16 @@ fn print_values(
                 .ok_or_else(|| failure("stasis-validate not found on PATH"))?;
             let report = validate::validate_stasis_file(&validator, &path)
                 .map_err(|error| failure(error.to_string()))?;
-            if !report.is_valid() {
-                print_report(&report);
-                return Ok(ExitCode::from(1));
+            match validation_outcome(&report) {
+                ValidationOutcome::Valid => {}
+                ValidationOutcome::Rejected => {
+                    print_report(&report);
+                    return Ok(ExitCode::from(1));
+                }
+                ValidationOutcome::Runtime => {
+                    print_report(&report);
+                    return Err(validator_runtime_error(&report));
+                }
             }
         }
         _ => {}
@@ -1170,15 +1196,15 @@ fn validate_component(
         validate_bytes(component, data.as_bytes(), config, &detection).map_err(failure)?
     } else {
         let path = config_path(component, config)?;
-        let source = read_text(&path)?;
+        let source = read_existing_text(&path)?;
         validate_bytes(component, source.as_bytes(), Some(&path), &detection).map_err(failure)?
     };
     print_report(&report);
-    Ok(if report.is_valid() {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::from(1)
-    })
+    match validation_outcome(&report) {
+        ValidationOutcome::Valid => Ok(ExitCode::SUCCESS),
+        ValidationOutcome::Rejected => Ok(ExitCode::from(1)),
+        ValidationOutcome::Runtime => Err(validator_runtime_error(&report)),
+    }
 }
 
 fn set_component(
@@ -2813,19 +2839,37 @@ fn mutate_rule_excludes(
         .ok_or_else(|| failure("rule excludes is not a list"))?;
     match action {
         ItemAction::Add => {
-            excludes.push(parse_item(data)?);
+            let item = parse_item(data)?;
+            let identity = match_identity_parts(&item);
+            if excludes
+                .iter()
+                .any(|existing| match_identity_parts(existing) == identity)
+            {
+                return Err(failure(format!("{identity} already exists")));
+            }
+            excludes.push(item);
         }
         ItemAction::Update => {
             let position = index.ok_or_else(|| failure("this item needs --index"))?;
-            let slot = excludes
-                .get_mut(position)
-                .ok_or_else(|| failure(format!("index {position} is out of range")))?;
-            if data.is_some() {
-                merge_json(slot, &parse_item(data)?);
-            } else if clear.is_empty() {
-                return Err(failure("this operation needs --data"));
+            let identity = {
+                let slot = excludes
+                    .get_mut(position)
+                    .ok_or_else(|| failure(format!("index {position} is out of range")))?;
+                if data.is_some() {
+                    merge_json(slot, &parse_item(data)?);
+                } else if clear.is_empty() {
+                    return Err(failure("this operation needs --data"));
+                }
+                clear_json_keys(slot, clear)?;
+                match_identity_parts(slot)
+            };
+            if excludes
+                .iter()
+                .enumerate()
+                .any(|(other, item)| other != position && match_identity_parts(item) == identity)
+            {
+                return Err(failure(format!("{identity} already exists")));
             }
-            clear_json_keys(slot, clear)?;
         }
         ItemAction::Delete => {
             let position = index.ok_or_else(|| failure("this item needs --index"))?;
@@ -2974,7 +3018,42 @@ fn mutate_item_array(
                     kind.label()
                 )));
             }
-            if let (Some(key), Some(field)) = (key, item_key_field(kind))
+            if kind == ItemKind::WindowRules {
+                if let Some(key) = key {
+                    let (app_id, title) = match &item {
+                        serde_json::Value::Object(object) => (
+                            object
+                                .get("app_id")
+                                .and_then(serde_json::Value::as_str)
+                                .map(str::to_owned),
+                            object
+                                .get("title")
+                                .and_then(serde_json::Value::as_str)
+                                .map(str::to_owned),
+                        ),
+                        _ => (None, None),
+                    };
+                    let has_identity = app_id
+                        .as_deref()
+                        .is_some_and(|value| !value.trim().is_empty())
+                        || title
+                            .as_deref()
+                            .is_some_and(|value| !value.trim().is_empty());
+                    if !has_identity {
+                        if let Some(object) = item.as_object_mut() {
+                            object.insert(
+                                "app_id".to_owned(),
+                                serde_json::Value::String(key.to_owned()),
+                            );
+                        }
+                    } else if !item_matches_key(kind, &item, key) {
+                        return Err(failure(format!(
+                            "{} --key {key} does not match item app_id or title",
+                            kind.label()
+                        )));
+                    }
+                }
+            } else if let (Some(key), Some(field)) = (key, item_key_field(kind))
                 && let Some(object) = item.as_object_mut()
             {
                 match object.get(field).and_then(serde_json::Value::as_str) {
@@ -3037,12 +3116,7 @@ fn mutate_item_array(
             };
             let items = item_array_at(root, path, kind)?;
             let position = item_position(kind, items, key, index)?;
-            if kind.is_string_list()
-                || kind.is_number_list()
-                || kind.is_ashell_module_list()
-                || kind.is_ashell_color_list()
-                || kind == ItemKind::SystemInfoIndicators
-            {
+            if kind.is_string_list() || kind.is_number_list() || kind.is_ashell_module_list() {
                 if !clear.is_empty() {
                     return Err(failure("--clear requires an object item"));
                 }
@@ -3051,6 +3125,12 @@ fn mutate_item_array(
                 } else {
                     merge_json(&mut items[position], &patch);
                 }
+            } else if kind == ItemKind::SystemInfoIndicators || kind.is_ashell_color_list() {
+                if !clear.is_empty() && !items[position].is_object() {
+                    return Err(failure("--clear requires an object item"));
+                }
+                merge_json(&mut items[position], &patch);
+                clear_json_keys(&mut items[position], clear)?;
             } else if kind == ItemKind::CustomModules {
                 merge_custom_module_json(&mut items[position], &patch);
                 clear_json_keys(&mut items[position], clear)?;
@@ -3331,6 +3411,10 @@ fn item_position(
 }
 
 fn item_matches_key(kind: ItemKind, item: &serde_json::Value, key: &str) -> bool {
+    if kind == ItemKind::WindowRules {
+        return item.get("app_id").and_then(serde_json::Value::as_str) == Some(key)
+            || item.get("title").and_then(serde_json::Value::as_str) == Some(key);
+    }
     item_key(kind, item).as_deref() == Some(key)
         || (kind == ItemKind::SystemInfoIndicators
             && item.get("Name").and_then(serde_json::Value::as_str) == Some(key))
@@ -4499,9 +4583,16 @@ fn apply_proposed_checked(
     detection: &Detection,
 ) -> Result<ApplyProposed, CliError> {
     let report = validate_bytes(component, proposed, Some(path), detection).map_err(failure)?;
-    if !report.is_valid() {
-        print_report(&report);
-        return Ok(ApplyProposed::ValidationRejected);
+    match validation_outcome(&report) {
+        ValidationOutcome::Valid => {}
+        ValidationOutcome::Rejected => {
+            print_report(&report);
+            return Ok(ApplyProposed::ValidationRejected);
+        }
+        ValidationOutcome::Runtime => {
+            print_report(&report);
+            return Err(validator_runtime_error(&report));
+        }
     }
     if let Some(privileged) = privileged_component(component)
         && !target_can_be_written_directly(component, path)
@@ -4693,7 +4784,11 @@ fn privileged_apply(
     Ok(ExitCode::SUCCESS)
 }
 
-fn apps_command(command: AppsCommand, settings_path: &Path) -> Result<ExitCode, CliError> {
+fn apps_command(
+    command: AppsCommand,
+    settings_path: &Path,
+    mimeapps_config: Option<&Path>,
+) -> Result<ExitCode, CliError> {
     let detection = Detection::detect_with_settings(settings_path);
     require_system_config(&detection)?;
     if !detection.feature_enabled(Feature::Applications) {
@@ -4713,13 +4808,17 @@ fn apps_command(command: AppsCommand, settings_path: &Path) -> Result<ExitCode, 
     }
     match command {
         AppsCommand::List { search } => apps_list(&search),
-        AppsCommand::Show { role, mime_type } => apps_show(role, mime_type.as_deref()),
+        AppsCommand::Show { role, mime_type } => {
+            apps_show(role, mime_type.as_deref(), mimeapps_config)
+        }
         AppsCommand::Set {
             role,
             mime_type,
             desktop,
-        } => apps_set(role, mime_type.as_deref(), &desktop),
-        AppsCommand::Reset { role, mime_type } => apps_reset(role, mime_type.as_deref()),
+        } => apps_set(role, mime_type.as_deref(), &desktop, mimeapps_config),
+        AppsCommand::Reset { role, mime_type } => {
+            apps_reset(role, mime_type.as_deref(), mimeapps_config)
+        }
     }
 }
 
@@ -4798,13 +4897,18 @@ fn settings_command(command: SettingsCommand, settings_path: &Path) -> Result<Ex
     }
 }
 
-fn apps_path() -> Result<PathBuf, CliError> {
+fn apps_path(mimeapps_config: Option<&Path>) -> Result<PathBuf, CliError> {
+    if let Some(path) = mimeapps_config {
+        return Ok(path.to_path_buf());
+    }
     let paths = ConfigPaths::resolve(&PathOverrides::default()).map_err(failure)?;
     Ok(paths.mimeapps)
 }
 
-fn load_mimeapps() -> Result<(PathBuf, Vec<u8>, MimeappsConfig), CliError> {
-    let path = apps_path()?;
+fn load_mimeapps(
+    mimeapps_config: Option<&Path>,
+) -> Result<(PathBuf, Vec<u8>, MimeappsConfig), CliError> {
+    let path = apps_path(mimeapps_config)?;
     let original = guard::read(&path).map_err(|error| failure(error.to_string()))?;
     let source = String::from_utf8(original.clone())
         .map_err(|error| failure(format!("{path:?} is not UTF-8: {error}")))?;
@@ -4854,11 +4958,15 @@ fn apps_list(search: &str) -> Result<ExitCode, CliError> {
     Ok(ExitCode::SUCCESS)
 }
 
-fn apps_show(role: Option<RoleArg>, mime_type: Option<&str>) -> Result<ExitCode, CliError> {
+fn apps_show(
+    role: Option<RoleArg>,
+    mime_type: Option<&str>,
+    mimeapps_config: Option<&Path>,
+) -> Result<ExitCode, CliError> {
     if let Some(mime_type) = mime_type {
         mimeapps::validate_mime_type(mime_type).map_err(failure)?;
     }
-    let path = apps_path()?;
+    let path = apps_path(mimeapps_config)?;
     let values = applications::effective_defaults(&path);
     let defaults = &values.defaults;
     match (role, mime_type) {
@@ -4892,6 +5000,7 @@ fn apps_set(
     role: Option<RoleArg>,
     mime_type: Option<&str>,
     desktop: &str,
+    mimeapps_config: Option<&Path>,
 ) -> Result<ExitCode, CliError> {
     mimeapps::validate_desktop_id(desktop).map_err(failure)?;
     let apps: Vec<DesktopApp> = applications::discover();
@@ -4906,7 +5015,7 @@ fn apps_set(
     {
         eprintln!("notice: {desktop} does not declare {mime_type}");
     }
-    let (path, original, config) = load_mimeapps()?;
+    let (path, original, config) = load_mimeapps(mimeapps_config)?;
     let mut values = config.values().clone();
     match (role, mime_type) {
         (Some(role), None) => {
@@ -4930,11 +5039,15 @@ fn apps_set(
     write_mimeapps(&path, &original, &values, &config)
 }
 
-fn apps_reset(role: Option<RoleArg>, mime_type: Option<&str>) -> Result<ExitCode, CliError> {
+fn apps_reset(
+    role: Option<RoleArg>,
+    mime_type: Option<&str>,
+    mimeapps_config: Option<&Path>,
+) -> Result<ExitCode, CliError> {
     if let Some(mime_type) = mime_type {
         mimeapps::validate_mime_type(mime_type).map_err(failure)?;
     }
-    let (path, original, config) = load_mimeapps()?;
+    let (path, original, config) = load_mimeapps(mimeapps_config)?;
     let mut values = config.values().clone();
     match (role, mime_type) {
         (Some(role), None) => {
@@ -5062,6 +5175,38 @@ fn print_report(report: &ValidationReport) {
     if report.truncated {
         eprintln!("dsctl: validator output was truncated");
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ValidationOutcome {
+    Valid,
+    Rejected,
+    Runtime,
+}
+
+fn validation_outcome(report: &ValidationReport) -> ValidationOutcome {
+    match report.exit_code {
+        Some(0) => ValidationOutcome::Valid,
+        Some(1) => ValidationOutcome::Rejected,
+        _ => ValidationOutcome::Runtime,
+    }
+}
+
+fn validator_runtime_error(report: &ValidationReport) -> CliError {
+    match report.exit_code {
+        Some(code) => failure(format!("validator exited with status {code}")),
+        None => failure("validator terminated without an exit status"),
+    }
+}
+
+fn read_existing_text(path: &Path) -> Result<String, CliError> {
+    let Some(bytes) = guard::read_optional(path).map_err(failure)? else {
+        return Err(failure(format!(
+            "config file does not exist: {}",
+            path.display()
+        )));
+    };
+    String::from_utf8(bytes).map_err(|error| failure(format!("{path:?} is not UTF-8: {error}")))
 }
 
 fn read_text(path: &Path) -> Result<String, CliError> {

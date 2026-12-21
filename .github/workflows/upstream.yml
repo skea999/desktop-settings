@@ -31,8 +31,14 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          mkdir -p artifacts/home artifacts/cargo-home
-          chmod 700 artifacts artifacts/home artifacts/cargo-home
+          artifacts_dir="$RUNNER_TEMP/desktop-settings-artifacts"
+          if [ -L "$artifacts_dir" ]; then
+            echo "artifacts directory must not be a symlink" >&2
+            exit 1
+          fi
+          rm -rf "$artifacts_dir"
+          mkdir -p "$artifacts_dir/home" "$artifacts_dir/cargo-home"
+          chmod 700 "$artifacts_dir" "$artifacts_dir/home" "$artifacts_dir/cargo-home"
           docker run --rm --network=host \
             --user "$(id -u):$(id -g)" \
             --cap-drop=ALL \
@@ -40,24 +46,25 @@ jobs:
             --read-only \
             --tmpfs /tmp:rw,nosuid,nodev,mode=1777 \
             -v "$PWD:/work:ro" \
-            -v "$PWD/artifacts:/work/artifacts:rw" \
+            -v "$artifacts_dir:/work/artifacts:rw" \
             -w /work \
             -e HOME=/work/artifacts/home \
             -e RUSTUP_HOME=/opt/rustup \
             -e CARGO_HOME=/work/artifacts/cargo-home \
             "$CI_IMAGE" \
             sh -c 'mkdir -p "$HOME" && git config --global --add safe.directory /work && sh scripts/upstream-check.sh' \
-            2>&1 | tee artifacts/upstream-report.txt
+            2>&1 | tee "$artifacts_dir/upstream-report.txt"
 
       - name: Publish the report
         if: always()
         shell: bash
         run: |
-          if [ -f artifacts/upstream-report.txt ]; then
+          artifacts_dir="$RUNNER_TEMP/desktop-settings-artifacts"
+          if [ ! -L "$artifacts_dir" ] && [ -f "$artifacts_dir/upstream-report.txt" ]; then
             {
               echo "## Upstream drift"
               echo '```text'
-              cat artifacts/upstream-report.txt
+              cat "$artifacts_dir/upstream-report.txt"
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
           fi
@@ -69,8 +76,13 @@ jobs:
         shell: bash
         run: |
           set -eu
+          artifacts_dir="$RUNNER_TEMP/desktop-settings-artifacts"
+          if [ -L "$artifacts_dir" ]; then
+            echo "artifacts directory must not be a symlink" >&2
+            exit 1
+          fi
           title="Upstream drift detected"
-          body=$(cat artifacts/upstream-report.txt 2>/dev/null || true)
+          body=$(cat "$artifacts_dir/upstream-report.txt" 2>/dev/null || true)
           body_file="$RUNNER_TEMP/upstream-drift.md"
           # shellcheck disable=SC2016
           printf 'Weekly check failed:\n\n```text\n%s\n```\n' "$body" > "$body_file"

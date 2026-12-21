@@ -157,6 +157,8 @@ pub(crate) fn validate_regex(value: &str) -> Result<(), Error> {
             "Stasis regex cannot end with a backslash".to_owned(),
         ));
     }
+    regex::Regex::new(value)
+        .map_err(|error| Error::Invalid(format!("invalid regex `{value}`: {error}")))?;
     Ok(())
 }
 

@@ -160,6 +160,53 @@ fn config_relative_theme_and_include_validate_from_path_and_base_dir() {
     assert_eq!(output.status.code(), Some(1));
 }
 
+#[test]
+fn env_asset_root_is_first_existing_and_does_not_fall_through() {
+    let root = temp_case("asset-root");
+    let assets = root.join("assets");
+    let themes = assets.join("themes");
+    fs::create_dir_all(&themes).expect("create asset themes");
+    fs::write(
+        themes.join("custom_asset.toml"),
+        "[visuals.palette]\nforeground = \"#123456\"\n",
+    )
+    .expect("write asset theme");
+    let config = root.join("config.toml");
+    fs::write(&config, "theme = \"custom_asset\"\n").expect("write config");
+
+    let output = Command::new(BIN)
+        .arg(config.to_str().expect("utf8"))
+        .arg("--json")
+        .env("VEILA_ASSET_DIR", &assets)
+        .output()
+        .expect("run validator");
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(stdout(&output).contains("\"valid\": true"));
+
+    let empty_assets = root.join("empty-assets");
+    fs::create_dir_all(empty_assets.join("themes")).expect("create empty asset root");
+    let assert_theme_not_found = |config_text: &str| {
+        fs::write(&config, config_text).expect("write missing theme config");
+        let output = Command::new(BIN)
+            .arg(config.to_str().expect("utf8"))
+            .arg("--json")
+            .env("VEILA_ASSET_DIR", &empty_assets)
+            .output()
+            .expect("run validator");
+        assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+        assert!(
+            stdout(&output).contains("theme not found"),
+            "{}",
+            stdout(&output)
+        );
+    };
+    // An existing asset root without the requested theme is final: later
+    // system roots are not searched as fallback roots.
+    assert_theme_not_found("theme = \"unavailable_asset_theme\"\n");
+    // A selected asset root is authoritative even for built-in theme names.
+    assert_theme_not_found("theme = \"catppuccin\"\n");
+}
+
 #[cfg(unix)]
 #[test]
 fn fifo_main_and_include_inputs_fail_fast() {

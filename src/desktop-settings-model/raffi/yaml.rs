@@ -117,6 +117,201 @@ pub(crate) fn reject_flow_mappings(source: &str) -> Result<(), Error> {
     Ok(())
 }
 
+const MANAGED_GENERAL_KEYS: &[&str] = &[
+    "theme",
+    "font_size",
+    "font_family",
+    "window_width",
+    "window_height",
+    "padding",
+    "opacity",
+    "show_preview",
+    "close_on_action",
+    "launch",
+    "raise_running",
+    "max_history",
+    "sort_mode",
+    "ui_type",
+    "default_script_shell",
+    "no_icons",
+    "blur",
+    "renderer",
+    "main_view_chips",
+    "clipboard_history",
+    "show_tips",
+    "vim_mode",
+    "theme_colors",
+    "preview",
+    "main_view",
+    "fallbacks",
+    "terminal_classes",
+];
+
+const THEME_COLOR_KEYS: &[&str] = &[
+    "bg_base",
+    "bg_input",
+    "accent",
+    "accent_hover",
+    "text_main",
+    "text_muted",
+    "selection_bg",
+    "border",
+];
+
+const PREVIEW_COLOR_KEYS: &[&str] = &[
+    "bg",
+    "bg_block",
+    "text_main",
+    "text_muted",
+    "accent",
+    "border",
+];
+
+fn is_block_scalar_indicator(value: &str) -> bool {
+    matches!(value.chars().next(), Some('|' | '>'))
+}
+
+fn is_managed_block_scalar_path(path: &[String]) -> bool {
+    let parts: Vec<&str> = path.iter().map(String::as_str).collect();
+    match parts.as_slice() {
+        ["general"] | ["addons"] => true,
+        ["general", key] => MANAGED_GENERAL_KEYS.contains(key),
+        ["general", "theme_colors", key] => THEME_COLOR_KEYS.contains(key),
+        ["general", "preview", key] => matches!(
+            *key,
+            "font_size" | "font_family" | "mono_font_family" | "width_percent" | "colors"
+        ),
+        ["general", "preview", "colors", key] => PREVIEW_COLOR_KEYS.contains(key),
+        ["general", "main_view", key] => matches!(*key, "entries" | "exclude"),
+        ["addons", "web_searches", key] => {
+            matches!(
+                *key,
+                "name" | "keyword" | "url" | "icon" | "close_on_action"
+            )
+        }
+        ["addons", _, "enabled"] => true,
+        _ => false,
+    }
+}
+
+fn is_managed_block_scalar_list_path(path: &[String]) -> bool {
+    let parts: Vec<&str> = path.iter().map(String::as_str).collect();
+    matches!(
+        parts.as_slice(),
+        ["general", "fallbacks"]
+            | ["general", "terminal_classes"]
+            | ["general", "main_view", "entries"]
+            | ["general", "main_view", "exclude"]
+            | ["general", "preview", "colors"]
+            | ["addons", "web_searches"]
+    )
+}
+
+fn block_scalar_error() -> Error {
+    Error::Invalid(
+        "YAML block scalars are not supported for managed keys; use a plain or quoted scalar"
+            .to_owned(),
+    )
+}
+
+fn check_managed_block_scalar(
+    stack: &[(usize, String)],
+    key: Option<&str>,
+    value: &str,
+    block_body_indent: &mut Option<usize>,
+    indent: usize,
+) -> Result<bool, Error> {
+    if !is_block_scalar_indicator(value) {
+        return Ok(false);
+    }
+    let mut path: Vec<String> = stack.iter().map(|(_, name)| name.clone()).collect();
+    let managed = if let Some(key) = key {
+        path.push(key.to_owned());
+        is_managed_block_scalar_path(&path)
+    } else {
+        is_managed_block_scalar_list_path(&path)
+    };
+    if managed {
+        return Err(block_scalar_error());
+    }
+    *block_body_indent = Some(indent);
+    Ok(true)
+}
+
+/// Reject YAML block scalars on managed keys, which the line editor would
+/// replace by rewriting only the header line and leaving the value body behind.
+pub(crate) fn reject_block_scalars(source: &str) -> Result<(), Error> {
+    let mut stack: Vec<(usize, String)> = Vec::new();
+    let mut block_body_indent: Option<usize> = None;
+    for raw in source.lines() {
+        let line = raw.strip_suffix('\r').unwrap_or(raw);
+        if line.trim().is_empty() || line.trim_start().starts_with('#') {
+            continue;
+        }
+        let indent = lines::indent_of(line);
+        if let Some(body_indent) = block_body_indent {
+            if indent > body_indent {
+                continue;
+            }
+            block_body_indent = None;
+        }
+        let trimmed = line.trim_start();
+        if let Some(after_dash) = trimmed.strip_prefix("- ") {
+            while stack
+                .last()
+                .is_some_and(|(entry_indent, _)| *entry_indent >= indent)
+            {
+                stack.pop();
+            }
+            if let Some((key, colon)) = lines::line_key_colon(after_dash) {
+                let old = &after_dash[colon + 1..];
+                let end = lines::comment_start(old).unwrap_or(old.len());
+                let value = old[..end].trim();
+                let _ = check_managed_block_scalar(
+                    &stack,
+                    Some(key),
+                    value,
+                    &mut block_body_indent,
+                    indent,
+                )?;
+                continue;
+            }
+            let end = lines::comment_start(after_dash).unwrap_or(after_dash.len());
+            let value = after_dash[..end].trim();
+            let _ =
+                check_managed_block_scalar(&stack, None, value, &mut block_body_indent, indent)?;
+            continue;
+        }
+        if trimmed == "-" {
+            continue;
+        }
+        let Some((key, colon)) = lines::line_key_colon(line) else {
+            continue;
+        };
+        while stack
+            .last()
+            .is_some_and(|(entry_indent, _)| *entry_indent >= indent)
+        {
+            stack.pop();
+        }
+        let old = &line[colon + 1..];
+        let end = lines::comment_start(old).unwrap_or(old.len());
+        let value = old[..end].trim();
+        if check_managed_block_scalar(&stack, Some(key), value, &mut block_body_indent, indent)? {
+            continue;
+        }
+        stack.push((indent, key.to_owned()));
+    }
+    Ok(())
+}
+
+pub(crate) fn ensure_not_block_scalar(line: &str) -> Result<(), Error> {
+    if is_block_scalar_indicator(&value_text(line)) {
+        return Err(block_scalar_error());
+    }
+    Ok(())
+}
+
 fn is_empty_flow_mapping(value: &str) -> bool {
     let trimmed = value.trim();
     trimmed
@@ -526,6 +721,7 @@ fn set_in_block(
     }
     if let Some(index) = find_key_at(lines_list, start, end, wanted, path[0]) {
         if path.len() == 1 {
+            ensure_not_block_scalar(&lines_list[index])?;
             if value.is_some() {
                 let inline = value_text(&lines_list[index]);
                 if inline.starts_with('{') && !is_empty_flow_mapping(&inline) {
@@ -679,6 +875,7 @@ pub fn set_list(source: &str, path: &[&str], values: &[String]) -> Result<String
     let (mut lines_list, trailing, newline) = lines::split_for_edit(source)?;
     let step = indent_step(&lines_list);
     if let Some(index) = find_path(&lines_list, path, step) {
+        ensure_not_block_scalar(&lines_list[index])?;
         let end = value_block_end(&lines_list, index);
         let preserved = preserved_comment_lines(&lines_list, index + 1, end);
         lines_list.drain(index + 1..end);

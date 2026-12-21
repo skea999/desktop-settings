@@ -33,10 +33,25 @@ fn invalid_fixtures_are_rejected() {
         "invalid-regex.rune",
         "invalid-mode.rune",
         "invalid-action-field.rune",
+        "invalid-reserved-action-name.rune",
     ] {
         let path = fixture("stasis-validate", name);
         let report = validate_content(&read_text(&path));
         assert!(!report.valid, "{name} was accepted");
         assert!(!report.errors.is_empty(), "{name} had no errors");
     }
+}
+
+#[test]
+fn legacy_lock_command_fixture_warns_but_validates() {
+    let name = "legacy-lock-command.rune";
+    let path = fixture("stasis-validate", name);
+    let report = validate_content(&read_text(&path));
+    assert!(report.valid, "{name}: {:?}", report.errors);
+    let lock_warnings = report
+        .warnings
+        .iter()
+        .filter(|warning| warning.message.contains("lock_command"))
+        .count();
+    assert_eq!(lock_warnings, 4, "{:?}", report.warnings);
 }

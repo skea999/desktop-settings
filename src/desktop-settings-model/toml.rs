@@ -430,6 +430,22 @@ fn pair_table_entries(
         }
     }
 
+    let mut next_old = 0;
+    for (desired_index, desired_table) in desired_tables.iter().enumerate() {
+        if pairs[desired_index].is_some() || table_identity(*desired_table).is_none() {
+            continue;
+        }
+        while next_old < old_tables.len() && used[next_old] {
+            next_old += 1;
+        }
+        if next_old >= old_tables.len() {
+            continue;
+        }
+        used[next_old] = true;
+        pairs[desired_index] = Some(next_old);
+        next_old += 1;
+    }
+
     for (desired_index, desired_table) in desired_tables.iter().enumerate() {
         if pairs[desired_index].is_some() {
             continue;

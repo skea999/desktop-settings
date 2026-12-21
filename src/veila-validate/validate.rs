@@ -398,30 +398,35 @@ fn resolve_theme(
             return Ok(ThemeSource::File(path));
         }
     }
-    for dir in asset_theme_dirs() {
-        let Ok(asset_root) = fs::canonicalize(&dir) else {
-            continue;
-        };
-        let candidate = asset_root.join(&file_name);
-        if let Some(path) = resolve_confined(&candidate, &asset_root, "theme")? {
+    let asset_root = first_existing_asset_root();
+    if let Some(asset_root) = &asset_root {
+        let candidate = asset_root.join("themes").join(&file_name);
+        if let Some(path) = resolve_confined(&candidate, asset_root, "theme")? {
             return Ok(ThemeSource::File(path));
         }
     }
-    if BUNDLED_THEMES.contains(&name) {
+    if asset_root.is_none() && BUNDLED_THEMES.contains(&name) {
         return Ok(ThemeSource::BundledMissing);
     }
     Err(format!("theme not found: {name}"))
 }
 
-fn asset_theme_dirs() -> Vec<PathBuf> {
+fn first_existing_asset_root() -> Option<PathBuf> {
+    asset_roots()
+        .into_iter()
+        .find(|dir| dir.exists())
+        .and_then(|dir| fs::canonicalize(dir).ok())
+}
+
+fn asset_roots() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     if let Some(root) = std::env::var_os("VEILA_ASSET_DIR")
         && !root.is_empty()
     {
-        dirs.push(PathBuf::from(root).join("themes"));
+        dirs.push(PathBuf::from(root));
     }
-    dirs.push(PathBuf::from("/usr/local/share/veila/themes"));
-    dirs.push(PathBuf::from("/usr/share/veila/themes"));
+    dirs.push(PathBuf::from("/usr/local/share/veila"));
+    dirs.push(PathBuf::from("/usr/share/veila"));
     dirs
 }
 

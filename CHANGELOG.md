@@ -51,6 +51,31 @@ All notable changes to this project are documented in this file (Keep a Changelo
   existing file modes are preserved.
 - VSCodium/Code JSONC merges preserve comments, formatting, trailing commas,
   key order, and unrelated or duplicate members.
+- Header button layout and minimize readback now read `gtk-decoration-layout`
+  from GTK `[Settings]` in `gtk-3.0` then `gtk-4.0` `settings.ini` (rejecting
+  malformed multi-colon values), falling back to KDE `kdeglobals` `[WM]`
+  `ButtonsOnLeft`/`ButtonsOnRight` (`I`/`A`/`X`, unknown letters invalid,
+  duplicates deduplicated) before the built-in right-side layout; the same
+  reader feeds the GUI header bar and `show_minimize` state.
+- COSMIC appearance defaults are documented consistently: upstream COSMIC's
+  `decoration_preference` defaults to `ServerSide`, while missing/invalid files
+  use the app's `ClientSide` fallback so the client header bar still draws;
+  for COSMIC, `theming apply` generates only `CosmicTheme.{Dark,Light}/v2/*`
+  and `CosmicTheme.Mode/v1/*` and never writes `decoration_preference`.
+- CI, release, and upstream workflows now create writable `home`,
+  `cargo-home`, and release `dist` directories in a fresh
+  `${RUNNER_TEMP}/desktop-settings-artifacts` directory (rejecting symlinked
+  roots), mount it at `/work/artifacts`, and point Cargo caches, SBOM/dist
+  copies, attestations, uploads, and reports there instead of any
+  PR-controlled checkout `artifacts/` path.
+- Documentation fixes: README install commands create
+  `/etc/desktop-settings` (`0755 root:root`) before installing the `0644`
+  config; getting-started requires Docker; global-setup permission example uses
+  live `policies` deny entries instead of dead `permissions` denies; theming
+  docs cover KDE minimize/button readback and COSMIC defaults; TODO closes
+  stale LibreOffice, asset packaging, and v0.67.0 release items while keeping
+  Niri, Raffi launchers, FeralOS APKBUILD, upstream proposal, and advisory
+  backlog.
 
 ## [0.67.0] — 2026-12-17
 

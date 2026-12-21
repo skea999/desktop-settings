@@ -17,6 +17,7 @@ impl RaffiConfig {
     pub fn parse(source: impl Into<String>) -> Result<Self, Error> {
         let source = source.into();
         yaml::reject_flow_mappings(&source)?;
+        yaml::reject_block_scalars(&source)?;
         let document = yaml::parse_document(&source)?;
         let root = document
             .as_hash()

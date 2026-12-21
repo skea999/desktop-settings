@@ -58,11 +58,24 @@ jobs:
 
       - name: Create writable artifact directories
         run: |
-          mkdir -p artifacts/home artifacts/cargo-home artifacts/dist
-          chmod 700 artifacts artifacts/home artifacts/cargo-home artifacts/dist
+          set -eu
+          artifacts_dir="$RUNNER_TEMP/desktop-settings-artifacts"
+          if [ -L "$artifacts_dir" ]; then
+            echo "artifacts directory must not be a symlink" >&2
+            exit 1
+          fi
+          rm -rf "$artifacts_dir"
+          mkdir -p "$artifacts_dir/home" "$artifacts_dir/cargo-home" "$artifacts_dir/dist"
+          chmod 700 "$artifacts_dir" "$artifacts_dir/home" "$artifacts_dir/cargo-home" "$artifacts_dir/dist"
 
       - name: Verify and build in the container
         run: |
+          set -eu
+          artifacts_dir="$RUNNER_TEMP/desktop-settings-artifacts"
+          if [ -L "$artifacts_dir" ] || [ ! -d "$artifacts_dir" ]; then
+            echo "artifacts directory must be a real directory" >&2
+            exit 1
+          fi
           docker run --rm --network=host \
             --user "$(id -u):$(id -g)" \
             --cap-drop=ALL \
@@ -70,7 +83,7 @@ jobs:
             --read-only \
             --tmpfs /tmp:rw,nosuid,nodev,mode=1777 \
             -v "$PWD:/work:ro" \
-            -v "$PWD/artifacts:/work/artifacts:rw" \
+            -v "$artifacts_dir:/work/artifacts:rw" \
             -w /work \
             -e CI=true \
             -e HOME=/work/artifacts/home \
@@ -85,6 +98,11 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           set -eu
+          artifacts_dir="$RUNNER_TEMP/desktop-settings-artifacts"
+          if [ -L "$artifacts_dir" ] || [ ! -d "$artifacts_dir" ]; then
+            echo "artifacts directory must be a real directory" >&2
+            exit 1
+          fi
           version="${TAG#v}"
           docker run --rm --network=host \
             --user "$(id -u):$(id -g)" \
@@ -93,7 +111,7 @@ jobs:
             --read-only \
             --tmpfs /tmp:rw,nosuid,nodev,mode=1777 \
             -v "$PWD:/work:ro" \
-            -v "$PWD/artifacts:/work/artifacts:rw" \
+            -v "$artifacts_dir:/work/artifacts:rw" \
             -w /work \
             -e VERSION="$version" \
             -e DIST_DIR=artifacts/dist \
@@ -103,13 +121,13 @@ jobs:
             -e CARGO_HOME=/work/artifacts/cargo-home \
             "$CI_IMAGE" \
             sh -c 'mkdir -p "$HOME" && git config --global --add safe.directory /work && sh scripts/release-package.sh "$VERSION"'
-          if [ ! -f "artifacts/dist/desktop-settings-${version}-x86_64-linux.tar.gz" ] ||
-            [ ! -f "artifacts/dist/desktop-settings-${version}-source.tar.gz" ] ||
-            [ ! -f "artifacts/dist/desktop-settings-${version}-third-party-notices.md" ]; then
+          if [ ! -f "$artifacts_dir/dist/desktop-settings-${version}-x86_64-linux.tar.gz" ] ||
+            [ ! -f "$artifacts_dir/dist/desktop-settings-${version}-source.tar.gz" ] ||
+            [ ! -f "$artifacts_dir/dist/desktop-settings-${version}-third-party-notices.md" ]; then
             echo "release: missing binary, source, or third-party notices asset" >&2
             exit 1
           fi
-          run_dir=$(find artifacts/container-dev -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort | tail -1)
+          run_dir=$(find "$artifacts_dir/container-dev" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort | tail -1)
           sbom_dir="${run_dir}/sbom"
           if [ -z "$run_dir" ] || [ ! -d "$sbom_dir" ]; then
             echo "release: missing CycloneDX SBOM directory" >&2
@@ -130,7 +148,7 @@ jobs:
               echo "release: missing CycloneDX SBOM for workspace crate $crate" >&2
               exit 1
             fi
-            cp "$file" "artifacts/dist/desktop-settings-${version}-${crate}.cdx.json"
+            cp "$file" "$artifacts_dir/dist/desktop-settings-${version}-${crate}.cdx.json"
             copied=$((copied + 1))
           done <<<"$expected_crates"
           for file in "$sbom_dir"/*.cdx.json; do
@@ -145,8 +163,8 @@ jobs:
             echo "release: expected $expected_count workspace SBOMs, copied $copied" >&2
             exit 1
           fi
-          sh scripts/release-checksums.sh artifacts/dist
-          if [ ! -f artifacts/dist/SHA256SUMS ]; then
+          sh scripts/release-checksums.sh "$artifacts_dir/dist"
+          if [ ! -f "$artifacts_dir/dist/SHA256SUMS" ]; then
             echo "release: missing aggregate SHA256SUMS asset" >&2
             exit 1
           fi
@@ -155,14 +173,14 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: artifacts/dist/**
+          subject-path: ${{ runner.temp }}/desktop-settings-artifacts/dist/**
 
       - name: Upload release assets
         if: startsWith(github.ref, 'refs/tags/')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-assets
-          path: artifacts/dist
+          path: ${{ runner.temp }}/desktop-settings-artifacts/dist
           if-no-files-found: error
           retention-days: 1
 

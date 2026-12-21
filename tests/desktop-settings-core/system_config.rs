@@ -255,6 +255,126 @@ fn update_feature_preserves_root_flow_and_nested_flow_mappings() {
 }
 
 #[test]
+fn parse_rejects_quoted_null_scalars_but_accepts_unquoted_null() {
+    for quoted in ["\"null\"", "\"Null\"", "\"NULL\"", "\"~\"", "'null'", "'~'"] {
+        let root_source = format!("{quoted}\n");
+        let error = SystemConfig::parse(&root_source).expect_err("quoted root null rejected");
+        assert!(
+            error.to_string().contains("root must be a mapping"),
+            "{quoted}: {error}"
+        );
+
+        let features_source = format!("features: {quoted}\n");
+        let error =
+            SystemConfig::parse(&features_source).expect_err("quoted features null rejected");
+        assert!(
+            error.to_string().contains("`features` must be a mapping"),
+            "{quoted}: {error}"
+        );
+
+        let flow_source = format!("{{features: {quoted}}}\n");
+        let error =
+            SystemConfig::parse(&flow_source).expect_err("quoted flow features null rejected");
+        assert!(
+            error.to_string().contains("`features` must be a mapping"),
+            "{quoted}: {error}"
+        );
+    }
+
+    for plain in ["null", "Null", "NULL", "~"] {
+        let config = SystemConfig::parse(&format!("{plain}\n")).expect("plain root null");
+        assert_eq!(config, SystemConfig::defaults());
+        let config =
+            SystemConfig::parse(&format!("features: {plain}\n")).expect("plain features null");
+        assert_eq!(config, SystemConfig::defaults());
+        let config = SystemConfig::parse(&format!("{{features: {plain}}}\n"))
+            .expect("plain flow features null");
+        assert_eq!(config, SystemConfig::defaults());
+    }
+
+    for quoted in [
+        "features: \"null\"\n",
+        "features: 'Null'\n",
+        "{features: \"~\"}\n",
+    ] {
+        assert!(
+            update_feature(quoted, Feature::Niri, false).is_err(),
+            "quoted null must not be edited as a null mapping: {quoted:?}"
+        );
+    }
+}
+
+#[test]
+fn update_feature_handles_utf8_bom_documents() {
+    let block = "\u{feff}features:\n  ashell: true\n";
+    let config = SystemConfig::parse(block).expect("parse bom block");
+    assert!(config.enabled(Feature::Ashell));
+    let rendered = update_feature(block, Feature::Niri, false).expect("edit bom block");
+    assert_eq!(rendered.matches("features:").count(), 1, "{rendered:?}");
+    assert!(rendered.starts_with('\u{feff}'), "{rendered:?}");
+    let parsed = SystemConfig::parse(&rendered).expect("parse edited bom block");
+    assert!(!parsed.enabled(Feature::Niri));
+    assert!(parsed.enabled(Feature::Ashell));
+
+    for source in ["\u{feff}null\n", "\u{feff}~\n"] {
+        let rendered =
+            update_feature(source, Feature::LegacyAwww, true).expect("edit bom root null");
+        assert!(rendered.starts_with('\u{feff}'), "{rendered:?}");
+        let parsed = SystemConfig::parse(&rendered).expect("parse edited bom root null");
+        assert!(parsed.enabled(Feature::LegacyAwww), "{rendered:?}");
+    }
+
+    for source in [
+        "\u{feff}{features: {ashell: true}}\n",
+        "\u{feff}features: {ashell: true}\n",
+    ] {
+        let rendered = update_feature(source, Feature::Niri, false).expect("edit bom flow");
+        assert!(rendered.starts_with('\u{feff}'), "{rendered:?}");
+        let parsed = SystemConfig::parse(&rendered).expect("parse edited bom flow");
+        assert!(!parsed.enabled(Feature::Niri), "{rendered:?}");
+        assert!(parsed.enabled(Feature::Ashell), "{rendered:?}");
+    }
+}
+
+#[test]
+fn update_feature_preserves_multiword_plain_scalars_in_flow_maps() {
+    let source = "features: {ashell: true, custom: hello world}\n";
+    let rendered =
+        update_feature(source, Feature::LegacyAwww, true).expect("add to flow multiword value");
+    assert!(
+        rendered.contains("custom: hello world, legacy_awww: true"),
+        "{rendered}"
+    );
+    let parsed = SystemConfig::parse(&rendered).expect("parse flow multiword value");
+    assert!(parsed.enabled(Feature::LegacyAwww));
+    assert!(parsed.enabled(Feature::Ashell));
+
+    let rendered = update_feature("{custom: hello world}\n", Feature::Niri, false)
+        .expect("add features to root flow multiword value");
+    assert!(
+        rendered.contains("custom: hello world, features: {niri: false}"),
+        "{rendered}"
+    );
+    let parsed = SystemConfig::parse(&rendered).expect("parse root flow multiword value");
+    assert!(!parsed.enabled(Feature::Niri));
+
+    let source = "{custom: hello world, features: {ashell: true}}\n";
+    let rendered = update_feature(source, Feature::Ashell, false)
+        .expect("edit root flow with multiword sibling");
+    assert!(rendered.contains("custom: hello world"), "{rendered}");
+    let parsed = SystemConfig::parse(&rendered).expect("parse root flow sibling");
+    assert!(!parsed.enabled(Feature::Ashell));
+
+    let source = "features: {ashell: true, custom: hello world } # keep\n";
+    let rendered =
+        update_feature(source, Feature::Niri, false).expect("edit flow with trailing comment");
+    assert!(rendered.contains("custom: hello world"), "{rendered}");
+    assert!(rendered.contains("# keep"), "{rendered}");
+    let parsed = SystemConfig::parse(&rendered).expect("parse flow trailing comment");
+    assert!(!parsed.enabled(Feature::Niri));
+}
+
+#[test]
 fn update_feature_edits_multiline_flow_features() {
     let source = "features: {\n  ashell: false, # keep\n  nested: {value: true},\n}\n";
     let rendered = update_feature(source, Feature::Ashell, true).expect("update multiline flow");

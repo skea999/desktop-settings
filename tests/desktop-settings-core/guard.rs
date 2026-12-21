@@ -134,3 +134,21 @@ fn resolve_target_accepts_a_missing_nested_parent() {
     assert!(resolved.ends_with("new/child/config.toml"));
     assert!(resolved.is_absolute());
 }
+
+#[cfg(unix)]
+#[test]
+fn nested_dangling_symlink_ancestor_is_rejected() {
+    use std::os::unix::fs::symlink;
+
+    let directory = case("nested-dangling-symlink");
+    let link = directory.join("link");
+    symlink(directory.join("missing-dir"), &link).expect("create dangling ancestor symlink");
+    let path = link.join("nested/config.toml");
+
+    let error = guard::read_optional(&path).expect_err("nested dangling ancestor must fail");
+    assert!(matches!(error, GuardError::BrokenSymlink { .. }), "{error}");
+    let error = guard::read(&path).expect_err("nested dangling ancestor must fail");
+    assert!(matches!(error, GuardError::BrokenSymlink { .. }), "{error}");
+    let error = guard::resolve_target(&path).expect_err("nested dangling ancestor must fail");
+    assert!(matches!(error, GuardError::BrokenSymlink { .. }), "{error}");
+}

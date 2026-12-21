@@ -92,6 +92,55 @@ fn apply_preserves_crlf_line_endings() {
 }
 
 #[test]
+fn duplicate_keys_apply_updates_all_occurrences() {
+    let source = "# keep\n[Default Applications]\ntext/html=firefox.desktop\ntext/html=chromium.desktop\n\n[Added Associations]\ntext/html=firefox.desktop;\n";
+    let config = MimeappsConfig::parse(source).expect("parse duplicate keys");
+    assert_eq!(
+        config.values().defaults.get("text/html").unwrap(),
+        &["chromium.desktop"]
+    );
+    let mut values = config.values().clone();
+    values
+        .defaults
+        .insert("text/html".to_owned(), vec!["eww.desktop".to_owned()]);
+
+    let rendered = apply(&config, &values).expect("update duplicate keys");
+
+    assert_eq!(rendered.matches("text/html=eww.desktop").count(), 2);
+    assert!(
+        !rendered
+            .lines()
+            .any(|line| line.trim() == "text/html=firefox.desktop")
+    );
+    assert!(!rendered.contains("text/html=chromium.desktop"));
+    assert!(
+        rendered.contains("[Added Associations]\ntext/html=firefox.desktop;"),
+        "{rendered}"
+    );
+    let reparsed = MimeappsConfig::parse(&rendered).expect("reparse updated duplicates");
+    assert_eq!(
+        reparsed.values().defaults.get("text/html").unwrap(),
+        &["eww.desktop"]
+    );
+}
+
+#[test]
+fn duplicate_keys_apply_removes_all_occurrences() {
+    let source = "# keep\n[Default Applications]\ntext/html=firefox.desktop\ntext/html=chromium.desktop\napplication/pdf=zathura.desktop\n";
+    let config = MimeappsConfig::parse(source).expect("parse duplicate keys");
+    let mut values = config.values().clone();
+    values.defaults.remove("text/html");
+
+    let rendered = apply(&config, &values).expect("remove duplicate keys");
+
+    assert!(!rendered.contains("text/html=firefox.desktop"));
+    assert!(!rendered.contains("text/html=chromium.desktop"));
+    assert!(rendered.contains("application/pdf=zathura.desktop"));
+    let reparsed = MimeappsConfig::parse(&rendered).expect("reparse removed duplicates");
+    assert!(!reparsed.values().defaults.contains_key("text/html"));
+}
+
+#[test]
 fn validates_desktop_ids() {
     use desktop_settings_model::mimeapps::validate_desktop_id;
 

@@ -45,7 +45,7 @@ fn apply_inner(
     if &config.values == values {
         return Ok(config.source.clone());
     }
-    validate(&config.document, values, &config.values)?;
+    validate(&config.document, values, &config.values, full_state)?;
 
     let mut document = config.document.clone();
     apply_scalars(&mut document, &config.values, values, full_state);
@@ -2527,26 +2527,40 @@ fn reconcile_managed_nodes(
         }
     }
     let mut used = vec![false; existing.len()];
-    let mut output = Vec::with_capacity(desired.len());
-    for prototype in desired {
-        let exact_index =
-            exact_key(&prototype).and_then(|key| pop_unused_index(&mut exact_queues, &key, &used));
-        let node = if let Some(index) = exact_index {
+    let mut pairs = vec![None; desired.len()];
+    let mut needs_update = vec![false; desired.len()];
+    for (desired_index, prototype) in desired.iter().enumerate() {
+        if let Some(index) =
+            exact_key(prototype).and_then(|key| pop_unused_index(&mut exact_queues, &key, &used))
+        {
             used[index] = true;
-            existing[index].take()
-        } else {
-            let candidate = fallback_key(&prototype)
-                .and_then(|fallback| pop_unused_index(&mut fallback_queues, &fallback, &used));
-            if let Some(index) = candidate {
-                used[index] = true;
-                let mut node = existing[index].take().expect("unused candidate");
+            pairs[desired_index] = Some(index);
+        }
+    }
+    for (desired_index, prototype) in desired.iter().enumerate() {
+        if pairs[desired_index].is_some() {
+            continue;
+        }
+        if let Some(index) = fallback_key(prototype)
+            .and_then(|key| pop_unused_index(&mut fallback_queues, &key, &used))
+        {
+            used[index] = true;
+            pairs[desired_index] = Some(index);
+            needs_update[desired_index] = true;
+        }
+    }
+    let mut output = Vec::with_capacity(desired.len());
+    for (desired_index, prototype) in desired.into_iter().enumerate() {
+        let node = if let Some(index) = pairs[desired_index] {
+            let mut node = existing[index].take().expect("unused candidate");
+            if needs_update[desired_index] {
                 update(&mut node, &prototype);
-                Some(node)
-            } else {
-                None
             }
+            node
+        } else {
+            prototype
         };
-        output.push(node.unwrap_or(prototype));
+        output.push(node);
     }
     let output_len = output.len();
     let mut output_iter = output.into_iter();
@@ -2927,9 +2941,23 @@ fn validate_layout_gradient(
     path: &[&str],
     current: Option<&NiriGradient>,
     desired: Option<&NiriGradient>,
+    full_state: bool,
 ) -> Result<(), Error> {
     if let Some(gradient) = desired {
-        super::validate_gradient(gradient, name).map_err(Error::Invalid)?;
+        let effective = if full_state {
+            gradient.clone()
+        } else if let Some(current) = current {
+            let mut effective = current.clone();
+            effective.from = gradient.from.clone().or(effective.from);
+            effective.to = gradient.to.clone().or(effective.to);
+            effective.angle = gradient.angle.or(effective.angle);
+            effective.relative_to = gradient.relative_to.clone().or(effective.relative_to);
+            effective.in_ = gradient.in_.clone().or(effective.in_);
+            effective
+        } else {
+            gradient.clone()
+        };
+        super::validate_gradient(&effective, name).map_err(Error::Invalid)?;
         check_unmodeled_gradient(name, current, layout_child_exists(layout_node, path))?;
     }
     Ok(())
@@ -2941,6 +2969,7 @@ fn validate_layout_border_group(
     group: &str,
     desired: Option<&NiriLayoutBorder>,
     current: Option<&NiriLayoutBorder>,
+    full_state: bool,
 ) -> Result<(), Error> {
     let desired = desired.cloned().unwrap_or_default();
     let current = current.cloned().unwrap_or_default();
@@ -2988,6 +3017,7 @@ fn validate_layout_border_group(
             &[group, suffix],
             current_gradient,
             desired_gradient,
+            full_state,
         )?;
     }
     Ok(())
@@ -2999,6 +3029,7 @@ fn validate_layout_part(
     current: &NiriLayoutPart,
     name: &str,
     workspace: bool,
+    full_state: bool,
 ) -> Result<(), Error> {
     if workspace && let Some(field) = desired.workspace_forbidden_field() {
         return Err(Error::Invalid(format!("{name} does not allow {field}")));
@@ -3010,6 +3041,7 @@ fn validate_layout_part(
         "border",
         desired.border.as_ref(),
         current.border.as_ref(),
+        full_state,
     )?;
     validate_layout_border_group(
         layout_node,
@@ -3017,6 +3049,7 @@ fn validate_layout_part(
         "focus-ring",
         desired.focus_ring.as_ref(),
         current.focus_ring.as_ref(),
+        full_state,
     )?;
     let shadow = desired.shadow.clone().unwrap_or_default();
     check_exclusive(shadow.off, shadow.on, &format!("{name}.shadow"))?;
@@ -3134,6 +3167,7 @@ fn validate_layout_part(
             &["tab-indicator", suffix],
             current_gradient,
             desired_gradient,
+            full_state,
         )?;
     }
     let insert = desired.insert_hint.clone().unwrap_or_default();
@@ -3152,6 +3186,7 @@ fn validate_layout_part(
             .as_ref()
             .and_then(|group| group.gradient.as_ref()),
         insert.gradient.as_ref(),
+        full_state,
     )?;
     validate_preset_sizes(
         desired.preset_column_widths.as_deref(),
@@ -3196,6 +3231,7 @@ fn validate_layout_overrides(
     document: &KdlDocument,
     values: &NiriValues,
     current: &NiriValues,
+    full_state: bool,
 ) -> Result<(), Error> {
     validate_layout_part(
         document.get("layout"),
@@ -3203,6 +3239,7 @@ fn validate_layout_overrides(
         &current.layout_part(),
         "layout",
         false,
+        full_state,
     )?;
     for output in &values.outputs {
         let Some(desired) = output.layout.as_ref() else {
@@ -3228,6 +3265,7 @@ fn validate_layout_overrides(
             &current_layout,
             &format!("output({}).layout", output.name),
             false,
+            full_state,
         )?;
     }
     for workspace in &values.workspaces {
@@ -3254,6 +3292,7 @@ fn validate_layout_overrides(
             &current_layout,
             &format!("workspace({}).layout", workspace.name),
             true,
+            full_state,
         )?;
     }
     Ok(())
@@ -3263,9 +3302,10 @@ fn validate(
     document: &KdlDocument,
     values: &NiriValues,
     current: &NiriValues,
+    full_state: bool,
 ) -> Result<(), Error> {
     validate_rules(values, current)?;
-    validate_layout_overrides(document, values, current)?;
+    validate_layout_overrides(document, values, current, full_state)?;
     validate_strings(values)?;
     validate_gradients(document, values, current)?;
     validate_exclusivity(values)?;

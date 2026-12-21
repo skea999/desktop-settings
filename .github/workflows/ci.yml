@@ -43,21 +43,34 @@ jobs:
 
       - name: Create writable artifact directories
         run: |
-          mkdir -p artifacts/home artifacts/cargo-home
-          chmod 700 artifacts artifacts/home artifacts/cargo-home
+          set -eu
+          artifacts_dir="$RUNNER_TEMP/desktop-settings-artifacts"
+          if [ -L "$artifacts_dir" ]; then
+            echo "artifacts directory must not be a symlink" >&2
+            exit 1
+          fi
+          rm -rf "$artifacts_dir"
+          mkdir -p "$artifacts_dir/home" "$artifacts_dir/cargo-home"
+          chmod 700 "$artifacts_dir" "$artifacts_dir/home" "$artifacts_dir/cargo-home"
 
       - name: Restore Cargo download cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            artifacts/cargo-home/registry/index
-            artifacts/cargo-home/registry/cache
+            ${{ runner.temp }}/desktop-settings-artifacts/cargo-home/registry/index
+            ${{ runner.temp }}/desktop-settings-artifacts/cargo-home/registry/cache
           key: ${{ runner.os }}-cargo-registry-${{ hashFiles('Cargo.lock', 'ci/Containerfile', 'rust-toolchain.toml') }}
           restore-keys: |
             ${{ runner.os }}-cargo-registry-
 
       - name: Verify in the container
         run: |
+          set -eu
+          artifacts_dir="$RUNNER_TEMP/desktop-settings-artifacts"
+          if [ -L "$artifacts_dir" ] || [ ! -d "$artifacts_dir" ]; then
+            echo "artifacts directory must be a real directory" >&2
+            exit 1
+          fi
           docker run --rm --network=host \
             --user "$(id -u):$(id -g)" \
             --cap-drop=ALL \
@@ -65,7 +78,7 @@ jobs:
             --read-only \
             --tmpfs /tmp:rw,nosuid,nodev,mode=1777 \
             -v "$PWD:/work:ro" \
-            -v "$PWD/artifacts:/work/artifacts:rw" \
+            -v "$artifacts_dir:/work/artifacts:rw" \
             -w /work \
             -e CI=true \
             -e HOME=/work/artifacts/home \
@@ -77,7 +90,12 @@ jobs:
       - name: Show the latest run summary
         if: always()
         run: |
-          latest=$(find artifacts/container-dev -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort | tail -1)
+          artifacts_dir="$RUNNER_TEMP/desktop-settings-artifacts"
+          if [ -L "$artifacts_dir" ]; then
+            echo "artifacts directory must not be a symlink" >&2
+            exit 1
+          fi
+          latest=$(find "$artifacts_dir/container-dev" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort | tail -1)
           if [ -n "$latest" ]; then
             echo "Artifacts: $latest"
             find "$latest" -maxdepth 2 -type f | sort | head -50

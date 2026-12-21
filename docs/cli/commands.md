@@ -1,7 +1,8 @@
 # Commands
 
 Every `dsctl` command is listed here. Global options (`--lang`,
-`--settings-config`, `--help`, `--version`) also apply to every subcommand.
+`--settings-config`, `--mimeapps-config`, `--help`, `--version`) also apply to
+every subcommand.
 
 ## Shared options
 
@@ -12,6 +13,9 @@ Every `dsctl` command is listed here. Global options (`--lang`,
   For `validate --data`, the path supplies the base directory for includes.
 - `--settings-config <PATH>`: global override of the system feature config
   path (default `/etc/desktop-settings/config.yaml`).
+- `--mimeapps-config <PATH>` (environment `DESKTOP_SETTINGS_MIMEAPPS_CONFIG`):
+  global override of the `mimeapps.list` path for `apps show/set/reset`
+  (default `${XDG_CONFIG_HOME:-$HOME/.config}/mimeapps.list`).
 - `--overwrite`: bypass the external-change check before writing. Validation,
   backup rotation, atomic replace, and permission checks still run.
 
@@ -100,11 +104,17 @@ Reads the config and prints managed values:
 | `stasis` | Always pretty JSON | Same JSON |
 | `raffi` | Always pretty JSON | Same JSON |
 
-- `veila` and `stasis` run their standalone validator first; an invalid report
-  is printed and exits `1` without printing values.
-- Parse/read failures exit `1` or `2` with diagnostics on stderr.
+- `veila` and `stasis` run their standalone validator first; validator exit `0`
+  proceeds, exit `1` prints the invalid report and exits `1` without printing
+  values, and exit `2` or any other non-zero/signal status prints the report
+  followed by a runtime error and exits `2`.
+- Parse/schema failures while printing values exit `1`. Unreadable files
+  (permissions, broken symlinks, oversized, non-UTF-8), missing validator
+  binaries, and validator runtime/I/O failures exit `2` with diagnostics on
+  stderr.
 - Missing values use the component model defaults where the parser permits an
-  empty/missing file.
+  empty/missing file; a missing file that a strict parser rejects exits `1`,
+  while `validate` without `--data` exits `2` for a missing file.
 
 ## validate
 
@@ -118,6 +128,8 @@ instead of reading the file.
 - Requires the component feature flag and its binaries/validator.
 - `--data` does not write anything. It is useful with `--config PATH` to
   provide the include base directory for Niri/Veila drafts.
+- Without `--data`, a missing config file exits `2` with a clear error before
+  running any validator.
 - Validation backends:
   - Ashell: `ashell-validate` subprocess.
   - Niri: installed `niri validate -c` (draft written to a private temp file;
@@ -126,9 +138,13 @@ instead of reading the file.
     config path.
   - Stasis: `stasis-validate` subprocess.
   - greetd, ReGreet, Raffi: strict built-in parsers.
-- Prints validator output passthrough. Exit `0` valid, `1` invalid, `2`
-  missing binaries/tools or runtime error. Validation reports cap each
-  errors/warnings list at 200 entries plus a truncation marker.
+- Prints validator output passthrough. Validator exit `0` is valid (dsctl exit
+  `0`), exit `1` is rejection (dsctl exit `1`), and exit `2` or any other
+  non-zero/signal status is a runtime/usage/I/O error (dsctl exit `2`, report
+  printed before the error message). Missing binaries/tools, missing config
+  files, or read/base-path failures also exit `2`; strict built-in parser
+  rejection exits `1`. Validation reports cap each errors/warnings list at 200
+  entries plus a truncation marker.
 
 Examples:
 
@@ -216,13 +232,21 @@ Behavior details:
 
 - `add`: parses `--data` per kind; for keyed kinds `--key` fills a missing
   identity in `--data` and must match any identity already present in
-  `--data`. Duplicate identities are rejected. String-list kinds accept either
-  `--data '"value"'` or `--key value`. Stasis profile `add` without data
-  defaults to `{"mode":"overlay"}`.
+  `--data`. For `window-rules`, `--key` matches `app_id` or `title` and fills
+  `app_id` only when neither identity field is present. Duplicate identities
+  are rejected. String-list kinds accept either `--data '"value"'` or
+  `--key value`. Stasis profile `add` without data defaults to
+  `{"mode":"overlay"}`.
+- Rule-exclude `add`/`update` reject duplicate exclude identities using the
+  same normalized match fields (`app_id`/`title`/`namespace` and boolean match
+  flags).
 - `update`: selects by `--key` or `--index` (index required for index-based
   kinds). Object items merge the JSON patch; `--clear KEY` removes top-level
   keys. String-list items replace the selected value. Ashell `custom-modules`
-  and rule-exclude items merge fields; merges are revalidated.
+  and rule-exclude items merge fields; merges are revalidated. For mixed
+  string/object lists (`system-info-indicators`, `appearance-workspace-colors`,
+  `appearance-special-workspace-colors`), `--clear` is accepted when the
+  selected entry is an object and rejected with exit `2` for a string entry.
 - `delete`: removes selected item; Niri list kinds may remove the containing
   block when the last entry is deleted (e.g. `binds {}`). Deleting tokens from
   `output-modeline` is rejected because the modeline has a fixed 11-argument
@@ -237,7 +261,8 @@ Behavior details:
 - `--profile` is only valid for Stasis profile-scoped lists and ac/battery/
   default action blocks.
 - `--clear` is valid only with `update`, and only for object items (not
-  string lists, number lists, environment maps, or profiles).
+  string lists, number lists, environment maps, or profiles). In mixed
+  string/object lists it applies only when the selected item is an object.
 
 See [items.md](items.md) for every kind, alias, identity rule, and payload
 shape.
@@ -275,7 +300,8 @@ dsctl apply greetd --data '{"terminal":{"vt":1},"default_session":{"command":"ag
 ```
 
 Exit codes: `0` applied, `1` validation rejected (no write), `2` runtime or
-availability error.
+availability error. A validator exit `2` or other non-zero/signal status is a
+runtime error (exit `2`) with its report printed before the error message.
 
 ## reset
 
@@ -290,9 +316,11 @@ For any other component, exits `2` with
 
 ## apps
 
-Default applications editor backed by `${XDG_CONFIG_HOME:-$HOME/.config}/mimeapps.list`.
-Requires `features.applications: true`, `features.niri: true`, and `niri` on
-`PATH`.
+Default applications editor backed by
+`${XDG_CONFIG_HOME:-$HOME/.config}/mimeapps.list`, overridden globally by
+`--mimeapps-config PATH` or `DESKTOP_SETTINGS_MIMEAPPS_CONFIG`. `apps show`,
+`apps set`, and `apps reset` honor the override. Requires
+`features.applications: true`, `features.niri: true`, and `niri` on `PATH`.
 
 ### apps list
 
@@ -440,8 +468,10 @@ resolved `HOME`/`XDG_CONFIG_HOME` roots and are read-only.
   `server_side`.
 - `button_layout.left` and `button_layout.right` list standard GTK
   `gtk-decoration-layout` button names (`minimize`, `maximize`, `close`) read
-  from `gtk-3.0/settings.ini` then `gtk-4.0/settings.ini`; missing or invalid
-  layouts fall back to right-side `minimize`, `maximize`, `close`.
+  from `gtk-3.0/settings.ini` then `gtk-4.0/settings.ini`. If both are missing
+  or invalid, they fall back to KDE `kdeglobals` `[WM]`
+  `ButtonsOnLeft`/`ButtonsOnRight` (`I` = minimize, `A` = maximize,
+  `X` = close), then to right-side `minimize`, `maximize`, `close`.
 - `cosmic_theme` reports `available: true` plus the normalized palette read
   from the generated COSMIC theme files (`CosmicTheme.Mode/v1/is_dark`,
   `CosmicTheme.{Dark,Light}/v2/{background,accent,success,warning,destructive,corner_radii}`);
@@ -454,7 +484,8 @@ dsctl theming status [--config PATH] [--json]
 ```
 
 Reports availability, source, current minimize setting read from GTK/KDE
-state, every target row (`available` plus detail), and effective
+state (GTK3, then GTK4, then KDE `kdeglobals` fallback), every target row
+(`available` plus detail), and effective
 `system_appearance`. Missing Ashell config is reported `available: false`
 with exit `0`; invalid Home/XDG roots exit `2`.
 

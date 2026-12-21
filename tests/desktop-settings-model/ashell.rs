@@ -16,6 +16,17 @@ fn parsed() -> AshellConfig {
     AshellConfig::parse(FULL).expect("parse fixture")
 }
 
+fn rename_second_module_and_swap(source: &str) -> (AshellValues, String) {
+    let config = AshellConfig::parse(source).expect("parse rename modules");
+    let mut values = config.values().clone();
+    let modules = values.custom_modules.as_mut().expect("modules");
+    modules[1].name = Some("c".to_owned());
+    modules[1].command = Some("run-c".to_owned());
+    modules.swap(0, 1);
+    let rendered = apply(&config, &values).expect("rename and reorder modules");
+    (values, rendered)
+}
+
 fn validator() -> PathBuf {
     let executable = std::env::current_exe().expect("test executable path");
     let profile = executable
@@ -595,6 +606,27 @@ fn inline_array_of_tables_edit_preserves_unknown_keys_comments_and_formatting() 
 }
 
 #[test]
+fn inline_array_rename_reorder_preserves_old_entry_unknown_keys() {
+    let source = "# keep inline module comment\nCustomModule = [{ name = \"a\", command = \"run-a\", custom_a = 1 }, { name = \"b\", command = \"run-b\", custom_b = 2 }] # keep inline note\n";
+    let (values, rendered) = rename_second_module_and_swap(source);
+    for marker in [
+        "name = \"c\"",
+        "name = \"a\"",
+        "run-c",
+        "custom_a = 1",
+        "custom_b = 2",
+        "# keep inline module comment",
+        "# keep inline note",
+    ] {
+        assert!(rendered.contains(marker), "missing {marker}:\n{rendered}");
+    }
+    assert!(rendered.contains("CustomModule = ["), "{rendered}");
+    assert!(!rendered.contains("[[CustomModule]]"), "{rendered}");
+    let reparsed = AshellConfig::parse(&rendered).expect("reparse renamed inline modules");
+    assert_eq!(reparsed.values().custom_modules, values.custom_modules);
+}
+
+#[test]
 fn array_of_tables_rename_preserves_entry_comments_and_unknown_keys() {
     let source = r#"# head
 [[CustomModule]]
@@ -615,5 +647,47 @@ custom = 1
     assert!(rendered.contains("custom = 1"), "{rendered}");
     assert!(rendered.contains("command = \"updated\""), "{rendered}");
     let reparsed = AshellConfig::parse(&rendered).expect("reparse renamed module");
+    assert_eq!(reparsed.values().custom_modules, values.custom_modules);
+}
+
+#[test]
+fn array_of_tables_rename_reorder_preserves_old_entry_comments_and_unknown_keys() {
+    let source = r#"# head
+[[CustomModule]]
+# keep a comment
+name = "a"
+command = "run-a"
+custom_a = 1
+
+[[CustomModule]]
+# keep b comment
+name = "b"
+command = "run-b"
+custom_b = 2
+"#;
+    let (values, rendered) = rename_second_module_and_swap(source);
+    for marker in [
+        "# keep a comment",
+        "# keep b comment",
+        "name = \"c\"",
+        "name = \"a\"",
+        "command = \"run-c\"",
+        "command = \"run-a\"",
+        "custom_a = 1",
+        "custom_b = 2",
+    ] {
+        assert!(rendered.contains(marker), "missing {marker}:\n{rendered}");
+    }
+    assert!(!rendered.contains("name = \"b\""), "{rendered}");
+    assert!(!rendered.contains("run-b"), "{rendered}");
+    let b_comment = rendered.find("# keep b comment").expect("b comment");
+    let c_name = rendered.find("name = \"c\"").expect("c name");
+    let a_comment = rendered.find("# keep a comment").expect("a comment");
+    let a_name = rendered.find("name = \"a\"").expect("a name");
+    assert!(
+        b_comment < c_name && c_name < a_comment && a_comment < a_name,
+        "{rendered}"
+    );
+    let reparsed = AshellConfig::parse(&rendered).expect("reparse rename reorder modules");
     assert_eq!(reparsed.values().custom_modules, values.custom_modules);
 }

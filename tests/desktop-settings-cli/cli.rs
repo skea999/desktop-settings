@@ -33,12 +33,36 @@ fn isolated_command(program: &str) -> Command {
         "VEILA_ASSET_DIR",
         "WEZTERM_CONFIG_FILE",
         "DESKTOP_SETTINGS_LANG",
+        "DESKTOP_SETTINGS_MIMEAPPS_CONFIG",
+        "PKEXEC_UID",
         "LC_ALL",
         "LC_MESSAGES",
         "LANG",
     ] {
         command.env_remove(variable);
     }
+    command
+}
+
+fn isolated_settings_file() -> PathBuf {
+    use std::sync::OnceLock;
+
+    static PATH: OnceLock<PathBuf> = OnceLock::new();
+    PATH.get_or_init(|| {
+        let directory = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-settings");
+        fs::create_dir_all(&directory).expect("create cli settings dir");
+        let path = directory.join(format!("isolated-missing-{}.yaml", std::process::id()));
+        let _ = fs::remove_file(&path);
+        path
+    })
+    .clone()
+}
+
+fn dsctl_command() -> Command {
+    let mut command = isolated_command(env!("CARGO_BIN_EXE_dsctl"));
+    command
+        .arg("--settings-config")
+        .arg(isolated_settings_file());
     command
 }
 
@@ -49,7 +73,7 @@ fn run(args: &[&str]) -> Output {
 }
 
 fn run_with_home(args: &[&str], home: &std::path::Path) -> Output {
-    isolated_command(env!("CARGO_BIN_EXE_dsctl"))
+    dsctl_command()
         .args(args)
         .env("PATH", fake_bin())
         .env("HOME", home)
@@ -248,7 +272,7 @@ fn validate_ashell_exits_one_for_rejection() {
 fn validate_ashell_without_a_validator_exits_two() {
     let config = fixture("ashell-validate/fixtures/ashell-full.toml");
     let home = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-home");
-    let output = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+    let output = dsctl_command()
         .args(["validate", "ashell", "--config", config.to_str().unwrap()])
         .env("PATH", empty_bin())
         .env("HOME", &home)
@@ -510,7 +534,7 @@ fn stored_preference_changes_detect_language() {
     let set = run_with_home(&["preferences", "--lang", "it-IT"], &home);
     assert!(set.status.success());
 
-    let detect = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+    let detect = dsctl_command()
         .args(["detect"])
         .env("PATH", fake_bin())
         .env("HOME", &home)
@@ -525,7 +549,7 @@ fn stored_preference_changes_detect_language() {
 #[test]
 fn explicit_config_path_does_not_require_home_or_xdg() {
     let ashell = temp_config("explicit-config-ashell", b"position = \"Top\"\n");
-    let output = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+    let output = dsctl_command()
         .args(["show", "ashell", "--config", ashell.to_str().unwrap()])
         .env("PATH", fake_bin())
         .env_remove("HOME")
@@ -538,7 +562,7 @@ fn explicit_config_path_does_not_require_home_or_xdg() {
     assert!(output.status.success(), "{}", stderr(&output));
     assert!(stdout(&output).contains("position = \"Top\""));
 
-    let output = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+    let output = dsctl_command()
         .args([
             "set",
             "ashell",
@@ -565,7 +589,7 @@ fn explicit_config_path_does_not_require_home_or_xdg() {
     );
 
     let niri = temp_config("explicit-config-niri", b"layout {\n    gaps 8\n}\n");
-    let output = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+    let output = dsctl_command()
         .args(["validate", "niri", "--config", niri.to_str().unwrap()])
         .env("PATH", fake_bin())
         .env_remove("HOME")
@@ -863,7 +887,7 @@ fn about_ignores_failed_or_hanging_niri_version_commands() {
     fs::create_dir_all(&home).expect("create home");
 
     let run_about = |bin: &Path| {
-        Command::new(env!("CARGO_BIN_EXE_dsctl"))
+        dsctl_command()
             .arg("about")
             .env("PATH", bin)
             .env("HOME", &home)
@@ -965,7 +989,7 @@ fn about_does_not_probe_niri_when_the_niri_feature_is_disabled() {
 #[test]
 fn lc_all_precedence_and_explicit_language() {
     let home = prefs_home("cli-lc-all");
-    let output = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+    let output = dsctl_command()
         .args(["detect"])
         .env("PATH", fake_bin())
         .env("HOME", &home)
@@ -978,7 +1002,7 @@ fn lc_all_precedence_and_explicit_language() {
     assert!(output.status.success(), "{}", stderr(&output));
     assert!(stdout(&output).contains("disponibile"));
 
-    let explicit = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+    let explicit = dsctl_command()
         .args(["--lang", "en-US", "detect"])
         .env("PATH", fake_bin())
         .env("HOME", &home)
@@ -1030,7 +1054,7 @@ fn apps_write_rejects_an_oversized_mimeapps_file() {
 #[test]
 fn desktop_settings_lang_env_is_honored() {
     let home = prefs_home("cli-env-lang");
-    let output = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+    let output = dsctl_command()
         .args(["detect"])
         .env("PATH", fake_bin())
         .env("HOME", &home)
@@ -2322,6 +2346,35 @@ fn item_ashell_system_indicators_and_colors() {
         &indicators,
     );
     assert!(updated.status.success(), "{}", stderr(&updated));
+    let before_clear = fs::read(&indicators).expect("read indicators before clear");
+    let string_clear = run_item(
+        "ashell",
+        "system-info-indicators",
+        "update",
+        &["--key", "Cpu", "--clear", "Name"],
+        &indicators,
+    );
+    assert_eq!(string_clear.status.code(), Some(2));
+    assert!(
+        stderr(&string_clear).contains("requires an object item"),
+        "{}",
+        stderr(&string_clear)
+    );
+    assert_eq!(
+        fs::read(&indicators).expect("read indicators after failed clear"),
+        before_clear
+    );
+    let cleared = run_item(
+        "ashell",
+        "system-info-indicators",
+        "update",
+        &["--key", "/home", "--clear", "Name"],
+        &indicators,
+    );
+    assert!(cleared.status.success(), "{}", stderr(&cleared));
+    let rendered = fs::read_to_string(&indicators).expect("read cleared indicators");
+    assert!(rendered.contains("/home"), "{rendered}");
+    assert!(!rendered.contains("Name"), "{rendered}");
     let invalid_update = run_item(
         "ashell",
         "system-info-indicators",
@@ -2399,6 +2452,39 @@ fn item_ashell_system_indicators_and_colors() {
             &path,
         );
         assert!(updated.status.success(), "{kind}: {}", stderr(&updated));
+        let before_clear = fs::read(&path).expect("read colors before clear");
+        let string_clear = run_item(
+            "ashell",
+            kind,
+            "update",
+            &["--key", "#333333", "--clear", "text"],
+            &path,
+        );
+        assert_eq!(string_clear.status.code(), Some(2), "{kind}");
+        assert!(
+            stderr(&string_clear).contains("requires an object item"),
+            "{kind}: {}",
+            stderr(&string_clear)
+        );
+        assert_eq!(
+            fs::read(&path).expect("read colors after failed clear"),
+            before_clear,
+            "{kind}"
+        );
+        let cleared = run_item(
+            "ashell",
+            kind,
+            "update",
+            &["--key", "#222222", "--clear", "text"],
+            &path,
+        );
+        assert!(cleared.status.success(), "{kind}: {}", stderr(&cleared));
+        assert!(
+            !fs::read_to_string(&path)
+                .expect("read cleared colors")
+                .contains("text"),
+            "{kind}"
+        );
         let moved = run_item(
             "ashell",
             kind,
@@ -2705,12 +2791,12 @@ fn hidden_privileged_apply_helper_requires_a_valid_caller_uid() {
         "--proposed",
         path.to_str().unwrap(),
     ];
-    let missing = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+    let missing = dsctl_command()
         .args(args)
         .env_remove("PKEXEC_UID")
         .output()
         .expect("run dsctl");
-    let invalid = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+    let invalid = dsctl_command()
         .args(args)
         .env("PKEXEC_UID", "not-a-uid")
         .output()
@@ -2722,7 +2808,7 @@ fn hidden_privileged_apply_helper_requires_a_valid_caller_uid() {
     };
     #[cfg(not(unix))]
     let uid = "0".to_owned();
-    let outside = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+    let outside = dsctl_command()
         .args(args)
         .env("PKEXEC_UID", uid)
         .output()
@@ -2853,7 +2939,7 @@ fn apps_show_falls_back_to_system_associations() {
     .expect("write system mimeapps");
     std::fs::create_dir_all(&home).expect("create home");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+    let output = dsctl_command()
         .args(["apps", "show", "--role", "browser"])
         .env("PATH", fake_bin())
         .env("HOME", &home)
@@ -2914,7 +3000,7 @@ fn awww_session_sets_wallpaper_logs_marker_and_keeps_niri_config() {
     fs::write(&niri, "spawn-at-startup \"awww\" \"img\" \"/keep.jpg\"\n")
         .expect("write niri sentinel");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+    let output = dsctl_command()
         .args(["awww-session", "--image", image.to_str().unwrap()])
         .env("PATH", &bin)
         .env("HOME", &home)
@@ -2946,7 +3032,7 @@ fn awww_session_sets_wallpaper_logs_marker_and_keeps_niri_config() {
 
     let json_home = awww_session_home("json");
     let (json_image, json_log) = awww_session_image("json");
-    let json = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+    let json = dsctl_command()
         .args([
             "awww-session",
             "--image",
@@ -2989,7 +3075,7 @@ fn awww_session_surfaces_marker_failure_and_rejects_degenerate_home() {
     let outside = home.join("outside");
     fs::create_dir_all(&outside).expect("create outside dir");
     symlink(&outside, home.join(".config/wayle")).expect("create wayle symlink");
-    let output = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+    let output = dsctl_command()
         .args(["awww-session", "--image", image.to_str().unwrap()])
         .env("PATH", &bin)
         .env("HOME", &home)
@@ -3015,7 +3101,7 @@ fn awww_session_surfaces_marker_failure_and_rejects_degenerate_home() {
 
     let degenerate = awww_session_home("degenerate-home");
     let (image2, log2) = awww_session_image("degenerate-home");
-    let output = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+    let output = dsctl_command()
         .args(["awww-session", "--image", image2.to_str().unwrap()])
         .env("PATH", &bin)
         .env("HOME", "/./")
@@ -3037,7 +3123,7 @@ fn awww_session_rejects_missing_invalid_and_runtime_error() {
     let home = awww_session_home("errors");
     let bin = awww_only_bin("errors");
     let base = |args: &[&str]| {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_dsctl"));
+        let mut command = dsctl_command();
         command
             .args(args)
             .env("PATH", &bin)
@@ -3105,7 +3191,7 @@ fn awww_session_rejects_missing_invalid_and_runtime_error() {
         .join(format!("missing-{}", std::process::id()));
     let _ = fs::remove_dir_all(&empty_bin);
     fs::create_dir_all(&empty_bin).expect("create empty bin");
-    let absent = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+    let absent = dsctl_command()
         .args(["awww-session", "--image", image.to_str().unwrap()])
         .env("PATH", &empty_bin)
         .env("HOME", &home)
@@ -3142,7 +3228,7 @@ fn legacy_awww_refuses_without_opt_in() {
         ],
         vec!["awww", "--remove", "--config", niri.to_str().unwrap()],
     ] {
-        let output = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+        let output = dsctl_command()
             .args(&args)
             .env("PATH", fake_bin())
             .env("HOME", &home)
@@ -3158,7 +3244,7 @@ fn legacy_awww_refuses_without_opt_in() {
         assert!(message.contains("legacy_awww"), "{message}");
         assert!(message.contains("disabled"), "{message}");
         assert!(
-            message.contains("/etc/desktop-settings/config.yaml"),
+            message.contains(&isolated_settings_file().display().to_string()),
             "{message}"
         );
     }
@@ -3196,7 +3282,7 @@ fn awww_set_changes_the_wallpaper_and_startup_entry() {
     let home = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-home");
     fs::create_dir_all(&home).expect("create home");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+    let output = isolated_command(env!("CARGO_BIN_EXE_dsctl"))
         .arg("--settings-config")
         .arg(legacy_settings_file())
         .args([
@@ -3244,7 +3330,7 @@ fn awww_canonicalizes_a_leading_hyphen_filename() {
     let log = image_dir.join("awww.log");
     std::fs::create_dir_all(image_dir.join("home")).expect("create home");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+    let output = isolated_command(env!("CARGO_BIN_EXE_dsctl"))
         .current_dir(&image_dir)
         .arg("--settings-config")
         .arg(legacy_settings_file())
@@ -3320,7 +3406,7 @@ fn awww_updates_runtime_when_image_is_already_in_niri_config() {
     let niri = temp_config("awww-recorded", source.as_bytes());
     let home = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-home");
     fs::create_dir_all(&home).expect("create home");
-    let output = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+    let output = isolated_command(env!("CARGO_BIN_EXE_dsctl"))
         .arg("--settings-config")
         .arg(legacy_settings_file())
         .args([
@@ -3355,7 +3441,7 @@ fn awww_runtime_failure_reports_saved_configuration() {
     let niri = temp_config("awww-runtime-fail", b"layout {\n}\n");
     let home = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-home");
     fs::create_dir_all(&home).expect("create home");
-    let output = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+    let output = isolated_command(env!("CARGO_BIN_EXE_dsctl"))
         .arg("--settings-config")
         .arg(legacy_settings_file())
         .args([
@@ -3391,7 +3477,7 @@ fn awww_validation_failure_aborts_before_runtime() {
     let niri = temp_config("awww-validation-fail", source);
     let home = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-home");
     fs::create_dir_all(&home).expect("create home");
-    let output = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+    let output = isolated_command(env!("CARGO_BIN_EXE_dsctl"))
         .arg("--settings-config")
         .arg(legacy_settings_file())
         .args([
@@ -3445,7 +3531,7 @@ fn awww_external_change_aborts_before_runtime() {
     let home = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-home");
     fs::create_dir_all(&home).expect("create home");
     let path = format!("{}:{}", bin.display(), fake_bin().display());
-    let output = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+    let output = isolated_command(env!("CARGO_BIN_EXE_dsctl"))
         .arg("--settings-config")
         .arg(legacy_settings_file())
         .args([
@@ -8543,7 +8629,7 @@ fn theming_case(name: &str) -> (PathBuf, PathBuf) {
 }
 
 fn run_theming(args: &[&str], home: &std::path::Path) -> Output {
-    isolated_command(env!("CARGO_BIN_EXE_dsctl"))
+    dsctl_command()
         .args(args)
         .env("PATH", fake_bin())
         .env("HOME", home)
@@ -8596,7 +8682,7 @@ fn xdg_roots_outside_home_receive_cli_theming_writes() {
     fs::write(config_home.join("VSCodium/User/settings.json"), "{}\n")
         .expect("write vscodium settings");
 
-    let output = isolated_command(env!("CARGO_BIN_EXE_dsctl"))
+    let output = dsctl_command()
         .args([
             "theming",
             "apply",
@@ -9014,7 +9100,7 @@ fn theming_wezterm_config_file_env_is_preserved() {
     let (home, config) = theming_case("wezterm-env");
     let custom = home.join("my-wezterm.lua");
     fs::write(&custom, "return {}\n").expect("write custom wezterm config");
-    let output = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+    let output = dsctl_command()
         .args([
             "theming",
             "apply",
@@ -9074,7 +9160,7 @@ fn show_and_theming_fail_closed_without_component_or_validator() {
         vec!["theming", "apply", "--config", config.to_str().unwrap()],
         vec!["show", "ashell", "--config", config.to_str().unwrap()],
     ] {
-        let output = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+        let output = dsctl_command()
             .args(&args)
             .env("PATH", &partial)
             .env("HOME", &home)
@@ -9099,7 +9185,7 @@ fn show_and_theming_fail_closed_without_component_or_validator() {
         );
     }
 
-    let missing_niri = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+    let missing_niri = dsctl_command()
         .args([
             "show",
             "niri",
@@ -9126,7 +9212,7 @@ fn show_and_theming_fail_closed_without_component_or_validator() {
     let veila = partial_veila.join("veila");
     fs::copy(fake_bin().join("veila"), &veila).expect("copy fake veila");
     fs::set_permissions(&veila, fs::Permissions::from_mode(0o755)).expect("chmod veila");
-    let show_veila = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+    let show_veila = dsctl_command()
         .args([
             "show",
             "veila",
@@ -9153,7 +9239,7 @@ fn show_and_theming_fail_closed_without_component_or_validator() {
     let stasis = partial_stasis.join("stasis");
     fs::copy(fake_bin().join("stasis"), &stasis).expect("copy fake stasis");
     fs::set_permissions(&stasis, fs::Permissions::from_mode(0o755)).expect("chmod stasis");
-    let show_stasis = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+    let show_stasis = dsctl_command()
         .args([
             "show",
             "stasis",
@@ -9198,7 +9284,7 @@ fn show_item_and_theming_fail_closed_when_component_is_missing_with_validator_pr
         directory
     };
     let run_path = |args: &[&str], path: &Path| -> Output {
-        isolated_command(env!("CARGO_BIN_EXE_dsctl"))
+        dsctl_command()
             .args(args)
             .env("PATH", path)
             .env("HOME", &home)
@@ -9332,7 +9418,7 @@ fn mutating_and_validation_commands_fail_closed_without_component_or_validator()
         directory
     };
     let run_path = |args: &[&str], path: &Path| -> Output {
-        Command::new(env!("CARGO_BIN_EXE_dsctl"))
+        dsctl_command()
             .args(args)
             .env("PATH", path)
             .env("HOME", &home)
@@ -9780,7 +9866,7 @@ fn theming_commands_expose_cli_gui_parity_and_reject_root_home() {
         .join("theming-root-home")
         .join(std::process::id().to_string());
     fs::create_dir_all(&home).expect("create root-home config dir");
-    let output = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+    let output = dsctl_command()
         .args(["theming", "status", "--json"])
         .env("PATH", fake_bin())
         .env("HOME", "/")
@@ -9924,7 +10010,7 @@ fn built_validator(name: &str) -> PathBuf {
 fn run_with_path(args: &[&str], path: &str) -> Output {
     let home = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-real-validator-home");
     fs::create_dir_all(&home).expect("create home");
-    isolated_command(env!("CARGO_BIN_EXE_dsctl"))
+    dsctl_command()
         .args(args)
         .env("PATH", path)
         .env("HOME", &home)
@@ -9981,7 +10067,7 @@ fn validate_veila_and_stasis_without_validators_exit_two() {
     let stasis = fixture("stasis-validate/fixtures/valid-minimal.rune");
     let home = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-home");
     for (component, path) in [("veila", veila), ("stasis", stasis)] {
-        let output = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+        let output = dsctl_command()
             .args(["validate", component, "--config", path.to_str().unwrap()])
             .env("PATH", empty_bin())
             .env("HOME", &home)
@@ -9990,7 +10076,7 @@ fn validate_veila_and_stasis_without_validators_exit_two() {
             .expect("run dsctl");
         assert_eq!(output.status.code(), Some(2), "{component}");
         assert!(stderr(&output).contains("not found"), "{component}");
-        let shown = Command::new(env!("CARGO_BIN_EXE_dsctl"))
+        let shown = dsctl_command()
             .args(["show", component, "--config", path.to_str().unwrap()])
             .env("PATH", empty_bin())
             .env("HOME", &home)
@@ -10411,20 +10497,19 @@ fn documented_set_examples_execute() {
     let mut executed = 0;
     for doc in docs {
         let text = fs::read_to_string(&doc).expect("read doc");
-        for (line_index, line) in text.lines().enumerate() {
-            let trimmed = line.trim();
-            let Some(rest) = trimmed.strip_prefix("dsctl set ") else {
+        for (line_number, command) in fenced_bash_commands(&text) {
+            let Some(rest) = command.strip_prefix("dsctl set ") else {
                 continue;
             };
-            if trimmed.contains('<') {
+            if command.contains('<') {
                 continue;
             }
             let words = split_doc_shell_words(rest);
             assert!(
                 words.len() >= 5,
-                "{}:{}: {trimmed}",
+                "{}:{}: {command}",
                 doc.display(),
-                line_index + 1
+                line_number
             );
             let component = words[0].as_str();
             let baseline: &[u8] = match component {
@@ -10435,7 +10520,11 @@ fn documented_set_examples_execute() {
                     &b"default:\n  monitor_games true\n\n  startup:\n    timeout 0\n    command \"true\"\n  end\nend\n"[..]
                 }
                 "raffi" => &b"version: 1\ngeneral:\n  theme: dark\n"[..],
-                other => panic!("unexpected component {other} in {}:{}", doc.display(), line_index + 1),
+                other => panic!(
+                    "unexpected component {other} in {}:{}",
+                    doc.display(),
+                    line_number
+                ),
             };
             let path = temp_config(&format!("documented-set-{executed}"), baseline);
             let config = path.to_str().unwrap();
@@ -10448,8 +10537,8 @@ fn documented_set_examples_execute() {
                 output.status.success(),
                 "{}:{} `{}`: {}",
                 doc.display(),
-                line_index + 1,
-                trimmed,
+                line_number,
+                command,
                 stderr(&output)
             );
             executed += 1;
@@ -10538,8 +10627,7 @@ fn documented_item_keyed_move_and_add_without_identity() {
     assert!(moved.status.success(), "{}", stderr(&moved));
 }
 
-fn write_cli_cosmic_appearance(home: &Path, decoration: Option<&str>, layout: &str) {
-    let config = home.join(".config");
+fn write_cli_cosmic_appearance_at(config: &Path, decoration: Option<&str>, layout: &str) {
     let write = |relative: &str, contents: &str| {
         let path = config.join(relative);
         fs::create_dir_all(path.parent().expect("cosmic parent")).expect("create cosmic dir");
@@ -10580,6 +10668,10 @@ fn write_cli_cosmic_appearance(home: &Path, decoration: Option<&str>, layout: &s
             &format!("{decoration}\n"),
         );
     }
+}
+
+fn write_cli_cosmic_appearance(home: &Path, decoration: Option<&str>, layout: &str) {
+    write_cli_cosmic_appearance_at(&home.join(".config"), decoration, layout);
 }
 
 #[test]
@@ -10736,5 +10828,832 @@ fn theming_apply_does_not_generate_or_modify_decoration_preference() {
             .join(".config/cosmic/com.system76.CosmicComp/v1/decoration_preference")
             .exists(),
         "theming apply must not generate decoration_preference"
+    );
+}
+
+#[test]
+fn validate_missing_config_file_exits_two_for_all_components() {
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("cli-missing-validate")
+        .join(std::process::id().to_string());
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).expect("create missing validate dir");
+
+    for component in [
+        "ashell", "niri", "greetd", "regreet", "veila", "stasis", "raffi",
+    ] {
+        let path = root.join(format!("{component}.missing"));
+        let _ = fs::remove_file(&path);
+        let path_text = path.to_str().expect("missing path UTF-8");
+        let output = run(&["validate", component, "--config", path_text]);
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "{component}: {}",
+            stderr(&output)
+        );
+        let message = stderr(&output);
+        assert!(message.contains("does not exist"), "{component}: {message}");
+        assert!(message.contains(path_text), "{component}: {message}");
+        assert!(
+            stdout(&output).trim().is_empty(),
+            "{component} ran validator for missing file: {}",
+            stdout(&output)
+        );
+    }
+}
+
+#[cfg(unix)]
+fn runtime_failing_validator_bin(name: &str, component: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("cli-runtime-validator")
+        .join(format!("{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&directory);
+    fs::create_dir_all(&directory).expect("create runtime validator bin");
+    let binary = directory.join(component);
+    fs::copy(fake_bin().join(component), &binary).expect("copy fake component binary");
+    fs::set_permissions(&binary, fs::Permissions::from_mode(0o755)).expect("chmod component");
+    let validator_name = format!("{component}-validate");
+    let validator = directory.join(&validator_name);
+    fs::write(
+        &validator,
+        format!("#!/bin/sh\nprintf 'fake {validator_name} runtime failure\\n' >&2\nexit 2\n"),
+    )
+    .expect("write runtime failing validator");
+    fs::set_permissions(&validator, fs::Permissions::from_mode(0o755))
+        .expect("chmod failing validator");
+    directory
+}
+
+#[cfg(unix)]
+#[test]
+fn validator_runtime_exit_two_is_runtime_error_across_show_validate_apply() {
+    for (component, fixture_path) in [
+        (
+            "veila",
+            fixture("veila-validate/fixtures/valid-minimal.toml"),
+        ),
+        (
+            "stasis",
+            fixture("stasis-validate/fixtures/valid-minimal.rune"),
+        ),
+    ] {
+        let bin = runtime_failing_validator_bin(component, component);
+        let contents = fs::read(&fixture_path).expect("read validator fixture");
+        let config = temp_config(&format!("runtime-{component}"), &contents);
+        let original = fs::read(&config).expect("read config before runtime error");
+        let config_arg = config.to_str().expect("config path UTF-8");
+        let path_env = bin.to_str().expect("bin path UTF-8");
+
+        let validate = run_with_path(&["validate", component, "--config", config_arg], path_env);
+        assert_eq!(
+            validate.status.code(),
+            Some(2),
+            "{component} validate: {}",
+            stderr(&validate)
+        );
+        assert!(
+            stderr(&validate).contains("runtime failure"),
+            "{component} validate report: {}",
+            stderr(&validate)
+        );
+        assert!(
+            stderr(&validate).contains("validator exited with status 2"),
+            "{component} validate error: {}",
+            stderr(&validate)
+        );
+
+        let show = run_with_path(&["show", component, "--config", config_arg], path_env);
+        assert_eq!(
+            show.status.code(),
+            Some(2),
+            "{component} show: {}",
+            stderr(&show)
+        );
+        assert!(
+            stderr(&show).contains("runtime failure"),
+            "{component} show report: {}",
+            stderr(&show)
+        );
+        assert!(
+            stderr(&show).contains("validator exited with status 2"),
+            "{component} show error: {}",
+            stderr(&show)
+        );
+
+        let apply = run_with_path(
+            &["apply", component, "--data", "{}", "--config", config_arg],
+            path_env,
+        );
+        assert_eq!(
+            apply.status.code(),
+            Some(2),
+            "{component} apply: {}",
+            stderr(&apply)
+        );
+        assert!(
+            stderr(&apply).contains("runtime failure"),
+            "{component} apply report: {}",
+            stderr(&apply)
+        );
+        assert!(
+            stderr(&apply).contains("validator exited with status 2"),
+            "{component} apply error: {}",
+            stderr(&apply)
+        );
+        assert_eq!(
+            fs::read(&config).expect("read config after runtime error"),
+            original,
+            "{component} wrote config after validator runtime error"
+        );
+    }
+}
+
+#[test]
+fn niri_window_rule_key_matches_app_id_or_title_and_add_preserves_title_identity() {
+    use desktop_settings_model::niri::NiriConfig;
+
+    let path = temp_config("niri-window-rule-key-title", b"layout {\n    gaps 8\n}\n");
+    let add_title = run_item(
+        "niri",
+        "window-rules",
+        "add",
+        &[
+            "--key",
+            "Gmail",
+            "--data",
+            "{\"title\":\"Gmail\",\"open_floating\":true}",
+        ],
+        &path,
+    );
+    assert!(add_title.status.success(), "{}", stderr(&add_title));
+    let config = NiriConfig::parse(fs::read_to_string(&path).expect("read window rule"))
+        .expect("parse window rule");
+    let title_rule = config
+        .values()
+        .window_rules
+        .iter()
+        .find(|rule| rule.title.as_deref() == Some("Gmail"))
+        .expect("title rule");
+    assert_eq!(title_rule.app_id, None);
+    assert_eq!(title_rule.open_floating, Some(true));
+
+    let add_app = run_item(
+        "niri",
+        "window-rules",
+        "add",
+        &[
+            "--key",
+            "firefox",
+            "--data",
+            "{\"app_id\":\"firefox\",\"title\":\"Browser\",\"open_floating\":false}",
+        ],
+        &path,
+    );
+    assert!(add_app.status.success(), "{}", stderr(&add_app));
+    let config = NiriConfig::parse(fs::read_to_string(&path).expect("read app rule"))
+        .expect("parse app rule");
+    let app_rule = config
+        .values()
+        .window_rules
+        .iter()
+        .find(|rule| rule.app_id.as_deref() == Some("firefox"))
+        .expect("app-id rule");
+    assert_eq!(app_rule.title.as_deref(), Some("Browser"));
+
+    let update_title = run_item(
+        "niri",
+        "window-rules",
+        "update",
+        &["--key", "Gmail", "--data", "{\"open_floating\":false}"],
+        &path,
+    );
+    assert!(update_title.status.success(), "{}", stderr(&update_title));
+    let config = NiriConfig::parse(fs::read_to_string(&path).expect("read updated rule"))
+        .expect("parse updated rule");
+    let title_rule = config
+        .values()
+        .window_rules
+        .iter()
+        .find(|rule| rule.title.as_deref() == Some("Gmail"))
+        .expect("updated title rule");
+    assert_eq!(title_rule.open_floating, Some(false));
+
+    let before_mismatch = fs::read(&path).expect("read before mismatch");
+    let mismatch = run_item(
+        "niri",
+        "window-rules",
+        "add",
+        &[
+            "--key",
+            "Other",
+            "--data",
+            "{\"app_id\":\"one\",\"title\":\"two\"}",
+        ],
+        &path,
+    );
+    assert_eq!(mismatch.status.code(), Some(2));
+    assert!(
+        stderr(&mismatch).contains("does not match"),
+        "{}",
+        stderr(&mismatch)
+    );
+    assert_eq!(
+        fs::read(&path).expect("read after mismatch"),
+        before_mismatch
+    );
+
+    let add_ambiguous = run_item(
+        "niri",
+        "window-rules",
+        "add",
+        &[
+            "--key",
+            "Gmail",
+            "--data",
+            "{\"app_id\":\"Gmail\",\"title\":\"Other\"}",
+        ],
+        &path,
+    );
+    assert!(add_ambiguous.status.success(), "{}", stderr(&add_ambiguous));
+    let before_ambiguous = fs::read(&path).expect("read before ambiguous update");
+    let ambiguous = run_item(
+        "niri",
+        "window-rules",
+        "update",
+        &["--key", "Gmail", "--data", "{\"open_floating\":true}"],
+        &path,
+    );
+    assert_eq!(ambiguous.status.code(), Some(2));
+    let message = stderr(&ambiguous);
+    assert!(message.contains("ambiguous"), "{message}");
+    assert!(message.contains("--index"), "{message}");
+    assert_eq!(
+        fs::read(&path).expect("read after ambiguous update"),
+        before_ambiguous
+    );
+
+    let indexed = run_item(
+        "niri",
+        "window-rules",
+        "update",
+        &["--index", "2", "--data", "{\"open_floating\":true}"],
+        &path,
+    );
+    assert!(indexed.status.success(), "{}", stderr(&indexed));
+    let config = NiriConfig::parse(fs::read_to_string(&path).expect("read indexed rule"))
+        .expect("parse indexed rule");
+    assert_eq!(config.values().window_rules[2].open_floating, Some(true));
+}
+
+#[test]
+fn niri_rule_excludes_reject_duplicate_normalized_identities() {
+    let source = r#"layout {
+    gaps 8
+}
+window-rule {
+    match app-id="firefox"
+}
+layer-rule {
+    match namespace="notifications"
+}
+"#;
+    let path = temp_config("niri-exclude-duplicates", source.as_bytes());
+    let first_window = run_item(
+        "niri",
+        "window-excludes",
+        "add",
+        &[
+            "--rule",
+            "firefox",
+            "--data",
+            "{\"app_id\":\"popup\",\"title\":\"A\"}",
+        ],
+        &path,
+    );
+    assert!(first_window.status.success(), "{}", stderr(&first_window));
+    let before_window_duplicate = fs::read(&path).expect("read before window duplicate");
+    let window_duplicate = run_item(
+        "niri",
+        "window-excludes",
+        "add",
+        &[
+            "--rule",
+            "firefox",
+            "--data",
+            "{\"title\":\"A\",\"app_id\":\"popup\",\"is_active\":null}",
+        ],
+        &path,
+    );
+    assert_eq!(window_duplicate.status.code(), Some(2));
+    assert!(
+        stderr(&window_duplicate).contains("already exists"),
+        "{}",
+        stderr(&window_duplicate)
+    );
+    assert_eq!(
+        fs::read(&path).expect("read after window duplicate"),
+        before_window_duplicate
+    );
+    let second_window = run_item(
+        "niri",
+        "window-excludes",
+        "add",
+        &["--rule", "firefox", "--data", "{\"title\":\"B\"}"],
+        &path,
+    );
+    assert!(second_window.status.success(), "{}", stderr(&second_window));
+    let before_window_update = fs::read(&path).expect("read before window update");
+    let window_update_duplicate = run_item(
+        "niri",
+        "window-excludes",
+        "update",
+        &[
+            "--rule",
+            "firefox",
+            "--index",
+            "1",
+            "--data",
+            "{\"app_id\":\"popup\",\"title\":\"A\"}",
+        ],
+        &path,
+    );
+    assert_eq!(window_update_duplicate.status.code(), Some(2));
+    assert!(
+        stderr(&window_update_duplicate).contains("already exists"),
+        "{}",
+        stderr(&window_update_duplicate)
+    );
+    assert_eq!(
+        fs::read(&path).expect("read after window update"),
+        before_window_update
+    );
+
+    let first_layer = run_item(
+        "niri",
+        "layer-excludes",
+        "add",
+        &[
+            "--rule",
+            "notifications",
+            "--data",
+            "{\"namespace\":\"osd\",\"at_startup\":true}",
+        ],
+        &path,
+    );
+    assert!(first_layer.status.success(), "{}", stderr(&first_layer));
+    let before_layer_duplicate = fs::read(&path).expect("read before layer duplicate");
+    let layer_duplicate = run_item(
+        "niri",
+        "layer-excludes",
+        "add",
+        &[
+            "--rule",
+            "notifications",
+            "--data",
+            "{\"at_startup\":true,\"namespace\":\"osd\",\"title\":null}",
+        ],
+        &path,
+    );
+    assert_eq!(layer_duplicate.status.code(), Some(2));
+    assert!(
+        stderr(&layer_duplicate).contains("already exists"),
+        "{}",
+        stderr(&layer_duplicate)
+    );
+    assert_eq!(
+        fs::read(&path).expect("read after layer duplicate"),
+        before_layer_duplicate
+    );
+    let second_layer = run_item(
+        "niri",
+        "layer-excludes",
+        "add",
+        &[
+            "--rule",
+            "notifications",
+            "--data",
+            "{\"namespace\":\"other\"}",
+        ],
+        &path,
+    );
+    assert!(second_layer.status.success(), "{}", stderr(&second_layer));
+    let before_layer_update = fs::read(&path).expect("read before layer update");
+    let layer_update_duplicate = run_item(
+        "niri",
+        "layer-excludes",
+        "update",
+        &[
+            "--rule",
+            "notifications",
+            "--index",
+            "1",
+            "--data",
+            "{\"namespace\":\"osd\",\"at_startup\":true}",
+        ],
+        &path,
+    );
+    assert_eq!(layer_update_duplicate.status.code(), Some(2));
+    assert!(
+        stderr(&layer_update_duplicate).contains("already exists"),
+        "{}",
+        stderr(&layer_update_duplicate)
+    );
+    assert_eq!(
+        fs::read(&path).expect("read after layer update"),
+        before_layer_update
+    );
+}
+
+#[test]
+fn apps_mimeapps_config_path_option_and_env_isolate_from_xdg() {
+    let home = prefs_home("apps-mimeapps-option-home");
+    let config_home = prefs_home("apps-mimeapps-option-xdg-config");
+    let empty_dirs = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("apps-mimeapps-option-empty-dirs")
+        .join(std::process::id().to_string());
+    let _ = fs::remove_dir_all(&empty_dirs);
+    fs::create_dir_all(empty_dirs.join("config")).expect("create empty config dirs");
+    fs::create_dir_all(empty_dirs.join("data")).expect("create empty data dirs");
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("apps-mimeapps-option")
+        .join(std::process::id().to_string());
+    let _ = fs::remove_dir_all(&root);
+    let explicit = root.join("custom/mimeapps.list");
+    fs::create_dir_all(explicit.parent().expect("explicit mimeapps parent"))
+        .expect("create explicit mimeapps dir");
+
+    let applications = home.join(".local/share/applications");
+    fs::create_dir_all(&applications).expect("create applications dir");
+    fs::write(
+        applications.join("firefox.desktop"),
+        "[Desktop Entry]\nType=Application\nName=Firefox\nMimeType=text/html;x-scheme-handler/http;x-scheme-handler/https;\n",
+    )
+    .expect("write firefox desktop entry");
+
+    let run_apps = |args: &[&str], env_path: Option<&Path>| -> Output {
+        let mut command = dsctl_command();
+        command
+            .args(args)
+            .env("PATH", fake_bin())
+            .env("HOME", &home)
+            .env("XDG_CONFIG_HOME", &config_home)
+            .env("XDG_CONFIG_DIRS", empty_dirs.join("config"))
+            .env("XDG_DATA_HOME", home.join(".local/share"))
+            .env("XDG_DATA_DIRS", empty_dirs.join("data"))
+            .env_remove("LC_ALL")
+            .env("LC_MESSAGES", "en-US")
+            .env("LANG", "en-US");
+        if let Some(path) = env_path {
+            command.env("DESKTOP_SETTINGS_MIMEAPPS_CONFIG", path);
+        }
+        command.output().expect("run dsctl apps")
+    };
+
+    let explicit_arg = explicit.to_str().expect("explicit mimeapps path UTF-8");
+    let set = run_apps(
+        &[
+            "--mimeapps-config",
+            explicit_arg,
+            "apps",
+            "set",
+            "--role",
+            "browser",
+            "--desktop",
+            "firefox.desktop",
+        ],
+        None,
+    );
+    assert!(set.status.success(), "{}", stderr(&set));
+    let rendered = fs::read_to_string(&explicit).expect("read explicit mimeapps");
+    assert!(rendered.contains("text/html=firefox.desktop"), "{rendered}");
+    assert!(
+        !config_home.join("mimeapps.list").exists(),
+        "explicit --mimeapps-config still wrote XDG mimeapps.list"
+    );
+
+    let show = run_apps(&["apps", "show", "--type", "text/html"], Some(&explicit));
+    assert!(show.status.success(), "{}", stderr(&show));
+    assert_eq!(stdout(&show).trim(), "firefox.desktop");
+
+    let reset = run_apps(&["apps", "reset", "--type", "text/html"], Some(&explicit));
+    assert!(reset.status.success(), "{}", stderr(&reset));
+    let rendered = fs::read_to_string(&explicit).expect("read reset mimeapps");
+    assert!(
+        !rendered.contains("text/html=firefox.desktop"),
+        "{rendered}"
+    );
+    assert!(
+        !config_home.join("mimeapps.list").exists(),
+        "env mimeapps path still wrote XDG mimeapps.list"
+    );
+    assert!(
+        !home.join(".config").exists(),
+        "apps wrote under HOME/.config instead of explicit mimeapps path"
+    );
+}
+
+#[test]
+fn theming_system_appearance_reads_xdg_config_home_outside_home_without_home_writes() {
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("theming-appearance-xdg-outside-home")
+        .join(std::process::id().to_string());
+    let _ = fs::remove_dir_all(&root);
+    let home = root.join("home");
+    let config_home = root.join("xdg-config");
+    let data_home = root.join("xdg-data");
+    fs::create_dir_all(&home).expect("create home");
+    fs::create_dir_all(&config_home).expect("create xdg config home");
+    fs::create_dir_all(&data_home).expect("create xdg data home");
+    write_cli_cosmic_appearance_at(&config_home, Some("ServerSide"), "close:minimize,maximize");
+    let config = config_home.join("ashell/config.toml");
+    fs::create_dir_all(config.parent().expect("ashell config parent")).expect("create ashell dir");
+    fs::copy(
+        fixture("desktop-settings-core/fixtures/ashell-appearance-simple.toml"),
+        &config,
+    )
+    .expect("copy ashell appearance fixture");
+    let preference = config_home.join("cosmic/com.system76.CosmicComp/v1/decoration_preference");
+    let preference_before = fs::read(&preference).expect("read xdg preference before");
+
+    for command in ["status", "show"] {
+        let output = dsctl_command()
+            .args([
+                "theming",
+                command,
+                "--json",
+                "--config",
+                config.to_str().expect("ashell config path UTF-8"),
+            ])
+            .env("PATH", fake_bin())
+            .env("HOME", &home)
+            .env("XDG_CONFIG_HOME", &config_home)
+            .env("XDG_DATA_HOME", &data_home)
+            .env("LC_MESSAGES", "en-US")
+            .env("LANG", "en-US")
+            .output()
+            .expect("run dsctl theming with XDG roots outside HOME");
+        assert!(output.status.success(), "{command}: {}", stderr(&output));
+        let value = json_output(&output);
+        let appearance = &value["system_appearance"];
+        assert_eq!(appearance["decoration_preference"], "server_side");
+        assert_eq!(appearance["header_bar_visible"], false);
+        assert_eq!(
+            appearance["button_layout"]["left"],
+            serde_json::json!(["close"])
+        );
+        assert_eq!(
+            appearance["button_layout"]["right"],
+            serde_json::json!(["minimize", "maximize"])
+        );
+        assert_eq!(appearance["cosmic_theme"]["available"], true);
+        assert_eq!(
+            appearance["cosmic_theme"]["palette"]["background"],
+            "#0a0b0cff"
+        );
+    }
+    assert_eq!(
+        fs::read_dir(&home).expect("read home").count(),
+        0,
+        "read-only system appearance wrote under HOME"
+    );
+    assert_eq!(
+        fs::read(&preference).expect("read xdg preference after"),
+        preference_before,
+        "read-only system appearance modified XDG decoration_preference"
+    );
+}
+
+fn fenced_bash_commands(text: &str) -> Vec<(usize, String)> {
+    let mut commands = Vec::new();
+    let mut in_bash = false;
+    let mut current = String::new();
+    let mut start_line = 0usize;
+    for (index, line) in text.lines().enumerate() {
+        let trimmed = line.trim();
+        if !in_bash {
+            if matches!(trimmed, "```bash" | "```sh") {
+                in_bash = true;
+                current.clear();
+            }
+            continue;
+        }
+        if trimmed == "```" {
+            if !current.trim().is_empty() {
+                commands.push((start_line, current.trim().to_owned()));
+                current.clear();
+            }
+            in_bash = false;
+            continue;
+        }
+        if current.is_empty() {
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                continue;
+            }
+            start_line = index + 1;
+        }
+        if let Some(continuation) = trimmed.strip_suffix('\\') {
+            if !current.is_empty() {
+                current.push(' ');
+            }
+            current.push_str(continuation.trim_end());
+        } else {
+            if !current.is_empty() {
+                current.push(' ');
+            }
+            current.push_str(trimmed);
+            commands.push((start_line, current.trim().to_owned()));
+            current.clear();
+        }
+    }
+    commands
+}
+
+#[test]
+fn fenced_bash_parser_joins_backslash_continuations() {
+    let parsed = fenced_bash_commands(
+        "```bash\n# comment\ndsctl set ashell \\\n  --path position \\\n  --value '\"Top\"'\ndsctl detect\n```\n",
+    );
+    assert_eq!(
+        parsed,
+        vec![
+            (
+                3,
+                "dsctl set ashell --path position --value '\"Top\"'".to_owned()
+            ),
+            (6, "dsctl detect".to_owned()),
+        ]
+    );
+}
+
+fn documented_command<'a>(
+    commands: &'a [(usize, String)],
+    file: &str,
+    expected: &str,
+) -> (usize, &'a str) {
+    commands
+        .iter()
+        .find(|(_, command)| command == expected)
+        .map(|(line, command)| (*line, command.as_str()))
+        .unwrap_or_else(|| panic!("{file} is missing documented command: {expected}"))
+}
+
+fn run_documented_item(file: &str, line: usize, command: &str, config: &Path) -> Output {
+    let rest = command
+        .strip_prefix("dsctl ")
+        .unwrap_or_else(|| panic!("{file}:{line}: not a dsctl command: {command}"));
+    let words = split_doc_shell_words(rest);
+    let mut args: Vec<&str> = words.iter().map(String::as_str).collect();
+    args.push("--config");
+    args.push(config.to_str().expect("documented config path UTF-8"));
+    let output = run(&args);
+    assert!(
+        output.status.success(),
+        "{file}:{line} `{command}`: {}",
+        stderr(&output)
+    );
+    output
+}
+
+#[test]
+fn documented_item_examples_execute_on_fixtures() {
+    let docs = workspace().join("docs/cli");
+    let items_text = fs::read_to_string(docs.join("items.md")).expect("read items docs");
+    let workflows_text =
+        fs::read_to_string(docs.join("workflows.md")).expect("read workflows docs");
+    let items = fenced_bash_commands(&items_text);
+    let workflows = fenced_bash_commands(&workflows_text);
+
+    let mut executed = 0usize;
+
+    // Each component fixture stays explicit and sequential so documented
+    // examples run against real state.
+    let niri = temp_config(
+        "doc-item-niri",
+        b"layout {\n    gaps 8\n}\ninput {\n    tablet {\n    }\n    touch {\n    }\n}\nwindow-rule {\n    match app-id=\"firefox\"\n}\nlayer-rule {\n    match namespace=\"notifications\"\n}\n",
+    );
+    let ashell = temp_config("doc-item-ashell", b"# keep\n[settings]\n");
+    let veila_background = temp_config(
+        "doc-item-veila-background",
+        b"[background]\nmode = \"file\"\npath = \"/old.png\"\n",
+    );
+    let veila_visuals = temp_config(
+        "doc-item-veila-visuals",
+        b"[now_playing]\ninclude_players = []\n",
+    );
+    let regreet = temp_config("doc-item-regreet", b"[env]\nFOO = \"bar\"\n");
+    let stasis = temp_config(
+        "doc-item-stasis",
+        b"default:\n  monitor_games true\n\n  startup:\n    timeout 0\n    command \"true\"\n  end\nend\n",
+    );
+    let raffi = temp_config(
+        "doc-item-raffi",
+        b"version: 1\ngeneral:\n  theme: dark\naddons:\n  web_searches:\n    - name: \"GitHub\"\n      keyword: \"gh\"\n      url: \"https://github.com/search?q={query}\"\n",
+    );
+
+    let niri_examples = [
+        "dsctl item niri outputs add --data '{\"name\":\"DP-1\",\"scale\":2}'",
+        "dsctl item niri outputs update --key DP-1 --data '{\"scale\":3}'",
+        "dsctl item niri outputs move --key DP-1 --to 0",
+        "dsctl item niri outputs delete --key DP-1",
+        "dsctl item niri binds add --key Mod+E --data '{\"key\":\"Mod+E\",\"actions\":[{\"name\":\"spawn\",\"args\":[\"foot\"]}]}'",
+        "dsctl item niri environment add --data '{\"name\":\"FOO\",\"value\":\"1\"}'",
+        "dsctl item niri spawn add --data '{\"command\":[\"waybar\"]}'",
+        "dsctl item niri spawn delete --index 0",
+        "dsctl item niri window-excludes add --rule firefox --data '{\"title\":\"C\"}'",
+        "dsctl item niri layer-excludes add --rule-index 0 --data '{\"namespace\":\"osd\"}'",
+        "dsctl item niri switch-lid-open add --data '\"notify-send\"'",
+        "dsctl item niri tablet-calibration-matrix add --data '[1.0,0.0,0.0,0.0,1.0,0.0]'",
+    ];
+    for expected in niri_examples {
+        let (line, command) = documented_command(&items, "items.md", expected);
+        run_documented_item("items.md", line, command, &niri);
+        executed += 1;
+    }
+    let niri_workflow = temp_config("doc-item-niri-workflows", b"layout {\n    gaps 8\n}\n");
+    let (line, command) = documented_command(
+        &workflows,
+        "workflows.md",
+        "dsctl item niri binds add --key Mod+E --data '{\"key\":\"Mod+E\",\"actions\":[{\"name\":\"spawn\",\"args\":[\"foot\"]}]}'",
+    );
+    run_documented_item("workflows.md", line, command, &niri_workflow);
+    executed += 1;
+
+    let ashell_examples = [
+        "dsctl item ashell custom-modules add --data '{\"name\":\"alpha\",\"command\":\"a\"}'",
+        "dsctl item ashell modules-left add --data '[\"Tempo\",\"Privacy\"]'",
+        "dsctl item ashell modules-left add --key clock --data '\"clock\"'",
+        "dsctl item ashell appearance-workspace-colors add --data '\"#111111\"'",
+        "dsctl item ashell system-info-indicators add --data '{\"Disk\":\"/home\",\"Name\":\"Mount\"}'",
+    ];
+    for expected in ashell_examples {
+        let (line, command) = documented_command(&items, "items.md", expected);
+        run_documented_item("items.md", line, command, &ashell);
+        executed += 1;
+    }
+
+    for (expected, config) in [
+        (
+            "dsctl item veila background-outputs add --data '{\"name\":\"eDP-1\",\"path\":\"/wallpaper.png\"}'",
+            &veila_background,
+        ),
+        (
+            "dsctl item veila visuals-backdrop add --data '{\"enabled\":true,\"mode\":\"blur\"}'",
+            &veila_visuals,
+        ),
+    ] {
+        let (line, command) = documented_command(&items, "items.md", expected);
+        run_documented_item("items.md", line, command, config);
+        executed += 1;
+    }
+    let (line, command) = documented_command(
+        &items,
+        "items.md",
+        "dsctl item veila visuals-backdrop update --index 0 --data '{\"enabled\":false}'",
+    );
+    run_documented_item("items.md", line, command, &veila_visuals);
+    executed += 1;
+
+    let (line, command) = documented_command(
+        &workflows,
+        "workflows.md",
+        "dsctl item regreet env add --key SHELL --data '{\"value\":\"/bin/zsh\"}'",
+    );
+    run_documented_item("workflows.md", line, command, &regreet);
+    executed += 1;
+
+    let stasis_cases = [
+        "dsctl item stasis game-blacklist add --data '\"chess\"'",
+        "dsctl item stasis action-blocks update --key startup --data '{\"notification\":\"Started\",\"notify_seconds_before\":5}'",
+        "dsctl item stasis profiles add --key gaming --data '{\"mode\":\"fresh\"}'",
+        "dsctl item stasis profiles rename --key gaming --data '\"competitive\"'",
+        "dsctl item stasis profiles delete --key competitive",
+    ];
+    for expected in stasis_cases {
+        let (line, command) = documented_command(&items, "items.md", expected);
+        run_documented_item("items.md", line, command, &stasis);
+        executed += 1;
+    }
+    let (line, command) = documented_command(
+        &workflows,
+        "workflows.md",
+        "dsctl item stasis action-blocks add --data '{\"name\":\"early_dpms\",\"timeout\":120,\"command\":\"systemctl suspend\"}'",
+    );
+    run_documented_item("workflows.md", line, command, &stasis);
+    executed += 1;
+
+    let (line, command) = documented_command(
+        &workflows,
+        "workflows.md",
+        "dsctl item raffi web-search add --data '{\"name\":\"DDG\",\"keyword\":\"ddg\",\"url\":\"https://duckduckgo.com/?q={query}\"}'",
+    );
+    run_documented_item("workflows.md", line, command, &raffi);
+    executed += 1;
+
+    assert!(
+        executed >= 25,
+        "expected documented item examples, ran {executed}"
     );
 }

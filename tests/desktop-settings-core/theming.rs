@@ -3423,6 +3423,18 @@ fn window_button_layout_deduplicates_and_bounds_malicious_input() {
             right: vec![WindowButton::Minimize],
         })
     );
+    for invalid in [
+        ":minimize:maximize,close",
+        "minimize:maximize:close",
+        "minimize::close",
+        "close:minimize:",
+    ] {
+        assert_eq!(
+            WindowButtonLayout::parse(invalid),
+            None,
+            "multiple colons accepted in {invalid:?}"
+        );
+    }
 
     let malicious = format!(":{}", "minimize,".repeat(200_000));
     let parsed = WindowButtonLayout::parse(&malicious).expect("repeated tokens truncated");
@@ -3439,44 +3451,130 @@ fn window_button_layout_reads_gtk3_then_falls_back_to_gtk4() {
     let config_home = home.join(".config");
     write(
         &config_home.join("gtk-4.0/settings.ini"),
-        "[Settings]\ngtk-decoration-layout=:minimize,maximize,close\n",
-    );
-    assert_eq!(
-        theming::read_window_button_layout(&config_home),
-        WindowButtonLayout::default()
-    );
-    assert_eq!(
-        theming::read_system_appearance(&config_home).buttons,
-        WindowButtonLayout::default()
-    );
-
-    write(
-        &config_home.join("gtk-3.0/settings.ini"),
         "[Settings]\ngtk-decoration-layout=close:\n",
     );
-    let expected = WindowButtonLayout {
+    let gtk4 = WindowButtonLayout {
         left: vec![WindowButton::Close],
         right: Vec::new(),
     };
-    assert_eq!(theming::read_window_button_layout(&config_home), expected);
-    assert_eq!(
-        theming::read_system_appearance(&config_home).buttons,
-        expected
-    );
+    assert_eq!(theming::read_window_button_layout(&config_home), gtk4);
+    assert_eq!(theming::read_system_appearance(&config_home).buttons, gtk4);
 
     write(
         &config_home.join("gtk-3.0/settings.ini"),
         "[Settings]\ngtk-decoration-layout=menu:icon\n",
     );
+    assert_eq!(theming::read_window_button_layout(&config_home), gtk4);
+
+    write(
+        &config_home.join("gtk-3.0/settings.ini"),
+        "[Other]\ngtk-decoration-layout=:minimize\n",
+    );
+    assert_eq!(theming::read_window_button_layout(&config_home), gtk4);
+    write(
+        &config_home.join("gtk-3.0/settings.ini"),
+        "[Other]\ngtk-decoration-layout=:minimize\n[Settings]\ngtk-decoration-layout=:maximize,close\n",
+    );
+    let gtk3 = WindowButtonLayout {
+        left: Vec::new(),
+        right: vec![WindowButton::Maximize, WindowButton::Close],
+    };
+    assert_eq!(theming::read_window_button_layout(&config_home), gtk3);
+    assert_eq!(theming::read_system_appearance(&config_home).buttons, gtk3);
+
+    write(
+        &config_home.join("gtk-3.0/settings.ini"),
+        "[Settings]\nGtk-Decoration-Layout=:minimize\n",
+    );
+    assert_eq!(theming::read_window_button_layout(&config_home), gtk4);
+
+    write(
+        &config_home.join("gtk-3.0/settings.ini"),
+        "[Settings]\ngtk-decoration-layout=menu:icon\n",
+    );
+    write(
+        &config_home.join("gtk-4.0/settings.ini"),
+        "[Settings]\ngtk-decoration-layout=:minimize:maximize,close\n",
+    );
     assert_eq!(
         theming::read_window_button_layout(&config_home),
         WindowButtonLayout::default()
     );
+}
 
-    write(&config_home.join("gtk-3.0/settings.ini"), "[Settings]\n");
+#[test]
+fn kde_button_layout_is_read_back_for_appearance_and_minimize_baseline() {
+    use theming::{WindowButton, WindowButtonLayout};
+
+    let home = case("kde-layout-readback");
+    let config_home = home.join(".config");
+    let kdeglobals = config_home.join("kdeglobals");
+    let config = config_home.join("ashell/config.toml");
+
+    write(
+        &kdeglobals,
+        "[General]\nFoo=Bar\n\n[WM]\nButtonsOnLeft=\nButtonsOnRight=IAX\n",
+    );
+    let on = WindowButtonLayout {
+        left: Vec::new(),
+        right: vec![
+            WindowButton::Minimize,
+            WindowButton::Maximize,
+            WindowButton::Close,
+        ],
+    };
+    assert_eq!(theming::read_window_button_layout(&config_home), on);
+    assert_eq!(theming::read_system_appearance(&config_home).buttons, on);
+    assert!(theming::status_in_with(&home, &config, &|_| false).show_minimize);
+
+    write(&kdeglobals, "[WM]\nButtonsOnLeft=\nButtonsOnRight=AX\n");
+    let off = WindowButtonLayout {
+        left: Vec::new(),
+        right: vec![WindowButton::Maximize, WindowButton::Close],
+    };
+    assert_eq!(theming::read_window_button_layout(&config_home), off);
+    assert_eq!(theming::read_system_appearance(&config_home).buttons, off);
+    assert!(!theming::status_in_with(&home, &config, &|_| false).show_minimize);
+
+    write(&kdeglobals, "[WM]\nButtonsOnLeft=XI\nButtonsOnRight=A\n");
     assert_eq!(
         theming::read_window_button_layout(&config_home),
-        WindowButtonLayout::default()
+        WindowButtonLayout {
+            left: vec![WindowButton::Close, WindowButton::Minimize],
+            right: vec![WindowButton::Maximize],
+        }
+    );
+
+    for invalid in [
+        "[WM]\nButtonsOnRight=IAQ\n",
+        "[WM]\nButtonsOnLeft=Z\nButtonsOnRight=IAX\n",
+        "[WM]\nButtonsOnRight=iax\n",
+        "[Other]\nButtonsOnRight=IAX\n",
+        "[WM]\nButtonsOnLeft=\nButtonsOnRight=\n",
+    ] {
+        write(&kdeglobals, invalid);
+        assert_eq!(
+            theming::read_window_button_layout(&config_home),
+            WindowButtonLayout::default(),
+            "invalid KDE layout accepted: {invalid:?}"
+        );
+        assert_eq!(
+            theming::read_system_appearance(&config_home).buttons,
+            WindowButtonLayout::default()
+        );
+    }
+
+    write(&kdeglobals, "[WM]\nButtonsOnRight=AX\n");
+    write(
+        &config_home.join("gtk-4.0/settings.ini"),
+        "[Settings]\ngtk-decoration-layout=:minimize\n",
+    );
+    assert_eq!(
+        theming::read_window_button_layout(&config_home),
+        WindowButtonLayout {
+            left: Vec::new(),
+            right: vec![WindowButton::Minimize],
+        }
     );
 }
 

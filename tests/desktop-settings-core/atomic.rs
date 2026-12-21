@@ -194,6 +194,57 @@ fn fifo_target_is_rejected_without_blocking() {
     assert!(temp_entries(&directory).is_empty());
 }
 
+#[cfg(unix)]
+#[test]
+fn symlink_targets_are_rejected_preserving_links_and_targets() {
+    use std::os::unix::fs::symlink;
+
+    let directory = workdir("symlink-target");
+    let target = directory.join("real.toml");
+    let link = directory.join("link.toml");
+    fs::write(&target, b"old\n").expect("write target");
+    symlink(&target, &link).expect("create symlink");
+
+    for write in [
+        atomic::write(&link, b"new\n", 0o600),
+        atomic::write_if_unchanged(&link, b"new\n", 0o600, b"old\n"),
+    ] {
+        let error = write.expect_err("symlink target must be rejected");
+        assert!(
+            matches!(error, atomic::AtomicError::Symlink { .. }),
+            "{error}"
+        );
+    }
+    assert_eq!(fs::read(&target).expect("read target"), b"old\n");
+    assert!(
+        fs::symlink_metadata(&link)
+            .expect("link metadata")
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(fs::read_link(&link).expect("read link"), target);
+    assert!(temp_entries(&directory).is_empty());
+
+    let dangling = directory.join("dangling.toml");
+    let missing = directory.join("missing.toml");
+    symlink(&missing, &dangling).expect("create dangling symlink");
+    let error = atomic::write(&dangling, b"new\n", 0o600)
+        .expect_err("dangling symlink target must be rejected");
+    assert!(
+        matches!(error, atomic::AtomicError::Symlink { .. }),
+        "{error}"
+    );
+    assert!(
+        fs::symlink_metadata(&dangling)
+            .expect("dangling metadata")
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(fs::read_link(&dangling).expect("read dangling"), missing);
+    assert!(!missing.exists(), "dangling target must not be created");
+    assert!(temp_entries(&directory).is_empty());
+}
+
 #[test]
 fn write_if_unchanged_checks_bytes_before_rename() {
     let directory = workdir("checked");

@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+use crate::fs::guard::MAX_CONFIG_BYTES;
 use crate::fs::private;
 use crate::subprocess::{self, Limits, SubprocessError};
 
@@ -313,6 +314,11 @@ struct TempConfig {
 
 impl TempConfig {
     fn new(content: &[u8]) -> Result<Self, ValidationError> {
+        if content.len() as u64 > MAX_CONFIG_BYTES {
+            return Err(ValidationError::TooLarge {
+                size: content.len() as u64,
+            });
+        }
         for _ in 0..100 {
             let directory =
                 std::env::temp_dir().join(format!("{TEMP_PREFIX}-{}", random_suffix()?));
@@ -362,6 +368,8 @@ pub enum ValidationError {
     Timeout { timeout: Duration },
     #[error("cannot create a private temporary config: {0}")]
     Temp(io::Error),
+    #[error("configuration draft is larger than 1 MiB ({size} bytes)")]
+    TooLarge { size: u64 },
     #[error("cannot resolve the configuration base directory: {0}")]
     IncludeBase(io::Error),
     #[error("cannot read validator output: {0}")]

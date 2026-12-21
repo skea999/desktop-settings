@@ -25,6 +25,18 @@ fn assert_mode(path: &Path, expected: u32) {
     assert_eq!(mode, expected, "unexpected mode on {}", path.display());
 }
 
+#[cfg(unix)]
+fn marker_fixture(name: &str, marker_mode: u32) -> (PathBuf, PathBuf, PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+    let home = temp::case_dir("wallpaper", name);
+    let wayle = home.join(".config/wayle");
+    fs::create_dir_all(&wayle).expect("create wayle dir");
+    let marker = home.join(wallpaper::SEED_MARKER_RELATIVE);
+    fs::write(&marker, b"keep").expect("write marker");
+    fs::set_permissions(&marker, fs::Permissions::from_mode(marker_mode)).expect("chmod marker");
+    (home, wayle, marker)
+}
+
 #[test]
 fn resolve_image_returns_a_canonical_regular_file() {
     let directory = temp::case_dir("wallpaper", "resolve");
@@ -172,12 +184,7 @@ fn ensure_seed_marker_rejects_fifo_without_blocking() {
 fn ensure_seed_marker_enforces_existing_dir_and_marker_modes() {
     use std::os::unix::fs::PermissionsExt;
 
-    let home = temp::case_dir("wallpaper", "existing-marker-mode");
-    let wayle = home.join(".config/wayle");
-    fs::create_dir_all(&wayle).expect("create wayle dir");
-    let marker = home.join(wallpaper::SEED_MARKER_RELATIVE);
-    fs::write(&marker, b"keep").expect("write marker");
-    fs::set_permissions(&marker, fs::Permissions::from_mode(0o666)).expect("chmod marker");
+    let (home, wayle, marker) = marker_fixture("existing-marker-mode", 0o666);
     fs::set_permissions(&wayle, fs::Permissions::from_mode(0o755)).expect("chmod wayle");
 
     let created = wallpaper::ensure_seed_marker(&home).expect("enforce existing marker modes");
@@ -209,6 +216,44 @@ fn ensure_seed_marker_enforces_existing_dir_and_marker_modes() {
     let error =
         wallpaper::ensure_seed_marker(&writable_config).expect_err("writable config rejected");
     assert!(error.contains("writable"), "{error}");
+}
+
+#[cfg(unix)]
+#[test]
+fn ensure_seed_marker_repairs_read_only_marker_preserving_content() {
+    for mode in [0o400, 0o444] {
+        let (home, _wayle, marker) = marker_fixture(&format!("readonly-marker-{mode:o}"), mode);
+
+        let created = wallpaper::ensure_seed_marker(&home).expect("repair read-only marker");
+
+        assert_eq!(created, marker);
+        assert_eq!(fs::read(&marker).expect("read marker"), b"keep");
+        assert_mode(&marker, 0o600);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn ensure_seed_marker_rejects_paths_not_owned_by_current_user() {
+    let euid = rustix::process::geteuid().as_raw();
+    let foreign = euid.wrapping_add(1);
+
+    let dir_home = temp::case_dir("wallpaper", "foreign-owner-dir");
+    fs::create_dir(dir_home.join(".config")).expect("create existing config dir");
+    let error = wallpaper::ensure_seed_marker_for_uid(&dir_home, foreign)
+        .expect_err("directory not owned by expected user must fail");
+    assert!(
+        error.contains("wallpaper path") && error.contains("must be owned by the current user"),
+        "{error}"
+    );
+
+    let marker_home = temp::case_dir("wallpaper", "foreign-owner-marker");
+    let error = wallpaper::ensure_seed_marker_for_uid(&marker_home, foreign)
+        .expect_err("marker not owned by expected user must fail");
+    assert!(
+        error.contains("wallpaper marker") && error.contains("must be owned by the current user"),
+        "{error}"
+    );
 }
 
 #[test]

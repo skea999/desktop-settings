@@ -10,8 +10,9 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
-use yaml_rust2::YamlLoader;
-use yaml_rust2::yaml::Yaml;
+use yaml_rust2::parser::{Event, MarkedEventReceiver, Parser, Tag};
+use yaml_rust2::scanner::{Marker, TScalarStyle};
+use yaml_rust2::yaml::{Hash, Yaml};
 
 use crate::fs::apply::ApplyOutcome;
 use crate::fs::guard::{self, MAX_CONFIG_BYTES};
@@ -129,7 +130,8 @@ impl SystemConfig {
     /// known feature values must be booleans. Unknown keys and nested custom
     /// configuration are accepted and preserved by edits.
     pub fn parse(source: &str) -> Result<Self, SystemConfigError> {
-        let documents = YamlLoader::load_from_str(source)
+        let source = source.strip_prefix('\u{feff}').unwrap_or(source);
+        let documents = parse_yaml_documents(source)
             .map_err(|error| SystemConfigError::Parse(format!("invalid YAML: {error}")))?;
         if documents.is_empty() {
             return Ok(Self::defaults());
@@ -143,7 +145,6 @@ impl SystemConfig {
         let root = match document {
             Yaml::Hash(root) => root,
             Yaml::Null => return Ok(Self::defaults()),
-            Yaml::String(value) if is_null_scalar(value) => return Ok(Self::defaults()),
             _ => {
                 return Err(SystemConfigError::Parse(
                     "root must be a mapping".to_owned(),
@@ -173,7 +174,6 @@ impl SystemConfig {
                     }
                 }
                 Yaml::Null => {}
-                Yaml::String(value) if is_null_scalar(value) => {}
                 _ => {
                     return Err(SystemConfigError::Parse(
                         "`features` must be a mapping".to_owned(),
@@ -236,6 +236,155 @@ impl SystemConfig {
     pub fn load_from_strict(path: &Path) -> Result<Self, SystemConfigError> {
         load_file_strict(path).map(|loaded| loaded.config)
     }
+}
+
+#[derive(Default)]
+struct ConfigLoader {
+    docs: Vec<Yaml>,
+    stack: Vec<(Yaml, usize)>,
+    keys: Vec<Yaml>,
+    anchors: BTreeMap<usize, Yaml>,
+    error: Option<String>,
+}
+
+impl ConfigLoader {
+    fn insert_node(&mut self, node: (Yaml, usize)) -> Result<(), String> {
+        let (value, anchor) = node;
+        if anchor > 0 {
+            self.anchors.insert(anchor, value.clone());
+        }
+        if self.stack.is_empty() {
+            self.stack.push((value, anchor));
+            return Ok(());
+        }
+        let stack = &mut self.stack;
+        let keys = &mut self.keys;
+        let parent = stack.last_mut().expect("stack was checked non-empty");
+        match &mut parent.0 {
+            Yaml::Array(values) => values.push(value),
+            Yaml::Hash(map) => {
+                let current = keys
+                    .last_mut()
+                    .ok_or_else(|| "invalid YAML mapping structure".to_owned())?;
+                if current.is_badvalue() {
+                    *current = value;
+                } else {
+                    let mut key = Yaml::BadValue;
+                    std::mem::swap(&mut key, current);
+                    if map.insert(key.clone(), value).is_some() {
+                        return Err(format!("{key:?}: duplicated key in mapping"));
+                    }
+                }
+            }
+            _ => return Err("invalid YAML container".to_owned()),
+        }
+        Ok(())
+    }
+
+    fn apply_event(&mut self, event: Event) -> Result<(), String> {
+        match event {
+            Event::DocumentStart | Event::Nothing | Event::StreamStart | Event::StreamEnd => Ok(()),
+            Event::DocumentEnd => {
+                if self.stack.is_empty() {
+                    self.docs.push(Yaml::BadValue);
+                } else if self.stack.len() == 1 {
+                    let (document, _) = self.stack.pop().expect("stack length checked");
+                    self.docs.push(document);
+                } else {
+                    return Err("invalid YAML document structure".to_owned());
+                }
+                Ok(())
+            }
+            Event::SequenceStart(anchor, _) => {
+                self.stack.push((Yaml::Array(Vec::new()), anchor));
+                Ok(())
+            }
+            Event::SequenceEnd => {
+                let node = self
+                    .stack
+                    .pop()
+                    .ok_or_else(|| "invalid YAML sequence structure".to_owned())?;
+                self.insert_node(node)
+            }
+            Event::MappingStart(anchor, _) => {
+                self.stack.push((Yaml::Hash(Hash::new()), anchor));
+                self.keys.push(Yaml::BadValue);
+                Ok(())
+            }
+            Event::MappingEnd => {
+                self.keys.pop();
+                let node = self
+                    .stack
+                    .pop()
+                    .ok_or_else(|| "invalid YAML mapping structure".to_owned())?;
+                self.insert_node(node)
+            }
+            Event::Scalar(value, style, anchor, tag) => {
+                self.insert_node((yaml_scalar(value, style, tag), anchor))
+            }
+            Event::Alias(id) => {
+                let value = self.anchors.get(&id).cloned().unwrap_or(Yaml::BadValue);
+                self.insert_node((value, 0))
+            }
+        }
+    }
+}
+
+impl MarkedEventReceiver for ConfigLoader {
+    fn on_event(&mut self, event: Event, _mark: Marker) {
+        if self.error.is_some() {
+            return;
+        }
+        if let Err(error) = self.apply_event(event) {
+            self.error = Some(error);
+        }
+    }
+}
+
+fn yaml_scalar(value: String, style: TScalarStyle, tag: Option<Tag>) -> Yaml {
+    if style != TScalarStyle::Plain {
+        return Yaml::String(value);
+    }
+    match tag {
+        Some(Tag { handle, suffix }) if handle == "tag:yaml.org,2002:" => match suffix.as_str() {
+            "bool" => match value.as_str() {
+                "true" | "True" | "TRUE" => Yaml::Boolean(true),
+                "false" | "False" | "FALSE" => Yaml::Boolean(false),
+                _ => Yaml::BadValue,
+            },
+            "int" => value.parse::<i64>().map_or(Yaml::BadValue, Yaml::Integer),
+            "float" => {
+                let parsed = Yaml::from_str(&value);
+                if matches!(&parsed, Yaml::Real(_)) {
+                    parsed
+                } else {
+                    Yaml::BadValue
+                }
+            }
+            "null" => match value.as_str() {
+                "~" | "null" | "Null" | "NULL" => Yaml::Null,
+                _ => Yaml::BadValue,
+            },
+            _ => Yaml::String(value),
+        },
+        Some(_) => Yaml::String(value),
+        None => match value.as_str() {
+            "~" | "null" | "Null" | "NULL" => Yaml::Null,
+            _ => Yaml::from_str(&value),
+        },
+    }
+}
+
+fn parse_yaml_documents(source: &str) -> Result<Vec<Yaml>, String> {
+    let mut parser = Parser::new_from_str(source);
+    let mut loader = ConfigLoader::default();
+    parser
+        .load(&mut loader, true)
+        .map_err(|error| error.to_string())?;
+    if let Some(error) = loader.error {
+        return Err(error);
+    }
+    Ok(loader.docs)
 }
 
 /// A loaded system configuration document with its original source text.
@@ -1008,13 +1157,16 @@ fn flow_value_end(source: &str, start: usize, end: usize) -> usize {
     let mut index = start;
     while index < end {
         let byte = bytes[index];
-        if byte.is_ascii_whitespace() || matches!(byte, b',' | b'}' | b']') {
+        if matches!(byte, b',' | b'}' | b']' | b'\n' | b'\r') {
             break;
         }
         if is_comment_start(bytes, index) {
             break;
         }
         index += 1;
+    }
+    while index > start && bytes[index - 1].is_ascii_whitespace() {
+        index -= 1;
     }
     index
 }
@@ -1165,8 +1317,14 @@ fn apply_text_edits(source: &str, edits: Vec<(usize, String)>) -> String {
 }
 
 fn parse_mapping_line(text: &str) -> Option<(usize, String, usize)> {
-    let indent = leading_indent(text);
-    let rest = &text[indent..];
+    let bom_len = if text.starts_with('\u{feff}') {
+        '\u{feff}'.len_utf8()
+    } else {
+        0
+    };
+    let content = &text[bom_len..];
+    let indent = leading_indent(content);
+    let rest = &content[indent..];
     if rest.is_empty()
         || rest.starts_with('#')
         || rest.starts_with('-')
@@ -1206,7 +1364,7 @@ fn parse_mapping_line(text: &str) -> Option<(usize, String, usize)> {
                     return None;
                 }
                 let key = unquote_key(raw_key)?;
-                return Some((indent, key, indent + index));
+                return Some((indent, key, bom_len + indent + index));
             }
         }
         index += 1;

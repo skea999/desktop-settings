@@ -900,7 +900,6 @@ fn quoted_interpolation_resolves_env_and_rejects_invalid_refs() {
 
     for bad in [
         "default:\n  pre_suspend_command \"$missing\"\nend\n",
-        "default:\n  pre_suspend_command \"bad $\"\nend\n",
         "default:\n  startup:\n    timeout $unknown\n  end\nend\n",
         "stage 12\ndefault:\n  startup:\n    timeout $stage\n  end\nend\n",
     ] {
@@ -909,6 +908,47 @@ fn quoted_interpolation_resolves_env_and_rejects_invalid_refs() {
             "invalid reference accepted: {bad:?}"
         );
     }
+}
+
+#[test]
+fn quoted_strings_decode_before_reference_scanning() {
+    let os = std::env::consts::OS;
+    let source = "delay 17\ndefault:\n  notification_icon \"$sys.o\\s\"\n  lid_close_action \"$runtime.\\x\"\n  pre_suspend_command \"\\$sys.o\\s|\\$delay\"\n  startup:\n    timeout 1\n    command \"$runtime.\\x\"\n  end\nend\n";
+    let config = StasisConfig::parse(source).expect("parse decoded reference strings");
+    let defaults = &config.values().default;
+    assert_eq!(defaults.notification_icon.as_deref(), Some(os));
+    assert_eq!(
+        defaults.lid_close_action.as_deref(),
+        Some("runtime_placeholder:x")
+    );
+    assert_eq!(
+        defaults.pre_suspend_command.as_deref(),
+        Some("$sys.os|$delay")
+    );
+    assert_eq!(
+        defaults.actions[0].command.as_deref(),
+        Some("runtime_placeholder:x")
+    );
+
+    let cr = StasisConfig::parse("default:\n  pre_suspend_command \"$\\runtime.x\"\nend\n")
+        .expect("parse escaped carriage return before literal dollar");
+    assert_eq!(
+        cr.values().default.pre_suspend_command.as_deref(),
+        Some(concat!("$", "\r", "untime.x"))
+    );
+
+    let lone = StasisConfig::parse("default:\n  pre_suspend_command \"bad $\"\nend\n")
+        .expect("lone dollar is literal");
+    assert_eq!(
+        lone.values().default.pre_suspend_command.as_deref(),
+        Some("bad $")
+    );
+    let only = StasisConfig::parse("default:\n  pre_suspend_command \"$\"\nend\n")
+        .expect("single dollar is literal");
+    assert_eq!(
+        only.values().default.pre_suspend_command.as_deref(),
+        Some("$")
+    );
 }
 
 #[test]
@@ -1077,14 +1117,192 @@ fn doubling_reference_expansion_is_rejected_within_depth_limit() {
 #[test]
 fn resolved_byte_expansion_budget_matches_validator() {
     let payload = "x".repeat(2048);
-    let mut source = format!("big \"{payload}\"\ndefault:\n  game_blacklist [");
+    let mut accepted = format!("big \"{payload}\"\ndefault:\n  game_blacklist [");
     for _ in 0..1200 {
-        source.push_str(" \"$big\"");
+        accepted.push_str(" \"$big\"");
     }
-    source.push_str(" ]\nend\n");
-    let error = StasisConfig::parse(source).expect_err("byte expansion must fail");
+    accepted.push_str(" ]\nend\n");
+    let config = StasisConfig::parse(accepted).expect("2.46MB expansion is under budget");
+    let list = config
+        .values()
+        .default
+        .game_blacklist
+        .as_ref()
+        .expect("pattern list");
+    assert_eq!(list.len(), 1200);
+    assert_eq!(list[0], StasisPattern::Literal(payload.clone()));
+
+    let mut rejected = format!("big \"{payload}\"\ndefault:\n  game_blacklist [");
+    for _ in 0..2048 {
+        rejected.push_str(" \"$big\"");
+    }
+    rejected.push_str(" ]\nend\n");
+    let error = StasisConfig::parse(rejected).expect_err("byte expansion must fail");
     assert!(error.to_string().contains("expansion"), "{error}");
     assert!(error.to_string().contains("bytes"), "{error}");
+}
+
+#[test]
+fn wide_regex_array_references_share_expansion_budget() {
+    let mut source = String::from("wide [ ");
+    for _ in 0..4096 {
+        source.push_str("r\"\" ");
+    }
+    source.push_str("]\ndefault:\n  inhibit_apps [");
+    for _ in 0..32 {
+        source.push_str(" $var.wide");
+    }
+    source.push_str(" ]\nend\n");
+    let error = StasisConfig::parse(source).expect_err("wide regex array must fail");
+    assert!(error.to_string().contains("expansion"), "{error}");
+    assert!(error.to_string().contains("nodes"), "{error}");
+}
+
+#[test]
+fn shared_budget_large_global_arrays_validate_once_and_expand_per_use() {
+    let mut global = String::from("apps [ ");
+    for _ in 0..4096 {
+        global.push_str("\"item\" ");
+    }
+    global.push_str("]\n");
+
+    let mut accepted = global.clone();
+    accepted.push_str("default:\n");
+    for key in [
+        "game_blacklist",
+        "extra_games",
+        "media_blacklist",
+        "inhibit_apps",
+        "suspend_inhibit_apps",
+        "suspend_inhibit_media",
+    ] {
+        accepted.push_str(&format!("  {key} apps\n"));
+    }
+    accepted
+        .push_str("work:\n  mode \"overlay\"\n  game_blacklist apps\n  extra_games apps\nend\n");
+    let config = StasisConfig::parse(accepted).expect("eight references fit the shared budget");
+    assert_eq!(
+        config
+            .values()
+            .default
+            .game_blacklist
+            .as_ref()
+            .map(Vec::len),
+        Some(4096)
+    );
+
+    let mut rejected = global;
+    rejected.push_str("default:\n");
+    for key in [
+        "game_blacklist",
+        "extra_games",
+        "media_blacklist",
+        "inhibit_apps",
+        "suspend_inhibit_apps",
+        "suspend_inhibit_media",
+    ] {
+        rejected.push_str(&format!("  {key} apps\n"));
+    }
+    for profile in 1..=3 {
+        rejected.push_str(&format!(
+            "p{profile}:\n  mode \"overlay\"\n  game_blacklist apps\n  extra_games apps\n  media_blacklist apps\n  inhibit_apps apps\n  suspend_inhibit_apps apps\n  suspend_inhibit_media apps\nend\n"
+        ));
+    }
+    let error = StasisConfig::parse(rejected).expect_err("shared expansion must fail");
+    assert!(error.to_string().contains("expansion"), "{error}");
+}
+
+#[test]
+fn invalid_regex_syntax_is_rejected_when_parsed_or_applied() {
+    for source in [
+        "default:\n  game_blacklist [ r\"(\" ]\nend\n",
+        "default:\n  game_blacklist [ /(/ ]\nend\n",
+        "bad [ r\"[\" ]\ndefault:\n  game_blacklist bad\nend\n",
+    ] {
+        let error = StasisConfig::parse(source).expect_err("invalid regex must fail");
+        assert!(matches!(error, Error::Invalid(_)), "{source:?}: {error}");
+        assert!(error.to_string().contains("regex"), "{source:?}: {error}");
+    }
+    let source = "default:\n  game_blacklist [ r\"steam.*\" ]\nend\n";
+    let config = StasisConfig::parse(source).expect("parse valid regex");
+    let mut values = config.values().clone();
+    values.default.game_blacklist = Some(vec![StasisPattern::Regex("(".to_owned())]);
+    let error = apply(&config, &values).expect_err("invalid regex must fail on apply");
+    assert!(error.to_string().contains("regex"), "{error}");
+
+    let repeated = "apps [ r\"^firefox$\" r\"^chromium$\" ]\ndefault:\n  game_blacklist apps\n  extra_games apps\nend\n";
+    let config = StasisConfig::parse(repeated).expect("cached global regex list");
+    assert_eq!(
+        config.values().default.game_blacklist,
+        Some(vec![
+            StasisPattern::Regex("^firefox$".to_owned()),
+            StasisPattern::Regex("^chromium$".to_owned()),
+        ])
+    );
+    assert_eq!(
+        config.values().default.extra_games,
+        config.values().default.game_blacklist
+    );
+}
+
+#[test]
+fn rune_assignments_require_whitespace_or_equals_and_no_tab_indentation() {
+    for source in [
+        "delay=17\ndefault:\n  debounce_seconds=delay\n  startup:\n    timeout = 0\n    command\t\"ok\"\n  end\nend\n",
+        "delay 17\ndefault:\n  debounce_seconds delay\n  startup:\n    timeout 0\n    command \"ok\"\n  end\nend\n",
+    ] {
+        let config = StasisConfig::parse(source).expect("valid RUNE assignment syntax");
+        assert_eq!(config.values().default.debounce_seconds, Some(17));
+        assert_eq!(config.values().default.actions[0].timeout, Some(0));
+        assert_eq!(
+            config.values().default.actions[0].command.as_deref(),
+            Some("ok")
+        );
+    }
+    for source in [
+        "default:\n  monitor_games: true\nend\n",
+        "default:\n  monitor_games : true\nend\n",
+        "delay: 17\ndefault:\n  monitor_games true\nend\n",
+        "default:\n  startup:\n    timeout: 1\n  end\nend\n",
+    ] {
+        let error = StasisConfig::parse(source).expect_err("colon assignment must fail");
+        assert!(matches!(error, Error::Invalid(_)), "{source:?}: {error}");
+    }
+    for source in [
+        "default:\n\tmonitor_games true\nend\n",
+        "default:\n  \tmonitor_games true\nend\n",
+        "default:\n  monitor_games true\n\tend\n",
+    ] {
+        let error = StasisConfig::parse(source).expect_err("tab indentation must fail");
+        assert!(error.to_string().contains("tabs"), "{source:?}: {error}");
+    }
+}
+
+#[test]
+fn multiline_metadata_arrays_are_validated_and_preserved_on_apply() {
+    let source = "@tags [\n  \"alpha\"\n  # keep metadata comment\n  \"beta\"\n]\n@author \"Test\"\n\ndefault:\n  monitor_games true\nend\n";
+    let config = StasisConfig::parse(source).expect("parse multiline metadata");
+    let mut values = config.values().clone();
+    values.default.monitor_games = Some(false);
+    let rendered = apply(&config, &values).expect("apply over multiline metadata");
+    assert!(
+        rendered.contains("@tags [\n  \"alpha\"\n  # keep metadata comment\n  \"beta\"\n]"),
+        "{rendered}"
+    );
+    assert!(rendered.contains("monitor_games false"), "{rendered}");
+    let reparsed = StasisConfig::parse(&rendered).expect("reparse multiline metadata");
+    assert_eq!(reparsed.values(), &values);
+
+    let unindented = "@tags [\n\"gamma\"\n]\ndefault:\n  monitor_games true\nend\n";
+    StasisConfig::parse(unindented).expect("unindented metadata array continuation");
+
+    for bad in [
+        "@tags [\n  \"alpha\"\n",
+        "@tags [\n  \"alpha\"\n] extra\ndefault:\n  monitor_games true\nend\n",
+    ] {
+        let error = StasisConfig::parse(bad).expect_err("malformed multiline metadata must fail");
+        assert!(matches!(error, Error::Invalid(_)), "{bad:?}: {error}");
+    }
 }
 
 #[test]

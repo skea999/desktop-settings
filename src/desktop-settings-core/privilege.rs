@@ -365,6 +365,22 @@ pub fn apply_with_pkexec(
 /// Generous default timeout for one interactive polkit authorization.
 pub const PKEXEC_TIMEOUT: Duration = Duration::from_secs(120);
 const PKEXEC_OUTPUT_LIMIT: usize = 64 * 1024;
+const PRIVILEGED_ERROR_STDERR_LIMIT: usize = 4096;
+
+/// Format a failed privileged helper exit with bounded diagnostic stderr.
+#[doc(hidden)]
+pub fn format_privileged_apply_error(status: &std::process::ExitStatus, stderr: &[u8]) -> String {
+    let stderr = String::from_utf8_lossy(stderr);
+    let trimmed = stderr.trim();
+    if trimmed.is_empty() {
+        return format!("privileged apply failed with {status}");
+    }
+    let mut end = PRIVILEGED_ERROR_STDERR_LIMIT.min(trimmed.len());
+    while end > 0 && !trimmed.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("privileged apply failed with {status}: {}", &trimmed[..end])
+}
 
 /// Parent side: apply a validated draft through pkexec with an explicit timeout.
 #[doc(hidden)]
@@ -379,11 +395,8 @@ pub fn apply_with_pkexec_with_timeout(
     validate_upload_sizes(original, proposed)?;
     let helper = helper_path();
     validate_helper(helper)?;
-    let expected_target = allowed_target(&allowed_root(component), component);
-    if proposed == original
-        && target == expected_target.as_path()
-        && target_matches_bytes(target, original)
-    {
+    let root = allowed_root(component);
+    if proposed == original && validate_noop_target(&root, component, target, original, 0)? {
         return Ok(ApplyOutcome {
             target: target.to_path_buf(),
             backup: None,
@@ -419,13 +432,159 @@ pub fn apply_with_pkexec_with_timeout(
     drop(upload);
     let captured = captured?;
     if !captured.status.success() {
-        return Err(format!("privileged apply failed with {}", captured.status));
+        return Err(format_privileged_apply_error(
+            &captured.status,
+            &captured.stderr,
+        ));
     }
     Ok(ApplyOutcome {
         target: target.to_path_buf(),
         backup: None,
         written: proposed.len(),
     })
+}
+
+#[cfg(unix)]
+fn check_privileged_parent_metadata(
+    parent: &Path,
+    metadata: &std::fs::Metadata,
+    expected_uid: u32,
+) -> Result<u32, String> {
+    use std::os::unix::fs::MetadataExt;
+    if metadata.file_type().is_symlink() {
+        return Err(format!(
+            "system config parent directory {} must not be a symlink",
+            parent.display()
+        ));
+    }
+    if !metadata.is_dir() {
+        return Err(format!(
+            "system config parent directory {} is not a directory",
+            parent.display()
+        ));
+    }
+    if metadata.uid() != expected_uid {
+        return if expected_uid == 0 {
+            Err(format!(
+                "system config parent directory {} must be owned by root (uid 0), not uid {}",
+                parent.display(),
+                metadata.uid()
+            ))
+        } else {
+            Err(format!(
+                "system config parent directory {} must be owned by uid {expected_uid}, not uid {}",
+                parent.display(),
+                metadata.uid()
+            ))
+        };
+    }
+    let mode = metadata.mode() & 0o777;
+    if mode & 0o022 != 0 {
+        return Err(format!(
+            "system config parent directory {} must not be group- or world-writable (writable by group or others; mode {mode:o})",
+            parent.display()
+        ));
+    }
+    Ok(mode)
+}
+
+#[cfg(not(unix))]
+fn check_privileged_parent_metadata(
+    parent: &Path,
+    _metadata: &std::fs::Metadata,
+    _expected_uid: u32,
+) -> Result<u32, String> {
+    let _ = parent;
+    Ok(0)
+}
+
+/// Validate existing parent and target metadata before skipping a no-op pkexec.
+///
+/// Returns `true` only when the no-op can safely skip the helper. Returns
+/// `false` when the helper is needed to create or repair safe state.
+#[doc(hidden)]
+pub fn validate_noop_target(
+    root: &Path,
+    component: PrivilegedComponent,
+    target: &Path,
+    original: &[u8],
+    expected_uid: u32,
+) -> Result<bool, String> {
+    let expected_target = allowed_target(root, component);
+    if target != expected_target.as_path() {
+        return Ok(false);
+    }
+    let Some(parent) = expected_target.parent() else {
+        return Ok(false);
+    };
+    match std::fs::symlink_metadata(parent) {
+        Ok(metadata) => {
+            let mode = check_privileged_parent_metadata(parent, &metadata, expected_uid)?;
+            if component == PrivilegedComponent::Settings && mode != 0o755 {
+                // The installed helper repairs the parent mode; do not skip it.
+                return Ok(false);
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => {
+            return Err(format!(
+                "cannot inspect system config parent directory {}: {error}",
+                parent.display()
+            ));
+        }
+    }
+    match std::fs::symlink_metadata(target) {
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            return Err(format!(
+                "system config {} must not be a symlink",
+                target.display()
+            ));
+        }
+        Ok(metadata) if !metadata.file_type().is_file() => {
+            return Err(format!(
+                "system config {} must be a regular file",
+                target.display()
+            ));
+        }
+        Ok(metadata) => {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                let mode = metadata.mode() & 0o777;
+                if mode & 0o022 != 0 {
+                    return Err(format!(
+                        "system config {} must not be group- or world-writable (mode {mode:o})",
+                        target.display()
+                    ));
+                }
+                if metadata.uid() != expected_uid {
+                    return if expected_uid == 0 {
+                        Err(format!(
+                            "system config {} must be owned by root (uid 0), not uid {}",
+                            target.display(),
+                            metadata.uid()
+                        ))
+                    } else {
+                        Err(format!(
+                            "system config {} must be owned by uid {expected_uid}, not uid {}",
+                            target.display(),
+                            metadata.uid()
+                        ))
+                    };
+                }
+            }
+            #[cfg(not(unix))]
+            let _ = expected_uid;
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            return Err(format!(
+                "cannot inspect system config {}: {error}",
+                target.display()
+            ));
+        }
+    }
+    Ok(target_matches_bytes(target, original))
 }
 
 fn now_nonce() -> u128 {
@@ -627,46 +786,13 @@ fn validate_existing_privileged_target(path: &Path) -> Result<(), String> {
 fn ensure_privileged_parent(parent: &Path, component: PrivilegedComponent) -> Result<(), String> {
     #[cfg(unix)]
     {
-        use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 
         let settings = component == PrivilegedComponent::Settings;
         let expected_uid = rustix::process::geteuid().as_raw();
         match std::fs::symlink_metadata(parent) {
             Ok(metadata) => {
-                if metadata.file_type().is_symlink() {
-                    return Err(format!(
-                        "system config parent directory {} must not be a symlink",
-                        parent.display()
-                    ));
-                }
-                if !metadata.is_dir() {
-                    return Err(format!(
-                        "system config parent directory {} is not a directory",
-                        parent.display()
-                    ));
-                }
-                if metadata.uid() != expected_uid {
-                    return if expected_uid == 0 {
-                        Err(format!(
-                            "system config parent directory {} must be owned by root (uid 0), not uid {}",
-                            parent.display(),
-                            metadata.uid()
-                        ))
-                    } else {
-                        Err(format!(
-                            "system config parent directory {} must be owned by uid {expected_uid}, not uid {}",
-                            parent.display(),
-                            metadata.uid()
-                        ))
-                    };
-                }
-                let mode = metadata.mode() & 0o777;
-                if mode & 0o022 != 0 {
-                    return Err(format!(
-                        "system config parent directory {} must not be group- or world-writable (mode {mode:o}; writable by group or others)",
-                        parent.display()
-                    ));
-                }
+                let mode = check_privileged_parent_metadata(parent, &metadata, expected_uid)?;
                 if settings && mode != 0o755 {
                     std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o755))
                         .map_err(|error| {

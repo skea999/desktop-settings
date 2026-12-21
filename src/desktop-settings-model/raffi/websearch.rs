@@ -102,6 +102,7 @@ pub fn replace(source: &str, items: &[WebSearch]) -> Result<String, Error> {
     ) {
         let header_indent = lines::indent_of(&lines_list[header]);
         let header_comment = yaml::line_comment_text(&lines_list[header]).map(str::to_owned);
+        yaml::ensure_not_block_scalar(&lines_list[header])?;
         let end = yaml::value_block_end(&lines_list, header);
         let block_comments = yaml::preserved_comment_lines(&lines_list, header + 1, end);
         let mut replacement = if items.is_empty() {

@@ -189,7 +189,8 @@ dsctl apps reset --type application/pdf
 `apps set` validates that the desktop ID is installed and warns on stderr if
 the entry does not declare the requested MIME type. Effective `show` values
 merge user, config, legacy, and system `mimeapps` sources with the user file
-first.
+first. Use `--mimeapps-config PATH` or `DESKTOP_SETTINGS_MIMEAPPS_CONFIG` to
+point `apps show/set/reset` at an alternate `mimeapps.list`.
 
 ## System feature flags
 
@@ -233,8 +234,9 @@ dsctl theming apply --show-minimize true
   missing or invalid, desktop-settings falls back to `client_side` (showing its
   client-side header bar), whereas upstream COSMIC itself defaults to
   `ServerSide`. Missing/invalid COSMIC theme files report
-  `cosmic_theme.available: false`; missing/invalid GTK decoration layout falls
-  back to right-side `minimize`, `maximize`, `close`.
+  `cosmic_theme.available: false`; GTK button layout reads GTK3 then GTK4, falls
+  back to KDE `kdeglobals` `[WM]` `ButtonsOnLeft`/`ButtonsOnRight` (`I`, `A`,
+  `X`), then right-side `minimize`, `maximize`, `close`.
 - Omitted `--show-minimize`/`--no-minimize` preserves the existing minimize
   state read from GTK/KDE settings.
 - Any target failure prints per-target results and exits `1`.

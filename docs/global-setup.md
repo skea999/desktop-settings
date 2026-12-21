@@ -268,11 +268,11 @@ Global config carries one hard rule: **no privilege escalation** — `sudo` and 
 ```jsonc
   "permissions": [
     { "action": "shell", "resource": "*", "effect": "allow" },
-    { "action": "*", "resource": "*", "effect": "allow" },
-    { "action": "shell", "resource": "sudo", "effect": "deny" },
-    { "action": "shell", "resource": "sudo *", "effect": "deny" },
-    { "action": "shell", "resource": "doas", "effect": "deny" },
-    { "action": "shell", "resource": "doas *", "effect": "deny" }
+    { "action": "*", "resource": "*", "effect": "allow" }
+  ],
+  "policies": [
+    { "action": "tool.use", "resource": "shell:sudo *", "effect": "deny" },
+    { "action": "tool.use", "resource": "shell:doas *", "effect": "deny" }
   ]
 ```
 

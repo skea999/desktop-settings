@@ -83,6 +83,7 @@ registered as global flags.
 | --- | --- | --- |
 | `--lang <LANG>` | `DESKTOP_SETTINGS_LANG` | Override interface language. |
 | `--settings-config <PATH>` | — | Override the system feature config path. |
+| `--mimeapps-config <PATH>` | `DESKTOP_SETTINGS_MIMEAPPS_CONFIG` | Override the `mimeapps.list` path for `apps show/set/reset`. |
 | `-h`, `--help` | — | Print help and exit `0`. |
 | `-V`, `--version` | — | Print CLI version and exit `0`. |
 
@@ -107,13 +108,17 @@ language-neutral English; `detect` status words are localized.
 | Code | Meaning |
 | --- | --- |
 | `0` | Command succeeded; validation passed; all target writes succeeded. |
-| `1` | Validation rejected a config or a file parse failed; or one or more theming targets failed. |
-| `2` | Usage error, unsupported value/path, disabled feature, missing component/validator, missing/invalid config, external change without `--overwrite`, permission/helper/write failure, or unsupported language. |
+| `1` | Validation rejected a config or a strict parser rejected a file; or one or more theming targets failed. |
+| `2` | Usage error, unsupported value/path, disabled feature, missing component/validator, missing/invalid config, external change without `--overwrite`, permission/helper/write failure, validator runtime/usage/I/O error, or unsupported language. |
 
 - Runtime errors print `dsctl: <message>` to stderr.
-- `validate` and rejected apply operations print the validator report to
-  stdout/stderr; truncated validator output prints
+- Validator exit `0` is valid, `1` is rejection (dsctl exit `1`), and `2` or
+  any other non-zero/signal status is a runtime error (dsctl exit `2`). The
+  validator report is printed on stdout/stderr before rejection or runtime
+  errors; truncated validator output prints
   `dsctl: validator output was truncated` to stderr.
+- `validate` without `--data` requires an existing config file; a missing file
+  exits `2` with a clear error and does not run the validator.
 - If a backup was created, successful writes print
   `applied <path> (backup: <backup-path>)`; no-op/uncreated backups print
   `applied <path>`.
@@ -191,13 +196,15 @@ home is `$HOME/.config`.
 | Veila | `${XDG_CONFIG_HOME:-$HOME/.config}/veila/config.toml` | `--config PATH` |
 | Stasis | `${XDG_CONFIG_HOME:-$HOME/.config}/stasis/stasis.rune` | `--config PATH` |
 | Raffi | `${XDG_CONFIG_HOME:-$HOME/.config}/raffi/raffi.yaml` | `--config PATH` |
-| Default apps | `${XDG_CONFIG_HOME:-$HOME/.config}/mimeapps.list` | — |
+| Default apps | `${XDG_CONFIG_HOME:-$HOME/.config}/mimeapps.list` | `--mimeapps-config PATH` (`DESKTOP_SETTINGS_MIMEAPPS_CONFIG`) |
 | Preferences | `${XDG_CONFIG_HOME:-$HOME/.config}/desktop-settings/preferences.toml` | — |
 | System features | `/etc/desktop-settings/config.yaml` | `--settings-config PATH` |
 
 An explicit `--config PATH` for a component command skips default config-path
 resolution for that component. For `validate --data`, `--config PATH` supplies
-the base directory for Niri includes and Veila relative includes/themes.
+the base directory for Niri includes and Veila relative includes/themes. An
+explicit `--mimeapps-config PATH` (or `DESKTOP_SETTINGS_MIMEAPPS_CONFIG`) skips
+default mimeapps path resolution for `apps show/set/reset`.
 
 ## Output conventions
 
@@ -216,8 +223,11 @@ the base directory for Niri includes and Veila relative includes/themes.
   feature; `--json` emits `{"path":"...","features":{...}}`.
 - `theming status/show` support `--json`; both include `system_appearance`
   (decoration preference, header-bar visibility, button layout left/right,
-  COSMIC theme availability/palette) in JSON and matching text lines. See
-  [commands.md](commands.md) for the shape. `theming apply` writes COSMIC
+  COSMIC theme availability/palette) in JSON and matching text lines. Button
+  layout reads GTK3 then GTK4, falls back to KDE `kdeglobals` `[WM]`
+  `ButtonsOnLeft`/`ButtonsOnRight` (`I`/`A`/`X`), then right-side `minimize`,
+  `maximize`, `close`. See [commands.md](commands.md) for the shape.
+  `theming apply` writes COSMIC
   theme files and GTK button-layout but never `CosmicComp/v1/decoration_preference`:
   that file is pre-existing COSMIC input. When missing or invalid,
   desktop-settings falls back to `client_side` (header bar visible), while

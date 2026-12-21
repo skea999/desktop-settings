@@ -948,8 +948,9 @@ fn read_ashell_source(ashell_config: &Path) -> Result<String, ThemingError> {
 }
 
 /// Current state of the minimize toggle: read back from the written
-/// settings.ini (our source of truth) using the same GTK3-then-GTK4 reader
-/// and token parser as the appearance layer; absent layout = trio on.
+/// settings.ini or KDE kdeglobals (our source of truth) using the same
+/// GTK3-then-GTK4-then-KDE reader and token parser as the appearance layer;
+/// absent layout = trio on.
 fn baseline_show_minimize(roots: &ThemeRoots) -> bool {
     read_window_button_layout(&roots.config_home).contains(WindowButton::Minimize)
 }

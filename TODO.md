@@ -1,7 +1,8 @@
 # FeralOS desktop-settings delivery plan
 
-Status: in progress. Source of truth for the current work package. Every item
-needs automated tests and a passing hardened container gate.
+Status: v0.67.0 released; post-release review hardening and remaining backlog
+tracked below. Every item needs automated tests and a passing hardened
+container gate.
 
 ## 1. Ashell pin to tag 0.12.1
 
@@ -67,9 +68,11 @@ needs automated tests and a passing hardened container gate.
   `~/.config/cosmic`; no new git dependencies.
 - [x] Audit every FeralOS-installed non-COSMIC app/toolkit and close destination
   gaps: Wezterm safe writer, Thunderbird, Konsole, OBS, GTK prefer-dark,
-  Flatpak Electron/Logseq; LibreOffice safe merge remains deferred/preserved.
+  Flatpak Electron/Logseq; LibreOffice color schemes use a marker-owned XCU
+  block in section 7b (native + Flatpak `registrymodifications.xcu`).
 - [x] Add parsed-value tests and destination coverage docs. Wayle remains out
-  of scope. LibreOffice `registrymodifications.xcu` safe merge stays deferred.
+  of scope. LibreOffice `registrymodifications.xcu` writes are implemented as
+  a marker-owned XCU block that preserves foreign XML and comments.
 
 ## 6. Mandatory Veila and Stasis validators
 
@@ -114,8 +117,9 @@ needs automated tests and a passing hardened container gate.
   license-text gap documented honestly.
 - [x] `dsctl awww-session`/GUI picker resets entries/dir/error, uses
   `awww-session-error`, and surfaces marker failures.
-- [ ] Final release gate/tag/APKBUILD finalization (remaining below; reference
-  `references/feralos-aports/APKBUILD` intentionally untouched here).
+- [x] Final release gate/tag finalization for v0.67.0 (reference
+  `references/feralos-aports/APKBUILD` intentionally untouched here; local
+  FeralOS APKBUILD refresh remains in backlog).
 
 ## 7c. System feature configuration and Settings page (completed)
 
@@ -140,21 +144,22 @@ needs automated tests and a passing hardened container gate.
   <feature> <true|false>` plus validation and gating tests.
 - [x] Add commented default asset `assets/desktop-settings-config.yaml`,
   `docs/system-settings.md`, and update README/PROJECT/TASKS/coverage docs.
-- [ ] Wire `assets/desktop-settings-config.yaml` into release/APKBUILD/Nix
-  packaging in the packaging pass (orchestrator-owned; not edited here).
+- [x] Wire `assets/desktop-settings-config.yaml` into release/Nix packaging
+  (FeralOS local APKBUILD refresh remains in backlog).
 
 ## 8. Verification, release, and FeralOS package finalization
 
-- [ ] Run full hardened container gate, release build, docs-check, PII/secret,
-  duplicate, advisory-expiry, package smoke, and workflow linters.
-- [ ] Review diff for security/lossless/CLI-GUI parity/performance regressions.
-- [ ] Bump version, update CHANGELOG/MILESTONES/state/handoff, tag/push, verify
-  CI/Release/Nix workflows.
-- [ ] Fetch release tarball sha512 and update
+- [x] Run full hardened container gate, release build, docs-check, PII/secret,
+  duplicate, advisory-expiry, package smoke, and workflow linters for v0.67.0.
+- [x] Review diff for security/lossless/CLI-GUI parity/performance regressions
+  for v0.67.0 (post-release review hardening continues in docs/TASKS.md).
+- [x] Bump version, update CHANGELOG/MILESTONES/state/handoff, tag/push, verify
+  CI/Release/Nix workflows for v0.67.0.
+- [ ] Fetch release tarball sha512 and refresh the local
   `references/feralos-aports/src/desktop-settings/APKBUILD`; validate APKBUILD
   files/checksums in container where tooling permits.
 - [ ] Report completed scope, residual deferred items, and any upstream-only
-  blockers.
+  blockers for the local FeralOS APKBUILD pass.
 
 ## Post-plan FeralOS follow-up
 
@@ -164,4 +169,21 @@ needs automated tests and a passing hardened container gate.
 - [x] Implement LibreOffice theming destination (native + Flatpak XCU).
 - [x] Bundle full third-party license/copyright texts with deterministic
   deduplication and SPDX fallbacks in release/Nix/smoke.
-- [ ] Release v0.67.0, verify workflows, refresh FeralOS APKBUILD sha512.
+- [x] Release v0.67.0 and verify workflows.
+- [ ] Refresh the local FeralOS APKBUILD sha512 and validate its checksums.
+
+## Remaining backlog
+
+- Niri partial coverage: deferred unmanaged/preserved-only items in
+  `docs/coverage/niri.md` (split `scroll-factor` property forms, unknown rule
+  match predicates, and related preserved nodes).
+- Raffi launchers list editor (`launchers.yaml` entries, arguments, conditions)
+  with GUI and per-item CLI parity; see `docs/coverage/raffi.md`.
+- FeralOS `desktop-settings` APKBUILD refresh in local
+  `references/feralos-aports` checkout (sha512/pkgrel, package contents, and
+  existing-install migration notes).
+- Upstream follow-up: propose `ashell config validate <path>` and delegate
+  `ashell-validate` once accepted; see `docs/upstream-proposal.md`.
+- Advisory review by 2027-06-15: revisit ignored `lru`, `ttf-parser`, and
+  `paste` advisories when iced/wgpu bump dependencies;
+  `scripts/advisory-review-check.sh` fails after review-by.

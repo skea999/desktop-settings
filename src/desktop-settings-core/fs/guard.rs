@@ -142,7 +142,13 @@ fn open_read_with(path: &Path, nofollow: bool) -> Result<Option<File>, GuardErro
                     path: path.to_path_buf(),
                     source,
                 }),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    if let Some((link, source)) = dangling_symlink_ancestor(path) {
+                        Err(GuardError::BrokenSymlink { path: link, source })
+                    } else {
+                        Ok(None)
+                    }
+                }
                 Err(error) => Err(GuardError::Io {
                     path: path.to_path_buf(),
                     source: error,
@@ -179,6 +185,18 @@ fn resolve_missing(path: &Path) -> Result<PathBuf, GuardError> {
         ancestor = Path::new(".");
     }
     while !ancestor.exists() {
+        if !ancestor.as_os_str().is_empty()
+            && let Ok(metadata) = fs::symlink_metadata(ancestor)
+            && metadata.file_type().is_symlink()
+        {
+            let source = fs::canonicalize(ancestor).err().unwrap_or_else(|| {
+                io::Error::new(io::ErrorKind::NotFound, "symlink target is missing")
+            });
+            return Err(GuardError::BrokenSymlink {
+                path: ancestor.to_path_buf(),
+                source,
+            });
+        }
         let Some(name) = ancestor.file_name() else {
             return Err(GuardError::Io {
                 path: path.to_path_buf(),
@@ -196,6 +214,21 @@ fn resolve_missing(path: &Path) -> Result<PathBuf, GuardError> {
         resolved.push(component);
     }
     Ok(resolved)
+}
+
+fn dangling_symlink_ancestor(path: &Path) -> Option<(PathBuf, io::Error)> {
+    let mut ancestor = path.parent();
+    while let Some(current) = ancestor {
+        if !current.as_os_str().is_empty()
+            && let Ok(metadata) = fs::symlink_metadata(current)
+            && metadata.file_type().is_symlink()
+            && let Err(source) = fs::canonicalize(current)
+        {
+            return Some((current.to_path_buf(), source));
+        }
+        ancestor = current.parent();
+    }
+    None
 }
 
 fn require_regular_file(path: &Path) -> Result<(), GuardError> {

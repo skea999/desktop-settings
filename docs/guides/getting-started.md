@@ -7,7 +7,7 @@ in `docs/coverage/`.
 
 ## Prerequisites
 
-- Docker or Podman
+- Docker (the Makefile and workflows invoke `docker` directly)
 - Git
 - Niri `25.11-r2` and ashell `0.12.1` for a manual smoke test
 

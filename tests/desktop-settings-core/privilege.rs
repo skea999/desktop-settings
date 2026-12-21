@@ -11,10 +11,10 @@ use std::time::{Duration, Instant};
 use desktop_settings_core::fs::guard::MAX_CONFIG_BYTES;
 use desktop_settings_core::privilege::{
     INSTALLED_HELPER_PATH, PKEXEC_TIMEOUT, PrivilegedComponent, apply_with_pkexec,
-    apply_with_pkexec_with_timeout, create_private_upload, helper_args_allowed, helper_path,
-    is_helper_invocation, is_privileged_root, privileged_apply, privileged_apply_in,
-    validate_helper, validate_helper_owner, validate_private_parent, validate_privileged_uids,
-    validate_upload_sizes,
+    apply_with_pkexec_with_timeout, create_private_upload, format_privileged_apply_error,
+    helper_args_allowed, helper_path, is_helper_invocation, is_privileged_root, privileged_apply,
+    privileged_apply_in, validate_helper, validate_helper_owner, validate_noop_target,
+    validate_private_parent, validate_privileged_uids, validate_upload_sizes,
 };
 
 fn root(name: &str) -> PathBuf {
@@ -1290,4 +1290,164 @@ fn settings_privileged_apply_rejects_symlink_target() {
         b"features:\n  niri: true\n",
         "symlink target stays untouched"
     );
+}
+
+#[test]
+fn parent_noop_validation_rejects_unsafe_metadata() {
+    let base = root("noop-validation");
+    let parent = base.join("desktop-settings");
+    let target = parent.join("config.yaml");
+    fs::create_dir(&parent).expect("create settings parent");
+    fs::set_permissions(&parent, fs::Permissions::from_mode(0o755)).expect("chmod parent");
+    let original = b"features:\n  legacy_awww: false\n";
+    fs::write(&target, original).expect("write target");
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o644)).expect("chmod target");
+    let uid = owner(&parent);
+
+    assert!(
+        validate_noop_target(
+            &parent,
+            PrivilegedComponent::Settings,
+            &target,
+            original,
+            uid
+        )
+        .expect("valid settings noop")
+    );
+
+    fs::set_permissions(&parent, fs::Permissions::from_mode(0o700)).expect("chmod private parent");
+    assert!(
+        !validate_noop_target(
+            &parent,
+            PrivilegedComponent::Settings,
+            &target,
+            original,
+            uid
+        )
+        .expect("private settings parent must defer to helper")
+    );
+    fs::set_permissions(&parent, fs::Permissions::from_mode(0o755)).expect("restore parent");
+
+    let error = validate_noop_target(
+        &parent,
+        PrivilegedComponent::Settings,
+        &target,
+        original,
+        uid.wrapping_add(1),
+    )
+    .expect_err("foreign-owned parent must be rejected");
+    assert!(
+        error.contains("parent directory") && error.contains("owned by uid"),
+        "{error}"
+    );
+
+    let link_base = root("noop-symlink-parent");
+    let link_parent = link_base.join("desktop-settings");
+    let real_parent = link_base.join("real");
+    fs::create_dir(&real_parent).expect("create real parent");
+    fs::set_permissions(&real_parent, fs::Permissions::from_mode(0o755))
+        .expect("chmod real parent");
+    let link_target = link_parent.join("config.yaml");
+    fs::write(real_parent.join("config.yaml"), original).expect("write real target");
+    symlink(&real_parent, &link_parent).expect("create parent symlink");
+    let error = validate_noop_target(
+        &link_parent,
+        PrivilegedComponent::Settings,
+        &link_target,
+        original,
+        owner(&real_parent),
+    )
+    .expect_err("symlinked parent must be rejected");
+    assert!(error.contains("symlink"), "{error}");
+
+    let target_base = root("noop-target-case");
+    let target_parent = target_base.join("desktop-settings");
+    fs::create_dir(&target_parent).expect("create target parent");
+    fs::set_permissions(&target_parent, fs::Permissions::from_mode(0o755))
+        .expect("chmod target parent");
+    let real_target = target_parent.join("real.yaml");
+    let linked_target = target_parent.join("config.yaml");
+    fs::write(&real_target, original).expect("write target");
+    symlink(&real_target, &linked_target).expect("create target symlink");
+    let error = validate_noop_target(
+        &target_parent,
+        PrivilegedComponent::Settings,
+        &linked_target,
+        original,
+        owner(&target_parent),
+    )
+    .expect_err("symlink target must be rejected before no-op");
+    assert!(error.contains("must not be a symlink"), "{error}");
+
+    let writable_base = root("noop-writable-target");
+    let writable_parent = writable_base.join("desktop-settings");
+    fs::create_dir(&writable_parent).expect("create writable parent");
+    fs::set_permissions(&writable_parent, fs::Permissions::from_mode(0o755))
+        .expect("chmod writable parent");
+    let writable_target = writable_parent.join("config.yaml");
+    fs::write(&writable_target, original).expect("write writable target");
+    fs::set_permissions(&writable_target, fs::Permissions::from_mode(0o666))
+        .expect("chmod writable target");
+    let error = validate_noop_target(
+        &writable_parent,
+        PrivilegedComponent::Settings,
+        &writable_target,
+        original,
+        owner(&writable_parent),
+    )
+    .expect_err("writable target must be rejected before no-op");
+    assert!(error.contains("group- or world-writable"), "{error}");
+
+    let foreign_base = root("noop-foreign-target");
+    let foreign_parent = foreign_base.join("desktop-settings");
+    fs::create_dir(&foreign_parent).expect("create foreign parent");
+    fs::set_permissions(&foreign_parent, fs::Permissions::from_mode(0o755))
+        .expect("chmod foreign parent");
+    let foreign_target = foreign_parent.join("config.yaml");
+    fs::write(&foreign_target, original).expect("write foreign target");
+    fs::set_permissions(&foreign_target, fs::Permissions::from_mode(0o644))
+        .expect("chmod foreign target");
+    let uid = owner(&foreign_parent);
+    let foreign_uid = uid.wrapping_add(1);
+    if chown(&foreign_target, Some(foreign_uid), Some(foreign_uid)).is_ok() {
+        let error = validate_noop_target(
+            &foreign_parent,
+            PrivilegedComponent::Settings,
+            &foreign_target,
+            original,
+            uid,
+        )
+        .expect_err("foreign-owned target must be rejected before no-op");
+        assert!(
+            error.contains("system config") && error.contains("owned by uid"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn helper_failure_message_includes_trimmed_bounded_stderr() {
+    use std::os::unix::process::ExitStatusExt;
+
+    let status = std::process::ExitStatus::from_raw(1 << 8);
+    let message = format_privileged_apply_error(&status, b"  \npermission denied\n  ");
+    assert!(
+        message.contains("privileged apply failed with"),
+        "{message}"
+    );
+    assert!(message.contains(&status.to_string()), "{message}");
+    assert!(message.ends_with(": permission denied"), "{message:?}");
+    assert!(!message.contains("\npermission denied"), "{message:?}");
+
+    let fallback = format_privileged_apply_error(&status, b" \n\t ");
+    assert_eq!(fallback, format!("privileged apply failed with {status}"));
+
+    let long = vec![b'x'; 32_000];
+    let bounded = format_privileged_apply_error(&status, &long);
+    assert!(bounded.len() < 8_000, "message length {}", bounded.len());
+    assert!(bounded.contains("xxxx"), "{bounded}");
+
+    let multibyte = "é".repeat(8_000).into_bytes();
+    let bounded = format_privileged_apply_error(&status, &multibyte);
+    assert!(bounded.len() < 8_000, "message length {}", bounded.len());
 }

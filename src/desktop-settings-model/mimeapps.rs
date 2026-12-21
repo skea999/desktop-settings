@@ -100,16 +100,9 @@ pub fn apply(config: &MimeappsConfig, values: &MimeappsValues) -> Result<String,
         if before == after {
             continue;
         }
-        match (find_key(&lines, key), after) {
-            (Some(index), Some(desktop)) => {
-                let line = &lines[index];
-                let prefix = &line[..line.find('=').map_or(0, |position| position + 1)];
-                lines[index] = format!("{prefix}{}", desktop.join(";"));
-            }
-            (Some(index), None) => {
-                lines.remove(index);
-            }
-            (None, Some(desktop)) => {
+        let indices = find_keys(&lines, key);
+        match (indices.as_slice(), after) {
+            ([], Some(desktop)) => {
                 let position = section_end(&lines);
                 let line = format!("{key}={}", desktop.join(";"));
                 match position {
@@ -125,14 +118,25 @@ pub fn apply(config: &MimeappsConfig, values: &MimeappsValues) -> Result<String,
                     }
                 }
             }
-            (None, None) => {}
+            (_, Some(desktop)) => {
+                for &index in &indices {
+                    let line = &lines[index];
+                    let prefix = &line[..line.find('=').map_or(0, |position| position + 1)];
+                    lines[index] = format!("{prefix}{}", desktop.join(";"));
+                }
+            }
+            (_, None) => {
+                for &index in indices.iter().rev() {
+                    lines.remove(index);
+                }
+            }
         }
     }
     Ok(lines::join(&lines, trailing, newline))
 }
 
-fn find_key(lines: &[String], key: &str) -> Option<usize> {
-    let start = section_start(lines)?;
+fn find_keys(lines: &[String], key: &str) -> Vec<usize> {
+    let mut indices = Vec::new();
     let mut inside = false;
     for (index, line) in lines.iter().enumerate() {
         let trimmed = line.trim();
@@ -140,16 +144,16 @@ fn find_key(lines: &[String], key: &str) -> Option<usize> {
             inside = trimmed == HEADER;
             continue;
         }
-        if !inside || index <= start {
+        if !inside || trimmed.is_empty() || trimmed.starts_with('#') {
             continue;
         }
         if let Some((candidate, _)) = trimmed.split_once('=')
             && candidate.trim() == key
         {
-            return Some(index);
+            indices.push(index);
         }
     }
-    None
+    indices
 }
 
 fn section_start(lines: &[String]) -> Option<usize> {

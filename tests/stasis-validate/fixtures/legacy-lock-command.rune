@@ -1,0 +1,15 @@
+default:
+  lock_command "swaylock"
+  startup:
+    lock_command "legacy-startup"
+  end
+  lock_screen:
+    timeout 10
+    command "hyprlock"
+    lock-command "legacy-lock-screen"
+  end
+end
+
+work:
+  lock-command "legacy-profile"
+end

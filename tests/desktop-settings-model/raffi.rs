@@ -433,6 +433,54 @@ fn yaml_apostrophes_and_embedded_hashes_follow_scalar_rules() {
 }
 
 #[test]
+fn managed_yaml_block_scalars_are_rejected_and_unknown_ones_survive() {
+    for source in [
+        "general:\n  theme: |-\n    nord\n",
+        "general:\n  font_family: >\n    Inter\n",
+        "general:\n  theme_colors:\n    accent: |\n      #fff\n",
+        "general:\n  preview:\n    colors:\n      bg: |-\n        #000\n",
+        "general:\n  fallbacks:\n    - |-\n      addons.terminal\n",
+        "general:\n  theme: dark\naddons:\n  web_searches:\n    - name: |-\n        GitHub\n      keyword: gh\n      url: https://example.test\n      close_on_action: false\n",
+    ] {
+        let error = RaffiConfig::parse(source).expect_err("managed block scalar must fail");
+        assert!(matches!(error, Error::Invalid(_)), "{source:?}: {error}");
+        assert!(
+            error.to_string().contains("block scalar"),
+            "{source:?}: {error}"
+        );
+    }
+
+    let error = desktop_settings_model::raffi::yaml::set(
+        "general:\n  theme: |-\n    nord\n",
+        &["general", "theme"],
+        Some("dark"),
+    )
+    .expect_err("editing a block scalar must fail instead of leaving its body");
+    assert!(error.to_string().contains("block scalar"), "{error}");
+
+    let error = desktop_settings_model::raffi::yaml::set(
+        "general:\n  theme: |-\n    nord\n",
+        &["general", "theme"],
+        None,
+    )
+    .expect_err("removing a block scalar must fail instead of leaving its body");
+    assert!(error.to_string().contains("block scalar"), "{error}");
+
+    let source = "general:\n  theme: dark\n  custom_note: |-\n    keep\n    lines\naddons:\n  clipboard:\n    enabled: true\n";
+    let config = RaffiConfig::parse(source).expect("unknown block scalar is preserved");
+    let mut values = config.values().clone();
+    values.general.theme = Some("light".to_owned());
+    let rendered = apply(&config, &values).expect("edit around unknown block scalar");
+    assert!(rendered.contains("theme: light"), "{rendered}");
+    assert!(
+        rendered.contains("custom_note: |-\n    keep\n    lines"),
+        "{rendered}"
+    );
+    let reparsed = RaffiConfig::parse(&rendered).expect("reparse with unknown block scalar");
+    assert_eq!(reparsed.values().general.theme.as_deref(), Some("light"));
+}
+
+#[test]
 fn yaml_comment_scanning_handles_quoted_flow_lists() {
     let source = "general:\n  theme: dark\n  fallbacks: [\"a # b\"] # keep flow\n";
     assert_eq!(

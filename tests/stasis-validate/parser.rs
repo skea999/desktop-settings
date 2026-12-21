@@ -182,6 +182,83 @@ fn legacy_aliases_and_use_loginctl_warn_but_validate() {
 }
 
 #[test]
+fn legacy_lock_command_warns_but_validates() {
+    let report = validate_content(&load_case("legacy-lock-command.rune"));
+    assert!(report.valid, "errors: {:?}", report.errors);
+    assert_eq!(report.warnings.len(), 4, "{:?}", report.warnings);
+    for warning in &report.warnings {
+        assert!(
+            warning.message.contains("lock_command"),
+            "warning: {:?}",
+            warning.message
+        );
+        assert!(
+            warning.message.contains("legacy"),
+            "warning: {:?}",
+            warning.message
+        );
+    }
+
+    for source in [
+        "default:\n  Lock-Command \"hyprlock\"\nend\n",
+        "default:\n  suspend:\n    Lock_Command \"hyprlock\"\n  end\nend\n",
+    ] {
+        let report = validate_content(source);
+        assert!(report.valid, "source: {source}: {:?}", report.errors);
+        assert_eq!(report.warnings.len(), 1, "source: {source}");
+        assert!(
+            report.warnings[0].message.contains("lock_command"),
+            "source: {source}: {:?}",
+            report.warnings
+        );
+    }
+
+    let report = validate_content("default:\n  lock_command true\nend\n");
+    assert!(!report.valid);
+    assert!(
+        report
+            .errors
+            .iter()
+            .any(|issue| issue.message.contains("expected a quoted string")),
+        "{:?}",
+        report.errors
+    );
+}
+
+#[test]
+fn scalar_and_global_schema_keys_cannot_name_action_blocks() {
+    for name in [
+        "mode",
+        "Mode",
+        "pause_on_lid_close",
+        "pause-on-lid-close",
+        "enable_dbus_inhibit",
+        "game_blacklist",
+        "extra_games",
+        "notification_icon",
+        "enable_loginctl",
+        "listen_browser_dbus_inhibit",
+        "use_loginctl",
+        "lock_command",
+        "low_power_when_idle_timeout",
+        "pre_suspend_command",
+        "lid_close_action",
+    ] {
+        let source =
+            format!("default:\n  {name}:\n    timeout 10\n    command \"true\"\n  end\nend\n");
+        assert_validation_error(&source, "invalid action block name");
+    }
+}
+
+#[test]
+fn legitimate_custom_action_block_names_remain_valid() {
+    let report = validate_content(
+        "default:\n  startup:\n    timeout 0\n    command \"true\"\n  end\n  lock_screen:\n    timeout 10\n    command \"hyprlock\"\n  end\n  custom_brightness_instant:\n    timeout 5\n    command \"true\"\n  end\n  my-custom_action:\n    timeout 5\n    command \"true\"\n  end\nend\n",
+    );
+    assert!(report.valid, "errors: {:?}", report.errors);
+}
+
+#[test]
 fn legacy_aliases_at_top_level_are_rejected_with_schema_placement_error() {
     for key in [
         "enable_loginctl",

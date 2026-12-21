@@ -84,6 +84,7 @@ pub fn set_addon_enabled(source: &str, name: &str, enabled: bool) -> Result<Stri
         if let Some(index) =
             yaml::find_key_at(&lines_list, addon + 1, addon_end, enabled_indent, "enabled")
         {
+            yaml::ensure_not_block_scalar(&lines_list[index])?;
             lines_list[index] = yaml::replace_value(&lines_list[index], value);
             return yaml::finish_edit(&lines_list, trailing, newline);
         }

@@ -2943,6 +2943,65 @@ fn partial_gradient_apply_preserves_unspecified_properties_and_full_clears_them(
 }
 
 #[test]
+fn partial_gradient_endpoints_inherit_current_and_full_requires_both() {
+    let source = r##"layout {
+    border {
+        active-gradient from="#101010" to="#202020" angle=90 relative-to="workspace-view" in="oklch longer hue"
+    }
+}
+"##;
+    let config = NiriConfig::parse(source).expect("parse partial gradient endpoints");
+
+    let from_only = NiriValues {
+        layout_border_active_gradient: Some(NiriGradient {
+            from: Some("#303030".to_owned()),
+            ..NiriGradient::default()
+        }),
+        ..NiriValues::default()
+    };
+    let rendered = apply(&config, &from_only).expect("partial gradient from only");
+    let reparsed = NiriConfig::parse(&rendered).expect("reparse from-only gradient");
+    let active = reparsed
+        .values()
+        .layout_border_active_gradient
+        .as_ref()
+        .expect("active gradient");
+    assert_eq!(active.from.as_deref(), Some("#303030"));
+    assert_eq!(active.to.as_deref(), Some("#202020"));
+    assert_eq!(active.angle, Some(90));
+    assert!(matches!(
+        apply_full(&config, &from_only),
+        Err(Error::Invalid(_))
+    ));
+
+    let to_only = NiriValues {
+        layout_border_active_gradient: Some(NiriGradient {
+            to: Some("#404040".to_owned()),
+            ..NiriGradient::default()
+        }),
+        ..NiriValues::default()
+    };
+    let rendered = apply(&config, &to_only).expect("partial gradient to only");
+    let reparsed = NiriConfig::parse(&rendered).expect("reparse to-only gradient");
+    let active = reparsed
+        .values()
+        .layout_border_active_gradient
+        .as_ref()
+        .expect("active gradient");
+    assert_eq!(active.from.as_deref(), Some("#101010"));
+    assert_eq!(active.to.as_deref(), Some("#404040"));
+    assert_eq!(active.angle, Some(90));
+    assert!(matches!(
+        apply_full(&config, &to_only),
+        Err(Error::Invalid(_))
+    ));
+
+    let empty = NiriConfig::parse("layout {\n    gaps 8\n}\n").expect("parse empty layout");
+    assert!(matches!(apply(&empty, &from_only), Err(Error::Invalid(_))));
+    assert!(matches!(apply(&empty, &to_only), Err(Error::Invalid(_))));
+}
+
+#[test]
 fn spring_cubic_bezier_custom_shader_and_animations_on_round_trip() {
     let source = r#"animations {
     off
@@ -3464,6 +3523,131 @@ layout {
     assert!(rendered.contains("spawn-at-startup \"mako\""), "{rendered}");
     let reparsed = NiriConfig::parse(&rendered).expect("reparse spawns");
     assert_eq!(reparsed.values().spawn_at_startup, desired.spawn_at_startup);
+}
+
+#[test]
+fn spawn_swap_preserves_comment_and_property_ownership() {
+    let source = r#"// keep b comment
+spawn-at-startup "b" custom="keep-b"
+
+// keep a comment
+spawn-at-startup "a" custom="keep-a"
+"#;
+    let config = NiriConfig::parse(source).expect("parse spawn swap");
+    let mut desired = config.values().clone();
+    desired.spawn_at_startup = vec![
+        NiriSpawn {
+            command: vec!["a".to_owned(), "changed".to_owned()],
+        },
+        NiriSpawn {
+            command: vec!["b".to_owned()],
+        },
+    ];
+    let rendered = apply(&config, &desired).expect("swap spawns");
+    for (comment, args, property) in [
+        (
+            "// keep a comment",
+            &["\"a\"", "\"changed\""][..],
+            "custom=\"keep-a\"",
+        ),
+        ("// keep b comment", &["\"b\""][..], "custom=\"keep-b\""),
+    ] {
+        let comment_index = rendered
+            .find(comment)
+            .unwrap_or_else(|| panic!("missing {comment}: {rendered}"));
+        let line = rendered[comment_index..]
+            .lines()
+            .find(|line| line.contains("spawn-at-startup"))
+            .unwrap_or_else(|| panic!("missing spawn after {comment}: {rendered}"));
+        for arg in args {
+            assert!(
+                line.contains(arg),
+                "missing {arg} after {comment}: {rendered}"
+            );
+        }
+        assert!(
+            line.contains(property),
+            "missing {property} after {comment}: {rendered}"
+        );
+    }
+    let reparsed = NiriConfig::parse(&rendered).expect("reparse swapped spawns");
+    assert_eq!(reparsed.values().spawn_at_startup, desired.spawn_at_startup);
+}
+
+#[test]
+fn reconcile_two_phase_matching_reserves_exact_candidates() {
+    let source = r#"environment {
+    // keep env owner
+    FOO "keep"
+    // move env owner
+    FOO "old"
+}
+debug {
+    // keep card0 owner
+    ignore-drm-device "/dev/dri/card0" reason="keep"
+    // rename card1 owner
+    ignore-drm-device "/dev/dri/card1" reason="rename"
+}
+layout {
+    preset-column-widths {
+        // keep fixed owner
+        fixed 1000 tag="keep"
+        // rename fixed owner
+        fixed 1200 tag="rename"
+    }
+}
+"#;
+    let config = NiriConfig::parse(source).expect("parse reconcile owners");
+    let mut desired = config.values().clone();
+    desired.environment = vec![
+        NiriEnvVar {
+            name: "FOO".to_owned(),
+            value: "new".to_owned(),
+        },
+        NiriEnvVar {
+            name: "FOO".to_owned(),
+            value: "keep".to_owned(),
+        },
+    ];
+    desired.debug.ignored_drm_devices =
+        vec!["/dev/dri/card2".to_owned(), "/dev/dri/card0".to_owned()];
+    desired.layout_preset_column_widths =
+        Some(vec!["fixed 1600".to_owned(), "fixed 1000".to_owned()]);
+
+    let rendered = apply(&config, &desired).expect("reconcile two-phase owners");
+    for (comment, expected) in [
+        ("// move env owner", "FOO \"new\""),
+        ("// keep env owner", "FOO \"keep\""),
+        (
+            "// rename card1 owner",
+            "ignore-drm-device \"/dev/dri/card2\" reason=\"rename\"",
+        ),
+        (
+            "// keep card0 owner",
+            "ignore-drm-device \"/dev/dri/card0\" reason=\"keep\"",
+        ),
+        ("// rename fixed owner", "fixed 1600 tag=\"rename\""),
+        ("// keep fixed owner", "fixed 1000 tag=\"keep\""),
+    ] {
+        let comment_index = rendered
+            .find(comment)
+            .unwrap_or_else(|| panic!("missing {comment}: {rendered}"));
+        let after = &rendered[comment_index + comment.len()..];
+        assert!(
+            after.contains(expected),
+            "missing {expected} after {comment}: {rendered}"
+        );
+    }
+    let reparsed = NiriConfig::parse(&rendered).expect("reparse reconcile owners");
+    assert_eq!(reparsed.values().environment, desired.environment);
+    assert_eq!(
+        reparsed.values().debug.ignored_drm_devices,
+        desired.debug.ignored_drm_devices
+    );
+    assert_eq!(
+        reparsed.values().layout_preset_column_widths,
+        desired.layout_preset_column_widths
+    );
 }
 
 #[test]

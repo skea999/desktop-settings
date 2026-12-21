@@ -52,20 +52,27 @@ and atomically replaces the config.
   `excludes` array under a parent rule. Select the parent with `--rule NAME`
   (window rules match `app_id` or `title`; layer rules match `namespace`) or
   `--rule-index N`; `--index` selects the exclude entry. Ambiguous `--rule`
-  names require `--rule-index`.
+  names require `--rule-index`. Adding or updating an exclude rejects duplicate
+  normalized match identities (`app_id`/`title`/`namespace` plus boolean match
+  flags).
 - **`--profile`** is only valid for Stasis profile-scoped kinds (`game-blacklist`,
   `extra-games`, `media-blacklist`, `inhibit-apps`, `suspend-inhibit-apps`,
   `suspend-inhibit-media`, `action-blocks`, `ac-action-blocks`,
   `battery-action-blocks`). It edits inside `profiles.<name>`.
 - **`rename`** is only valid for Stasis `profiles`.
 - **`--clear`** is only valid with `update` on object items (not string lists,
-  number lists, `env`, profiles, or modeline tokens).
+  number lists, `env`, profiles, or modeline tokens). For mixed string/object
+  lists (`system-info-indicators`, `appearance-workspace-colors`,
+  `appearance-special-workspace-colors`), it works when the selected entry is
+  an object and exits `2` when the selected entry is a string.
 
 ## Action behavior
 
 - `add`:
   - Parses `--data`; for keyed kinds `--key` fills a missing identity in
-    `--data` and must match any identity already present in `--data`.
+    `--data` and must match any identity already present in `--data`. For
+    `window-rules`, `--key` matches `app_id` or `title` and fills `app_id` only
+    when neither field is present.
   - Rejects duplicate identities.
   - Stasis `profiles add` without `--data` (or `{}`) defaults to
     `{"mode":"overlay"}`.
@@ -76,6 +83,8 @@ and atomically replaces the config.
   - String-list items replace the selected value; Ashell string/group/module
     lists replace or merge according to item shape.
   - Merged results are revalidated against the component schema/validator.
+  - Rule-exclude `add` and `update` reject duplicate normalized match
+    identities (`app_id`/`title`/`namespace` plus boolean match flags).
 - `delete`: removes the selected item. Deleting the last Niri array item may
   remove the empty block from the config (for example an empty `binds` block);
   validation must still pass. Deleting `output-modeline` tokens is rejected
@@ -240,11 +249,12 @@ dsctl item stasis profiles delete --key competitive
 ## Error cases
 
 - Wrong component for a kind: `kind is not available for component` exit `2`.
-- Missing duplicate identity: `identity already exists` exit `2`.
+- Duplicate item or rule-exclude identity: `identity already exists` exit `2`.
 - Missing selector: `this item needs --key` or `this item needs --index` exit
   `2`; ambiguous key asks for `--index`.
 - Invalid payload/schema/validator rejection: exit `1` for validation rejection
   in apply-style steps or `2` for schema/parse/usage errors, with no write.
-- `--clear` with non-update or non-object item exits `2`.
+- `--clear` with non-update or non-object item (including string entries in
+  mixed lists) exits `2`.
 - `rename` outside Stasis profiles exits `2`.
 - `--rule-index` outside exclude kinds exits `2`.

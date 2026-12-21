@@ -471,7 +471,12 @@ fn valid_identifier(name: &str) -> bool {
 }
 
 fn valid_action_name(name: &str) -> bool {
-    valid_identifier(name) && !matches!(name, "ac" | "battery" | "end" | "default")
+    if !valid_identifier(name) {
+        return false;
+    }
+    let normalized = normalize_key(name);
+    !matches!(normalized.as_str(), "ac" | "battery" | "end" | "default")
+        && !is_scalar_or_global_key(&normalized)
 }
 
 fn valid_profile_name(name: &str) -> bool {
@@ -482,20 +487,23 @@ fn normalize_key(key: &str) -> String {
     key.trim().replace('-', "_").to_ascii_lowercase()
 }
 
+fn is_scalar_or_global_key(normalized: &str) -> bool {
+    normalized == "mode"
+        || GLOBAL_BOOLS.contains(&normalized)
+        || GLOBAL_STRINGS.contains(&normalized)
+        || GLOBAL_ACTIONS.contains(&normalized)
+        || GLOBAL_U64S.contains(&normalized)
+        || GLOBAL_PATTERN_LISTS.contains(&normalized)
+        || normalized == "notification_icon"
+        || matches!(
+            normalized,
+            "enable_loginctl" | "listen_browser_dbus_inhibit" | "use_loginctl" | "lock_command"
+        )
+}
+
 fn is_schema_key(key: &str) -> bool {
     let normalized = normalize_key(key);
-    normalized == "mode"
-        || GLOBAL_BOOLS.contains(&normalized.as_str())
-        || GLOBAL_STRINGS.contains(&normalized.as_str())
-        || GLOBAL_ACTIONS.contains(&normalized.as_str())
-        || GLOBAL_U64S.contains(&normalized.as_str())
-        || GLOBAL_PATTERN_LISTS.contains(&normalized.as_str())
-        || normalized == "notification_icon"
-        || ACTION_FIELDS.contains(&normalized.as_str())
-        || matches!(
-            normalized.as_str(),
-            "enable_loginctl" | "listen_browser_dbus_inhibit" | "use_loginctl"
-        )
+    is_scalar_or_global_key(&normalized) || ACTION_FIELDS.contains(&normalized.as_str())
 }
 
 fn with_line(line: &LogicalLine, message: impl AsRef<str>) -> String {
@@ -1533,6 +1541,22 @@ fn validate_action_block(
                     );
                     continue;
                 }
+                if key == "lock_command" {
+                    if expect_string(&assignment.value, assignment.line, &key_path, errors) {
+                        field_count += 1;
+                    }
+                    push_capped(
+                        warnings,
+                        ValidationIssue::at(
+                            key_path,
+                            format!(
+                                "line {}: legacy `lock_command` is deprecated; use `lock_screen.command`",
+                                assignment.line
+                            ),
+                        ),
+                    );
+                    continue;
+                }
                 if !ACTION_FIELDS.contains(&key.as_str()) {
                     had_unknown = true;
                     push_capped(
@@ -1625,6 +1649,19 @@ fn validate_global(
             ValidationIssue::at(
                 path.to_owned(),
                 format!("line {line}: legacy key `{key}` is deprecated"),
+            ),
+        );
+        return;
+    }
+    if key == "lock_command" {
+        let _ = expect_string(value, line, path, errors);
+        push_capped(
+            warnings,
+            ValidationIssue::at(
+                path.to_owned(),
+                format!(
+                    "line {line}: legacy key `lock_command` is deprecated; use `lock_screen.command`"
+                ),
             ),
         );
         return;

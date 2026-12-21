@@ -65,7 +65,7 @@ validated `HOME`.
 | GTK4 | `${XDG_CONFIG_HOME:-~/.config}/gtk-4.0/settings.ini` (`gtk-application-prefer-dark-theme`, font, decoration layout) + generated `gtk.css` (`windowcontrols` restyle); custom `gtk.css` without marker preserved | always |
 | GTK2 | `~/.gtkrc-2.0` color scheme; custom file without marker preserved | always |
 | Qt5/Qt6 | `${XDG_CONFIG_HOME:-~/.config}/qt5ct/colors/desktop-settings-ashell.conf` and `qt6ct` equivalent + `color_scheme` merged into `qt*ct.conf`; OBS Studio `.ovt` variant + `user.ini` merge under `${XDG_CONFIG_HOME:-~/.config}/obs-studio` when present (attached to Qt6) | config dir or `/usr/bin`, `/usr/local/bin` tool present; OBS config dir for OBS |
-| KDE | `${XDG_DATA_HOME:-~/.local/share}/color-schemes/desktop-settings-ashell.colors` + merged `${XDG_CONFIG_HOME:-~/.config}/kdeglobals` (`ColorScheme`, `[WM] ButtonsOnLeft=`, `ButtonsOnRight=IAX/AX`, font) + Konsole scheme/profile under `${XDG_DATA_HOME:-~/.local/share}/konsole` and `DefaultProfile` merged into `${XDG_CONFIG_HOME:-~/.config}/konsolerc` | `kwriteconfig5/6`, `kdeglobals`, color-schemes, Konsole, or `konsolerc` present |
+| KDE | `${XDG_DATA_HOME:-~/.local/share}/color-schemes/desktop-settings-ashell.colors` + merged `${XDG_CONFIG_HOME:-~/.config}/kdeglobals` (`ColorScheme`, `[WM] ButtonsOnLeft=`, `ButtonsOnRight=IAX/AX`, font) + Konsole scheme/profile under `${XDG_DATA_HOME:-~/.local/share}/konsole` and `DefaultProfile` merged into `${XDG_CONFIG_HOME:-~/.config}/konsolerc`; `kdeglobals` `[WM]` buttons also feed the minimize/header-bar readback fallback when GTK layouts are absent or invalid | `kwriteconfig5/6`, `kdeglobals`, color-schemes, Konsole, or `konsolerc` present |
 | Flatpak | `${XDG_DATA_HOME:-~/.local/share}/flatpak/overrides/global` `[Context] filesystems=` read-only mounts for gtk-3.0/gtk-4.0/qt5ct/qt6ct | `/usr/bin/flatpak` |
 | Environment | `${XDG_CONFIG_HOME:-~/.config}/environment.d/95-desktop-settings-theme.conf` (`QT_QPA_PLATFORMTHEME=qt6ct`/`qt5ct` when that tool is available) | always |
 | Portal | no direct file; reported skipped because the portal derives color/font from GTK/Qt/KDE | portal config or `/usr/share/xdg-desktop-portal` |
@@ -97,8 +97,15 @@ validated `HOME`.
 `show_minimize` defaults to true; GTK3/GTK4 write
 `gtk-decoration-layout=:minimize,maximize,close` (or `:maximize,close` when
 false), KDE writes `ButtonsOnRight=IAX` (or `AX`) with `ButtonsOnLeft=`, and
-the state reads back from the written `settings.ini` files through the same
-GTK3-then-GTK4 recognized-token layout reader used for the GUI header bar.
+the state reads back (`show_minimize` is true when the layout contains the
+minimize button) through the same GTK3-then-GTK4-then-KDE layout reader used
+for the GUI header bar: `[Settings] gtk-decoration-layout` from
+`gtk-3.0/settings.ini` then `gtk-4.0/settings.ini`, falling back to KDE
+`kdeglobals` `[WM]` `ButtonsOnLeft`/`ButtonsOnRight` (`I` minimize, `A`
+maximize, `X` close; unknown letters invalidate the KDE layout and duplicate
+recognized letters are deduplicated), then the built-in right-side
+`minimize,maximize,close` default. GTK layout values with multiple `:`
+separators are invalid and fall through to the KDE/default reader.
 
 ## CLI
 
@@ -112,7 +119,8 @@ optional COSMIC palette) in text and JSON; `theming apply` never writes
 `CosmicComp/v1/decoration_preference`.
 
 - `dsctl theming status [--config PATH] [--json]` reports availability,
-  source, minimize toggle state, and every target row. A missing config is
+  source, the minimize toggle state (read back from GTK3/GTK4 `settings.ini`
+  with KDE `kdeglobals` fallback), and every target row. A missing config is
   inactive (`available: false`) and exits `0`; invalid or unreadable
   `HOME`/XDG root exits `2`.
 - `dsctl theming show [--config PATH] [--json]` prints the normalized
@@ -149,12 +157,15 @@ standard generated skin instead of a custom app-only config:
   header bar on compositors without server decorations. When the file exists,
   `ServerSide` hides the client bar and requests compositor decorations, while
   `ClientSide` draws the client bar with window decorations disabled.
-- Reads standard `gtk-decoration-layout` from
+- Reads standard `gtk-decoration-layout` from `[Settings]` in
   `gtk-3.0/settings.ini` then `gtk-4.0/settings.ini` for button order/count
   (for example `:minimize,maximize,close` vs `:maximize,close` or `close:`);
-  recognized button tokens are deduplicated and bounded to the three supported
-  controls; missing/invalid values use the default right-side
-  minimize/maximize/close layout.
+  layouts with more than one `:` separator are rejected. When no valid GTK
+  layout is present, falls back to KDE `kdeglobals` `[WM]`
+  `ButtonsOnLeft`/`ButtonsOnRight` (`I` minimize, `A` maximize, `X` close;
+  unknown letters invalidate the KDE layout). Recognized button tokens are
+  deduplicated and bounded to the three supported controls; missing/invalid
+  values use the default right-side minimize/maximize/close layout.
 - The hand-written RON reader is bounded (nesting-depth and node-count limits,
   trailing input rejected); malformed or truncated appearance files fall back.
 - Refreshes on startup, Theming/Ashell refresh and Apply, and window focus.
@@ -212,7 +223,10 @@ per-target written/skipped/failed reports, minimize toggle read-back,
 read-only Ashell config, and serialization shapes. System appearance tests
 cover COSMIC generated-theme precedence, pre-existing decoration preference and
 `ClientSide` fallback, bounded RON parsing (nesting depth, node count, and
-trailing garbage), and deduplicated/bounded GTK header button layouts.
+trailing garbage), deduplicated/bounded GTK header button layouts with
+`[Settings]` section scoping and malformed multi-colon rejection, and KDE
+`kdeglobals` `[WM]` button layout readback for appearance and minimize state
+(including GTK precedence, invalid letters, empty layouts, and deduplication).
 
 `tests/desktop-settings-cli/cli.rs` covers status/show JSON fields, default
 and override config paths, apply writes under a temp HOME, target report

@@ -357,10 +357,12 @@ custom_blob = "keep-blob"
         "{rendered}"
     );
     assert!(!rendered.contains("HDMI-A-1"), "{rendered}");
-    assert!(
-        !rendered.contains("custom_output = \"keep-b\""),
-        "{rendered}"
-    );
+    let dp_one = rendered.find("name = \"DP-1\"").expect("DP-1 entry");
+    let dp_keep = rendered
+        .find("custom_output = \"keep-b\"")
+        .expect("paired unknown key");
+    let edp_one = rendered.find("name = \"eDP-1\"").expect("eDP-1 entry");
+    assert!(dp_one < dp_keep && dp_keep < edp_one, "{rendered}");
     assert!(rendered.contains("# first blob"), "{rendered}");
     assert!(
         rendered.contains("custom_blob = \"keep-blob\""),

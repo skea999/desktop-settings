@@ -74,10 +74,13 @@ still have explicitly deferred coverage documented in `docs/coverage/`.
   (falling back to `Theme::Dark`). The GUI draws its own client-side iced
   header bar and reads COSMIC's generated theme files plus the pre-existing
   `CosmicComp/v1/decoration_preference` input and standard GTK
-  `gtk-decoration-layout` file so theme and window-button layout follow COSMIC
-  standard settings; missing/invalid decoration preference falls back to
-  `ClientSide` so the client bar still draws on compositors without server
-  decorations. `theming apply` generates only `CosmicTheme.{Dark,Light}/v2/*`
+  `gtk-decoration-layout` (`[Settings]` in `gtk-3.0` then `gtk-4.0`
+  `settings.ini`, falling back to KDE `kdeglobals` `[WM]`
+  `ButtonsOnLeft`/`ButtonsOnRight`) so theme and window-button layout follow
+  standard settings; upstream COSMIC's decoration preference defaults to
+  `ServerSide`, while missing or invalid app input falls back to `ClientSide`
+  so the client bar still draws on compositors without server decorations.
+  `theming apply` generates only `CosmicTheme.{Dark,Light}/v2/*`
   and `CosmicTheme.Mode/v1/*`, not `decoration_preference`. The Ashell config
   is never modified. See `docs/coverage/theming.md`.
 - Sections are hidden when their required binaries are absent: `ashell` plus
@@ -143,7 +146,10 @@ still have explicitly deferred coverage documented in `docs/coverage/`.
 
 ## Build
 
-All builds and tests run in the Alpine container. The host is not used.
+All builds and tests run in the Alpine container. The host is not used. CI,
+release, and upstream workflows keep writable artifacts, Cargo caches, and
+uploads in a fresh runner-temp directory mounted at `/work/artifacts`, never a
+PR-controlled checkout path.
 
 ```bash
 make container   # build the CI image
@@ -212,6 +218,7 @@ sudo install -o root -g root -m 0755 bin/veila-validate /usr/bin/veila-validate
 sudo install -o root -g root -m 0755 bin/stasis-validate /usr/bin/stasis-validate
 sudo install -o root -g root -m 0755 libexec/desktop-settings-privileged /usr/libexec/desktop-settings-privileged
 sudo install -o root -g root -m 0644 share/polkit-1/actions/org.desktop-settings.policy /usr/share/polkit-1/actions/
+sudo install -d -o root -g root -m 0755 /etc/desktop-settings
 sudo install -o root -g root -m 0644 etc/desktop-settings/config.yaml /etc/desktop-settings/config.yaml
 sudo install -o root -g root -m 0644 share/applications/desktop-settings.desktop /usr/share/applications/
 sudo install -o root -g root -m 0644 share/icons/hicolor/scalable/apps/desktop-settings.svg /usr/share/icons/hicolor/scalable/apps/

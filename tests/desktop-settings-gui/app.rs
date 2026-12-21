@@ -824,6 +824,30 @@ fn temp_niri(name: &str, contents: &[u8]) -> PathBuf {
     temp_file(name, "config.kdl", contents)
 }
 
+fn relative_to_cwd(path: &Path) -> PathBuf {
+    let cwd = std::env::current_dir().expect("current dir");
+    let path_components: Vec<_> = path.components().collect();
+    let cwd_components: Vec<_> = cwd.components().collect();
+    let mut common = 0;
+    while common < path_components.len()
+        && common < cwd_components.len()
+        && path_components[common] == cwd_components[common]
+    {
+        common += 1;
+    }
+    if common == 0 {
+        return path.to_path_buf();
+    }
+    let mut relative = PathBuf::new();
+    for _ in common..cwd_components.len() {
+        relative.push("..");
+    }
+    for component in &path_components[common..] {
+        relative.push(component.as_os_str());
+    }
+    relative
+}
+
 #[test]
 fn dirty_close_request_keeps_the_window_open() {
     let path = temp_config("dirty-close", b"position = \"Top\"\n");
@@ -5219,6 +5243,85 @@ fn niri_gui_clears_spring_and_switches_to_easing() {
 }
 
 #[test]
+fn niri_spring_edit_clears_raw_easing_for_top_level_and_generic_animations() {
+    let source = b"animations {\n    window-open {\n        duration-ms 120\n        curve \"linear\"\n    }\n    workspace-switch {\n        duration-ms 150\n        curve \"ease-out-quad\"\n    }\n}\n";
+    let path = temp_niri("niri-spring-raw-easing", source);
+    let mut app = niri_app(path);
+    let _ = app.update(Message::SelectComponent(Component::Niri));
+
+    let _ = app.update(Message::NiriText(
+        NiriField::WindowOpenMs,
+        "not-a-number".to_owned(),
+    ));
+    let _ = app.update(Message::NiriText(
+        NiriField::WindowOpenCurve,
+        "not-a-curve".to_owned(),
+    ));
+    let _ = app.update(Message::NiriText(
+        NiriField::WindowOpenSpringDampingRatio,
+        "0.8".to_owned(),
+    ));
+    let _ = app.update(Message::FlushPendingDrafts);
+    assert!(app.form_error(Component::Niri).is_none());
+    assert_eq!(app.niri_raw_text(NiriField::WindowOpenMs), None);
+    assert_eq!(app.niri_raw_text(NiriField::WindowOpenCurve), None);
+    let draft = String::from_utf8(app.draft(Component::Niri).unwrap().to_vec()).unwrap();
+    let parsed = NiriConfig::parse(&draft).unwrap();
+    let values = parsed.values();
+    assert_eq!(values.animations_window_open_ms, None);
+    assert_eq!(values.animations_window_open_curve, None);
+    assert!(values.animations_window_open_spring.is_some());
+
+    let _ = app.update(Message::NiriText(
+        NiriField::Animation(
+            NiriAnimationKind::WorkspaceSwitch,
+            NiriAnimationField::DurationMs,
+        ),
+        "150".to_owned(),
+    ));
+    let _ = app.update(Message::NiriText(
+        NiriField::Animation(
+            NiriAnimationKind::WorkspaceSwitch,
+            NiriAnimationField::Curve,
+        ),
+        "linear".to_owned(),
+    ));
+    let _ = app.update(Message::NiriText(
+        NiriField::Animation(
+            NiriAnimationKind::WorkspaceSwitch,
+            NiriAnimationField::DampingRatio,
+        ),
+        "0.9".to_owned(),
+    ));
+    let _ = app.update(Message::FlushPendingDrafts);
+    assert!(app.form_error(Component::Niri).is_none());
+    assert_eq!(
+        app.niri_raw_text(NiriField::Animation(
+            NiriAnimationKind::WorkspaceSwitch,
+            NiriAnimationField::DurationMs,
+        )),
+        None
+    );
+    assert_eq!(
+        app.niri_raw_text(NiriField::Animation(
+            NiriAnimationKind::WorkspaceSwitch,
+            NiriAnimationField::Curve,
+        )),
+        None
+    );
+    let draft = String::from_utf8(app.draft(Component::Niri).unwrap().to_vec()).unwrap();
+    assert!(!draft.contains("duration-ms"), "{draft}");
+    assert!(!draft.contains("curve"), "{draft}");
+    let parsed = NiriConfig::parse(&draft).unwrap();
+    let values = parsed.values();
+    assert_eq!(values.animations_window_open_ms, None);
+    assert_eq!(values.animations_window_open_curve, None);
+    assert_eq!(values.animations_workspace_switch.duration_ms, None);
+    assert_eq!(values.animations_workspace_switch.curve, None);
+    assert!(values.animations_workspace_switch.spring.is_some());
+}
+
+#[test]
 fn stasis_mode_only_profile_reloads_in_gui() {
     let (mut app, path) = stasis_app(
         "stasis-mode-only",
@@ -6496,8 +6599,17 @@ fn async_overwrite_confirmation_reuses_validation_and_writes_draft() {
     let _ = app.update(Message::Confirm(confirm));
     assert_eq!(
         app.pending_phase(Component::Ashell),
+        Some(PendingPhase::Validating),
+        "overwrite cache verification runs in the worker"
+    );
+    assert!(
+        app.run_next_operation(),
+        "overwrite cache verification completes"
+    );
+    assert_eq!(
+        app.pending_phase(Component::Ashell),
         Some(PendingPhase::Applying),
-        "overwrite cache hit applies asynchronously"
+        "overwrite cache hit applies asynchronously after verification"
     );
     assert!(app.run_next_operation());
     assert_eq!(
@@ -7446,6 +7558,11 @@ fn awww_confirm_edit_during_apply_runs_runtime_and_keeps_newer_edits() {
 
     let confirm = confirm_window(&mut app, ConfirmKind::Overwrite(Component::Niri));
     let _ = app.update(Message::Confirm(confirm));
+    assert_eq!(
+        app.pending_phase(Component::Niri),
+        Some(PendingPhase::Validating)
+    );
+    assert!(app.run_next_operation(), "cached validation worker");
     assert_eq!(
         app.pending_phase(Component::Niri),
         Some(PendingPhase::Applying)
@@ -9084,6 +9201,47 @@ fn apps_stale_load_does_not_overwrite_completed_write() {
 }
 
 #[test]
+fn apps_load_completion_preserves_write_failure_recorded_after_load_start() {
+    let root = temp_root("apps-load-write-error");
+    let mimeapps = root.join("mimeapps.list");
+    std::fs::write(&mimeapps, b"").unwrap();
+    write_desktop(&root, "firefox.desktop", "Firefox", "text/html;");
+    let mut test_args = args();
+    test_args.mimeapps_config = Some(mimeapps.clone());
+    let mut app = App::for_test_deferred(test_args, apps_detection());
+    app.set_apps_data_roots(Some(root.join("data-home")), Vec::new());
+    let _ = app.update(Message::OpenApps);
+    assert!(app.run_next_operation(), "initial apps load");
+    assert!(app.apps_error().is_none());
+
+    let _ = app.update(Message::AppsSetRole(0, "firefox.desktop".to_owned()));
+    assert!(app.apps_write_pending_id_for_test().is_some());
+    std::fs::write(&mimeapps, [0xff, 0xfe]).unwrap();
+    let _ = app.update(Message::OpenApps);
+    assert!(
+        app.apps_loading(),
+        "a load queued while the write is in flight must still deliver its index"
+    );
+    assert!(
+        app.run_next_operation(),
+        "write worker fails on invalid UTF-8"
+    );
+    assert!(app.apps_write_pending_id_for_test().is_none());
+    let write_error = app
+        .apps_error()
+        .expect("write failure must be recorded")
+        .to_owned();
+    assert!(app.apps_loading());
+    assert!(app.run_next_operation(), "queued apps load worker delivers");
+    assert!(!app.apps_loading());
+    assert_eq!(
+        app.apps_error(),
+        Some(write_error.as_str()),
+        "stale load completion must not clear a newer write failure"
+    );
+}
+
+#[test]
 fn apps_controls_reject_edits_while_loading_or_write_pending() {
     let root = temp_root("apps-reject-controls");
     let mimeapps = root.join("mimeapps.list");
@@ -9372,6 +9530,143 @@ fn validation_cache_invalidates_when_included_files_change() {
     );
     let _ = app.update(Message::ValidateCurrent);
     assert_eq!(validation_calls(&calls), 2);
+}
+
+#[cfg(unix)]
+#[test]
+fn validation_cache_invalidates_when_relative_niri_config_include_changes() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = temp_root("validation-relative-config");
+    let subdir = root.join("configs");
+    std::fs::create_dir_all(&subdir).unwrap();
+    let config = subdir.join("config.kdl");
+    let draft = b"include \"extra.kdl\"\nlayout {\n    gaps 8\n}\n";
+    std::fs::write(&config, draft).unwrap();
+    let extra = subdir.join("extra.kdl");
+    std::fs::write(&extra, b"prefer-no-csd\n").unwrap();
+    let calls = root.join("niri-calls");
+    let script = root.join("niri");
+    std::fs::write(
+        &script,
+        format!("#!/bin/sh\nprintf x >> '{}'\nexit 0\n", calls.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let relative_config = relative_to_cwd(&config);
+    assert!(relative_config.is_relative());
+    let mut test_args = args();
+    test_args.niri_config = Some(relative_config.clone());
+    let detection = Detection {
+        niri: Some(script),
+        ..Detection::default()
+    };
+    let mut app = App::for_test(test_args, detection);
+    let _ = app.update(Message::SelectComponent(Component::Niri));
+    let _ = app.update(Message::ValidateCurrent);
+    assert_eq!(validation_calls(&calls), 1);
+    let _ = app.update(Message::ValidateCurrent);
+    assert_eq!(
+        validation_calls(&calls),
+        1,
+        "relative config include must be fingerprinted and cached"
+    );
+    let first_hash =
+        validation_dependencies_hash_for_test(Component::Niri, draft, Some(&relative_config), None);
+    std::fs::write(&extra, b"prefer-no-csd\nchanged\n").unwrap();
+    let second_hash =
+        validation_dependencies_hash_for_test(Component::Niri, draft, Some(&relative_config), None);
+    assert_ne!(
+        first_hash, second_hash,
+        "relative config include change must change the dependency hash"
+    );
+
+    let _ = app.update(Message::ValidateCurrent);
+    assert_eq!(
+        validation_calls(&calls),
+        2,
+        "relative config include change must invalidate the cache"
+    );
+    let _ = app.update(Message::ValidateCurrent);
+    assert_eq!(validation_calls(&calls), 2);
+}
+
+#[cfg(unix)]
+#[test]
+fn validation_cache_verifies_niri_dependencies_in_worker() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = temp_root("validation-worker-cache");
+    let calls = root.join("niri-calls");
+    let script = root.join("niri");
+    std::fs::write(
+        &script,
+        format!("#!/bin/sh\nprintf x >> '{}'\nexit 0\n", calls.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let config = root.join("config.kdl");
+    std::fs::write(&config, b"include \"extra.kdl\"\nlayout {\n    gaps 8\n}\n").unwrap();
+    let extra = root.join("extra.kdl");
+    std::fs::write(&extra, b"prefer-no-csd\n").unwrap();
+    let mut test_args = args();
+    test_args.niri_config = Some(config);
+    let detection = Detection {
+        niri: Some(script),
+        ..Detection::default()
+    };
+    let mut app = App::for_test_deferred(test_args, detection);
+    let _ = app.update(Message::SelectComponent(Component::Niri));
+
+    let _ = app.update(Message::ValidateCurrent);
+    assert_eq!(
+        app.pending_phase(Component::Niri),
+        Some(PendingPhase::Validating)
+    );
+    assert_eq!(app.validation_dependency_reads_for_test(), 0);
+    assert_eq!(validation_calls(&calls), 0);
+    assert!(app.run_next_operation(), "initial validation worker");
+    assert_eq!(validation_calls(&calls), 1);
+    assert!(app.validation().is_some_and(|state| state.result.is_ok()));
+
+    let _ = app.update(Message::ValidateCurrent);
+    assert_eq!(
+        app.pending_phase(Component::Niri),
+        Some(PendingPhase::Validating),
+        "cached dependency verification must run in the worker"
+    );
+    assert_eq!(app.validation_dependency_reads_for_test(), 1);
+    assert_eq!(validation_calls(&calls), 1);
+    assert!(
+        app.run_next_operation(),
+        "cached dependency verification worker"
+    );
+    assert_eq!(
+        validation_calls(&calls),
+        1,
+        "matching cached dependencies must skip the validator"
+    );
+    assert!(app.validation().is_some_and(|state| state.result.is_ok()));
+
+    std::fs::write(&extra, b"prefer-no-csd\nchanged\n").unwrap();
+    let _ = app.update(Message::ValidateCurrent);
+    assert_eq!(
+        app.pending_phase(Component::Niri),
+        Some(PendingPhase::Validating)
+    );
+    assert_eq!(app.validation_dependency_reads_for_test(), 2);
+    assert_eq!(validation_calls(&calls), 1);
+    assert!(
+        app.run_next_operation(),
+        "changed dependency worker reruns validation"
+    );
+    assert_eq!(
+        validation_calls(&calls),
+        2,
+        "stale cache candidate must run the validator once"
+    );
+    assert!(app.validation().is_some_and(|state| state.result.is_ok()));
+    assert!(!app.run_next_operation());
 }
 
 #[cfg(unix)]
@@ -10406,6 +10701,65 @@ fn disabled_niri_feature_rejects_start_apply_without_worker() {
 }
 
 #[test]
+fn disabled_ashell_rejects_stale_reset_and_delete_confirms_without_mutation() {
+    let source = b"position = \"Top\"\n\n[[CustomModule]]\nname = \"alpha\"\ncommand = \"a\"\n\n[[CustomModule]]\nname = \"beta\"\ncommand = \"b\"\n";
+    let draft = b"position = \"Bottom\"\n\n[[CustomModule]]\nname = \"alpha\"\ncommand = \"a\"\n\n[[CustomModule]]\nname = \"beta\"\ncommand = \"b\"\n";
+    let (mut app, path) = ashell_app_with_draft("disabled-stale-reset", source, draft);
+    let reset_confirm = confirm_window(&mut app, ConfirmKind::ResetDefaults(Component::Ashell));
+    let draft_before = app.draft(Component::Ashell).unwrap().to_vec();
+    app.set_detection(ashell_detected().with_feature(Feature::Ashell, false));
+    let _ = app.update(Message::Confirm(reset_confirm));
+    assert_eq!(
+        app.draft(Component::Ashell).unwrap(),
+        draft_before.as_slice(),
+        "stale reset confirmation must not mutate the draft"
+    );
+    assert!(app.is_dirty(Component::Ashell));
+    assert!(
+        app.validation().is_some_and(|state| state
+            .result
+            .as_ref()
+            .is_err_and(|error| { error.contains("disabled or unavailable") })),
+        "stale reset confirmation must report the disabled component"
+    );
+    assert!(app.pending_phase(Component::Ashell).is_none());
+    assert!(!app.run_next_operation());
+    assert_eq!(std::fs::read(&path).unwrap(), source);
+
+    let path = temp_config("disabled-stale-delete", source);
+    let mut app = ashell_app(path.clone());
+    let _ = app.update(Message::SelectComponent(Component::Ashell));
+    let generation = app.custom_module_generation();
+    let delete_confirm = confirm_window(
+        &mut app,
+        ConfirmKind::DeleteCustomModule {
+            index: 0,
+            generation,
+        },
+    );
+    let draft_before = app.draft(Component::Ashell).unwrap().to_vec();
+    let generation_before = app.custom_module_generation();
+    app.set_detection(ashell_detected().with_feature(Feature::Ashell, false));
+    let _ = app.update(Message::Confirm(delete_confirm));
+    assert_eq!(
+        app.draft(Component::Ashell).unwrap(),
+        draft_before.as_slice(),
+        "stale delete confirmation must not mutate the draft"
+    );
+    assert_eq!(app.custom_module_generation(), generation_before);
+    assert!(
+        app.validation().is_some_and(|state| state
+            .result
+            .as_ref()
+            .is_err_and(|error| { error.contains("disabled or unavailable") })),
+        "stale delete confirmation must report the disabled component"
+    );
+    assert!(app.pending_phase(Component::Ashell).is_none());
+    assert!(!app.run_next_operation());
+    assert_eq!(std::fs::read(&path).unwrap(), source);
+}
+
+#[test]
 fn disabled_applications_feature_rejects_write_without_worker() {
     let root = temp_root("disabled-apps-write");
     let mimeapps = root.join("mimeapps.list");
@@ -11023,6 +11377,91 @@ fn stale_theming_refresh_does_not_revert_header_layout() {
 }
 
 #[test]
+fn focus_during_inflight_theming_refresh_keeps_theming_data_and_newer_appearance() {
+    let home = temp_root("theming-focus-inflight");
+    let config_home = home.join(".config");
+    let config = config_home.join("ashell/config.toml");
+    std::fs::create_dir_all(config.parent().expect("parent")).expect("create ashell dir");
+    std::fs::write(&config, THEMING_SOURCE).expect("write ashell config");
+    let settings_ini = config_home.join("gtk-3.0/settings.ini");
+    std::fs::create_dir_all(settings_ini.parent().expect("parent")).expect("create gtk dir");
+    std::fs::write(
+        &settings_ini,
+        "[Settings]\ngtk-decoration-layout=close:minimize\n",
+    )
+    .expect("write old layout");
+    let mut test_args = args();
+    test_args.ashell_config = Some(config.clone());
+    let mut app = App::for_test_deferred(test_args, theming_detection());
+    app.set_appearance_config_home_for_test(config_home.clone());
+    app.set_theming_home_for_test(home.clone());
+    assert!(app.theming_show_minimize());
+    assert_eq!(
+        app.theming_snapshot()
+            .expect("initial snapshot")
+            .colors
+            .primary,
+        "#112233"
+    );
+
+    std::fs::write(
+        &config,
+        b"[appearance]\nbackground_color = \"#101010\"\nprimary_color = \"#aa0000\"\n",
+    )
+    .expect("write updated ashell config");
+    let _ = app.update(Message::OpenTheming);
+    assert!(app.theming_refresh_pending_for_test());
+    std::fs::write(
+        &settings_ini,
+        "[Settings]\ngtk-decoration-layout=:maximize,close\n",
+    )
+    .expect("write new layout");
+    let _ = app.update(Message::RefreshSystemAppearance);
+    assert!(app.theming_refresh_pending_for_test());
+    let appearance_applies = app.appearance_apply_count_for_test();
+
+    assert!(app.run_next_operation(), "theming refresh completes");
+    assert!(!app.theming_refresh_pending_for_test());
+    assert_eq!(
+        app.theming_snapshot()
+            .expect("updated snapshot")
+            .colors
+            .primary,
+        "#aa0000",
+        "matching theming result must update the snapshot even with a newer appearance"
+    );
+    let status = app.theming_status().expect("updated status");
+    assert!(status.available);
+    assert!(!status.show_minimize);
+    assert!(
+        !app.theming_show_minimize(),
+        "matching theming result must refresh the show-minimize baseline"
+    );
+    assert_eq!(
+        app.appearance_apply_count_for_test(),
+        appearance_applies,
+        "stale appearance from the theming worker must not be reapplied"
+    );
+    assert!(
+        app.header_button_layout_for_test()
+            .contains(WindowButton::Minimize),
+        "the newer appearance worker has not completed yet"
+    );
+
+    assert!(app.run_next_operation(), "focus appearance completes");
+    assert!(
+        !app.header_button_layout_for_test()
+            .contains(WindowButton::Minimize)
+    );
+    assert!(app.appearance_apply_count_for_test() > appearance_applies);
+    let _ = app.update(Message::ApplyTheming);
+    assert!(
+        app.theming_error().is_none(),
+        "theming apply must be enabled after the completed refresh"
+    );
+}
+
+#[test]
 fn theming_post_apply_refresh_preserves_edit_gates_apply_and_skips_focus() {
     let home = temp_root("theming-post-apply-refresh");
     let config = home.join(".config/ashell/config.toml");
@@ -11262,11 +11701,67 @@ fn validation_cache_refuses_incomplete_include_set_over_limit() {
 }
 
 #[test]
+fn validation_dependency_scan_stops_at_file_cap_without_hashing_omitted_paths() {
+    let root = temp_root("validation-deps-cap");
+    let mut source = String::new();
+    for index in 0..70 {
+        let name = format!("part-{index:02}.kdl");
+        source.push_str(&format!("include \"{name}\"\n"));
+        std::fs::write(
+            root.join(&name),
+            format!("environment {{\n    VAR{index} \"1\"\n}}\n"),
+        )
+        .unwrap();
+    }
+    source.push_str("layout {\n    gaps 8\n}\n");
+    let config = root.join("config.kdl");
+    std::fs::write(&config, &source).unwrap();
+    assert!(!validation_dependencies_complete_for_test(
+        Component::Niri,
+        source.as_bytes(),
+        Some(&config),
+        None
+    ));
+    let first = validation_dependencies_hash_for_test(
+        Component::Niri,
+        source.as_bytes(),
+        Some(&config),
+        None,
+    );
+    std::fs::write(root.join("late-extra.kdl"), b"prefer-no-csd\n").unwrap();
+    let mut extended = source.clone();
+    extended.push_str("include \"late-extra.kdl\"\n");
+    let second = validation_dependencies_hash_for_test(
+        Component::Niri,
+        extended.as_bytes(),
+        Some(&config),
+        None,
+    );
+    assert_eq!(
+        first, second,
+        "incomplete scan must stop at the file cap and not hash omitted paths"
+    );
+    std::fs::write(root.join("part-00.kdl"), b"prefer-no-csd\n").unwrap();
+    let third = validation_dependencies_hash_for_test(
+        Component::Niri,
+        source.as_bytes(),
+        Some(&config),
+        None,
+    );
+    assert_ne!(
+        first, third,
+        "scanned include content remains part of the fingerprint"
+    );
+}
+
+#[test]
 fn validation_dependency_hash_dedups_repeated_include_lines() {
     let root = temp_root("validation-repeat-includes");
     let config = root.join("config.kdl");
     let large = root.join("large.kdl");
     std::fs::write(&large, vec![b'\n'; 120 * 1024]).unwrap();
+    let extra = root.join("extra.kdl");
+    std::fs::write(&extra, b"prefer-no-csd\n").unwrap();
     let single = b"include \"large.kdl\"\nlayout {\n    gaps 8\n}\n".to_vec();
     let mut repeated = String::new();
     for _ in 0..4096 {
@@ -11275,14 +11770,12 @@ fn validation_dependency_hash_dedups_repeated_include_lines() {
     repeated.push_str("layout {\n    gaps 8\n}\n");
     let first =
         validation_dependencies_hash_for_test(Component::Niri, &single, Some(&config), None);
-    let start = Instant::now();
     let second = validation_dependencies_hash_for_test(
         Component::Niri,
         repeated.as_bytes(),
         Some(&config),
         None,
     );
-    let elapsed = start.elapsed();
     assert_eq!(first, second, "duplicate includes must hash once");
     assert!(validation_dependencies_complete_for_test(
         Component::Niri,
@@ -11290,8 +11783,32 @@ fn validation_dependency_hash_dedups_repeated_include_lines() {
         Some(&config),
         None
     ));
+    let mut with_extra = repeated.clone();
+    with_extra.push_str("include \"extra.kdl\"\n");
+    let third = validation_dependencies_hash_for_test(
+        Component::Niri,
+        with_extra.as_bytes(),
+        Some(&config),
+        None,
+    );
     assert!(
-        elapsed < Duration::from_secs(3),
-        "repeated includes must be bounded: {elapsed:?}"
+        validation_dependencies_complete_for_test(
+            Component::Niri,
+            with_extra.as_bytes(),
+            Some(&config),
+            None
+        ),
+        "repeated includes must not consume the file cap"
+    );
+    assert_ne!(
+        first, third,
+        "deduplicated includes must leave room to fingerprint another include"
+    );
+    std::fs::write(&large, vec![b'\n'; 120 * 1024 + 1]).unwrap();
+    let fourth =
+        validation_dependencies_hash_for_test(Component::Niri, &single, Some(&config), None);
+    assert_ne!(
+        first, fourth,
+        "deduplicated include content changes must change the fingerprint"
     );
 }

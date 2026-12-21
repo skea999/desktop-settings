@@ -184,7 +184,7 @@ fn write_temp(path: &Path, contents: &[u8], mode: u32) -> Result<fs::File, Atomi
 }
 
 fn existing_metadata(path: &Path) -> Result<Option<fs::Metadata>, AtomicError> {
-    let metadata = match fs::metadata(path) {
+    let metadata = match fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(source) => {
@@ -194,6 +194,11 @@ fn existing_metadata(path: &Path) -> Result<Option<fs::Metadata>, AtomicError> {
             });
         }
     };
+    if metadata.file_type().is_symlink() {
+        return Err(AtomicError::Symlink {
+            path: path.to_path_buf(),
+        });
+    }
     if !metadata.file_type().is_file() {
         return Err(AtomicError::NotRegular {
             path: path.to_path_buf(),
@@ -354,6 +359,8 @@ pub enum AtomicError {
     Inspect { path: PathBuf, source: io::Error },
     #[error("cannot replace non-regular file: {path}")]
     NotRegular { path: PathBuf },
+    #[error("cannot replace symlink: {path}")]
+    Symlink { path: PathBuf },
     #[error("cannot preserve ownership on {path}: {source}")]
     PreserveOwner { path: PathBuf, source: io::Error },
     #[error("configuration changed on disk before replace: {path}")]

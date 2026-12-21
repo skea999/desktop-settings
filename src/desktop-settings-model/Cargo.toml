@@ -71,6 +71,7 @@ path = "../../tests/desktop-settings-model/wallpaper.rs"
 
 [dependencies]
 kdl = { workspace = true, features = [ "v1-fallback" ] }
+regex.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 toml.workspace = true

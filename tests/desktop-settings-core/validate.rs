@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use desktop_settings_core::fs::guard::MAX_CONFIG_BYTES;
 use desktop_settings_core::validate::{
     ValidationError, ValidationLimits, validate_ashell, validate_ashell_with, validate_niri,
     validate_niri_draft, validate_niri_draft_with, validate_stasis, validate_stasis_with,
@@ -507,6 +508,41 @@ fn output_is_capped_and_flagged() {
 
     assert!(report.truncated);
     assert!(report.stdout.len() <= 1024);
+}
+
+#[cfg(unix)]
+#[test]
+fn oversized_draft_is_rejected_before_validator_runs() {
+    use std::fs;
+
+    let root = test_root("oversized-draft");
+    let marker = root.join("validator-ran");
+    let script = root.join("marker-validator.sh");
+    write_script(
+        &script,
+        &format!("#!/bin/sh\nprintf ran > {}\nexit 0\n", shell_quote(&marker)),
+    );
+    let max = usize::try_from(MAX_CONFIG_BYTES).expect("limit fits");
+    let at_limit = vec![b'a'; max];
+    let report = validate_ashell(&script, &at_limit).expect("draft at limit accepted");
+    assert!(report.is_valid());
+    assert!(marker.exists(), "validator must run for an at-limit draft");
+    fs::remove_file(&marker).expect("clear marker");
+
+    let over = vec![b'a'; max + 1];
+    let error = validate_ashell(&script, &over).expect_err("oversized draft rejected");
+    assert!(
+        matches!(
+            error,
+            ValidationError::TooLarge { size } if size == MAX_CONFIG_BYTES + 1
+        ),
+        "{error}"
+    );
+    assert!(
+        !marker.exists(),
+        "validator must not run for oversized draft"
+    );
+    let _ = fs::remove_dir_all(&root);
 }
 
 #[cfg(unix)]
