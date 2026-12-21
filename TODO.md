@@ -130,7 +130,7 @@ needs automated tests and a passing hardened container gate.
   paths and disabled availability output.
 - [x] Add privileged `settings` component targeting fixed
   `/etc/desktop-settings/config.yaml` (YAML validation, missing-original
-  creation, `0640` new files, preserved existing modes, backup/atomic,
+  creation, `0644` new files, preserved existing modes, backup/atomic,
   symlink/non-regular refusal, updated polkit policy).
 - [x] Add always-visible GUI Settings page with feature labels/descriptions,
   path/load error, Reload, Save confirmation/worker pending/error/notice,

@@ -95,7 +95,9 @@ struct ThemingState {
     notice: Option<String>,
     show_minimize: bool,
     show_minimize_baseline: bool,
+    show_minimize_edit_generation: u64,
     pending_apply: Option<u64>,
+    refresh_pending: bool,
 }
 
 impl Default for ThemingState {
@@ -108,7 +110,9 @@ impl Default for ThemingState {
             notice: None,
             show_minimize: true,
             show_minimize_baseline: true,
+            show_minimize_edit_generation: 0,
             pending_apply: None,
+            refresh_pending: false,
         }
     }
 }
@@ -120,6 +124,32 @@ pub struct ThemingData {
     snapshot: Option<ThemeSnapshot>,
     error: Option<String>,
     appearance: SystemAppearance,
+}
+
+impl ThemingData {
+    /// Build theming data with an explicit appearance for test seams.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn for_test(
+        status: Option<ThemingStatus>,
+        snapshot: Option<ThemeSnapshot>,
+        error: Option<String>,
+        appearance: SystemAppearance,
+    ) -> Self {
+        Self {
+            status,
+            snapshot,
+            error,
+            appearance,
+        }
+    }
+
+    /// Appearance carried by this theming data, exposed for tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn appearance_for_test(&self) -> &SystemAppearance {
+        &self.appearance
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -195,7 +225,11 @@ pub struct App {
     theming: ThemingState,
     theme: Theme,
     system_appearance: SystemAppearance,
-    system_appearance_generation: u64,
+    appearance_generation: u64,
+    appearance_refresh_generation: Option<u64>,
+    appearance_refresh_queued: bool,
+    appearance_apply_count: u64,
+    appearance_config_home: Option<PathBuf>,
     decorations_enabled: bool,
     locale: Locale,
     translator: Translator,
@@ -242,6 +276,7 @@ pub struct App {
     validation: Option<ValidationState>,
     validations: BTreeMap<Component, ValidationState>,
     validation_cache: BTreeMap<Component, ValidationCacheEntry>,
+    validation_dependency_reads: u64,
     pending_operations: BTreeMap<Component, PendingOperation>,
     next_operation_id: u64,
     operation_runtime: OperationRuntime,
@@ -483,6 +518,7 @@ struct ValidationCompletion {
 pub struct ValidationFingerprint {
     validator: ValidatorIdentity,
     dependencies: u64,
+    dependencies_complete: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -493,22 +529,6 @@ struct ValidationCacheEntry {
     validator: ValidatorIdentity,
     dependencies: u64,
     report: ValidationReport,
-}
-
-impl ValidationCacheEntry {
-    fn matches(
-        &self,
-        component: Component,
-        draft: &[u8],
-        detection: &Detection,
-        fingerprint: &ValidationFingerprint,
-    ) -> bool {
-        self.component == component
-            && self.draft.as_slice() == draft
-            && self.detection == *detection
-            && self.validator == fingerprint.validator
-            && self.dependencies == fingerprint.dependencies
-    }
 }
 
 fn validator_identity(component: Component, detection: &Detection) -> ValidatorIdentity {
@@ -2854,6 +2874,8 @@ pub enum Message {
     ReloadTheming,
     ThemingDataLoaded {
         generation: u64,
+        appearance_generation: u64,
+        show_minimize_edit_generation: u64,
         reset_show_minimize: bool,
         preserve_error: bool,
         data: Box<ThemingData>,
@@ -2943,6 +2965,16 @@ pub enum Message {
 }
 
 fn system_appearance_for_home(home: Option<&Path>) -> SystemAppearance {
+    system_appearance_for_config_home(home, None)
+}
+
+fn system_appearance_for_config_home(
+    home: Option<&Path>,
+    config_home_override: Option<&Path>,
+) -> SystemAppearance {
+    if let Some(config_home) = config_home_override {
+        return theming::read_system_appearance(config_home);
+    }
     let Some(home) = home else {
         return SystemAppearance::default();
     };
@@ -2952,12 +2984,64 @@ fn system_appearance_for_home(home: Option<&Path>) -> SystemAppearance {
     }
 }
 
+fn theming_status_for(
+    home: &Path,
+    config: &Path,
+    config_home_override: Option<&Path>,
+) -> ThemingStatus {
+    let Some(config_home) = config_home_override else {
+        return theming::status_in(home, config);
+    };
+    match theming::ThemeRoots::resolve(home, Some(config_home), None, None) {
+        Ok(roots) => theming::status_in_roots(&roots, config),
+        Err(_) => ThemingStatus {
+            available: false,
+            source: None,
+            targets: Vec::new(),
+            show_minimize: true,
+        },
+    }
+}
+
+fn apply_theming_with_config_home(
+    home: &Path,
+    config: &Path,
+    show_minimize: bool,
+    config_home_override: Option<&Path>,
+) -> Result<ThemeApplyReport, theming::ThemingError> {
+    let Some(config_home) = config_home_override else {
+        return theming::apply_in(home, config, show_minimize);
+    };
+    let roots = theming::ThemeRoots::resolve(home, Some(config_home), None, None)?;
+    theming::apply_in_with_roots(&roots, config, show_minimize, &|path| {
+        Path::new(path).exists()
+    })
+}
+
 fn compute_theming_data(
     home: Option<PathBuf>,
     config: Result<PathBuf, String>,
     fallback_show_minimize: bool,
+    config_home_override: Option<PathBuf>,
 ) -> ThemingData {
-    let appearance = system_appearance_for_home(home.as_deref());
+    let appearance =
+        system_appearance_for_config_home(home.as_deref(), config_home_override.as_deref());
+    compute_theming_data_with_appearance(
+        home,
+        config,
+        fallback_show_minimize,
+        config_home_override.as_deref(),
+        appearance,
+    )
+}
+
+fn compute_theming_data_with_appearance(
+    home: Option<PathBuf>,
+    config: Result<PathBuf, String>,
+    fallback_show_minimize: bool,
+    config_home_override: Option<&Path>,
+    appearance: SystemAppearance,
+) -> ThemingData {
     let config = match config {
         Ok(path) => path,
         Err(error) => {
@@ -2975,7 +3059,7 @@ fn compute_theming_data(
         Err(error) => (None, Some(error.to_string())),
     };
     let status = if let Some(home) = &home {
-        theming::status_in(home, &config)
+        theming_status_for(home, &config, config_home_override)
     } else {
         let available = config.is_file();
         ThemingStatus {
@@ -3085,7 +3169,11 @@ impl App {
             theming: ThemingState::default(),
             theme: Theme::Dark,
             system_appearance,
-            system_appearance_generation: 0,
+            appearance_generation: 0,
+            appearance_refresh_generation: None,
+            appearance_refresh_queued: false,
+            appearance_apply_count: 0,
+            appearance_config_home: None,
             decorations_enabled,
             locale,
             translator: translator(locale),
@@ -3132,6 +3220,7 @@ impl App {
             validation: None,
             validations: BTreeMap::new(),
             validation_cache: BTreeMap::new(),
+            validation_dependency_reads: 0,
             pending_operations: BTreeMap::new(),
             next_operation_id: 0,
             operation_runtime: OperationRuntime::Iced,
@@ -3145,11 +3234,16 @@ impl App {
             in_raw_commit: false,
             shutdown_refused: false,
         };
-        let _ = app.refresh_theming_data();
+        let initial_appearance = app.system_appearance.clone();
+        let theming_task = app.apply_initial_theming(initial_appearance);
         let version_task = app.request_niri_version();
         (
             app,
-            Task::batch(vec![open.map(Message::WindowOpened), version_task]),
+            Task::batch(vec![
+                open.map(Message::WindowOpened),
+                theming_task,
+                version_task,
+            ]),
         )
     }
 
@@ -3222,7 +3316,11 @@ impl App {
             theming: ThemingState::default(),
             theme: Theme::Dark,
             system_appearance: SystemAppearance::default(),
-            system_appearance_generation: 0,
+            appearance_generation: 0,
+            appearance_refresh_generation: None,
+            appearance_refresh_queued: false,
+            appearance_apply_count: 0,
+            appearance_config_home: None,
             decorations_enabled: false,
             locale,
             translator: translator(locale),
@@ -3269,6 +3367,7 @@ impl App {
             validation: None,
             validations: BTreeMap::new(),
             validation_cache: BTreeMap::new(),
+            validation_dependency_reads: 0,
             pending_operations: BTreeMap::new(),
             next_operation_id: 0,
             operation_runtime,
@@ -3489,18 +3588,24 @@ impl App {
             }
             Message::ThemingDataLoaded {
                 generation,
+                appearance_generation,
+                show_minimize_edit_generation,
                 reset_show_minimize,
                 preserve_error,
                 data,
             } => self.handle_theming_data_loaded(
                 generation,
+                appearance_generation,
+                show_minimize_edit_generation,
                 reset_show_minimize,
                 preserve_error,
                 *data,
             ),
             Message::ThemingShowMinimize(value) => {
-                if self.theming.pending_apply.is_none() {
+                if self.theming.pending_apply.is_none() && self.theming.show_minimize != value {
                     self.theming.show_minimize = value;
+                    self.theming.show_minimize_edit_generation =
+                        self.theming.show_minimize_edit_generation.wrapping_add(1);
                 }
                 Task::none()
             }
@@ -4284,6 +4389,12 @@ impl App {
         self.home = Some(home);
     }
 
+    /// Override the config root used by appearance and theming probes in tests.
+    #[doc(hidden)]
+    pub fn set_appearance_config_home_for_test(&mut self, config_home: PathBuf) {
+        self.appearance_config_home = Some(config_home);
+    }
+
     /// Override the home directory used by the GUI theming section in tests.
     #[doc(hidden)]
     pub fn set_theming_home_for_test(&mut self, home: PathBuf) {
@@ -4294,8 +4405,39 @@ impl App {
     /// Re-read COSMIC/GTK appearance files synchronously for tests.
     #[doc(hidden)]
     pub fn reload_system_appearance_for_test(&mut self) {
-        let appearance = system_appearance_for_home(self.home.as_deref());
+        let appearance = system_appearance_for_config_home(
+            self.home.as_deref(),
+            self.appearance_config_home.as_deref(),
+        );
         let _ = self.apply_system_appearance(appearance);
+    }
+
+    /// Current monotonic appearance generation, exposed for tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn appearance_generation_for_test(&self) -> u64 {
+        self.appearance_generation
+    }
+
+    /// Current theming data generation, exposed for tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn theming_data_generation_for_test(&self) -> u64 {
+        self.theming_data_generation
+    }
+
+    /// Whether a theming refresh result is still pending, exposed for tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn theming_refresh_pending_for_test(&self) -> bool {
+        self.theming.refresh_pending
+    }
+
+    /// Number of appearance state applications, exposed for tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn appearance_apply_count_for_test(&self) -> u64 {
+        self.appearance_apply_count
     }
 
     /// Whether the client-side header bar is enabled, exposed for tests.
@@ -5185,27 +5327,73 @@ impl App {
         self.tr("settings-apply-failed", &[("error", error)])
     }
 
+    fn bump_appearance_generation(&mut self) -> u64 {
+        self.appearance_generation = self.appearance_generation.wrapping_add(1);
+        self.appearance_generation
+    }
+
+    fn invalidate_focus_refresh(&mut self) {
+        self.appearance_refresh_generation = None;
+        self.appearance_refresh_queued = false;
+    }
+
+    fn apply_initial_theming(&mut self, appearance: SystemAppearance) -> Task<Message> {
+        let data = compute_theming_data_with_appearance(
+            self.home.clone(),
+            self.component_path(Component::Ashell),
+            self.theming.show_minimize_baseline,
+            self.appearance_config_home.as_deref(),
+            appearance,
+        );
+        let edit_generation = self.theming.show_minimize_edit_generation;
+        self.apply_theming_data(data, false, false, edit_generation)
+    }
+
+    /// Apply startup theming with an already-read appearance, exposed for tests.
+    #[doc(hidden)]
+    pub fn apply_initial_theming_for_test(
+        &mut self,
+        appearance: SystemAppearance,
+    ) -> Task<Message> {
+        self.apply_initial_theming(appearance)
+    }
+
     fn refresh_theming_data(&mut self) -> Task<Message> {
         self.theming_data_generation = self.theming_data_generation.wrapping_add(1);
+        self.theming.refresh_pending = false;
+        self.invalidate_focus_refresh();
+        let _ = self.bump_appearance_generation();
         let data = compute_theming_data(
             self.home.clone(),
             self.component_path(Component::Ashell),
             self.theming.show_minimize_baseline,
+            self.appearance_config_home.clone(),
         );
-        self.apply_theming_data(data, false, false)
+        let edit_generation = self.theming.show_minimize_edit_generation;
+        self.apply_theming_data(data, false, false, edit_generation)
     }
 
     fn request_system_appearance_refresh(&mut self) -> Task<Message> {
-        self.system_appearance_generation = self.system_appearance_generation.wrapping_add(1);
-        let generation = self.system_appearance_generation;
+        if self.theming.pending_apply.is_some() {
+            return Task::none();
+        }
+        if self.appearance_refresh_generation.is_some() {
+            self.appearance_refresh_queued = true;
+            return Task::none();
+        }
+        let generation = self.bump_appearance_generation();
+        self.appearance_refresh_generation = Some(generation);
+        self.appearance_refresh_queued = false;
         let home = self.home.clone();
+        let config_home = self.appearance_config_home.clone();
         let fallback = Message::SystemAppearanceLoaded {
             generation,
             appearance: Box::new(self.system_appearance.clone()),
         };
         self.spawn_job(
             move || {
-                let appearance = system_appearance_for_home(home.as_deref());
+                let appearance =
+                    system_appearance_for_config_home(home.as_deref(), config_home.as_deref());
                 Message::SystemAppearanceLoaded {
                     generation,
                     appearance: Box::new(appearance),
@@ -5220,13 +5408,28 @@ impl App {
         generation: u64,
         appearance: SystemAppearance,
     ) -> Task<Message> {
-        if generation != self.system_appearance_generation {
+        if self.appearance_refresh_generation == Some(generation) {
+            self.appearance_refresh_generation = None;
+        }
+        if generation != self.appearance_generation {
             return Task::none();
         }
-        self.apply_system_appearance(appearance)
+        let apply_task = if appearance == self.system_appearance {
+            Task::none()
+        } else {
+            self.apply_system_appearance(appearance)
+        };
+        let follow_up = if self.appearance_refresh_queued {
+            self.appearance_refresh_queued = false;
+            self.request_system_appearance_refresh()
+        } else {
+            Task::none()
+        };
+        Task::batch([apply_task, follow_up])
     }
 
     fn apply_system_appearance(&mut self, appearance: SystemAppearance) -> Task<Message> {
+        self.appearance_apply_count = self.appearance_apply_count.wrapping_add(1);
         let old_decorations = self.decorations_enabled;
         let new_decorations = appearance.decoration == DecorationPreference::ServerSide;
         self.system_appearance = appearance;
@@ -5267,13 +5470,20 @@ impl App {
         preserve_error: bool,
     ) -> Task<Message> {
         self.theming_data_generation = self.theming_data_generation.wrapping_add(1);
+        self.theming.refresh_pending = true;
+        self.invalidate_focus_refresh();
+        let appearance_generation = self.bump_appearance_generation();
         let generation = self.theming_data_generation;
+        let show_minimize_edit_generation = self.theming.show_minimize_edit_generation;
         let home = self.home.clone();
         let config = self.component_path(Component::Ashell);
+        let config_home = self.appearance_config_home.clone();
         let fallback_show_minimize = self.theming.show_minimize_baseline;
         let fallback_appearance = self.system_appearance.clone();
         let fallback = Message::ThemingDataLoaded {
             generation,
+            appearance_generation,
+            show_minimize_edit_generation,
             reset_show_minimize,
             preserve_error,
             data: Box::new(ThemingData {
@@ -5285,9 +5495,11 @@ impl App {
         };
         self.spawn_job(
             move || {
-                let data = compute_theming_data(home, config, fallback_show_minimize);
+                let data = compute_theming_data(home, config, fallback_show_minimize, config_home);
                 Message::ThemingDataLoaded {
                     generation,
+                    appearance_generation,
+                    show_minimize_edit_generation,
                     reset_show_minimize,
                     preserve_error,
                     data: Box::new(data),
@@ -5310,41 +5522,51 @@ impl App {
         data: ThemingData,
         reset_show_minimize: bool,
         preserve_error: bool,
+        show_minimize_edit_generation: u64,
     ) -> Task<Message> {
         self.theming.status = None;
         self.theming.snapshot = None;
         if !preserve_error {
             self.theming.error = None;
         }
-        let Some(status) = data.status else {
-            if let Some(error) = data.error {
+        let ThemingData {
+            status,
+            snapshot,
+            error,
+            appearance,
+        } = data;
+        let Some(status) = status else {
+            if let Some(error) = error {
                 self.theming.error = Some(error);
             }
-            return self.apply_system_appearance(data.appearance);
+            return self.apply_system_appearance(appearance);
         };
         let was_dirty = self.theming.show_minimize != self.theming.show_minimize_baseline;
+        let has_newer_edit =
+            show_minimize_edit_generation != self.theming.show_minimize_edit_generation;
         self.theming.show_minimize_baseline = status.show_minimize;
-        if reset_show_minimize || !was_dirty {
+        if !has_newer_edit && (reset_show_minimize || !was_dirty) {
             self.theming.show_minimize = status.show_minimize;
         }
         self.theming.status = Some(status);
-        if data
-            .snapshot
+        if snapshot
             .as_ref()
             .is_some_and(|snapshot| theme::from_theming_snapshot(snapshot).is_none())
         {
             self.theming.error = Some(self.tr("theming-invalid-colors", &[]));
         }
-        self.theming.snapshot = data.snapshot;
-        if let Some(error) = data.error {
+        self.theming.snapshot = snapshot;
+        if let Some(error) = error {
             self.theming.error = Some(error);
         }
-        self.apply_system_appearance(data.appearance)
+        self.apply_system_appearance(appearance)
     }
 
     fn handle_theming_data_loaded(
         &mut self,
         generation: u64,
+        appearance_generation: u64,
+        show_minimize_edit_generation: u64,
         reset_show_minimize: bool,
         preserve_error: bool,
         data: ThemingData,
@@ -5352,11 +5574,27 @@ impl App {
         if generation != self.theming_data_generation {
             return Task::none();
         }
-        self.apply_theming_data(data, reset_show_minimize, preserve_error)
+        self.theming.refresh_pending = false;
+        if appearance_generation != self.appearance_generation {
+            return Task::none();
+        }
+        self.apply_theming_data(
+            data,
+            reset_show_minimize,
+            preserve_error,
+            show_minimize_edit_generation,
+        )
     }
 
     fn request_theming_apply(&mut self) -> Task<Message> {
         if self.theming.pending_apply.is_some() {
+            return Task::none();
+        }
+        if self.theming.refresh_pending {
+            self.theming.error = Some(
+                "Theming refresh is still running. Wait for it to finish before applying."
+                    .to_owned(),
+            );
             return Task::none();
         }
         if self.is_pending_operation(Component::Ashell) {
@@ -5385,6 +5623,13 @@ impl App {
                 Some("Theming apply is blocked while an Ashell apply is running.".to_owned());
             return Task::none();
         }
+        if self.theming.refresh_pending {
+            self.theming.error = Some(
+                "Theming refresh is still running. Wait for it to finish before applying."
+                    .to_owned(),
+            );
+            return Task::none();
+        }
         if !self.theming_available() {
             self.theming.error = Some("Theming is disabled or unavailable.".to_owned());
             return Task::none();
@@ -5410,20 +5655,28 @@ impl App {
             }
         };
         let id = self.allocate_operation_id();
+        self.invalidate_focus_refresh();
+        let _ = self.bump_appearance_generation();
         self.theming.pending_apply = Some(id);
         self.theming.report = None;
         self.theming.notice = None;
         self.theming.error = None;
         let show_minimize = self.theming.show_minimize;
         let worker_error = self.tr("theming-worker-failed", &[]);
+        let config_home = self.appearance_config_home.clone();
         let fallback = Message::ThemingApplyFinished {
             id,
             result: Err(worker_error),
         };
         self.spawn_job(
             move || {
-                let result = theming::apply_in(&home, &config, show_minimize)
-                    .map_err(|error| error.to_string());
+                let result = apply_theming_with_config_home(
+                    &home,
+                    &config,
+                    show_minimize,
+                    config_home.as_deref(),
+                )
+                .map_err(|error| error.to_string());
                 Message::ThemingApplyFinished { id, result }
             },
             fallback,
@@ -5630,15 +5883,41 @@ impl App {
         }
     }
 
-    fn validation_cache_hit(&self, component: Component, draft: &[u8]) -> Option<ValidationReport> {
+    fn validation_cache_hit(
+        &mut self,
+        component: Component,
+        draft: &[u8],
+    ) -> Option<ValidationReport> {
+        let stored_dependencies = {
+            let entry = self.validation_cache.get(&component)?;
+            if entry.component != component
+                || entry.draft.as_slice() != draft
+                || entry.detection != self.detection
+            {
+                return None;
+            }
+            let validator = validator_identity(component, &self.detection);
+            if entry.validator != validator {
+                return None;
+            }
+            entry.dependencies
+        };
         let config_path = self.component_path(component).ok();
-        let fingerprint =
-            validation_fingerprint(component, draft, config_path.as_deref(), &self.detection);
-        self.validation_cache.get(&component).and_then(|entry| {
-            entry
-                .matches(component, draft, &self.detection, &fingerprint)
-                .then(|| entry.report.clone())
-        })
+        self.validation_dependency_reads = self.validation_dependency_reads.wrapping_add(1);
+        let dependencies = validation_dependencies(component, draft, config_path.as_deref());
+        if !dependencies.complete || stored_dependencies != dependencies.hash {
+            return None;
+        }
+        self.validation_cache
+            .get(&component)
+            .map(|entry| entry.report.clone())
+    }
+
+    /// Number of dependency probes during cache lookups, exposed for tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn validation_dependency_reads_for_test(&self) -> u64 {
+        self.validation_dependency_reads
     }
 
     fn store_validation_result(
@@ -5649,6 +5928,9 @@ impl App {
         fingerprint: ValidationFingerprint,
         report: &ValidationReport,
     ) {
+        if !fingerprint.dependencies_complete {
+            return;
+        }
         self.validation_cache.insert(
             component,
             ValidationCacheEntry {
@@ -5764,7 +6046,8 @@ impl App {
                     config_path_job.as_deref(),
                     &detection_job,
                 );
-                let fingerprint_stable = fingerprint_before == fingerprint_after;
+                let fingerprint_stable = fingerprint_before == fingerprint_after
+                    && fingerprint_before.dependencies_complete;
                 Message::ValidationFinished {
                     id,
                     component,
@@ -5906,7 +6189,10 @@ impl App {
                 let current_matches = draft_matches && form_error.is_none();
                 match result {
                     Ok(report) => {
-                        if form_error.is_none() && fingerprint_stable {
+                        if form_error.is_none()
+                            && fingerprint_stable
+                            && fingerprint.dependencies_complete
+                        {
                             self.store_validation_result(
                                 component,
                                 &draft,
@@ -5941,7 +6227,10 @@ impl App {
                 let draft_matches = self.editor_draft_matches(component, &draft);
                 match result {
                     Ok(report) => {
-                        if fingerprint_stable && form_error.is_none() {
+                        if fingerprint_stable
+                            && fingerprint.dependencies_complete
+                            && form_error.is_none()
+                        {
                             self.store_validation_result(
                                 component,
                                 &draft,
@@ -7167,6 +7456,14 @@ impl App {
                     }
                 }
             }
+            let removed: BTreeSet<String> = form
+                .raw_main
+                .iter()
+                .filter(|(_, (field, _))| niri_spring_field_kind(*field) == Some(kind))
+                .map(|(key, _)| key.clone())
+                .collect();
+            form.raw_main.retain(|key, _| !removed.contains(key));
+            form.raw_dirty_main.retain(|key| !removed.contains(key));
         }
         self.render_niri_draft();
     }
@@ -7367,116 +7664,204 @@ impl App {
             };
             form.error = None;
             form.raw_error = false;
-            form.raw_dirty_main.clear();
-            form.raw_dirty_spawn.clear();
-            form.raw_dirty_bind_actions.clear();
-            form.raw_dirty_window_rules.clear();
-            form.raw_dirty_layer_rules.clear();
-            form.raw_dirty_outputs.clear();
-            form.raw_dirty_output_layouts.clear();
-            form.raw_dirty_workspace_layouts.clear();
+            let dirty_main = std::mem::take(&mut form.raw_dirty_main);
+            let main = dirty_main
+                .into_iter()
+                .filter_map(|key| {
+                    form.raw_main
+                        .get(&key)
+                        .map(|(field, value)| (key, *field, value.clone()))
+                })
+                .collect::<Vec<_>>();
+            let dirty_spawn = std::mem::take(&mut form.raw_dirty_spawn);
+            let spawn = dirty_spawn
+                .into_iter()
+                .filter_map(|index| {
+                    form.raw_spawn
+                        .get(&index)
+                        .map(|value| (index, value.clone()))
+                })
+                .collect::<Vec<_>>();
+            let dirty_bind_actions = std::mem::take(&mut form.raw_dirty_bind_actions);
+            let bind_actions = dirty_bind_actions
+                .into_iter()
+                .filter_map(|index| {
+                    form.raw_bind_actions
+                        .get(&index)
+                        .map(|value| (index, value.clone()))
+                })
+                .collect::<Vec<_>>();
+            let dirty_window_rules = std::mem::take(&mut form.raw_dirty_window_rules);
+            let window_rules = dirty_window_rules
+                .into_iter()
+                .filter_map(|key| {
+                    form.raw_window_rules
+                        .get(&key)
+                        .map(|value| (key, value.clone()))
+                })
+                .collect::<Vec<_>>();
+            let dirty_layer_rules = std::mem::take(&mut form.raw_dirty_layer_rules);
+            let layer_rules = dirty_layer_rules
+                .into_iter()
+                .filter_map(|key| {
+                    form.raw_layer_rules
+                        .get(&key)
+                        .map(|value| (key, value.clone()))
+                })
+                .collect::<Vec<_>>();
+            let dirty_outputs = std::mem::take(&mut form.raw_dirty_outputs);
+            let outputs = dirty_outputs
+                .into_iter()
+                .filter_map(|key| form.raw_outputs.get(&key).map(|value| (key, value.clone())))
+                .collect::<Vec<_>>();
+            let dirty_output_layouts = std::mem::take(&mut form.raw_dirty_output_layouts);
+            let output_layouts = dirty_output_layouts
+                .into_iter()
+                .filter_map(|key| {
+                    form.raw_output_layouts
+                        .get(&key)
+                        .map(|value| (key, value.clone()))
+                })
+                .collect::<Vec<_>>();
+            let dirty_workspace_layouts = std::mem::take(&mut form.raw_dirty_workspace_layouts);
+            let workspace_layouts = dirty_workspace_layouts
+                .into_iter()
+                .filter_map(|key| {
+                    form.raw_workspace_layouts
+                        .get(&key)
+                        .map(|value| (key, value.clone()))
+                })
+                .collect::<Vec<_>>();
             (
-                form.raw_main.values().cloned().collect::<Vec<_>>(),
-                form.raw_spawn
-                    .iter()
-                    .map(|(index, value)| (*index, value.clone()))
-                    .collect::<Vec<_>>(),
-                form.raw_bind_actions
-                    .iter()
-                    .map(|(index, value)| (*index, value.clone()))
-                    .collect::<Vec<_>>(),
-                form.raw_window_rules
-                    .iter()
-                    .map(|(key, value)| (*key, value.clone()))
-                    .collect::<Vec<_>>(),
-                form.raw_layer_rules
-                    .iter()
-                    .map(|(key, value)| (*key, value.clone()))
-                    .collect::<Vec<_>>(),
-                form.raw_outputs
-                    .iter()
-                    .map(|(key, value)| (*key, value.clone()))
-                    .collect::<Vec<_>>(),
-                form.raw_output_layouts
-                    .iter()
-                    .map(|(key, value)| (*key, value.clone()))
-                    .collect::<Vec<_>>(),
-                form.raw_workspace_layouts
-                    .iter()
-                    .map(|(key, value)| (*key, value.clone()))
-                    .collect::<Vec<_>>(),
+                main,
+                spawn,
+                bind_actions,
+                window_rules,
+                layer_rules,
+                outputs,
+                output_layouts,
+                workspace_layouts,
             )
         };
         self.in_raw_commit = true;
         let mut first_error = None;
-        for (field, value) in main {
+        let mut failed_main = BTreeSet::new();
+        let mut failed_spawn = BTreeSet::new();
+        let mut failed_bind_actions = BTreeSet::new();
+        let mut failed_window_rules = BTreeSet::new();
+        let mut failed_layer_rules = BTreeSet::new();
+        let mut failed_outputs = BTreeSet::new();
+        let mut failed_output_layouts = BTreeSet::new();
+        let mut failed_workspace_layouts = BTreeSet::new();
+        for (key, field, value) in main {
             if let Some(form) = &mut self.niri_form {
                 form.error = None;
             }
             self.apply_niri_text_now(field, &value);
-            self.record_niri_raw_error(&mut first_error);
+            record_raw_failure(
+                self.niri_form.as_ref().and_then(|form| form.error.clone()),
+                &mut first_error,
+                &mut failed_main,
+                key,
+            );
         }
         for (index, value) in spawn {
             if let Some(form) = &mut self.niri_form {
                 form.error = None;
             }
             self.apply_niri_spawn_now(index, &value);
-            self.record_niri_raw_error(&mut first_error);
+            record_raw_failure(
+                self.niri_form.as_ref().and_then(|form| form.error.clone()),
+                &mut first_error,
+                &mut failed_spawn,
+                index,
+            );
         }
         for (index, value) in bind_actions {
             if let Some(form) = &mut self.niri_form {
                 form.error = None;
             }
             self.apply_niri_bind_actions_now(index, &value);
-            self.record_niri_raw_error(&mut first_error);
+            record_raw_failure(
+                self.niri_form.as_ref().and_then(|form| form.error.clone()),
+                &mut first_error,
+                &mut failed_bind_actions,
+                index,
+            );
         }
         for ((index, field), value) in window_rules {
             if let Some(form) = &mut self.niri_form {
                 form.error = None;
             }
             self.apply_niri_window_rule_text_now(index, field, &value);
-            self.record_niri_raw_error(&mut first_error);
+            record_raw_failure(
+                self.niri_form.as_ref().and_then(|form| form.error.clone()),
+                &mut first_error,
+                &mut failed_window_rules,
+                (index, field),
+            );
         }
         for ((index, field), value) in layer_rules {
             if let Some(form) = &mut self.niri_form {
                 form.error = None;
             }
             self.apply_niri_layer_rule_text_now(index, field, &value);
-            self.record_niri_raw_error(&mut first_error);
+            record_raw_failure(
+                self.niri_form.as_ref().and_then(|form| form.error.clone()),
+                &mut first_error,
+                &mut failed_layer_rules,
+                (index, field),
+            );
         }
         for ((index, field), value) in outputs {
             if let Some(form) = &mut self.niri_form {
                 form.error = None;
             }
             self.apply_niri_output_now(index, field, &value);
-            self.record_niri_raw_error(&mut first_error);
+            record_raw_failure(
+                self.niri_form.as_ref().and_then(|form| form.error.clone()),
+                &mut first_error,
+                &mut failed_outputs,
+                (index, field),
+            );
         }
         for ((index, field), value) in output_layouts {
             if let Some(form) = &mut self.niri_form {
                 form.error = None;
             }
             self.apply_niri_output_layout_text_now(index, field, &value);
-            self.record_niri_raw_error(&mut first_error);
+            record_raw_failure(
+                self.niri_form.as_ref().and_then(|form| form.error.clone()),
+                &mut first_error,
+                &mut failed_output_layouts,
+                (index, field),
+            );
         }
         for ((index, field), value) in workspace_layouts {
             if let Some(form) = &mut self.niri_form {
                 form.error = None;
             }
             self.apply_niri_workspace_layout_text_now(index, field, &value);
-            self.record_niri_raw_error(&mut first_error);
+            record_raw_failure(
+                self.niri_form.as_ref().and_then(|form| form.error.clone()),
+                &mut first_error,
+                &mut failed_workspace_layouts,
+                (index, field),
+            );
         }
         self.in_raw_commit = false;
         if let Some(form) = &mut self.niri_form {
+            form.raw_dirty_main.extend(failed_main);
+            form.raw_dirty_spawn.extend(failed_spawn);
+            form.raw_dirty_bind_actions.extend(failed_bind_actions);
+            form.raw_dirty_window_rules.extend(failed_window_rules);
+            form.raw_dirty_layer_rules.extend(failed_layer_rules);
+            form.raw_dirty_outputs.extend(failed_outputs);
+            form.raw_dirty_output_layouts.extend(failed_output_layouts);
+            form.raw_dirty_workspace_layouts
+                .extend(failed_workspace_layouts);
             form.error = first_error;
             form.raw_error = form.error.is_some();
-        }
-    }
-
-    fn record_niri_raw_error(&mut self, first_error: &mut Option<String>) {
-        if first_error.is_none()
-            && let Some(error) = self.niri_form.as_ref().and_then(|form| form.error.clone())
-        {
-            *first_error = Some(error);
         }
     }
 
@@ -7683,33 +8068,42 @@ impl App {
     }
 
     fn commit_greetd_raw(&mut self) {
-        let entries: Vec<(GreetdField, String)> = {
+        let entries: Vec<(String, GreetdField, String)> = {
             let Some(form) = self.greetd_form.as_mut() else {
                 return;
             };
             form.error = None;
             form.raw_error = false;
-            form.raw_dirty.clear();
-            form.raw.values().cloned().collect()
+            let dirty = std::mem::take(&mut form.raw_dirty);
+            dirty
+                .into_iter()
+                .filter_map(|key| {
+                    form.raw
+                        .get(&key)
+                        .map(|(field, value)| (key, *field, value.clone()))
+                })
+                .collect()
         };
         self.in_raw_commit = true;
         let mut first_error = None;
-        for (field, value) in entries {
+        let mut failed = BTreeSet::new();
+        for (key, field, value) in entries {
             if let Some(form) = &mut self.greetd_form {
                 form.error = None;
             }
             self.apply_greetd_text_now(field, &value);
-            if first_error.is_none()
-                && let Some(error) = self
-                    .greetd_form
+            record_raw_failure(
+                self.greetd_form
                     .as_ref()
-                    .and_then(|form| form.error.clone())
-            {
-                first_error = Some(error);
-            }
+                    .and_then(|form| form.error.clone()),
+                &mut first_error,
+                &mut failed,
+                key,
+            );
         }
         self.in_raw_commit = false;
         if let Some(form) = &mut self.greetd_form {
+            form.raw_dirty.extend(failed);
             form.error = first_error;
             form.raw_error = form.error.is_some();
         }
@@ -8014,33 +8408,42 @@ impl App {
     }
 
     fn commit_regreet_raw(&mut self) {
-        let entries: Vec<(RegreetField, String)> = {
+        let entries: Vec<(String, RegreetField, String)> = {
             let Some(form) = self.regreet_form.as_mut() else {
                 return;
             };
             form.error = None;
             form.raw_error = false;
-            form.raw_dirty.clear();
-            form.raw.values().cloned().collect()
+            let dirty = std::mem::take(&mut form.raw_dirty);
+            dirty
+                .into_iter()
+                .filter_map(|key| {
+                    form.raw
+                        .get(&key)
+                        .map(|(field, value)| (key, *field, value.clone()))
+                })
+                .collect()
         };
         self.in_raw_commit = true;
         let mut first_error = None;
-        for (field, value) in entries {
+        let mut failed = BTreeSet::new();
+        for (key, field, value) in entries {
             if let Some(form) = &mut self.regreet_form {
                 form.error = None;
             }
             self.apply_regreet_text_now(field, &value);
-            if first_error.is_none()
-                && let Some(error) = self
-                    .regreet_form
+            record_raw_failure(
+                self.regreet_form
                     .as_ref()
-                    .and_then(|form| form.error.clone())
-            {
-                first_error = Some(error);
-            }
+                    .and_then(|form| form.error.clone()),
+                &mut first_error,
+                &mut failed,
+                key,
+            );
         }
         self.in_raw_commit = false;
         if let Some(form) = &mut self.regreet_form {
+            form.raw_dirty.extend(failed);
             form.error = first_error;
             form.raw_error = form.error.is_some();
         }
@@ -9844,7 +10247,14 @@ impl App {
         }
         let missing_form_error = self.tr("awww-persist-failed", &[]);
         let changed = match self.niri_form.as_mut() {
-            Some(form) => mutate(&mut form.values),
+            Some(form) => {
+                let changed = mutate(&mut form.values);
+                if changed {
+                    form.raw_spawn.clear();
+                    form.raw_dirty_spawn.clear();
+                }
+                changed
+            }
             None => return Err(missing_form_error),
         };
         if !changed && !had_pending {
@@ -11292,18 +11702,26 @@ impl App {
     }
 
     fn commit_ashell_raw(&mut self) {
-        let entries: Vec<(AshellField, String)> = {
+        let entries: Vec<(String, AshellField, String)> = {
             let Some(form) = self.ashell_form.as_mut() else {
                 return;
             };
             form.error = None;
             form.raw_error = false;
-            form.raw_dirty.clear();
-            form.raw.values().cloned().collect()
+            let dirty = std::mem::take(&mut form.raw_dirty);
+            dirty
+                .into_iter()
+                .filter_map(|key| {
+                    form.raw
+                        .get(&key)
+                        .map(|(field, value)| (key, *field, value.clone()))
+                })
+                .collect()
         };
         self.in_raw_commit = true;
         let mut first_error = None;
-        for (field, value) in entries {
+        let mut failed = BTreeSet::new();
+        for (key, field, value) in entries {
             if let Some(form) = &mut self.ashell_form {
                 form.error = None;
             }
@@ -11312,17 +11730,18 @@ impl App {
             } else {
                 self.apply_ashell_text_now(field, &value);
             }
-            if first_error.is_none()
-                && let Some(error) = self
-                    .ashell_form
+            record_raw_failure(
+                self.ashell_form
                     .as_ref()
-                    .and_then(|form| form.error.clone())
-            {
-                first_error = Some(error);
-            }
+                    .and_then(|form| form.error.clone()),
+                &mut first_error,
+                &mut failed,
+                key,
+            );
         }
         self.in_raw_commit = false;
         if let Some(form) = &mut self.ashell_form {
+            form.raw_dirty.extend(failed);
             form.error = first_error;
             form.raw_error = form.error.is_some();
         }
@@ -11635,6 +12054,7 @@ impl App {
         let status = self.theming.status.as_ref();
         let available = status.is_some_and(|status| status.available);
         let pending = self.theming.pending_apply.is_some();
+        let refresh_pending = self.theming.refresh_pending;
         let config_path = self
             .paths
             .as_ref()
@@ -11649,7 +12069,10 @@ impl App {
                     .on_press_maybe((!pending).then_some(Message::ReloadTheming)),
                 button(text(self.tr("theming-apply", &[])))
                     .style(theme::primary_button)
-                    .on_press_maybe((available && !pending).then_some(Message::ApplyTheming)),
+                    .on_press_maybe(
+                        (available && !pending && !refresh_pending)
+                            .then_some(Message::ApplyTheming),
+                    ),
             ]
             .spacing(8),
         ]
@@ -22981,15 +23404,23 @@ fn json_array_len(root: &JsonValue, path: &'static str) -> usize {
         .map_or(0, Vec::len)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct DependencyFingerprint {
+    hash: u64,
+    complete: bool,
+}
+
 fn validation_fingerprint(
     component: Component,
     draft: &[u8],
     config_path: Option<&Path>,
     detection: &Detection,
 ) -> ValidationFingerprint {
+    let dependencies = validation_dependencies(component, draft, config_path);
     ValidationFingerprint {
         validator: validator_identity(component, detection),
-        dependencies: validation_dependencies_hash(component, draft, config_path),
+        dependencies: dependencies.hash,
+        dependencies_complete: dependencies.complete,
     }
 }
 
@@ -23009,8 +23440,54 @@ fn dependency_file_stamp(metadata: &std::fs::Metadata) -> u128 {
         .map_or(0, |duration| duration.as_nanos())
 }
 
+#[cfg(unix)]
+fn dependency_open_flags() -> i32 {
+    // Linux open(2) flags: O_NONBLOCK, O_NOFOLLOW, and O_CLOEXEC.
+    const O_NONBLOCK: i32 = 0o4000;
+    const O_NOFOLLOW: i32 = 0o400000;
+    const O_CLOEXEC: i32 = 0o2000000;
+    O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC
+}
+
+#[cfg(unix)]
+fn open_dependency_file(path: &Path) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    options.custom_flags(dependency_open_flags());
+    options.open(path)
+}
+
+#[cfg(not(unix))]
+fn open_dependency_file(path: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::File::open(path)
+}
+
+fn dependency_open_error_is_non_regular(error: &std::io::Error) -> bool {
+    #[cfg(unix)]
+    {
+        // ENXIO (6), ENOTDIR (20), EISDIR (21), ELOOP (40) on Linux.
+        matches!(error.raw_os_error(), Some(6 | 20 | 21 | 40))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = error;
+        false
+    }
+}
+
 fn read_dependency_snapshot(path: &Path, remaining_bytes: &mut usize) -> DependencySnapshot {
-    let metadata = match std::fs::metadata(path) {
+    let mut file = match open_dependency_file(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return DependencySnapshot::Missing;
+        }
+        Err(error) if dependency_open_error_is_non_regular(&error) => {
+            return DependencySnapshot::NonRegular;
+        }
+        Err(_) => return DependencySnapshot::Missing,
+    };
+    let metadata = match file.metadata() {
         Ok(metadata) => metadata,
         Err(_) => return DependencySnapshot::Missing,
     };
@@ -23025,18 +23502,8 @@ fn read_dependency_snapshot(path: &Path, remaining_bytes: &mut usize) -> Depende
             modified: dependency_file_stamp(&metadata),
         };
     }
-    let Ok(mut file) = std::fs::File::open(path) else {
-        return DependencySnapshot::Missing;
-    };
-    let Ok(opened) = file.metadata() else {
-        return DependencySnapshot::Missing;
-    };
-    if !opened.is_file() {
-        return DependencySnapshot::NonRegular;
-    }
-    let cap = VALIDATION_DEPENDENCY_MAX_FILE_BYTES.min(*remaining_bytes);
     let mut bytes = Vec::new();
-    let read_limit = (cap as u64).saturating_add(1);
+    let read_limit = (max_bytes as u64).saturating_add(1);
     let read_result = {
         let mut limited = (&mut file).take(read_limit);
         limited.read_to_end(&mut bytes)
@@ -23044,33 +23511,76 @@ fn read_dependency_snapshot(path: &Path, remaining_bytes: &mut usize) -> Depende
     if read_result.is_err() {
         return DependencySnapshot::Missing;
     }
-    if bytes.len() > cap {
+    if bytes.len() > max_bytes {
         return DependencySnapshot::Oversized {
-            len: opened.len(),
-            modified: dependency_file_stamp(&opened),
+            len,
+            modified: dependency_file_stamp(&metadata),
         };
     }
     *remaining_bytes -= bytes.len();
     DependencySnapshot::Bytes(bytes)
 }
 
-fn probe_dependency_file(
-    path: &Path,
-    files: &mut BTreeMap<PathBuf, DependencySnapshot>,
-    remaining_bytes: &mut usize,
-) -> Option<DependencySnapshot> {
-    if let Some(snapshot) = files.get(path) {
-        return Some(snapshot.clone());
-    }
-    if files.len() >= VALIDATION_DEPENDENCY_MAX_FILES {
-        return None;
-    }
-    let snapshot = read_dependency_snapshot(path, remaining_bytes);
-    files.insert(path.to_path_buf(), snapshot.clone());
-    Some(snapshot)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DependencyProbeOutcome {
+    Cached,
+    NewBytes,
+    NewOther,
+    LimitReached,
 }
 
-fn hash_dependency_files(files: &BTreeMap<PathBuf, DependencySnapshot>) -> u64 {
+struct DependencyScan {
+    files: BTreeMap<PathBuf, DependencySnapshot>,
+    omitted_paths: BTreeSet<PathBuf>,
+    remaining_bytes: usize,
+    complete: bool,
+}
+
+impl DependencyScan {
+    fn new() -> Self {
+        Self {
+            files: BTreeMap::new(),
+            omitted_paths: BTreeSet::new(),
+            remaining_bytes: VALIDATION_DEPENDENCY_MAX_TOTAL_BYTES,
+            complete: true,
+        }
+    }
+
+    fn probe(&mut self, path: &Path) -> DependencyProbeOutcome {
+        if self.files.contains_key(path) {
+            return DependencyProbeOutcome::Cached;
+        }
+        if self.files.len() >= VALIDATION_DEPENDENCY_MAX_FILES {
+            self.complete = false;
+            self.omitted_paths.insert(path.to_path_buf());
+            return DependencyProbeOutcome::LimitReached;
+        }
+        let snapshot = read_dependency_snapshot(path, &mut self.remaining_bytes);
+        if matches!(
+            snapshot,
+            DependencySnapshot::NonRegular | DependencySnapshot::Oversized { .. }
+        ) {
+            self.complete = false;
+        }
+        let outcome = if matches!(snapshot, DependencySnapshot::Bytes(_)) {
+            DependencyProbeOutcome::NewBytes
+        } else {
+            DependencyProbeOutcome::NewOther
+        };
+        self.files.insert(path.to_path_buf(), snapshot);
+        outcome
+    }
+
+    fn hash(&self) -> u64 {
+        hash_dependency_files(&self.files, &self.omitted_paths, self.complete)
+    }
+}
+
+fn hash_dependency_files(
+    files: &BTreeMap<PathBuf, DependencySnapshot>,
+    omitted_paths: &BTreeSet<PathBuf>,
+    complete: bool,
+) -> u64 {
     use std::hash::{Hash, Hasher};
 
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -23090,16 +23600,22 @@ fn hash_dependency_files(files: &BTreeMap<PathBuf, DependencySnapshot>) -> u64 {
             }
         }
     }
+    if !complete {
+        4u8.hash(&mut hasher);
+        for path in omitted_paths {
+            path.hash(&mut hasher);
+        }
+    }
     hasher.finish()
 }
 
-fn validation_dependencies_hash(
+fn validation_dependencies(
     component: Component,
     draft: &[u8],
     config_path: Option<&Path>,
-) -> u64 {
+) -> DependencyFingerprint {
     let home = env::var_os("HOME").map(PathBuf::from);
-    validation_dependencies_hash_with_home(component, draft, config_path, home.as_deref())
+    validation_dependencies_with_home(component, draft, config_path, home.as_deref())
 }
 
 #[doc(hidden)]
@@ -23110,17 +23626,27 @@ pub fn validation_dependencies_hash_for_test(
     config_path: Option<&Path>,
     home: Option<&Path>,
 ) -> u64 {
-    validation_dependencies_hash_with_home(component, draft, config_path, home)
+    validation_dependencies_with_home(component, draft, config_path, home).hash
 }
 
-fn validation_dependencies_hash_with_home(
+#[doc(hidden)]
+#[must_use]
+pub fn validation_dependencies_complete_for_test(
     component: Component,
     draft: &[u8],
     config_path: Option<&Path>,
     home: Option<&Path>,
-) -> u64 {
-    let mut files = BTreeMap::new();
-    let mut remaining_bytes = VALIDATION_DEPENDENCY_MAX_TOTAL_BYTES;
+) -> bool {
+    validation_dependencies_with_home(component, draft, config_path, home).complete
+}
+
+fn validation_dependencies_with_home(
+    component: Component,
+    draft: &[u8],
+    config_path: Option<&Path>,
+    home: Option<&Path>,
+) -> DependencyFingerprint {
+    let mut scan = DependencyScan::new();
     if let Some(config_path) = config_path
         && let Ok(source) = std::str::from_utf8(draft)
     {
@@ -23128,68 +23654,34 @@ fn validation_dependencies_hash_with_home(
         match component {
             Component::Niri => {
                 let mut seen = BTreeSet::new();
-                collect_niri_include_dependencies(
-                    source,
-                    base,
-                    &mut seen,
-                    &mut files,
-                    &mut remaining_bytes,
-                    0,
-                );
+                collect_niri_include_dependencies(source, base, &mut seen, &mut scan, 0);
             }
             Component::Veila => {
-                collect_veila_layer_dependencies(
-                    source,
-                    base,
-                    home,
-                    &mut files,
-                    &mut remaining_bytes,
-                );
+                let mut seen = BTreeSet::new();
+                collect_veila_layer_dependencies(source, base, home, &mut seen, &mut scan);
             }
             _ => {}
         }
     }
-    hash_dependency_files(&files)
+    DependencyFingerprint {
+        hash: scan.hash(),
+        complete: scan.complete,
+    }
 }
 
 fn collect_niri_include_dependencies(
     source: &str,
     base: &Path,
     seen: &mut BTreeSet<PathBuf>,
-    files: &mut BTreeMap<PathBuf, DependencySnapshot>,
-    remaining_bytes: &mut usize,
+    scan: &mut DependencyScan,
     depth: usize,
 ) {
     if depth > 32 {
+        scan.complete = false;
         return;
     }
-    for line in source.lines() {
-        let trimmed = line.trim_start();
-        if !trimmed.starts_with("include") {
-            continue;
-        }
-        let rest = &trimmed["include".len()..];
-        if !rest.chars().next().is_some_and(char::is_whitespace) {
-            continue;
-        }
-        let rest = rest.trim_start();
-        let Some(rest) = rest.strip_prefix('"') else {
-            continue;
-        };
-        let mut value = String::new();
-        let mut escaped = false;
-        for character in rest.chars() {
-            if escaped {
-                value.push(character);
-                escaped = false;
-                continue;
-            }
-            match character {
-                '\\' => escaped = true,
-                '"' => break,
-                other => value.push(other),
-            }
-        }
+    let normalized = niri::rewrite_validation_includes(source, base);
+    for value in kdl_include_values(&normalized) {
         if value.is_empty() {
             continue;
         }
@@ -23199,34 +23691,37 @@ fn collect_niri_include_dependencies(
         } else {
             base.join(include)
         };
-        let Some(snapshot) = probe_dependency_file(&resolved, files, remaining_bytes) else {
-            continue;
-        };
         if !seen.insert(resolved.clone()) {
             continue;
         }
-        if let DependencySnapshot::Bytes(bytes) = snapshot
-            && let Ok(text) = String::from_utf8(bytes)
-        {
-            let parent = resolved.parent().unwrap_or(base);
-            collect_niri_include_dependencies(
-                &text,
-                parent,
-                seen,
-                files,
-                remaining_bytes,
-                depth + 1,
-            );
+        if scan.probe(&resolved) != DependencyProbeOutcome::NewBytes {
+            continue;
         }
+        let text = match scan.files.get(&resolved) {
+            Some(DependencySnapshot::Bytes(bytes)) => match std::str::from_utf8(bytes) {
+                Ok(text) => text.to_owned(),
+                Err(_) => continue,
+            },
+            _ => continue,
+        };
+        let parent = resolved.parent().unwrap_or(base);
+        collect_niri_include_dependencies(&text, parent, seen, scan, depth + 1);
     }
+}
+
+fn probe_veila_path(path: &Path, seen: &mut BTreeSet<PathBuf>, scan: &mut DependencyScan) {
+    if !seen.insert(path.to_path_buf()) {
+        return;
+    }
+    let _ = scan.probe(path);
 }
 
 fn collect_veila_layer_dependencies(
     source: &str,
     base: &Path,
     home: Option<&Path>,
-    files: &mut BTreeMap<PathBuf, DependencySnapshot>,
-    remaining_bytes: &mut usize,
+    seen: &mut BTreeSet<PathBuf>,
+    scan: &mut DependencyScan,
 ) {
     let Ok(table) = toml::from_str::<toml::Table>(source) else {
         return;
@@ -23242,7 +23737,7 @@ fn collect_veila_layer_dependencies(
             let file_name = format!("{name}.toml");
             let local = root.join("themes").join(&file_name);
             if local.exists() {
-                let _ = probe_dependency_file(&local, files, remaining_bytes);
+                probe_veila_path(&local, seen, scan);
             } else {
                 let mut found = false;
                 if let Some(asset) = env::var_os("VEILA_ASSET_DIR")
@@ -23250,7 +23745,7 @@ fn collect_veila_layer_dependencies(
                 {
                     let candidate = PathBuf::from(asset).join("themes").join(&file_name);
                     if candidate.exists() {
-                        let _ = probe_dependency_file(&candidate, files, remaining_bytes);
+                        probe_veila_path(&candidate, seen, scan);
                         found = true;
                     }
                 }
@@ -23258,14 +23753,14 @@ fn collect_veila_layer_dependencies(
                     for dir in ["/usr/local/share/veila/themes", "/usr/share/veila/themes"] {
                         let candidate = Path::new(dir).join(&file_name);
                         if candidate.exists() {
-                            let _ = probe_dependency_file(&candidate, files, remaining_bytes);
+                            probe_veila_path(&candidate, seen, scan);
                             found = true;
                             break;
                         }
                     }
                 }
                 if !found {
-                    let _ = probe_dependency_file(&local, files, remaining_bytes);
+                    probe_veila_path(&local, seen, scan);
                 }
             }
         }
@@ -23288,7 +23783,7 @@ fn collect_veila_layer_dependencies(
         } else {
             root.join(expanded)
         };
-        let _ = probe_dependency_file(&resolved, files, remaining_bytes);
+        probe_veila_path(&resolved, seen, scan);
     };
     match table.get("include") {
         Some(toml::Value::String(path)) => add_include(path),
@@ -23300,6 +23795,315 @@ fn collect_veila_layer_dependencies(
             }
         }
         _ => {}
+    }
+}
+
+fn skip_kdl_block_comment(source: &str, mut index: usize) -> usize {
+    let bytes = source.as_bytes();
+    let mut depth = 1usize;
+    while index < bytes.len() {
+        if bytes[index] == b'/' && bytes.get(index + 1) == Some(&b'*') {
+            depth += 1;
+            index += 2;
+        } else if bytes[index] == b'*' && bytes.get(index + 1) == Some(&b'/') {
+            depth -= 1;
+            index += 2;
+            if depth == 0 {
+                return index;
+            }
+        } else {
+            index += 1;
+        }
+    }
+    bytes.len()
+}
+
+fn skip_kdl_parens(source: &str, mut index: usize) -> usize {
+    let bytes = source.as_bytes();
+    let mut depth = 1usize;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'(' => {
+                depth += 1;
+                index += 1;
+            }
+            b')' => {
+                depth -= 1;
+                index += 1;
+                if depth == 0 {
+                    return index;
+                }
+            }
+            b'"' => {
+                let (_, next) = parse_kdl_string(source, index);
+                index = next.max(index + 1);
+            }
+            _ => index += 1,
+        }
+    }
+    bytes.len()
+}
+
+fn is_kdl_string_start(source: &str, index: usize) -> bool {
+    let bytes = source.as_bytes();
+    match bytes.get(index) {
+        Some(&b'"') => true,
+        Some(&b'r') => {
+            let mut cursor = index + 1;
+            while bytes.get(cursor) == Some(&b'#') {
+                cursor += 1;
+            }
+            bytes.get(cursor) == Some(&b'"')
+        }
+        _ => false,
+    }
+}
+
+fn next_non_space_is_equals(source: &str, mut index: usize) -> bool {
+    let bytes = source.as_bytes();
+    while index < bytes.len() && matches!(bytes[index], b' ' | b'\t' | b'\r') {
+        index += 1;
+    }
+    bytes.get(index) == Some(&b'=')
+}
+
+fn parse_kdl_escape(source: &str, cursor: &mut usize, output: &mut String) {
+    let Some(character) = source[*cursor..].chars().next() else {
+        return;
+    };
+    *cursor += character.len_utf8();
+    match character {
+        'n' => output.push('\n'),
+        'r' => output.push('\r'),
+        't' => output.push('\t'),
+        'b' => output.push('\u{8}'),
+        'f' => output.push('\u{c}'),
+        '\\' => output.push('\\'),
+        '"' => output.push('"'),
+        '/' => output.push('/'),
+        'u' if source[*cursor..].starts_with('{') => {
+            let rest = &source[*cursor + 1..];
+            if let Some(end) = rest.find('}') {
+                if let Ok(code) = u32::from_str_radix(&rest[..end], 16)
+                    && let Some(decoded) = char::from_u32(code)
+                {
+                    output.push(decoded);
+                }
+                *cursor += 1 + end + 1;
+            }
+        }
+        '\n' => {
+            while let Some(next) = source[*cursor..].chars().next() {
+                if next.is_whitespace() {
+                    *cursor += next.len_utf8();
+                } else {
+                    break;
+                }
+            }
+        }
+        other => output.push(other),
+    }
+}
+
+fn parse_kdl_string(source: &str, start: usize) -> (String, usize) {
+    let bytes = source.as_bytes();
+    if bytes.get(start) == Some(&b'r') {
+        let mut cursor = start + 1;
+        let mut hashes = 0usize;
+        while bytes.get(cursor) == Some(&b'#') {
+            hashes += 1;
+            cursor += 1;
+        }
+        if bytes.get(cursor) == Some(&b'"') {
+            let content_start = cursor + 1;
+            let mut search = content_start;
+            while search < bytes.len() {
+                if bytes[search] == b'"' {
+                    let mut matched = 0usize;
+                    let mut after = search + 1;
+                    while matched < hashes && bytes.get(after) == Some(&b'#') {
+                        matched += 1;
+                        after += 1;
+                    }
+                    if matched == hashes {
+                        return (source[content_start..search].to_owned(), after);
+                    }
+                }
+                search += 1;
+            }
+            return (source[content_start..].to_owned(), bytes.len());
+        }
+    }
+    if bytes.get(start) != Some(&b'"') {
+        return (String::new(), start + 1);
+    }
+    let mut cursor = start + 1;
+    let mut value = String::new();
+    while cursor < bytes.len() {
+        let Some(character) = source[cursor..].chars().next() else {
+            break;
+        };
+        cursor += character.len_utf8();
+        match character {
+            '\\' => parse_kdl_escape(source, &mut cursor, &mut value),
+            '"' => break,
+            other => value.push(other),
+        }
+    }
+    (value, cursor)
+}
+
+fn kdl_include_values(source: &str) -> Vec<String> {
+    let bytes = source.as_bytes();
+    let mut values = Vec::new();
+    let mut index = 0usize;
+    let mut brace_depth = 0usize;
+    let mut node_start = true;
+    let mut node_is_include = false;
+    let mut include_needs_value = false;
+    let mut property_value = false;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if matches!(byte, b' ' | b'\t' | b'\r') {
+            index += 1;
+            continue;
+        }
+        if byte == b'\\' && bytes.get(index + 1) == Some(&b'\n') {
+            index += 2;
+            continue;
+        }
+        if byte == b'\n' {
+            index += 1;
+            node_start = true;
+            node_is_include = false;
+            include_needs_value = false;
+            property_value = false;
+            continue;
+        }
+        if byte == b';' {
+            index += 1;
+            node_start = true;
+            node_is_include = false;
+            include_needs_value = false;
+            property_value = false;
+            continue;
+        }
+        if byte == b'/' && bytes.get(index + 1) == Some(&b'/') {
+            index += 2;
+            while index < bytes.len() && bytes[index] != b'\n' {
+                index += 1;
+            }
+            continue;
+        }
+        if byte == b'/' && bytes.get(index + 1) == Some(&b'*') {
+            index = skip_kdl_block_comment(source, index + 2);
+            continue;
+        }
+        if byte == b'{' {
+            brace_depth += 1;
+            index += 1;
+            node_start = false;
+            include_needs_value = false;
+            property_value = false;
+            continue;
+        }
+        if byte == b'}' {
+            brace_depth = brace_depth.saturating_sub(1);
+            index += 1;
+            node_start = false;
+            include_needs_value = false;
+            property_value = false;
+            continue;
+        }
+        if byte == b'(' {
+            index = skip_kdl_parens(source, index + 1);
+            continue;
+        }
+        if byte == b'=' {
+            index += 1;
+            property_value = true;
+            continue;
+        }
+        if is_kdl_string_start(source, index) {
+            let (value, next) = parse_kdl_string(source, index);
+            let is_property_name = next_non_space_is_equals(source, next);
+            index = next.max(index + 1);
+            if brace_depth == 0 && node_start {
+                node_is_include = value == "include";
+                include_needs_value = node_is_include;
+                node_start = false;
+                property_value = false;
+            } else if brace_depth == 0 && node_is_include && include_needs_value {
+                if property_value || is_property_name {
+                    property_value = false;
+                } else {
+                    if !value.is_empty() {
+                        values.push(value);
+                    }
+                    include_needs_value = false;
+                    node_is_include = false;
+                }
+            } else if brace_depth == 0 {
+                property_value = false;
+            }
+            continue;
+        }
+        let start = index;
+        while index < bytes.len() {
+            let byte = bytes[index];
+            if matches!(
+                byte,
+                b' ' | b'\t'
+                    | b'\r'
+                    | b'\n'
+                    | b';'
+                    | b'{'
+                    | b'}'
+                    | b'('
+                    | b')'
+                    | b'='
+                    | b'"'
+                    | b'/'
+                    | b'\\'
+            ) {
+                break;
+            }
+            index += 1;
+        }
+        if index == start {
+            index += source[index..].chars().next().map_or(1, char::len_utf8);
+            continue;
+        }
+        let token = &source[start..index];
+        let is_property_name = next_non_space_is_equals(source, index);
+        if brace_depth == 0 && node_start {
+            node_is_include = token == "include";
+            include_needs_value = node_is_include;
+            node_start = false;
+            property_value = false;
+        } else if brace_depth == 0 && node_is_include {
+            if property_value || is_property_name {
+                property_value = false;
+            } else if include_needs_value {
+                include_needs_value = false;
+                node_is_include = false;
+            }
+        } else if brace_depth == 0 {
+            property_value = false;
+        }
+    }
+    values
+}
+
+fn record_raw_failure<K: Ord>(
+    error: Option<String>,
+    first_error: &mut Option<String>,
+    failed: &mut BTreeSet<K>,
+    key: K,
+) {
+    if let Some(error) = error {
+        first_error.get_or_insert(error);
+        failed.insert(key);
     }
 }
 
@@ -23361,6 +24165,21 @@ fn regreet_raw_key(field: RegreetField) -> String {
 
 fn niri_raw_key(field: NiriField) -> String {
     format!("{field:?}")
+}
+
+fn niri_spring_field_kind(field: NiriField) -> Option<NiriAnimationKind> {
+    match field {
+        NiriField::WindowOpenSpringDampingRatio
+        | NiriField::WindowOpenSpringStiffness
+        | NiriField::WindowOpenSpringEpsilon => Some(NiriAnimationKind::WindowOpen),
+        NiriField::WindowCloseSpringDampingRatio
+        | NiriField::WindowCloseSpringStiffness
+        | NiriField::WindowCloseSpringEpsilon => Some(NiriAnimationKind::WindowClose),
+        NiriField::Animation(kind, NiriAnimationField::DampingRatio)
+        | NiriField::Animation(kind, NiriAnimationField::Stiffness)
+        | NiriField::Animation(kind, NiriAnimationField::Epsilon) => Some(kind),
+        _ => None,
+    }
 }
 
 fn is_image_path(path: &std::path::Path) -> bool {

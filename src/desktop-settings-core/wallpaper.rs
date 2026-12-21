@@ -109,7 +109,40 @@ pub fn ensure_seed_marker(home: &Path) -> Result<PathBuf, String> {
             marker.display()
         ));
     }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        ensure_current_user_owner("wallpaper marker", &marker, &metadata)?;
+        let mode = metadata.mode() & 0o777;
+        if mode != 0o600 {
+            handle
+                .set_permissions(std::fs::Permissions::from_mode(0o600))
+                .map_err(|error| {
+                    format!(
+                        "cannot set mode 0600 on wallpaper marker {}: {error}",
+                        marker.display()
+                    )
+                })?;
+        }
+    }
     Ok(marker)
+}
+
+#[cfg(unix)]
+fn ensure_current_user_owner(
+    label: &str,
+    path: &Path,
+    metadata: &std::fs::Metadata,
+) -> Result<(), String> {
+    use std::os::unix::fs::MetadataExt;
+    let euid = rustix::process::geteuid().as_raw();
+    if metadata.uid() != euid {
+        return Err(format!(
+            "{label} {} must be owned by the current user",
+            path.display()
+        ));
+    }
+    Ok(())
 }
 
 fn ensure_private_dir(dir: &Path) -> Result<(), String> {
@@ -118,7 +151,31 @@ fn ensure_private_dir(dir: &Path) -> Result<(), String> {
             "refusing symlinked wallpaper path {}",
             dir.display()
         )),
-        Ok(metadata) if metadata.is_dir() => Ok(()),
+        Ok(metadata) if metadata.is_dir() => {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::{MetadataExt, PermissionsExt};
+                ensure_current_user_owner("wallpaper path", dir, &metadata)?;
+                let mode = metadata.mode() & 0o777;
+                if mode & 0o022 != 0 {
+                    return Err(format!(
+                        "wallpaper path {} must not be group- or world-writable (mode {mode:o})",
+                        dir.display()
+                    ));
+                }
+                if mode != 0o700 {
+                    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).map_err(
+                        |error| {
+                            format!(
+                                "cannot set mode 0700 on wallpaper path {}: {error}",
+                                dir.display()
+                            )
+                        },
+                    )?;
+                }
+            }
+            Ok(())
+        }
         Ok(_) => Err(format!(
             "wallpaper path is not a directory: {}",
             dir.display()

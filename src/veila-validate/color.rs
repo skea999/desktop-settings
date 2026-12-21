@@ -73,9 +73,8 @@ fn validate_hex(hex: &str) -> Result<(), String> {
     if hex.len() != 6 && hex.len() != 8 {
         return Err("hex colors must be #RRGGBB or #RRGGBBAA".to_owned());
     }
-    for chunk in hex.as_bytes().chunks(2) {
-        let part = std::str::from_utf8(chunk).map_err(|_| "invalid hex component".to_owned())?;
-        u8::from_str_radix(part, 16).map_err(|_| "invalid hex component".to_owned())?;
+    if !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err("invalid hex component".to_owned());
     }
     Ok(())
 }
@@ -89,8 +88,7 @@ fn validate_function(body: &str, expected: usize, alpha: bool) -> Result<(), Str
         ));
     }
     for part in &parts[..3] {
-        part.parse::<u8>()
-            .map_err(|_| "invalid color channel".to_owned())?;
+        parse_u8_digits(part, "invalid color channel")?;
     }
     if alpha {
         validate_alpha(parts[3])?;
@@ -98,23 +96,34 @@ fn validate_function(body: &str, expected: usize, alpha: bool) -> Result<(), Str
     Ok(())
 }
 
+fn parse_u8_digits(part: &str, message: &str) -> Result<u8, String> {
+    if part.is_empty() || !part.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(message.to_owned());
+    }
+    part.parse::<u8>().map_err(|_| message.to_owned())
+}
+
 fn validate_alpha(part: &str) -> Result<(), String> {
     if let Some(raw_percent) = part.strip_suffix('%') {
-        let number = raw_percent
-            .trim()
+        let percent = raw_percent.trim();
+        if percent.is_empty() || percent.starts_with('+') || percent.starts_with('-') {
+            return Err("invalid alpha percentage".to_owned());
+        }
+        let number = percent
             .parse::<f32>()
             .map_err(|_| "invalid alpha percentage".to_owned())?;
         return check_unit_alpha(number / 100.0);
     }
     if part.contains('.') {
+        if part.starts_with('+') || part.starts_with('-') {
+            return Err("invalid alpha value".to_owned());
+        }
         let number = part
             .parse::<f32>()
             .map_err(|_| "invalid alpha value".to_owned())?;
         return check_unit_alpha(number);
     }
-    part.parse::<u8>()
-        .map(|_| ())
-        .map_err(|_| "invalid alpha channel".to_owned())
+    parse_u8_digits(part, "invalid alpha channel").map(|_| ())
 }
 
 fn check_unit_alpha(value: f32) -> Result<(), String> {

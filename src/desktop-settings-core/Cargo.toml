@@ -79,3 +79,7 @@ path = "../../tests/desktop-settings-core/theming.rs"
 [[test]]
 name = "system_config"
 path = "../../tests/desktop-settings-core/system_config.rs"
+
+[[test]]
+name = "subprocess"
+path = "../../tests/desktop-settings-core/subprocess.rs"

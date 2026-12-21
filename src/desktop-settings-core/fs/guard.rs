@@ -130,7 +130,25 @@ fn open_read_with(path: &Path, nofollow: bool) -> Result<Option<File>, GuardErro
     let _ = nofollow;
     match options.open(path) {
         Ok(file) => Ok(Some(file)),
-        Err(source) if source.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(source) if source.kind() == io::ErrorKind::NotFound => {
+            match fs::symlink_metadata(path) {
+                Ok(metadata) if metadata.file_type().is_symlink() => {
+                    Err(GuardError::BrokenSymlink {
+                        path: path.to_path_buf(),
+                        source,
+                    })
+                }
+                Ok(_) => Err(GuardError::Io {
+                    path: path.to_path_buf(),
+                    source,
+                }),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+                Err(error) => Err(GuardError::Io {
+                    path: path.to_path_buf(),
+                    source: error,
+                }),
+            }
+        }
         Err(source)
             if source.raw_os_error() == Some(libc::ENXIO)
                 || (nofollow && source.raw_os_error() == Some(libc::ELOOP)) =>

@@ -60,9 +60,9 @@ dsctl set ashell --path appearance.bar.surface --value '"solid"'
 dsctl set ashell --path settings.max_volume --value 100
 dsctl set ashell --path keyboard_layout.labels --value '{}'
 
-# Niri typed JSON model path
-dsctl set niri --path layout_gaps --value 20
-dsctl set niri --path debug.preview_render --value true
+# Niri KDL field path
+dsctl set niri --path layout.gaps --value 20
+dsctl set niri --path debug.preview-render --value '"screencast"'
 
 # Veila TOML value at a dotted key path
 dsctl set veila --path theme --value '"catppuccin"'
@@ -75,7 +75,9 @@ dsctl set stasis --path profiles.work.mode --value overlay
 
 # Raffi YAML value / addon toggle
 dsctl set raffi --path general.theme --value '"dark"'
-dsctl set raffi --path addons.web_search.enabled --value true
+dsctl set raffi --path addons.clipboard.enabled --value true
+dsctl item raffi web-search add \
+  --data '{"name":"DDG","keyword":"ddg","url":"https://duckduckgo.com/?q={query}"}'
 ```
 
 Unknown TOML paths are rejected instead of silently creating dead keys. An
@@ -91,6 +93,7 @@ kind and selector is documented in [items.md](items.md).
 # Niri outputs
 dsctl item niri outputs add --data '{"name":"DP-1","scale":2}'
 dsctl item niri outputs update --key DP-1 --data '{"scale":1.5}'
+dsctl item niri outputs move --key DP-1 --to 0
 dsctl item niri outputs delete --key DP-1
 
 # Niri binds and environment
@@ -164,7 +167,7 @@ If another process changed the file, the command exits `2` with
 `--overwrite` repeats validation and backup, then replaces the file.
 
 ```bash
-dsctl set niri --path layout_gaps --value 20 --overwrite
+dsctl set niri --path layout.gaps --value 20 --overwrite
 ```
 
 ## Default applications
@@ -220,16 +223,28 @@ dsctl theming apply --show-minimize true
 ```
 
 - Ashell config is read-only.
+- `theming status` and `theming show` include effective `system_appearance`
+  in JSON (and matching text lines): decoration preference, client header-bar
+  visibility, GTK button layout left/right, and COSMIC theme
+  availability/palette, read read-only from the resolved
+  `HOME`/`XDG_CONFIG_HOME` roots.
+- `cosmic/com.system76.CosmicComp/v1/decoration_preference` is pre-existing
+  COSMIC input and is never generated or modified by `theming apply`. When
+  missing or invalid, desktop-settings falls back to `client_side` (showing its
+  client-side header bar), whereas upstream COSMIC itself defaults to
+  `ServerSide`. Missing/invalid COSMIC theme files report
+  `cosmic_theme.available: false`; missing/invalid GTK decoration layout falls
+  back to right-side `minimize`, `maximize`, `close`.
 - Omitted `--show-minimize`/`--no-minimize` preserves the existing minimize
   state read from GTK/KDE settings.
 - Any target failure prints per-target results and exits `1`.
 - Missing/invalid palette or config/roots exits `2`.
 - Targets are confined under validated user-owned roots: `HOME`,
   `XDG_CONFIG_HOME` (default `~/.config`), `XDG_DATA_HOME` (default
-  `~/.local/share`). The GUI itself reads the generated COSMIC theme,
-  decoration preference, and GTK button-layout files, so its client-side
-  header bar and palette update after Apply/Reload/focus with no separate app
-  theme settings.
+  `~/.local/share`). The GUI reads the generated COSMIC theme and GTK
+  button-layout files along with pre-existing COSMIC decoration preference,
+  so its client-side header bar and palette update after Apply/Reload/focus
+  with no separate app theme settings.
 
 JSON apply report example:
 

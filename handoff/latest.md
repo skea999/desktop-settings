@@ -14,7 +14,11 @@ commands, all item kinds, workflows). Development rule: GUI, CLI, and
 `docs/cli/` must always move together in the same change. The GUI draws its
 own client-side iced header bar and reads COSMIC standard generated theme and
 decoration files (plus GTK button layout), refreshing on startup, theming
-apply/reload, and window focus.
+apply/reload, and window focus. Round-3 review hardening fixed remaining
+concurrency, parser-budget, dependency-cache, discovery, YAML-edit, security
+mode (`/etc/desktop-settings/config.yaml` now `0644` readable non-writable),
+validator/RUNE/Niri parity, CLI `system_appearance` exposure, and docs/CI
+findings.
 
 Round 5-6 hardening shipped:
 

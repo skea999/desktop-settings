@@ -49,7 +49,7 @@ install -m644 assets/desktop-settings.svg \
   "$STAGE/share/icons/hicolor/scalable/apps/desktop-settings.svg"
 install -m644 assets/org.desktop-settings.policy \
   "$STAGE/share/polkit-1/actions/"
-install -m640 assets/desktop-settings-config.yaml \
+install -m644 assets/desktop-settings-config.yaml \
   "$STAGE/etc/desktop-settings/config.yaml"
 install -m644 README.md LICENSE NOTICE UPSTREAM.toml "$STAGE/"
 if ! sh scripts/third-party-notices.sh "$STAGE/THIRD-PARTY-NOTICES.md"; then
@@ -119,7 +119,7 @@ awk -v pkg="$PACKAGE" '
         path == pkg "/libexec/desktop-settings-privileged")
       return "-rwxr-xr-x"
     if (path == pkg "/etc/desktop-settings/config.yaml")
-      return "-rw-r-----"
+      return "-rw-r--r--"
     if (path == pkg "/share/polkit-1/actions/org.desktop-settings.policy" ||
         path == pkg "/share/applications/desktop-settings.desktop" ||
         path == pkg "/share/icons/hicolor/scalable/apps/desktop-settings.svg" ||
@@ -155,7 +155,7 @@ awk -v pkg="$PACKAGE" '
       bad("binary tarball member is not UID/GID 0: " owner " " path)
     if (mode == "drwxr-xr-x")
       next
-    if (mode != "-rw-r--r--" && mode != "-rwxr-xr-x" && mode != "-rw-r-----") {
+    if (mode != "-rw-r--r--" && mode != "-rwxr-xr-x") {
       bad("unexpected binary tarball mode " mode " " path)
       next
     }

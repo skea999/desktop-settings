@@ -29,6 +29,9 @@ pub fn view(
     for control in &layout.left {
         bar = bar.push(button_for(*control, id));
     }
+    // Press starts a window drag. Do not also bind double-click here: iced
+    // dispatches press immediately, so drag and maximize would both fire on
+    // the same gesture.
     let draggable = mouse_area(
         container(text(title).size(14))
             .width(Fill)
@@ -36,8 +39,7 @@ pub fn view(
             .align_x(Alignment::Center)
             .align_y(Alignment::Center),
     )
-    .on_press(Message::HeaderDrag(id))
-    .on_double_click(Message::HeaderMaximize(id));
+    .on_press(Message::HeaderDrag(id));
     bar = bar.push(draggable);
     for control in &layout.right {
         bar = bar.push(button_for(*control, id));

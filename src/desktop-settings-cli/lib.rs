@@ -17,7 +17,10 @@ use desktop_settings_core::prefs::Preferences;
 use desktop_settings_core::privilege::{self, PrivilegedComponent};
 use desktop_settings_core::subprocess::{self, Limits};
 use desktop_settings_core::system_config::{self, Feature, SYSTEM_CONFIG_PATH};
-use desktop_settings_core::theming::{self, ApplyOutcome, ThemeApplyReport, ThemingStatus};
+use desktop_settings_core::theming::{
+    self, ApplyOutcome, DecorationPreference, SystemAppearance, ThemeApplyReport, ThemingStatus,
+    WindowButton,
+};
 use desktop_settings_core::validate::{
     self, ASHELL_SCHEMA_VERSION, NIRI_TARGET_VERSION, STASIS_SCHEMA_VERSION, VEILA_SCHEMA_VERSION,
     ValidationReport,
@@ -149,14 +152,14 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Set one TOML field, validate, back up, and apply.
+    /// Set one managed field, validate, back up, and apply.
     Set {
         component: ComponentArg,
-        /// Dotted TOML path, for example `settings.max_volume`.
+        /// Dotted field path (TOML, KDL, RUNE, or YAML depending on component).
         #[arg(long, value_name = "PATH")]
         path: String,
-        /// TOML value, for example `150`, `"Bottom"`, or `[ "a", "b" ]`.
-        #[arg(long, value_name = "TOML", allow_hyphen_values = true)]
+        /// Field value, for example `150`, `"Bottom"`, or `[ "a", "b" ]`.
+        #[arg(long, value_name = "VALUE", allow_hyphen_values = true)]
         value: String,
         /// Override the config path.
         #[arg(long, value_name = "PATH")]
@@ -626,6 +629,7 @@ fn execute(cli: Cli) -> Result<ExitCode, CliError> {
             overwrite,
         } => {
             let detection = Detection::detect_with_settings(&settings_path);
+            require_system_config(&detection)?;
             if !detection.feature_enabled(Feature::LegacyAwww) {
                 return Err(failure(format!(
                     "legacy awww/Niri integration is disabled in {} (set features.legacy_awww: true)",
@@ -736,10 +740,18 @@ fn print_detection(detection: &Detection, translator: &Translator) {
     );
 }
 
+fn require_system_config(detection: &Detection) -> Result<(), CliError> {
+    if let Some(error) = detection.system_config_error() {
+        return Err(failure(error.to_owned()));
+    }
+    Ok(())
+}
+
 fn require_component_enabled(
     component: ComponentArg,
     detection: &Detection,
 ) -> Result<(), CliError> {
+    require_system_config(detection)?;
     let target: Component = component.into();
     if detection.feature_enabled(target.feature()) {
         return Ok(());
@@ -875,8 +887,110 @@ fn theming_overrides(config: Option<&Path>) -> PathOverrides {
     }
 }
 
+fn current_system_appearance() -> Result<SystemAppearance, CliError> {
+    let home = theming::user_home().map_err(failure)?;
+    let roots = theming::ThemeRoots::from_env(&home).map_err(failure)?;
+    Ok(theming::read_system_appearance(&roots.config_home))
+}
+
+fn decoration_preference_name(preference: DecorationPreference) -> &'static str {
+    match preference {
+        DecorationPreference::ClientSide => "client_side",
+        DecorationPreference::ServerSide => "server_side",
+    }
+}
+
+fn window_button_name(button: WindowButton) -> &'static str {
+    match button {
+        WindowButton::Minimize => "minimize",
+        WindowButton::Maximize => "maximize",
+        WindowButton::Close => "close",
+    }
+}
+
+fn button_names(buttons: &[WindowButton]) -> Vec<&'static str> {
+    buttons.iter().copied().map(window_button_name).collect()
+}
+
+fn system_appearance_json(appearance: &SystemAppearance) -> serde_json::Value {
+    let cosmic_theme = match &appearance.cosmic {
+        Some(theme) => serde_json::json!({
+            "available": true,
+            "palette": {
+                "dark": theme.dark,
+                "background": theme.background,
+                "foreground": theme.foreground,
+                "primary": theme.primary,
+                "success": theme.success,
+                "warning": theme.warning,
+                "error": theme.error,
+                "corner_radius": theme.corner_radius,
+            },
+        }),
+        None => serde_json::json!({
+            "available": false,
+            "palette": serde_json::Value::Null,
+        }),
+    };
+    serde_json::json!({
+        "decoration_preference": decoration_preference_name(appearance.decoration),
+        "header_bar_visible": appearance.decoration == DecorationPreference::ClientSide,
+        "button_layout": {
+            "left": button_names(&appearance.buttons.left),
+            "right": button_names(&appearance.buttons.right),
+        },
+        "cosmic_theme": cosmic_theme,
+    })
+}
+
+fn insert_system_appearance(
+    object: &mut serde_json::Map<String, serde_json::Value>,
+    appearance: &SystemAppearance,
+) {
+    object.insert(
+        "system_appearance".to_owned(),
+        system_appearance_json(appearance),
+    );
+}
+
+fn print_system_appearance(appearance: &SystemAppearance) {
+    println!(
+        "decoration_preference: {}",
+        decoration_preference_name(appearance.decoration)
+    );
+    println!(
+        "header_bar_visible: {}",
+        appearance.decoration == DecorationPreference::ClientSide
+    );
+    println!(
+        "button_layout_left: {}",
+        button_names(&appearance.buttons.left).join(", ")
+    );
+    println!(
+        "button_layout_right: {}",
+        button_names(&appearance.buttons.right).join(", ")
+    );
+    match &appearance.cosmic {
+        Some(theme) => {
+            println!("cosmic_theme: available");
+            println!("cosmic_dark: {}", theme.dark);
+            println!("cosmic_background: {}", theme.background);
+            println!("cosmic_foreground: {}", theme.foreground);
+            println!("cosmic_primary: {}", theme.primary);
+            println!("cosmic_success: {}", theme.success);
+            println!("cosmic_warning: {}", theme.warning);
+            println!("cosmic_error: {}", theme.error);
+            if let Some(radius) = theme.corner_radius {
+                println!("cosmic_corner_radius: {radius}");
+            }
+        }
+        None => println!("cosmic_theme: unavailable"),
+    }
+}
+
 fn theming_command(command: ThemingCommand, settings_path: &Path) -> Result<ExitCode, CliError> {
     let detection = Detection::detect_with_settings(settings_path);
+    require_system_config(&detection)?;
     if !detection.feature_enabled(Feature::Theming) {
         return Err(failure(format!(
             "theming is disabled in {} (features.theming is false)",
@@ -888,11 +1002,18 @@ fn theming_command(command: ThemingCommand, settings_path: &Path) -> Result<Exit
         ThemingCommand::Status { config, json } => {
             let overrides = theming_overrides(config.as_deref());
             let status = theming::current_status_with(&overrides).map_err(failure)?;
+            let appearance = current_system_appearance()?;
             if json {
-                let rendered = serde_json::to_string_pretty(&status).map_err(invalid)?;
+                let mut value = serde_json::to_value(&status).map_err(invalid)?;
+                let object = value
+                    .as_object_mut()
+                    .ok_or_else(|| invalid("theming status is not an object"))?;
+                insert_system_appearance(object, &appearance);
+                let rendered = serde_json::to_string_pretty(&value).map_err(invalid)?;
                 println!("{rendered}");
             } else {
                 print_theming_status(&status);
+                print_system_appearance(&appearance);
             }
             Ok(ExitCode::SUCCESS)
         }
@@ -900,6 +1021,7 @@ fn theming_command(command: ThemingCommand, settings_path: &Path) -> Result<Exit
             let overrides = theming_overrides(config.as_deref());
             let snapshot = theming::current_snapshot_with(&overrides).map_err(failure)?;
             let status = theming::current_status_with(&overrides).map_err(failure)?;
+            let appearance = current_system_appearance()?;
             if json {
                 let mut value = serde_json::to_value(&snapshot).map_err(invalid)?;
                 let object = value
@@ -911,10 +1033,12 @@ fn theming_command(command: ThemingCommand, settings_path: &Path) -> Result<Exit
                     "show_minimize".to_owned(),
                     serde_json::Value::Bool(status.show_minimize),
                 );
+                insert_system_appearance(object, &appearance);
                 let rendered = serde_json::to_string_pretty(&value).map_err(invalid)?;
                 println!("{rendered}");
             } else {
                 print_theming_snapshot(&snapshot, &status);
+                print_system_appearance(&appearance);
             }
             Ok(ExitCode::SUCCESS)
         }
@@ -4108,6 +4232,7 @@ impl ItemKind {
 
 fn awww_session(image: &Path, json: bool, settings_path: &Path) -> Result<ExitCode, CliError> {
     let detection = Detection::detect_with_settings(settings_path);
+    require_system_config(&detection)?;
     if !detection.feature_enabled(Feature::AwwwSession) {
         return Err(failure(format!(
             "awww-session is disabled in {} (features.awww_session is false)",
@@ -4187,6 +4312,7 @@ fn awww_set(
 }
 
 fn require_awww_with_niri(detection: &Detection) -> Result<(), CliError> {
+    require_system_config(detection)?;
     if detection.awww.is_none() {
         return Err(failure("awww not found on PATH"));
     }
@@ -4569,6 +4695,7 @@ fn privileged_apply(
 
 fn apps_command(command: AppsCommand, settings_path: &Path) -> Result<ExitCode, CliError> {
     let detection = Detection::detect_with_settings(settings_path);
+    require_system_config(&detection)?;
     if !detection.feature_enabled(Feature::Applications) {
         return Err(failure(format!(
             "applications is disabled in {} (features.applications is false)",

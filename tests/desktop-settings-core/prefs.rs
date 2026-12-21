@@ -85,6 +85,24 @@ fn save_follows_preferences_symlink_and_keeps_the_link() {
 
 #[cfg(unix)]
 #[test]
+fn load_rejects_a_dangling_symlink() {
+    use std::os::unix::fs::symlink;
+
+    let path = fixture_path("dangling-symlink");
+    fs::create_dir_all(path.parent().expect("parent")).expect("create parent");
+    symlink(path.parent().expect("parent").join("missing.toml"), &path)
+        .expect("create dangling symlink");
+
+    let error = Preferences::load(&path).expect_err("dangling symlink must fail");
+
+    assert!(matches!(
+        error,
+        PrefsError::Guard(GuardError::BrokenSymlink { .. })
+    ));
+}
+
+#[cfg(unix)]
+#[test]
 fn save_preserves_an_existing_file_mode() {
     let path = fixture_path("existing-mode");
     fs::create_dir_all(path.parent().expect("parent")).expect("create parent");

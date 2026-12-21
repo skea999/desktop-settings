@@ -1,7 +1,8 @@
 # System feature configuration
 
-`desktop-settings` reads a root-owned system YAML file to decide which
-features, sections, and CLI operations are enabled.
+`desktop-settings` reads a root-owned system YAML file (mode `0644`, readable
+by normal users and writable only by root) to decide which features, sections,
+and CLI operations are enabled.
 
 ## Location and schema
 
@@ -58,7 +59,9 @@ the legacy flow with `features.legacy_awww: true` instead.
 - Missing file yields safe defaults.
 - Real system path (`/etc/desktop-settings/config.yaml`) must be a regular file
   owned by root (uid 0), not a symlink, at most 1 MiB, and not group- or
-  world-writable. Explicit override paths for tests/tools apply the same
+  world-writable. Packaged installs and files created through the privileged
+  helper use `0644` `root:root`, so normal users can read them but only root
+  can write them. Explicit override paths for tests/tools apply the same
   regular-file, no-symlink, size, and mode checks without requiring root
   ownership.
 - Invalid or unreadable configuration returns a clear error. Detection callers
@@ -118,11 +121,11 @@ The helper accepts `--component settings` with the fixed target
 `/etc/desktop-settings`. The proposed file is validated with the same YAML
 parser before backup and atomic replacement. A missing original is allowed for
 creation with an empty original-byte external-change check. New files use mode
-`0640`; existing file modes are preserved. Backups use the standard sibling
-backup rotation.
+`0644` (readable by normal users, writable only by root); existing file modes
+are preserved. Backups use the standard sibling backup rotation.
 
 The polkit policy description and message cover system feature configuration
 alongside root-owned greeter configuration. Packaging already installs
 `assets/desktop-settings-config.yaml` in the release tarball
-(`etc/desktop-settings/config.yaml`, mode `0640`), the Nix package, and the
+(`etc/desktop-settings/config.yaml`, mode `0644`), the Nix package, and the
 FeralOS APKBUILD.

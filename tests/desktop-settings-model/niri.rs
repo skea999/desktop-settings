@@ -315,6 +315,146 @@ fn outputs_environment_spawn_and_binds_round_trip() {
 }
 
 #[test]
+fn duplicate_environment_names_preserve_existing_entries_and_reject_new_ones() {
+    let source = r#"environment {
+    // keep first duplicate
+    FOO "1"
+    // keep second duplicate
+    FOO "2"
+    BAR "3"
+}
+layout {
+    gaps 8
+}
+"#;
+    let config = NiriConfig::parse(source).expect("parse duplicate environment");
+    assert_eq!(
+        config.values().environment,
+        [
+            NiriEnvVar {
+                name: "FOO".to_owned(),
+                value: "1".to_owned(),
+            },
+            NiriEnvVar {
+                name: "FOO".to_owned(),
+                value: "2".to_owned(),
+            },
+            NiriEnvVar {
+                name: "BAR".to_owned(),
+                value: "3".to_owned(),
+            },
+        ]
+    );
+
+    let mut unrelated = config.values().clone();
+    unrelated.layout_gaps = Some(16.0);
+    let rendered = apply(&config, &unrelated).expect("unrelated edit with duplicate environment");
+    for marker in ["// keep first duplicate", "// keep second duplicate"] {
+        assert!(rendered.contains(marker), "missing {marker}: {rendered}");
+    }
+    let reparsed = NiriConfig::parse(&rendered).expect("reparse unrelated edit");
+    assert_eq!(reparsed.values().environment, config.values().environment);
+    assert_eq!(reparsed.values().layout_gaps, Some(16.0));
+
+    let mut changed = config.values().clone();
+    changed.environment = vec![
+        NiriEnvVar {
+            name: "FOO".to_owned(),
+            value: "10".to_owned(),
+        },
+        NiriEnvVar {
+            name: "FOO".to_owned(),
+            value: "20".to_owned(),
+        },
+        NiriEnvVar {
+            name: "BAR".to_owned(),
+            value: "30".to_owned(),
+        },
+    ];
+    let rendered = apply(&config, &changed).expect("update duplicate environment");
+    let first_comment = rendered
+        .find("// keep first duplicate")
+        .expect("first comment");
+    let first_value = rendered.find("FOO \"10\"").expect("first value");
+    let second_comment = rendered
+        .find("// keep second duplicate")
+        .expect("second comment");
+    let second_value = rendered.find("FOO \"20\"").expect("second value");
+    assert!(
+        first_comment < first_value
+            && first_value < second_comment
+            && second_comment < second_value,
+        "{rendered}"
+    );
+    assert_eq!(
+        NiriConfig::parse(&rendered)
+            .expect("reparse changed environment")
+            .values()
+            .environment,
+        changed.environment
+    );
+
+    let mut removed = config.values().clone();
+    removed.environment = vec![
+        NiriEnvVar {
+            name: "FOO".to_owned(),
+            value: "2".to_owned(),
+        },
+        NiriEnvVar {
+            name: "BAR".to_owned(),
+            value: "3".to_owned(),
+        },
+    ];
+    let rendered = apply(&config, &removed).expect("remove one duplicate environment");
+    assert!(rendered.contains("// keep second duplicate"), "{rendered}");
+    assert!(!rendered.contains("// keep first duplicate"), "{rendered}");
+    assert_eq!(
+        NiriConfig::parse(&rendered)
+            .expect("reparse removed environment")
+            .values()
+            .environment,
+        removed.environment
+    );
+
+    let mut extra = config.values().clone();
+    extra.environment.push(NiriEnvVar {
+        name: "FOO".to_owned(),
+        value: "3".to_owned(),
+    });
+    let error = apply(&config, &extra).expect_err("new duplicate environment name");
+    assert!(matches!(error, Error::Invalid(_)));
+    assert!(
+        error
+            .to_string()
+            .contains("duplicate environment name `FOO`"),
+        "{error}"
+    );
+
+    let duplicate = NiriValues {
+        environment: vec![
+            NiriEnvVar {
+                name: "FOO".to_owned(),
+                value: "1".to_owned(),
+            },
+            NiriEnvVar {
+                name: "FOO".to_owned(),
+                value: "2".to_owned(),
+            },
+        ],
+        ..NiriValues::default()
+    };
+    let error = apply(&NiriConfig::parse("").expect("empty"), &duplicate)
+        .expect_err("duplicate environment in desired state");
+    assert!(matches!(error, Error::Invalid(_)));
+    assert!(
+        error
+            .to_string()
+            .contains("duplicate environment name `FOO`"),
+        "{error}"
+    );
+}
+
+#[test]
 fn removing_an_output_keeps_the_rest() {
     let config = parsed();
     let mut values = config.values().clone();
@@ -2755,6 +2895,51 @@ fn gradient_validation_rejects_bad_properties_and_new_gradients_are_inline() {
             .layout_border_active_gradient
             .is_some()
     );
+}
+
+#[test]
+fn partial_gradient_apply_preserves_unspecified_properties_and_full_clears_them() {
+    let source = r##"layout {
+    border {
+        active-gradient from="#101010" to="#202020" angle=90 relative-to="workspace-view" in="oklch longer hue"
+    }
+}
+"##;
+    let config = NiriConfig::parse(source).expect("parse partial gradient");
+    let partial = NiriValues {
+        layout_border_active_gradient: Some(NiriGradient {
+            from: Some("#303030".to_owned()),
+            to: Some("#202020".to_owned()),
+            ..NiriGradient::default()
+        }),
+        ..NiriValues::default()
+    };
+
+    let rendered = apply(&config, &partial).expect("partial apply gradient");
+    let reparsed = NiriConfig::parse(&rendered).expect("reparse partial gradient");
+    let active = reparsed
+        .values()
+        .layout_border_active_gradient
+        .as_ref()
+        .expect("active gradient");
+    assert_eq!(active.from.as_deref(), Some("#303030"));
+    assert_eq!(active.to.as_deref(), Some("#202020"));
+    assert_eq!(active.angle, Some(90));
+    assert_eq!(active.relative_to.as_deref(), Some("workspace-view"));
+    assert_eq!(active.in_.as_deref(), Some("oklch longer hue"));
+
+    let rendered = apply_full(&config, &partial).expect("full apply gradient");
+    let reparsed = NiriConfig::parse(&rendered).expect("reparse full gradient");
+    let active = reparsed
+        .values()
+        .layout_border_active_gradient
+        .as_ref()
+        .expect("active gradient");
+    assert_eq!(active.from.as_deref(), Some("#303030"));
+    assert_eq!(active.to.as_deref(), Some("#202020"));
+    assert_eq!(active.angle, None);
+    assert_eq!(active.relative_to, None);
+    assert_eq!(active.in_, None);
 }
 
 #[test]

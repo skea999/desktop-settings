@@ -14,6 +14,17 @@ fn executable(path: &Path) {
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("set executable");
 }
 
+#[cfg(unix)]
+fn assert_mode(path: &Path, expected: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = fs::metadata(path)
+        .expect("stat mode target")
+        .permissions()
+        .mode()
+        & 0o777;
+    assert_eq!(mode, expected, "unexpected mode on {}", path.display());
+}
+
 #[test]
 fn resolve_image_returns_a_canonical_regular_file() {
     let directory = temp::case_dir("wallpaper", "resolve");
@@ -102,18 +113,12 @@ fn ensure_seed_marker_creates_parent_and_empty_marker() {
 
     #[cfg(unix)]
     {
-        use std::os::unix::fs::{PermissionsExt, symlink};
+        use std::os::unix::fs::symlink;
 
         for dir in [home.join(".config"), home.join(".config/wayle")] {
-            let mode = fs::metadata(&dir).expect("stat dir").permissions().mode() & 0o777;
-            assert_eq!(mode, 0o700, "unexpected mode on {}", dir.display());
+            assert_mode(&dir, 0o700);
         }
-        let marker_mode = fs::metadata(&marker)
-            .expect("stat marker")
-            .permissions()
-            .mode()
-            & 0o777;
-        assert_eq!(marker_mode, 0o600);
+        assert_mode(&marker, 0o600);
 
         let linked = temp::case_dir("wallpaper", "marker-symlink");
         let target = linked.join("target");
@@ -160,6 +165,50 @@ fn ensure_seed_marker_rejects_fifo_without_blocking() {
             .file_type()
             .is_fifo()
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn ensure_seed_marker_enforces_existing_dir_and_marker_modes() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let home = temp::case_dir("wallpaper", "existing-marker-mode");
+    let wayle = home.join(".config/wayle");
+    fs::create_dir_all(&wayle).expect("create wayle dir");
+    let marker = home.join(wallpaper::SEED_MARKER_RELATIVE);
+    fs::write(&marker, b"keep").expect("write marker");
+    fs::set_permissions(&marker, fs::Permissions::from_mode(0o666)).expect("chmod marker");
+    fs::set_permissions(&wayle, fs::Permissions::from_mode(0o755)).expect("chmod wayle");
+
+    let created = wallpaper::ensure_seed_marker(&home).expect("enforce existing marker modes");
+
+    assert_eq!(created, marker);
+    assert_eq!(fs::read(&marker).expect("read marker"), b"keep");
+    for dir in [home.join(".config"), wayle] {
+        assert_mode(&dir, 0o700);
+    }
+    assert_mode(&marker, 0o600);
+
+    let writable = temp::case_dir("wallpaper", "writable-wayle");
+    fs::create_dir_all(writable.join(".config/wayle")).expect("create writable wayle");
+    fs::set_permissions(
+        writable.join(".config/wayle"),
+        fs::Permissions::from_mode(0o777),
+    )
+    .expect("chmod writable wayle");
+    let error = wallpaper::ensure_seed_marker(&writable).expect_err("writable dir rejected");
+    assert!(error.contains("writable"), "{error}");
+
+    let writable_config = temp::case_dir("wallpaper", "writable-config");
+    fs::create_dir_all(writable_config.join(".config/wayle")).expect("create config dir");
+    fs::set_permissions(
+        writable_config.join(".config"),
+        fs::Permissions::from_mode(0o770),
+    )
+    .expect("chmod writable config");
+    let error =
+        wallpaper::ensure_seed_marker(&writable_config).expect_err("writable config rejected");
+    assert!(error.contains("writable"), "{error}");
 }
 
 #[test]

@@ -71,14 +71,18 @@ fn config_home() -> Option<PathBuf> {
 }
 
 fn resolve_config_home(value: Option<&OsStr>, home: Option<&Path>) -> Option<PathBuf> {
-    absolute_path(value).or_else(|| home.map(|home| home.join(".config")))
+    absolute_path(value).or_else(|| absolute_home(home).map(|home| home.join(".config")))
 }
 
 /// Resolve `XDG_DATA_HOME`, accepting only an absolute path.
 #[doc(hidden)]
 #[must_use]
 pub fn resolve_data_home(value: Option<&OsStr>, home: Option<&Path>) -> Option<PathBuf> {
-    absolute_path(value).or_else(|| home.map(|home| home.join(".local/share")))
+    absolute_path(value).or_else(|| absolute_home(home).map(|home| home.join(".local/share")))
+}
+
+fn absolute_home(home: Option<&Path>) -> Option<&Path> {
+    home.filter(|home| home.is_absolute() && !home.as_os_str().is_empty())
 }
 
 fn absolute_path(value: Option<&OsStr>) -> Option<PathBuf> {
@@ -198,9 +202,12 @@ fn scan_dir(root: &Path, directory: &Path, state: &mut ScanState, depth: usize) 
 }
 
 fn mark_visited(directory: &Path, state: &mut ScanState) -> bool {
-    let Ok(metadata) = std::fs::metadata(directory) else {
+    let Ok(metadata) = std::fs::symlink_metadata(directory) else {
         return false;
     };
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return false;
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
@@ -233,10 +240,10 @@ enum ParsedEntry {
 
 fn parse_entry(path: &Path, id: String) -> ParsedEntry {
     let Ok(Some(bytes)) = guard::read_optional(path) else {
-        return ParsedEntry::Shadow;
+        return ParsedEntry::Ignore;
     };
     let Ok(source) = String::from_utf8(bytes) else {
-        return ParsedEntry::Shadow;
+        return ParsedEntry::Ignore;
     };
     let mut name = None;
     let mut localized = None;
@@ -261,7 +268,11 @@ fn parse_entry(path: &Path, id: String) -> ParsedEntry {
         let value = value.trim();
         match key.trim() {
             "Name" => name = Some(value.to_owned()),
-            key if key.starts_with("Name[") => localized = Some(value.to_owned()),
+            key if key.starts_with("Name[") => {
+                if localized.is_none() {
+                    localized = Some(value.to_owned());
+                }
+            }
             "MimeType" => {
                 mime_types = value
                     .split(';')
@@ -287,7 +298,7 @@ fn parse_entry(path: &Path, id: String) -> ParsedEntry {
         return ParsedEntry::Shadow;
     }
     let Some(name) = name.or(localized) else {
-        return ParsedEntry::Shadow;
+        return ParsedEntry::Ignore;
     };
     ParsedEntry::Application(DesktopApp {
         id,

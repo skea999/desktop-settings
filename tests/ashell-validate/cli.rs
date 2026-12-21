@@ -5,6 +5,9 @@ use std::fs::{self, File};
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
+#[path = "../support/validator.rs"]
+mod support;
+
 const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
 
 fn fixture(name: &str, contents: &[u8]) -> PathBuf {
@@ -194,4 +197,40 @@ fn symlink_to_directory_is_rejected() {
 
     assert_eq!(output.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&output.stderr).contains("not a regular file"));
+}
+
+#[cfg(unix)]
+#[test]
+fn fifo_and_symlinked_fifo_fail_fast() {
+    use std::os::unix::fs::symlink;
+    use std::time::Duration;
+
+    let fifo = fixture("input.fifo", b"");
+    fs::remove_file(&fifo).expect("remove fixture");
+    let status = Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .expect("run mkfifo");
+    assert!(status.success(), "mkfifo failed");
+
+    let link = fifo.with_file_name("input-link.fifo");
+    symlink(&fifo, &link).expect("create symlink to fifo");
+    for input in [&fifo, &link] {
+        let output = support::run_bounded(
+            env!("CARGO_BIN_EXE_ashell-validate"),
+            &[input.to_str().expect("utf8")],
+            Duration::from_secs(5),
+        );
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("not a regular file"),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
 }

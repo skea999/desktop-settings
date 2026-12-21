@@ -1,10 +1,10 @@
 //! Bounded subprocess execution with process-group cleanup.
 //!
 //! Child output is drained concurrently through capped reader threads. Waiting
-//! uses a blocking waiter thread and a timeout channel instead of polling. A
-//! timed-out child is killed together with its process group, and reader
-//! joins are bounded after exit so descendants holding inherited pipes cannot
-//! block the worker.
+//! polls `Child::try_wait` against a deadline instead of reaping from a waiter
+//! thread, so a timed-out pid cannot be reused while the process group is
+//! killed. Reader joins are bounded after exit so descendants holding inherited
+//! pipes cannot block the worker.
 
 use std::io::{self, Read};
 use std::path::PathBuf;
@@ -18,6 +18,8 @@ use std::time::{Duration, Instant};
 const READER_GRACE: Duration = Duration::from_millis(100);
 /// How long to wait for the reaper after killing a timed-out process group.
 const REAP_GRACE: Duration = Duration::from_secs(1);
+/// Polling interval while waiting for the child to exit.
+const POLL_INTERVAL: Duration = Duration::from_millis(10);
 
 /// Timeout and per-stream output cap for one subprocess run.
 #[derive(Debug, Clone, Copy)]
@@ -129,6 +131,35 @@ impl Reader {
     }
 }
 
+enum WaitError {
+    Timeout,
+    Io(io::Error),
+}
+
+/// Wait for `child` to exit without reaping it from another thread.
+///
+/// A timeout is only reported after `try_wait` observes the child still
+/// running, so the pid cannot have been reaped and reused before cleanup.
+fn wait_with_timeout(
+    child: &mut std::process::Child,
+    timeout: Duration,
+) -> Result<ExitStatus, WaitError> {
+    let start = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Ok(status),
+            Ok(None) => {
+                let elapsed = start.elapsed();
+                if elapsed >= timeout {
+                    return Err(WaitError::Timeout);
+                }
+                thread::sleep((timeout - elapsed).min(POLL_INTERVAL));
+            }
+            Err(error) => return Err(WaitError::Io(error)),
+        }
+    }
+}
+
 /// Run `command` with a timeout, process-group cleanup, and capped output.
 pub fn run(command: &mut Command, limits: Limits) -> Result<Captured, SubprocessError> {
     let program = PathBuf::from(command.get_program());
@@ -168,69 +199,28 @@ pub fn run(command: &mut Command, limits: Limits) -> Result<Captured, Subprocess
             return Err(SubprocessError::Io(source));
         }
     };
-    let (status_tx, status_rx) = mpsc::channel();
-    let raw_pid = i32::try_from(pid)
-        .ok()
-        .and_then(rustix::process::Pid::from_raw);
-    #[cfg(unix)]
-    let waiter = {
-        thread::Builder::new()
-            .name("bounded-subprocess-waiter".to_owned())
-            .spawn(move || wait_for_pid(raw_pid, status_tx))
-    };
-    #[cfg(not(unix))]
-    let waiter = {
-        thread::Builder::new()
-            .name("bounded-subprocess-waiter".to_owned())
-            .spawn(move || {
-                let _ = status_tx.send(child.wait());
-            })
-    };
-    if let Err(source) = waiter {
-        #[cfg(unix)]
-        kill_and_reap(&mut child, pid);
-        return Err(SubprocessError::Io(source));
-    }
-
-    match status_rx.recv_timeout(limits.timeout) {
-        Ok(Ok(status)) => {
-            let deadline = Instant::now() + READER_GRACE;
-            let (stdout, stdout_truncated) = stdout_reader.join_bounded(deadline)?;
-            let (stderr, stderr_truncated) = stderr_reader.join_bounded(deadline)?;
-            Ok(Captured {
-                status,
-                stdout,
-                stderr,
-                truncated: stdout_truncated || stderr_truncated,
-            })
-        }
-        Ok(Err(error)) => {
-            // The waiter could not reap the child; kill the process group and
-            // reap it before surfacing the typed error.
-            kill_and_reap(&mut child, pid);
-            Err(SubprocessError::Io(error))
-        }
-        Err(RecvTimeoutError::Timeout) => {
-            #[cfg(unix)]
-            kill_pid(raw_pid);
-            #[cfg(not(unix))]
-            {
-                let _ = child.kill();
-                let _ = child.wait();
-            }
-            // Let the waiter reap the killed child, but never wait forever.
-            let _ = status_rx.recv_timeout(REAP_GRACE);
-            Err(SubprocessError::Timeout {
+    let status = match wait_with_timeout(&mut child, limits.timeout) {
+        Ok(status) => status,
+        Err(WaitError::Timeout) => {
+            kill_and_reap_bounded(&mut child, pid, REAP_GRACE);
+            return Err(SubprocessError::Timeout {
                 timeout: limits.timeout,
-            })
+            });
         }
-        Err(RecvTimeoutError::Disconnected) => {
+        Err(WaitError::Io(error)) => {
             kill_and_reap(&mut child, pid);
-            Err(SubprocessError::Io(io::Error::other(
-                "subprocess waiter disconnected",
-            )))
+            return Err(SubprocessError::Io(error));
         }
-    }
+    };
+    let deadline = Instant::now() + READER_GRACE;
+    let (stdout, stdout_truncated) = stdout_reader.join_bounded(deadline)?;
+    let (stderr, stderr_truncated) = stderr_reader.join_bounded(deadline)?;
+    Ok(Captured {
+        status,
+        stdout,
+        stderr,
+        truncated: stdout_truncated || stderr_truncated,
+    })
 }
 
 #[cfg(unix)]
@@ -245,15 +235,6 @@ fn waitpid_retry(pid: rustix::process::Pid) -> io::Result<ExitStatus> {
             Err(error) => return Err(io::Error::from(error)),
         }
     }
-}
-
-#[cfg(unix)]
-fn wait_for_pid(pid: Option<rustix::process::Pid>, sender: mpsc::Sender<io::Result<ExitStatus>>) {
-    let Some(pid) = pid else {
-        let _ = sender.send(Err(io::Error::other("invalid child process id")));
-        return;
-    };
-    let _ = sender.send(waitpid_retry(pid));
 }
 
 /// Blocking wait helper used by signal interruption tests.
@@ -273,7 +254,7 @@ fn kill_pid(pid: Option<rustix::process::Pid>) {
     }
 }
 
-fn kill_and_reap(child: &mut std::process::Child, pid: u32) {
+fn signal_kill(child: &mut std::process::Child, pid: u32) {
     #[cfg(unix)]
     kill_pid(
         i32::try_from(pid)
@@ -281,5 +262,27 @@ fn kill_and_reap(child: &mut std::process::Child, pid: u32) {
             .and_then(rustix::process::Pid::from_raw),
     );
     let _ = child.kill();
+}
+
+fn kill_and_reap(child: &mut std::process::Child, pid: u32) {
+    signal_kill(child, pid);
     let _ = child.wait();
+}
+
+fn kill_and_reap_bounded(child: &mut std::process::Child, pid: u32, grace: Duration) {
+    signal_kill(child, pid);
+    let start = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => return,
+            Ok(None) => {
+                let elapsed = start.elapsed();
+                if elapsed >= grace {
+                    return;
+                }
+                thread::sleep((grace - elapsed).min(POLL_INTERVAL));
+            }
+            Err(_) => return,
+        }
+    }
 }

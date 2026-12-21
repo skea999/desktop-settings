@@ -3023,3 +3023,502 @@ fn cosmic_appearance_parses_layout_tokens_and_falls_back_when_missing_or_invalid
     );
     assert!(theming::read_cosmic_theme(&config_home).is_none());
 }
+
+const COSMIC_MODE_IS_DARK: &str = "cosmic/com.system76.CosmicTheme.Mode/v1/is_dark";
+const COSMIC_DARK_ID: &str = "com.system76.CosmicTheme.Dark";
+const COSMIC_LIGHT_ID: &str = "com.system76.CosmicTheme.Light";
+const COSMIC_DARK_V2: &str = "cosmic/com.system76.CosmicTheme.Dark/v2";
+const COSMIC_LIGHT_V2: &str = "cosmic/com.system76.CosmicTheme.Light/v2";
+
+#[derive(Clone, Copy)]
+struct CosmicPaletteFixture {
+    background: &'static str,
+    foreground: &'static str,
+    primary: &'static str,
+    success: &'static str,
+    warning: &'static str,
+    error: &'static str,
+    radius_s: Option<&'static str>,
+}
+
+const DARK_COSMIC_FIXTURE: CosmicPaletteFixture = CosmicPaletteFixture {
+    background: "#112233ff",
+    foreground: "#eeeeeeff",
+    primary: "#7aa2f7ff",
+    success: "#9ece6aff",
+    warning: "#e0af68ff",
+    error: "#f7768eff",
+    radius_s: Some("8.0"),
+};
+
+fn write_cosmic_color(path: &Path, base: &str, on: Option<&str>) {
+    let contents = match on {
+        Some(on) => format!("(\n    base: \"{base}\",\n    on: \"{on}\",\n)\n"),
+        None => format!("(\n    base: \"{base}\",\n)\n"),
+    };
+    write(path, &contents);
+}
+
+fn write_cosmic_palette(config_home: &Path, dir: &str, palette: &CosmicPaletteFixture) {
+    let base = config_home.join("cosmic").join(dir).join("v2");
+    write_cosmic_color(
+        &base.join("background"),
+        palette.background,
+        Some(palette.foreground),
+    );
+    write_cosmic_color(&base.join("accent"), palette.primary, None);
+    write_cosmic_color(&base.join("success"), palette.success, None);
+    write_cosmic_color(&base.join("warning"), palette.warning, None);
+    write_cosmic_color(&base.join("destructive"), palette.error, None);
+    if let Some(radius) = palette.radius_s {
+        write(
+            &base.join("corner_radii"),
+            &format!("(\n    radius_s: ({radius}, {radius}, {radius}, {radius}),\n)\n"),
+        );
+    }
+}
+
+fn seed_dark_cosmic(config_home: &Path) {
+    write(&config_home.join(COSMIC_MODE_IS_DARK), "true\n");
+    write_cosmic_palette(config_home, COSMIC_DARK_ID, &DARK_COSMIC_FIXTURE);
+}
+
+#[test]
+fn cosmic_appearance_rejects_deep_or_oversized_ron() {
+    let home = case("cosmic-ron-limits");
+    let config_home = home.join(".config");
+    seed_dark_cosmic(&config_home);
+    let dark = config_home.join(COSMIC_DARK_V2);
+
+    // 1 MiB of nested groups must fail cleanly instead of overflowing the stack.
+    write(&dark.join("background"), &"(".repeat(1024 * 1024));
+    assert!(theming::read_cosmic_theme(&config_home).is_none());
+
+    // More values than the node cap must also be rejected.
+    let mut huge_tuple = String::from("(base: \"#112233ff\", on: \"#eeeeeeff\", extra: (");
+    for index in 0..5000 {
+        if index > 0 {
+            huge_tuple.push_str(", ");
+        }
+        huge_tuple.push('0');
+    }
+    huge_tuple.push_str("))\n");
+    write(&dark.join("background"), &huge_tuple);
+    assert!(theming::read_cosmic_theme(&config_home).is_none());
+
+    // A shallow extra field still parses (control for the node cap).
+    write(
+        &dark.join("background"),
+        "(base: \"#112233ff\", on: \"#eeeeeeff\", extra: (0, 1))\n",
+    );
+    let theme = theming::read_cosmic_theme(&config_home).expect("shallow background parses");
+    assert_eq!(theme.background, "#112233ff");
+}
+
+#[test]
+fn cosmic_theme_rejects_invalid_color_in_every_required_field() {
+    let cases = [
+        (
+            "background-base",
+            "background",
+            "(base: \"not-a-color\", on: \"#eeeeeeff\")\n",
+        ),
+        (
+            "background-on",
+            "background",
+            "(base: \"#112233ff\", on: \"not-a-color\")\n",
+        ),
+        ("accent", "accent", "(base: \"not-a-color\")\n"),
+        ("success", "success", "(base: \"not-a-color\")\n"),
+        ("warning", "warning", "(base: \"not-a-color\")\n"),
+        ("destructive", "destructive", "(base: \"not-a-color\")\n"),
+    ];
+    for (name, file, contents) in cases {
+        let home = case(&format!("cosmic-invalid-color-{name}"));
+        let config_home = home.join(".config");
+        seed_dark_cosmic(&config_home);
+        write(&config_home.join(COSMIC_DARK_V2).join(file), contents);
+        assert!(
+            theming::read_cosmic_theme(&config_home).is_none(),
+            "invalid color in {name} accepted"
+        );
+    }
+}
+
+#[test]
+fn cosmic_theme_rejects_invalid_is_dark() {
+    let home = case("cosmic-invalid-mode");
+    let config_home = home.join(".config");
+    seed_dark_cosmic(&config_home);
+    let mode = config_home.join(COSMIC_MODE_IS_DARK);
+    for contents in [
+        "",
+        "maybe\n",
+        "TRUE\n",
+        "true false\n",
+        "invalid\n",
+        "falsee\n",
+    ] {
+        write(&mode, contents);
+        assert!(
+            theming::read_cosmic_theme(&config_home).is_none(),
+            "mode {contents:?} accepted"
+        );
+    }
+}
+
+#[test]
+fn cosmic_theme_rejects_missing_required_file() {
+    let mode_home = case("cosmic-missing-mode");
+    let mode_config = mode_home.join(".config");
+    seed_dark_cosmic(&mode_config);
+    fs::remove_file(mode_config.join(COSMIC_MODE_IS_DARK)).expect("remove required mode file");
+    assert!(theming::read_cosmic_theme(&mode_config).is_none());
+
+    for file in ["background", "accent", "success", "warning", "destructive"] {
+        let home = case(&format!("cosmic-missing-{file}"));
+        let config_home = home.join(".config");
+        seed_dark_cosmic(&config_home);
+        fs::remove_file(config_home.join(COSMIC_DARK_V2).join(file))
+            .expect("remove required cosmic file");
+        assert!(
+            theming::read_cosmic_theme(&config_home).is_none(),
+            "missing {file} accepted"
+        );
+    }
+}
+
+#[test]
+fn cosmic_theme_rejects_malformed_and_trailing_ron() {
+    let home = case("cosmic-ron-malformed");
+    let config_home = home.join(".config");
+    seed_dark_cosmic(&config_home);
+    let dark = config_home.join(COSMIC_DARK_V2);
+
+    for (name, contents) in [
+        ("truncated", "(base: \"#112233ff\", on: \"#eeeeeeff\""),
+        (
+            "trailing-garbage",
+            "(base: \"#112233ff\", on: \"#eeeeeeff\") junk",
+        ),
+        (
+            "trailing-paren",
+            "(base: \"#112233ff\", on: \"#eeeeeeff\"))",
+        ),
+        (
+            "unterminated-comment",
+            "(base: \"#112233ff\", on: \"#eeeeeeff\") /* open",
+        ),
+        ("missing-colon", "(base \"#112233ff\", on: \"#eeeeeeff\")"),
+        ("missing-field", "(base: \"#112233ff\")"),
+    ] {
+        write(&dark.join("background"), contents);
+        assert!(
+            theming::read_cosmic_theme(&config_home).is_none(),
+            "{name} accepted"
+        );
+    }
+
+    write(
+        &dark.join("background"),
+        "/* lead */ (base: \"#112233ff\", on: \"#eeeeeeff\") // tail\n",
+    );
+    assert!(
+        theming::read_cosmic_theme(&config_home).is_some(),
+        "valid comments must be accepted"
+    );
+
+    write(
+        &dark.join("background"),
+        "(base: \"#112233ff\", on: \"#eeeeeeff\")\n",
+    );
+    for file in ["accent", "success", "warning", "destructive"] {
+        let path = dark.join(file);
+        let original = read_to_string(&path);
+        write(&path, &format!("{original} trailing"));
+        assert!(
+            theming::read_cosmic_theme(&config_home).is_none(),
+            "trailing garbage in {file} accepted"
+        );
+        write(&path, &original);
+    }
+}
+
+#[test]
+fn cosmic_theme_selects_dark_and_light_palettes_by_mode() {
+    let home = case("cosmic-dark-light");
+    let config_home = home.join(".config");
+    let dark_fixture = CosmicPaletteFixture {
+        background: "#101010ff",
+        foreground: "#f0f0f0ff",
+        primary: "#1122aaff",
+        success: "#22aa33ff",
+        warning: "#aaaa22ff",
+        error: "#aa2222ff",
+        radius_s: Some("8.0"),
+    };
+    let light_fixture = CosmicPaletteFixture {
+        background: "#fafafaff",
+        foreground: "#121212ff",
+        primary: "#3344ccff",
+        success: "#44cc55ff",
+        warning: "#cccc44ff",
+        error: "#cc4444ff",
+        radius_s: Some("12.0"),
+    };
+    write_cosmic_palette(&config_home, COSMIC_DARK_ID, &dark_fixture);
+    write_cosmic_palette(&config_home, COSMIC_LIGHT_ID, &light_fixture);
+    let mode = config_home.join(COSMIC_MODE_IS_DARK);
+
+    write(&mode, "false\n");
+    let light = theming::read_cosmic_theme(&config_home).expect("light theme");
+    assert!(!light.dark);
+    assert_eq!(light.background, "#fafafaff");
+    assert_eq!(light.foreground, "#121212ff");
+    assert_eq!(light.primary, "#3344ccff");
+    assert_eq!(light.success, "#44cc55ff");
+    assert_eq!(light.warning, "#cccc44ff");
+    assert_eq!(light.error, "#cc4444ff");
+    assert_eq!(light.corner_radius, Some(12.0));
+
+    write(&mode, "true\n");
+    let dark = theming::read_cosmic_theme(&config_home).expect("dark theme");
+    assert!(dark.dark);
+    assert_eq!(dark.background, "#101010ff");
+    assert_eq!(dark.foreground, "#f0f0f0ff");
+    assert_eq!(dark.primary, "#1122aaff");
+    assert_eq!(dark.success, "#22aa33ff");
+    assert_eq!(dark.warning, "#aaaa22ff");
+    assert_eq!(dark.error, "#aa2222ff");
+    assert_eq!(dark.corner_radius, Some(8.0));
+    assert!(config_home.join(COSMIC_LIGHT_V2).is_dir());
+}
+
+#[test]
+fn cosmic_corner_radius_is_optional_rounded_and_clamped() {
+    let home = case("cosmic-corner-radius");
+    let config_home = home.join(".config");
+    let fixture = CosmicPaletteFixture {
+        radius_s: None,
+        ..DARK_COSMIC_FIXTURE
+    };
+    write(&config_home.join(COSMIC_MODE_IS_DARK), "true\n");
+    write_cosmic_palette(&config_home, COSMIC_DARK_ID, &fixture);
+    let dark = config_home.join(COSMIC_DARK_V2);
+
+    assert_eq!(
+        theming::read_cosmic_theme(&config_home)
+            .expect("theme without corner radii")
+            .corner_radius,
+        None
+    );
+
+    write(
+        &dark.join("corner_radii"),
+        "(radius_s: (7.6, 7.6, 7.6, 7.6))\n",
+    );
+    assert_eq!(
+        theming::read_cosmic_theme(&config_home)
+            .expect("rounded radius")
+            .corner_radius,
+        Some(8.0)
+    );
+
+    write(
+        &dark.join("corner_radii"),
+        "(radius_s: (-3.2, 0.0, 0.0, 0.0))\n",
+    );
+    assert_eq!(
+        theming::read_cosmic_theme(&config_home)
+            .expect("clamped low radius")
+            .corner_radius,
+        Some(0.0)
+    );
+
+    write(
+        &dark.join("corner_radii"),
+        "(radius_s: (96.0, 96.0, 96.0, 96.0))\n",
+    );
+    assert_eq!(
+        theming::read_cosmic_theme(&config_home)
+            .expect("clamped high radius")
+            .corner_radius,
+        Some(64.0)
+    );
+
+    write(&dark.join("corner_radii"), "(radius_s: (8.0)\n");
+    assert_eq!(
+        theming::read_cosmic_theme(&config_home)
+            .expect("malformed optional corner radii ignored")
+            .corner_radius,
+        None
+    );
+}
+
+#[test]
+fn cosmic_decoration_preference_defaults_client_side_when_missing_or_invalid() {
+    let home = case("cosmic-decoration-fallback");
+    let config_home = home.join(".config");
+    assert_eq!(
+        theming::read_decoration_preference(&config_home),
+        theming::DecorationPreference::ClientSide
+    );
+    let path = config_home.join("cosmic/com.system76.CosmicComp/v1/decoration_preference");
+    for value in [
+        "",
+        "Bogus",
+        "ServerSideExtra",
+        "serverside",
+        " Client Side ",
+    ] {
+        write(&path, value);
+        assert_eq!(
+            theming::read_decoration_preference(&config_home),
+            theming::DecorationPreference::ClientSide,
+            "invalid value {value:?} accepted"
+        );
+    }
+    write(&path, "  ServerSide\n");
+    assert_eq!(
+        theming::read_decoration_preference(&config_home),
+        theming::DecorationPreference::ServerSide
+    );
+    write(&path, "ClientSide\n");
+    assert_eq!(
+        theming::read_decoration_preference(&config_home),
+        theming::DecorationPreference::ClientSide
+    );
+    write(&path, "Bogus\n");
+    let appearance = theming::read_system_appearance(&config_home);
+    assert_eq!(
+        appearance.decoration,
+        theming::DecorationPreference::ClientSide
+    );
+    assert_eq!(appearance.buttons, theming::WindowButtonLayout::default());
+    assert!(appearance.cosmic.is_none());
+}
+
+#[test]
+fn window_button_layout_deduplicates_and_bounds_malicious_input() {
+    use theming::{WindowButton, WindowButtonLayout};
+
+    assert_eq!(
+        WindowButtonLayout::parse("menu,minimize:icon,maximize,close"),
+        Some(WindowButtonLayout {
+            left: vec![WindowButton::Minimize],
+            right: vec![WindowButton::Maximize, WindowButton::Close],
+        })
+    );
+    assert_eq!(
+        WindowButtonLayout::parse("minimize,minimize,maximize:close,close,maximize,minimize"),
+        Some(WindowButtonLayout {
+            left: vec![WindowButton::Minimize, WindowButton::Maximize],
+            right: vec![WindowButton::Close],
+        })
+    );
+    assert_eq!(
+        WindowButtonLayout::parse("close:close,minimize"),
+        Some(WindowButtonLayout {
+            left: vec![WindowButton::Close],
+            right: vec![WindowButton::Minimize],
+        })
+    );
+
+    let malicious = format!(":{}", "minimize,".repeat(200_000));
+    let parsed = WindowButtonLayout::parse(&malicious).expect("repeated tokens truncated");
+    assert!(parsed.left.is_empty());
+    assert_eq!(parsed.right, vec![WindowButton::Minimize]);
+    assert!(parsed.left.len() + parsed.right.len() <= 3);
+}
+
+#[test]
+fn window_button_layout_reads_gtk3_then_falls_back_to_gtk4() {
+    use theming::{WindowButton, WindowButtonLayout};
+
+    let home = case("cosmic-layout-precedence");
+    let config_home = home.join(".config");
+    write(
+        &config_home.join("gtk-4.0/settings.ini"),
+        "[Settings]\ngtk-decoration-layout=:minimize,maximize,close\n",
+    );
+    assert_eq!(
+        theming::read_window_button_layout(&config_home),
+        WindowButtonLayout::default()
+    );
+    assert_eq!(
+        theming::read_system_appearance(&config_home).buttons,
+        WindowButtonLayout::default()
+    );
+
+    write(
+        &config_home.join("gtk-3.0/settings.ini"),
+        "[Settings]\ngtk-decoration-layout=close:\n",
+    );
+    let expected = WindowButtonLayout {
+        left: vec![WindowButton::Close],
+        right: Vec::new(),
+    };
+    assert_eq!(theming::read_window_button_layout(&config_home), expected);
+    assert_eq!(
+        theming::read_system_appearance(&config_home).buttons,
+        expected
+    );
+
+    write(
+        &config_home.join("gtk-3.0/settings.ini"),
+        "[Settings]\ngtk-decoration-layout=menu:icon\n",
+    );
+    assert_eq!(
+        theming::read_window_button_layout(&config_home),
+        WindowButtonLayout::default()
+    );
+
+    write(&config_home.join("gtk-3.0/settings.ini"), "[Settings]\n");
+    assert_eq!(
+        theming::read_window_button_layout(&config_home),
+        WindowButtonLayout::default()
+    );
+}
+
+#[test]
+fn minimize_baseline_uses_same_gtk3_gtk4_token_reader() {
+    let first = case("minimize-layout-gtk3-wins-off");
+    let config = first.join(".config/ashell/config.toml");
+    write(
+        &first.join(".config/gtk-3.0/settings.ini"),
+        "[Settings]\ngtk-decoration-layout=:maximize,close\n",
+    );
+    write(
+        &first.join(".config/gtk-4.0/settings.ini"),
+        "[Settings]\ngtk-decoration-layout=:minimize,maximize,close\n",
+    );
+    assert!(!theming::status_in_with(&first, &config, &|_| false).show_minimize);
+    let first_layout = theming::read_window_button_layout(&first.join(".config"));
+    assert!(!first_layout.contains(theming::WindowButton::Minimize));
+
+    let second = case("minimize-layout-gtk3-wins-on");
+    let config = second.join(".config/ashell/config.toml");
+    write(
+        &second.join(".config/gtk-3.0/settings.ini"),
+        "[Settings]\ngtk-decoration-layout=:minimize,maximize,close\n",
+    );
+    write(
+        &second.join(".config/gtk-4.0/settings.ini"),
+        "[Settings]\ngtk-decoration-layout=:maximize,close\n",
+    );
+    assert!(theming::status_in_with(&second, &config, &|_| false).show_minimize);
+
+    // Token matching, not substring matching: an unknown token containing
+    // "minimize" must not enable the minimize baseline.
+    let third = case("minimize-layout-token-only");
+    let config = third.join(".config/ashell/config.toml");
+    write(
+        &third.join(".config/gtk-3.0/settings.ini"),
+        "[Settings]\ngtk-decoration-layout=:minimize-fake,close\n",
+    );
+    assert!(!theming::status_in_with(&third, &config, &|_| false).show_minimize);
+    assert!(
+        !theming::read_window_button_layout(&third.join(".config"))
+            .contains(theming::WindowButton::Minimize)
+    );
+}

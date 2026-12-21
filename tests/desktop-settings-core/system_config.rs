@@ -190,6 +190,112 @@ fn update_feature_replaces_yaml_null_features_with_block_mapping() {
 }
 
 #[test]
+fn update_feature_handles_root_null_and_empty_flow_documents() {
+    for source in ["null\n", "~\n", "NULL\n"] {
+        let rendered = update_feature(source, Feature::LegacyAwww, true).expect("update root null");
+        let parsed = SystemConfig::parse(&rendered).expect("parse root null update");
+        assert!(
+            parsed.enabled(Feature::LegacyAwww),
+            "{source} -> {rendered}"
+        );
+        assert!(
+            rendered.contains("features:\n  legacy_awww: true\n"),
+            "{rendered}"
+        );
+    }
+
+    let commented = update_feature("# keep\nNull # inline\n", Feature::LegacyAwww, true)
+        .expect("update commented root null");
+    let parsed = SystemConfig::parse(&commented).expect("parse commented root null");
+    assert!(parsed.enabled(Feature::LegacyAwww), "{commented}");
+    assert!(commented.contains("# keep\n"), "{commented}");
+    assert!(commented.contains("# inline"), "{commented}");
+
+    let rendered =
+        update_feature("{}\n", Feature::Niri, false).expect("update empty root flow map");
+    let parsed = SystemConfig::parse(&rendered).expect("parse empty root flow update");
+    assert!(!parsed.enabled(Feature::Niri), "{rendered}");
+    assert!(rendered.contains("features"), "{rendered}");
+
+    let commented = update_feature("{} # keep\n", Feature::LegacyAwww, true)
+        .expect("update commented root flow");
+    let parsed = SystemConfig::parse(&commented).expect("parse commented root flow");
+    assert!(parsed.enabled(Feature::LegacyAwww), "{commented}");
+    assert!(commented.contains("# keep"), "{commented}");
+}
+
+#[test]
+fn update_feature_preserves_root_flow_and_nested_flow_mappings() {
+    let source = "{custom: {keep: true}, features: {ashell: false, nested: {stay: 1}}} # note\n";
+    let rendered = update_feature(source, Feature::Ashell, true).expect("update root flow");
+    assert!(rendered.contains("custom: {keep: true}"), "{rendered}");
+    assert!(rendered.contains("nested: {stay: 1}"), "{rendered}");
+    assert!(rendered.contains("# note"), "{rendered}");
+    let parsed = SystemConfig::parse(&rendered).expect("parse root flow update");
+    assert!(parsed.enabled(Feature::Ashell), "{rendered}");
+
+    let rendered =
+        update_feature(&rendered, Feature::LegacyAwww, true).expect("add root flow feature");
+    let parsed = SystemConfig::parse(&rendered).expect("parse root flow addition");
+    assert!(parsed.enabled(Feature::LegacyAwww), "{rendered}");
+    assert!(rendered.contains("custom: {keep: true}"), "{rendered}");
+    assert!(rendered.contains("nested: {stay: 1}"), "{rendered}");
+
+    let rendered = update_feature("{custom: {keep: true}}\n", Feature::Niri, false)
+        .expect("add features to root flow");
+    let parsed = SystemConfig::parse(&rendered).expect("parse root flow without features");
+    assert!(!parsed.enabled(Feature::Niri), "{rendered}");
+    assert!(rendered.contains("custom: {keep: true}"), "{rendered}");
+
+    let rendered = update_feature("{features: null, custom: 1}\n", Feature::LegacyAwww, true)
+        .expect("replace null features in root flow");
+    let parsed = SystemConfig::parse(&rendered).expect("parse root flow null features");
+    assert!(parsed.enabled(Feature::LegacyAwww), "{rendered}");
+    assert!(rendered.contains("custom: 1"), "{rendered}");
+}
+
+#[test]
+fn update_feature_edits_multiline_flow_features() {
+    let source = "features: {\n  ashell: false, # keep\n  nested: {value: true},\n}\n";
+    let rendered = update_feature(source, Feature::Ashell, true).expect("update multiline flow");
+    assert!(rendered.contains("# keep"), "{rendered}");
+    assert!(rendered.contains("nested: {value: true}"), "{rendered}");
+    let parsed = SystemConfig::parse(&rendered).expect("parse multiline flow update");
+    assert!(parsed.enabled(Feature::Ashell), "{rendered}");
+
+    let rendered =
+        update_feature(&rendered, Feature::Niri, false).expect("add multiline flow feature");
+    let parsed = SystemConfig::parse(&rendered).expect("parse multiline flow addition");
+    assert!(!parsed.enabled(Feature::Niri), "{rendered}");
+    assert!(rendered.contains("# keep"), "{rendered}");
+    assert!(rendered.contains("nested: {value: true}"), "{rendered}");
+
+    let no_comma = "features: {\n  ashell: false\n}\n";
+    let rendered =
+        update_feature(no_comma, Feature::Niri, false).expect("add without trailing comma");
+    let parsed = SystemConfig::parse(&rendered).expect("parse flow added without comma");
+    assert!(!parsed.enabled(Feature::Niri), "{rendered}");
+    assert!(!parsed.enabled(Feature::Ashell), "{rendered}");
+
+    let compact = "features: {\n ashell:false,\n}\n";
+    let rendered =
+        update_feature(compact, Feature::Ashell, false).expect("normalize compact multiline flow");
+    let parsed = SystemConfig::parse(&rendered).expect("parse compact multiline flow");
+    assert!(!parsed.enabled(Feature::Ashell), "{rendered}");
+    let rendered =
+        update_feature(compact, Feature::Niri, false).expect("add to compact multiline flow");
+    let parsed = SystemConfig::parse(&rendered).expect("parse compact multiline addition");
+    assert!(!parsed.enabled(Feature::Niri), "{rendered}");
+
+    let nested_root = "{\n  features: {\n    ashell: true,\n  },\n  custom: 1,\n}\n";
+    let rendered = update_feature(nested_root, Feature::Ashell, false)
+        .expect("update multiline root flow features");
+    let parsed = SystemConfig::parse(&rendered).expect("parse multiline root flow");
+    assert!(!parsed.enabled(Feature::Ashell), "{rendered}");
+    assert!(rendered.contains("custom: 1"), "{rendered}");
+}
+
+#[test]
 fn update_features_applies_only_changed_flags() {
     let source = "# keep\nfeatures:\n  ashell: true\n  niri: true\n";
     let mut target = SystemConfig::parse(source).unwrap();
@@ -211,7 +317,7 @@ fn load_file_enforces_file_safety_checks() {
     let root = fixture_dir("safety");
     let target = root.join("config.yaml");
     fs::write(&target, "features:\n  legacy_awww: true\n").expect("write target");
-    fs::set_permissions(&target, fs::Permissions::from_mode(0o640)).expect("chmod target");
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o644)).expect("chmod target");
     let loaded = load_file(&target).expect("load safe override");
     assert!(loaded.config.enabled(Feature::LegacyAwww));
 
@@ -252,7 +358,7 @@ fn load_file_enforces_file_safety_checks() {
 
     let bad_utf8 = root.join("bad-utf8.yaml");
     fs::write(&bad_utf8, [0xff, 0xfe]).expect("write bad utf8");
-    fs::set_permissions(&bad_utf8, fs::Permissions::from_mode(0o640)).expect("chmod bad utf8");
+    fs::set_permissions(&bad_utf8, fs::Permissions::from_mode(0o644)).expect("chmod bad utf8");
     let error = load_file(&bad_utf8).expect_err("bad utf8 rejected");
     assert!(
         matches!(error, SystemConfigError::NotUtf8 { .. }),
@@ -262,7 +368,7 @@ fn load_file_enforces_file_safety_checks() {
     let parsed_error = {
         let invalid = root.join("invalid.yaml");
         fs::write(&invalid, "features:\n  ashell: nope\n").expect("write invalid");
-        fs::set_permissions(&invalid, fs::Permissions::from_mode(0o640)).expect("chmod invalid");
+        fs::set_permissions(&invalid, fs::Permissions::from_mode(0o644)).expect("chmod invalid");
         load_file(&invalid).expect_err("invalid yaml")
     };
     assert!(parsed_error.to_string().contains("ashell"));
@@ -292,14 +398,14 @@ fn default_asset_parses_and_matches_defaults() {
 }
 
 #[test]
-fn direct_apply_creates_with_0640_backs_up_and_preserves_mode() {
+fn direct_apply_creates_with_0644_backs_up_and_preserves_mode() {
     let root = fixture_dir("apply");
     let path = root.join("config.yaml");
     let proposed = b"features:\n  legacy_awww: true\n";
 
     let outcome = apply_system_config(&path, b"", proposed, false).expect("create system config");
     assert_eq!(fs::read(&path).unwrap(), proposed);
-    assert_eq!(mode(&path), 0o640);
+    assert_eq!(mode(&path), 0o644);
     assert!(outcome.backup.is_none(), "new file has no backup");
     assert_eq!(outcome.written, proposed.len());
 
@@ -365,7 +471,7 @@ fn apply_system_config_rejects_oversized_proposed_and_leaves_target_untouched() 
     let path = root.join("config.yaml");
     let original = b"features:\n  legacy_awww: false\n";
     fs::write(&path, original).expect("write target");
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).expect("chmod target");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).expect("chmod target");
     let proposed = vec![b'a'; usize::try_from(MAX_CONFIG_BYTES).expect("fits") + 1];
 
     for overwrite in [false, true] {
@@ -418,7 +524,7 @@ fn direct_apply_creates_traversable_parent_for_system_settings() {
     apply_system_config(&path, b"", proposed, false).expect("create system settings");
 
     assert_eq!(mode(&directory), 0o755);
-    assert_eq!(mode(&path), 0o640);
+    assert_eq!(mode(&path), 0o644);
     assert_eq!(fs::read(&path).unwrap(), proposed);
     let _ = fs::remove_dir_all(root);
 }

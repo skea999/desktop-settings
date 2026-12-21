@@ -54,9 +54,29 @@ const MAX_RESOLVED_NODES: usize = 100_000;
 const MAX_RESOLVED_BYTES: usize = 4 * 1024 * 1024;
 const MAX_RESOLVED_ARRAY_LEN: usize = 4_096;
 
+#[derive(Debug, Clone, Default)]
+struct RuneString {
+    text: String,
+    /// Byte offsets of `$` characters that were escaped as `\$` in the source.
+    escaped_dollars: Vec<usize>,
+}
+
+impl RuneString {
+    fn new(text: String) -> Self {
+        Self {
+            text,
+            escaped_dollars: Vec::new(),
+        }
+    }
+
+    fn as_str(&self) -> &str {
+        &self.text
+    }
+}
+
 #[derive(Debug, Clone)]
 enum Value {
-    Str(String),
+    Str(RuneString),
     Bool(bool),
     Int(i64),
     Float(f64),
@@ -472,6 +492,10 @@ fn is_schema_key(key: &str) -> bool {
         || GLOBAL_PATTERN_LISTS.contains(&normalized.as_str())
         || normalized == "notification_icon"
         || ACTION_FIELDS.contains(&normalized.as_str())
+        || matches!(
+            normalized.as_str(),
+            "enable_loginctl" | "listen_browser_dbus_inhibit" | "use_loginctl"
+        )
 }
 
 fn with_line(line: &LogicalLine, message: impl AsRef<str>) -> String {
@@ -546,9 +570,9 @@ impl ValueParser<'_> {
         }
     }
 
-    fn parse_string(&mut self, quote: char) -> Result<String, String> {
+    fn parse_string(&mut self, quote: char) -> Result<RuneString, String> {
         self.bump();
-        let mut out = String::new();
+        let mut out = RuneString::default();
         loop {
             let Some(ch) = self.bump() else {
                 return Err(format!("line {}: unterminated quoted string", self.line));
@@ -572,9 +596,12 @@ impl ValueParser<'_> {
                     '}' => '}',
                     other => other,
                 };
-                out.push(mapped);
+                if escaped == '$' {
+                    out.escaped_dollars.push(out.text.len());
+                }
+                out.text.push(mapped);
             } else {
-                out.push(ch);
+                out.text.push(ch);
             }
         }
     }
@@ -782,6 +809,15 @@ impl ExpansionBudget {
         self.charge_bytes(bytes)
     }
 
+    /// Charge one node for a string scalar and charge its bytes when nonempty.
+    fn charge_string(&mut self, bytes: usize) -> Result<(), String> {
+        self.charge_node()?;
+        if bytes > 0 {
+            self.charge_bytes(bytes)?;
+        }
+        Ok(())
+    }
+
     fn charge_node(&mut self) -> Result<(), String> {
         self.nodes = self.nodes.saturating_add(1);
         if self.nodes > MAX_RESOLVED_NODES {
@@ -966,11 +1002,13 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    fn resolve_string(&mut self, text: &str, depth: usize) -> Result<Value, String> {
-        if !text.contains('$') {
-            return self.string_value(text.to_owned());
-        }
-        if let Some(rest) = text.strip_prefix('$')
+    fn resolve_string(&mut self, text: &RuneString, depth: usize) -> Result<Value, String> {
+        let raw = text.text.as_str();
+        let Some(first_dollar) = next_unescaped_dollar(raw, 0, &text.escaped_dollars) else {
+            return self.string_value(raw.to_owned());
+        };
+        if first_dollar == 0
+            && let Some(rest) = raw.strip_prefix('$')
             && let Some((segments, consumed)) = parse_dollar_segments(rest)
             && consumed == rest.len()
         {
@@ -979,14 +1017,15 @@ impl<'a> Resolver<'a> {
         self.interpolate_string(text)
     }
 
-    fn interpolate_string(&mut self, text: &str) -> Result<Value, String> {
+    fn interpolate_string(&mut self, text: &RuneString) -> Result<Value, String> {
         self.budget.charge_node()?;
+        let raw = text.text.as_str();
+        let escaped = &text.escaped_dollars;
         let mut out = String::new();
         let mut cursor = 0usize;
-        while let Some(relative) = text[cursor..].find('$') {
-            let dollar = cursor + relative;
-            self.push_interpolated(&mut out, &text[cursor..dollar])?;
-            let after = &text[dollar + 1..];
+        while let Some(dollar) = next_unescaped_dollar(raw, cursor, escaped) {
+            self.push_interpolated(&mut out, &raw[cursor..dollar])?;
+            let after = &raw[dollar + 1..];
             let Some((segments, consumed)) = parse_dollar_segments(after) else {
                 self.push_interpolated(&mut out, "$")?;
                 cursor = dollar + 1;
@@ -1002,14 +1041,14 @@ impl<'a> Resolver<'a> {
                     self.push_interpolated(&mut out, &fragment)?;
                 }
                 _ => {
-                    let literal = &text[dollar..dollar + 1 + consumed];
+                    let literal = &raw[dollar..dollar + 1 + consumed];
                     self.push_interpolated(&mut out, literal)?;
                 }
             }
             cursor = dollar + 1 + consumed;
         }
-        self.push_interpolated(&mut out, &text[cursor..])?;
-        Ok(Value::Str(out))
+        self.push_interpolated(&mut out, &raw[cursor..])?;
+        Ok(Value::Str(RuneString::new(out)))
     }
 
     fn push_interpolated(&mut self, out: &mut String, fragment: &str) -> Result<(), String> {
@@ -1040,8 +1079,8 @@ impl<'a> Resolver<'a> {
     }
 
     fn string_value(&mut self, text: String) -> Result<Value, String> {
-        self.budget.charge(text.len())?;
-        Ok(Value::Str(text))
+        self.budget.charge_string(text.len())?;
+        Ok(Value::Str(RuneString::new(text)))
     }
 
     fn clone_charged(&mut self, value: &Value, depth: usize) -> Result<Value, String> {
@@ -1051,7 +1090,10 @@ impl<'a> Resolver<'a> {
             ));
         }
         match value {
-            Value::Str(text) => self.string_value(text.clone()),
+            Value::Str(text) => {
+                self.budget.charge_string(text.text.len())?;
+                Ok(Value::Str(text.clone()))
+            }
             Value::Array(items) => {
                 if items.len() > MAX_RESOLVED_ARRAY_LEN {
                     return Err(format!(
@@ -1091,6 +1133,18 @@ impl<'a> Resolver<'a> {
             }
         }
     }
+}
+
+fn next_unescaped_dollar(text: &str, from: usize, escaped: &[usize]) -> Option<usize> {
+    let mut cursor = from;
+    while let Some(relative) = text[cursor..].find('$') {
+        let position = cursor + relative;
+        if escaped.binary_search(&position).is_err() {
+            return Some(position);
+        }
+        cursor = position + 1;
+    }
+    None
 }
 
 fn parse_dollar_segments(input: &str) -> Option<(Vec<&str>, usize)> {
@@ -1543,7 +1597,7 @@ fn validate_global(
         }
         match value {
             Value::Str(mode) => {
-                let normalized = mode.trim().to_ascii_lowercase();
+                let normalized = mode.as_str().trim().to_ascii_lowercase();
                 if normalized != "overlay" && normalized != "fresh" {
                     push_capped(
                         errors,

@@ -47,7 +47,7 @@ jobs:
             -e CARGO_HOME=/work/artifacts/cargo-home \
             "$CI_IMAGE" \
             sh -c 'mkdir -p "$HOME" && git config --global --add safe.directory /work && sh scripts/upstream-check.sh' \
-            | tee artifacts/upstream-report.txt
+            2>&1 | tee artifacts/upstream-report.txt
 
       - name: Publish the report
         if: always()

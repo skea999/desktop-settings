@@ -22,6 +22,21 @@ fn relative_xdg_config_home_is_ignored() {
 }
 
 #[test]
+fn relative_or_empty_home_is_rejected_for_fallback() {
+    for home in [Path::new("relative"), Path::new(""), Path::new(".")] {
+        assert_eq!(config_home(None, Some(home)), None);
+        assert_eq!(
+            config_home(Some(Path::new("relative-xdg")), Some(home)),
+            None
+        );
+        assert_eq!(
+            ConfigPaths::from_dirs(None, Some(home), &PathOverrides::default()),
+            Err(PathError::NoConfigHome)
+        );
+    }
+}
+
+#[test]
 fn missing_home_and_xdg_is_an_error() {
     let result = ConfigPaths::from_dirs(None, None, &PathOverrides::default());
 

@@ -42,12 +42,13 @@ still have explicitly deferred coverage documented in `docs/coverage/`.
 - System feature configuration in `/etc/desktop-settings/config.yaml`
   (`features:` booleans, all true by default except `legacy_awww: false`).
   Unknown keys/comments/ordering are preserved; the file is root-owned, loaded
-  with regular-file/no-symlink/size/mode checks, and invalid or unreadable
-  config fails closed with all gated features disabled. Edits use the Settings
-  page or `dsctl settings set` via the privileged helper when `/etc` is not
-  writable. The Settings page lists every feature with labels and
-  descriptions, shows load errors, reloads, and applies without restart while
-  remaining accessible when all features are disabled. See
+  with regular-file/no-symlink/size/mode checks, and installed/created as
+  root-owned mode `0644` (readable by normal users, writable only by root);
+  invalid or unreadable config fails closed with all gated features disabled.
+  Edits use the Settings page or `dsctl settings set` via the privileged
+  helper when `/etc` is not writable. The Settings page lists every feature
+  with labels and descriptions, shows load errors, reloads, and applies without
+  restart while remaining accessible when all features are disabled. See
   `docs/system-settings.md`.
 - Applications editor for XDG default associations in
   `${XDG_CONFIG_HOME}/mimeapps.list`: common roles (browser, mail, files,
@@ -71,10 +72,14 @@ still have explicitly deferred coverage documented in `docs/coverage/`.
   shows swatches/palette/fonts/targets, gates Apply behind confirmation, runs
   writes off the UI thread, and themes the whole GUI with the Ashell palette
   (falling back to `Theme::Dark`). The GUI draws its own client-side iced
-  header bar and reads COSMIC's generated theme files plus standard
-  decoration/button-layout files so theme and window-button layout follow
-  COSMIC standard settings. The Ashell config is never modified. See
-  `docs/coverage/theming.md`.
+  header bar and reads COSMIC's generated theme files plus the pre-existing
+  `CosmicComp/v1/decoration_preference` input and standard GTK
+  `gtk-decoration-layout` file so theme and window-button layout follow COSMIC
+  standard settings; missing/invalid decoration preference falls back to
+  `ClientSide` so the client bar still draws on compositors without server
+  decorations. `theming apply` generates only `CosmicTheme.{Dark,Light}/v2/*`
+  and `CosmicTheme.Mode/v1/*`, not `decoration_preference`. The Ashell config
+  is never modified. See `docs/coverage/theming.md`.
 - Sections are hidden when their required binaries are absent: `ashell` plus
   `ashell-validate`, `veila` plus `veila-validate`, `stasis` plus
   `stasis-validate`, `niri`, `greetd`, `regreet`, `raffi`, or `awww` (FeralOS
@@ -99,8 +104,11 @@ still have explicitly deferred coverage documented in `docs/coverage/`.
   `awww-session --image`, `settings show|set`, config-gated legacy `awww`, and
   `theming status|show|apply` commands; every GUI capability has a CLI
   equivalent. `--settings-config PATH` overrides the system feature file
-  globally. `dsctl theming apply` prints per-target results and exits `1` on
-  target failures or `2` on palette/parse/config errors.
+  globally. `dsctl theming status|show` reports the `system_appearance` inputs
+  used by the GUI header bar (decoration preference, header-bar visibility,
+  button layout, and COSMIC palette); `dsctl theming apply` prints per-target
+  results and exits `1` on target failures or `2` on palette/parse/config
+  errors.
 - Complete `dsctl` reference, item-kind tables, and workflow examples:
   [`docs/cli/README.md`](docs/cli/README.md).
 
@@ -115,7 +123,7 @@ still have explicitly deferred coverage documented in `docs/coverage/`.
 
 ## Target environment
 
-- Niri `25.11-r2` from Alpine 3.24
+- Niri `25.11-r2` from Alpine 3.24 base repository
 - ashell tag `0.12.1`
 - Veila reference `0.6.0`
 - Stasis FeralOS pin `1.6.3` (reference `1.7.0` lid/game keys accepted)
@@ -155,12 +163,12 @@ nix develop
 The release workflow publishes a binary tarball with `desktop-settings`,
 `dsctl`, `ashell-validate`, `veila-validate`, `stasis-validate`, the privileged
 helper copy, the polkit policy, `/etc/desktop-settings/config.yaml` (default
-feature YAML), the
-desktop entry, the icon, README, LICENSE, NOTICE, UPSTREAM.toml, and
-THIRD-PARTY-NOTICES.md, plus its sha256 file. Tarball members use numeric root
-ownership (UID/GID 0), fixed modes (binaries/helper `0755`; system feature config `0640`; policy,
-desktop entry, icon, and docs `0644`), sorted member order, and fixed timestamps/gzip
-metadata so repeated packaging is byte-identical. A separate
+feature YAML), the desktop entry, the icon, README, LICENSE, NOTICE,
+UPSTREAM.toml, and THIRD-PARTY-NOTICES.md, plus its sha256 file. Tarball
+members use numeric root ownership (UID/GID 0), fixed modes (binaries/helper
+`0755`; system feature config, policy, desktop entry, icon, and docs `0644`),
+sorted member order, and fixed timestamps/gzip metadata so repeated packaging
+is byte-identical. A separate
 `desktop-settings-<version>-third-party-notices.md` asset carries the full
 dependency notice bundle: crate metadata plus SHA-256-deduplicated license and
 copyright texts from locked crate sources, with deterministic SPDX fallbacks
@@ -204,15 +212,17 @@ sudo install -o root -g root -m 0755 bin/veila-validate /usr/bin/veila-validate
 sudo install -o root -g root -m 0755 bin/stasis-validate /usr/bin/stasis-validate
 sudo install -o root -g root -m 0755 libexec/desktop-settings-privileged /usr/libexec/desktop-settings-privileged
 sudo install -o root -g root -m 0644 share/polkit-1/actions/org.desktop-settings.policy /usr/share/polkit-1/actions/
-sudo install -o root -g root -m 0640 etc/desktop-settings/config.yaml /etc/desktop-settings/config.yaml
+sudo install -o root -g root -m 0644 etc/desktop-settings/config.yaml /etc/desktop-settings/config.yaml
 sudo install -o root -g root -m 0644 share/applications/desktop-settings.desktop /usr/share/applications/
 sudo install -o root -g root -m 0644 share/icons/hicolor/scalable/apps/desktop-settings.svg /usr/share/icons/hicolor/scalable/apps/
-sudo stat -c '%U:%G %a %n' /usr/libexec/desktop-settings-privileged /usr/share/polkit-1/actions/org.desktop-settings.policy
+sudo stat -c '%U:%G %a %n' /usr/libexec/desktop-settings-privileged /usr/share/polkit-1/actions/org.desktop-settings.policy /etc/desktop-settings/config.yaml
 ```
 
 The final command must report `root:root 755` for
-`/usr/libexec/desktop-settings-privileged` and `root:root 644` for
-`/usr/share/polkit-1/actions/org.desktop-settings.policy`.
+`/usr/libexec/desktop-settings-privileged`, `root:root 644` for
+`/usr/share/polkit-1/actions/org.desktop-settings.policy`, and `root:root 644`
+for `/etc/desktop-settings/config.yaml`. The system feature config is readable
+by normal users and writable only by root.
 
 ## License
 

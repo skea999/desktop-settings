@@ -99,6 +99,22 @@ fn color_formats_match_upstream_rules() {
 }
 
 #[test]
+fn leading_plus_color_components_are_rejected() {
+    for color in [
+        "\"#+12345\"",
+        "\"#+1234567\"",
+        "\"rgb(+1, 2, 3)\"",
+        "\"rgba(1, 2, +3, 1)\"",
+        "\"rgba(1, 2, 3, +1)\"",
+        "\"rgba(1, 2, 3, +50%)\"",
+        "\"rgba(1, 2, 3, +0.5)\"",
+    ] {
+        let report = validate_content(&format!("[background]\ncolor = {color}\n"), None);
+        assert!(!report.valid, "{color} should fail");
+    }
+}
+
+#[test]
 fn invalid_enum_is_reported() {
     let report = validate_content(&read(&fixture_path("invalid-enum.toml")), None);
     assert!(!report.valid);

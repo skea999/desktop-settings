@@ -114,8 +114,12 @@ impl ConfigPaths {
 #[must_use]
 pub fn config_home(xdg_config_home: Option<&Path>, home: Option<&Path>) -> Option<PathBuf> {
     match xdg_config_home {
-        Some(path) if path.is_absolute() => Some(path.to_path_buf()),
-        _ => home.map(|home| home.join(".config")),
+        Some(path) if path.is_absolute() && !path.as_os_str().is_empty() => {
+            Some(path.to_path_buf())
+        }
+        _ => home
+            .filter(|home| home.is_absolute() && !home.as_os_str().is_empty())
+            .map(|home| home.join(".config")),
     }
 }
 

@@ -948,23 +948,10 @@ fn read_ashell_source(ashell_config: &Path) -> Result<String, ThemingError> {
 }
 
 /// Current state of the minimize toggle: read back from the written
-/// settings.ini (our source of truth); absent key = trio on.
+/// settings.ini (our source of truth) using the same GTK3-then-GTK4 reader
+/// and token parser as the appearance layer; absent layout = trio on.
 fn baseline_show_minimize(roots: &ThemeRoots) -> bool {
-    for dir in ["gtk-4.0", "gtk-3.0"] {
-        let path = roots.config_home.join(dir).join("settings.ini");
-        let text = write::read_under_home(&roots.config_home, &path).unwrap_or_default();
-        if let Some(line) = text
-            .lines()
-            .find(|line| line.starts_with("gtk-decoration-layout="))
-        {
-            let value = line
-                .split_once('=')
-                .map(|(_, value)| value)
-                .unwrap_or_default();
-            return value.contains("minimize");
-        }
-    }
-    true
+    read_window_button_layout(&roots.config_home).contains(WindowButton::Minimize)
 }
 
 fn system_exists(path: &str) -> bool {

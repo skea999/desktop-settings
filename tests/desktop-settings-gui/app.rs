@@ -5,13 +5,17 @@ use std::time::{Duration, Instant};
 
 use desktop_settings_core::detect::{Component, Detection};
 use desktop_settings_core::system_config::{Feature, SystemConfig};
+use desktop_settings_core::theming::{
+    CosmicTheme, DecorationPreference, SystemAppearance, ThemingStatus, WindowButton,
+};
 use desktop_settings_gui::app::{
     AshellField, ButtonField, ConfirmKind, CustomModuleField, GreetdField, NiriAnimationField,
     NiriAnimationKind, NiriEnvField, NiriField, NiriLayerRuleField, NiriLayoutField,
     NiriOutputField, NiriRecentBindField, NiriRuleMatchField, NiriWindowRuleField,
     NiriWorkspaceField, PendingPhase, RaffiField, RegreetField, StasisActionField,
-    StasisActionScope, StasisField, StasisListKind, ValidationPurpose, VeilaField, VeilaListKind,
-    WebSearchField, WindowKind, page_bounds, validation_dependencies_hash_for_test,
+    StasisActionScope, StasisField, StasisListKind, ThemingData, ValidationPurpose, VeilaField,
+    VeilaListKind, WebSearchField, WindowKind, page_bounds,
+    validation_dependencies_complete_for_test, validation_dependencies_hash_for_test,
 };
 use desktop_settings_gui::{App, Args, Message, Section};
 use desktop_settings_model::ashell::AshellConfig;
@@ -7721,6 +7725,7 @@ fn replacing_validator_same_path_invalidates_cache_and_blocks_apply() {
     let _ = app.update(Message::ValidateCurrent);
     assert_eq!(validation_calls(&marker), 1);
     assert!(app.validation().is_some_and(|state| state.result.is_ok()));
+    assert_eq!(app.validation_dependency_reads_for_test(), 0);
 
     let invalid = format!(
         "#!/bin/sh\nprintf x >> '{}'\necho '{{\"valid\":false,\"errors\":[\"new validator\"],\"warnings\":[]}}'\nexit 1\n",
@@ -7732,6 +7737,11 @@ fn replacing_validator_same_path_invalidates_cache_and_blocks_apply() {
         validation_calls(&marker),
         2,
         "cached report for old validator must be rejected"
+    );
+    assert_eq!(
+        app.validation_dependency_reads_for_test(),
+        0,
+        "validator cheap check must reject before dependency I/O"
     );
     assert_eq!(
         std::fs::read(&path).expect("read unchanged"),
@@ -7853,6 +7863,7 @@ fn theming_app(name: &str, source: &[u8]) -> (App, PathBuf, PathBuf) {
     let mut args = args();
     args.ashell_config = Some(config.clone());
     let mut app = App::for_test(args, theming_detection());
+    app.set_appearance_config_home_for_test(home.join(".config"));
     app.set_theming_home_for_test(home.clone());
     (app, home, config)
 }
@@ -7868,6 +7879,7 @@ fn theming_section_visibility_and_inactive_state() {
     let mut args = args();
     args.ashell_config = Some(missing);
     let mut app = App::for_test(args, theming_detection());
+    app.set_appearance_config_home_for_test(home.join(".config"));
     app.set_theming_home_for_test(home);
     let _ = app.update(Message::OpenTheming);
     assert_eq!(app.section(), Section::Theming);
@@ -8145,6 +8157,7 @@ fn theming_deferred_apply_runs_only_when_driven() {
     let mut args = args();
     args.ashell_config = Some(config);
     let mut app = App::for_test_deferred(args, theming_detection());
+    app.set_appearance_config_home_for_test(home.join(".config"));
     app.set_theming_home_for_test(home.clone());
     let _ = app.update(Message::OpenTheming);
     assert!(
@@ -8924,6 +8937,7 @@ fn theming_show_minimize_ignored_while_apply_pending() {
     let mut test_args = args();
     test_args.ashell_config = Some(config);
     let mut app = App::for_test_deferred(test_args, theming_detection());
+    app.set_appearance_config_home_for_test(home.join(".config"));
     app.set_theming_home_for_test(home.clone());
     let _ = app.update(Message::OpenTheming);
     assert!(app.run_next_operation(), "drain theming refresh");
@@ -8955,6 +8969,7 @@ fn theming_and_ashell_apply_do_not_overlap() {
     let mut test_args = args();
     test_args.ashell_config = Some(config.clone());
     let mut app = App::for_test_deferred(test_args, theming_detection());
+    app.set_appearance_config_home_for_test(home.join(".config"));
     app.set_theming_home_for_test(home.clone());
     let _ = app.update(Message::SelectComponent(Component::Ashell));
     let _ = app.update(Message::AshellText(
@@ -8981,6 +8996,7 @@ fn theming_and_ashell_apply_do_not_overlap() {
     let mut test_args = args();
     test_args.ashell_config = Some(config.clone());
     let mut app = App::for_test_deferred(test_args, theming_detection());
+    app.set_appearance_config_home_for_test(home.join(".config"));
     app.set_theming_home_for_test(home.clone());
     let _ = app.update(Message::SelectComponent(Component::Ashell));
     let _ = app.update(Message::AshellText(
@@ -9538,6 +9554,7 @@ fn stale_theming_refresh_results_are_dropped() {
     let mut test_args = args();
     test_args.ashell_config = Some(config.clone());
     let mut app = App::for_test_deferred(test_args, theming_detection());
+    app.set_appearance_config_home_for_test(home.join(".config"));
     app.set_theming_home_for_test(home.clone());
     let _ = app.update(Message::OpenTheming);
     std::fs::write(&config, b"[appearance]\nprimary_color = \"#aa0000\"\n").unwrap();
@@ -10298,6 +10315,7 @@ fn disabled_theming_feature_rejects_stale_confirmation_without_worker() {
     let mut test_args = args();
     test_args.ashell_config = Some(config);
     let mut app = App::for_test_deferred(test_args, theming_detection());
+    app.set_appearance_config_home_for_test(home.join(".config"));
     app.set_theming_home_for_test(home.clone());
     let _ = app.update(Message::OpenTheming);
     assert!(app.run_next_operation(), "initial theming refresh");
@@ -10485,4 +10503,795 @@ fn cosmic_generated_theme_and_decoration_drive_gui_header_bar() {
     std::fs::write(&preference, "ClientSide\n").expect("write client side preference");
     app.reload_system_appearance_for_test();
     assert!(app.header_bar_visible_for_test());
+}
+
+fn write_cosmic_light_files(config_home: &Path, layout: &str) {
+    let write = |relative: &str, contents: &str| {
+        let path = config_home.join(relative);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("create cosmic dir");
+        std::fs::write(path, contents).expect("write cosmic file");
+    };
+    write("cosmic/com.system76.CosmicTheme.Mode/v1/is_dark", "false");
+    write(
+        "cosmic/com.system76.CosmicTheme.Light/v2/background",
+        "(\n    base: \"#f1f2f3ff\",\n    on: \"#111213ff\",\n)\n",
+    );
+    write(
+        "cosmic/com.system76.CosmicTheme.Light/v2/accent",
+        "(\n    base: \"#3366ccff\",\n)\n",
+    );
+    write(
+        "cosmic/com.system76.CosmicTheme.Light/v2/success",
+        "(\n    base: \"#22aa44ff\",\n)\n",
+    );
+    write(
+        "cosmic/com.system76.CosmicTheme.Light/v2/warning",
+        "(\n    base: \"#e0aa00ff\",\n)\n",
+    );
+    write(
+        "cosmic/com.system76.CosmicTheme.Light/v2/destructive",
+        "(\n    base: \"#cc2233ff\",\n)\n",
+    );
+    write(
+        "cosmic/com.system76.CosmicTheme.Light/v2/corner_radii",
+        "(\n    radius_s: (14.0, 14.0, 14.0, 14.0),\n)\n",
+    );
+    write(
+        "gtk-3.0/settings.ini",
+        &format!("[Settings]\ngtk-decoration-layout={layout}\n"),
+    );
+}
+
+#[test]
+fn niri_clear_spring_discards_raw_text_and_programmatic_flush_keeps_cleared() {
+    let path = temp_niri("niri-clear-spring-raw", b"layout {\n    gaps 8\n}\n");
+    let mut app = niri_app(path);
+    let _ = app.update(Message::SelectComponent(Component::Niri));
+
+    let _ = app.update(Message::NiriText(
+        NiriField::WindowOpenSpringStiffness,
+        "900".to_owned(),
+    ));
+    assert_eq!(
+        app.niri_raw_text(NiriField::WindowOpenSpringStiffness),
+        Some("900")
+    );
+    let _ = app.update(Message::NiriClearSpring(NiriAnimationKind::WindowOpen));
+    assert_eq!(
+        app.niri_raw_text(NiriField::WindowOpenSpringStiffness),
+        None,
+        "clearing a spring must discard its raw input buffer"
+    );
+    let _ = app.update(Message::FlushPendingDrafts);
+    let draft = String::from_utf8(app.draft(Component::Niri).expect("draft").to_vec()).unwrap();
+    assert!(!draft.contains("900"), "{draft}");
+    assert!(!draft.contains("spring"), "{draft}");
+
+    let _ = app.update(Message::NiriText(
+        NiriField::WindowCloseSpringStiffness,
+        "901".to_owned(),
+    ));
+    let _ = app.update(Message::FlushPendingDrafts);
+    let draft = String::from_utf8(app.draft(Component::Niri).expect("draft").to_vec()).unwrap();
+    assert!(draft.contains("901"), "{draft}");
+    let _ = app.update(Message::NiriClearSpring(NiriAnimationKind::WindowClose));
+    assert_eq!(
+        app.niri_raw_text(NiriField::WindowCloseSpringStiffness),
+        None
+    );
+    let _ = app.update(Message::NiriText(
+        NiriField::KeyboardLayout,
+        "us".to_owned(),
+    ));
+    let _ = app.update(Message::FlushPendingDrafts);
+    let draft = String::from_utf8(app.draft(Component::Niri).expect("draft").to_vec()).unwrap();
+    assert!(draft.contains("layout \"us\""), "{draft}");
+    assert!(!draft.contains("901"), "{draft}");
+    assert!(!draft.contains("spring"), "{draft}");
+}
+
+#[cfg(unix)]
+#[test]
+fn niri_wallpaper_and_remove_discard_raw_spawn_buffers() {
+    let (mut app, niri, image, _marker) = awww_harness("awww-raw-spawn", AWWW_BASE_NIRI, false);
+    let _ = app.update(Message::SelectComponent(Component::Niri));
+    let _ = app.update(Message::NiriSpawnText(1, "awww img /old.jpg".to_owned()));
+    let _ = app.update(Message::FlushPendingDrafts);
+    assert_eq!(app.niri_spawn_raw_text(1), Some("awww img /old.jpg"));
+
+    let canonical = std::fs::canonicalize(&image).expect("canonical image");
+    let _ = app.update(Message::AwwwPath(image.display().to_string()));
+    let _ = app.update(Message::AwwwApply);
+    assert_eq!(
+        app.niri_spawn_raw_text(1),
+        None,
+        "wallpaper update must clear stale spawn raw text before the async apply finishes"
+    );
+    run_all_deferred(&mut app, 6);
+    assert_eq!(app.niri_spawn_raw_text(1), None);
+    let _ = app.update(Message::SelectComponent(Component::Niri));
+    let _ = app.update(Message::NiriText(NiriField::LayoutGaps, "12".to_owned()));
+    let _ = app.update(Message::FlushPendingDrafts);
+    let rendered = std::fs::read_to_string(&niri).expect("read niri");
+    assert!(
+        rendered.contains(&canonical.display().to_string()),
+        "{rendered}"
+    );
+    assert!(!rendered.contains("/old.jpg"), "{rendered}");
+
+    let (mut app, niri, _image, _marker) = awww_harness("awww-raw-remove", AWWW_BASE_NIRI, false);
+    let _ = app.update(Message::SelectComponent(Component::Niri));
+    let _ = app.update(Message::NiriSpawnText(0, "awww-daemon".to_owned()));
+    let _ = app.update(Message::FlushPendingDrafts);
+    assert_eq!(app.niri_spawn_raw_text(0), Some("awww-daemon"));
+    let _ = app.update(Message::AwwwRemove);
+    assert_eq!(
+        app.niri_spawn_raw_text(0),
+        None,
+        "remove must clear stale spawn raw text before the async apply finishes"
+    );
+    run_all_deferred(&mut app, 6);
+    assert_eq!(app.niri_spawn_raw_text(0), None);
+    let _ = app.update(Message::SelectComponent(Component::Niri));
+    let _ = app.update(Message::NiriText(NiriField::LayoutGaps, "14".to_owned()));
+    let _ = app.update(Message::FlushPendingDrafts);
+    let rendered = std::fs::read_to_string(&niri).expect("read niri");
+    assert!(!rendered.contains("awww"), "{rendered}");
+}
+
+#[test]
+fn appearance_generation_rejects_stale_and_skips_equal_apply() {
+    let root = temp_root("appearance-generation");
+    let config_home = root.join("config");
+    let gtk_dir = config_home.join("gtk-3.0");
+    std::fs::create_dir_all(&gtk_dir).expect("create gtk dir");
+    std::fs::write(
+        gtk_dir.join("settings.ini"),
+        "[Settings]\ngtk-decoration-layout=close:minimize\n",
+    )
+    .expect("write gtk layout");
+
+    let mut app = App::for_test_deferred(args(), Detection::default());
+    app.set_appearance_config_home_for_test(config_home.clone());
+    let before = app.appearance_apply_count_for_test();
+    let _ = app.update(Message::RefreshSystemAppearance);
+    let generation = app.appearance_generation_for_test();
+    assert!(generation > 0);
+    assert!(app.run_next_operation(), "focus refresh worker");
+    let layout = app.header_button_layout_for_test();
+    assert_eq!(layout.left, vec![WindowButton::Close]);
+    assert_eq!(layout.right, vec![WindowButton::Minimize]);
+    let applied = app.appearance_apply_count_for_test();
+    assert_eq!(applied, before + 1);
+
+    let stale_generation = generation.wrapping_sub(1);
+    let _ = app.update(Message::SystemAppearanceLoaded {
+        generation: stale_generation,
+        appearance: Box::new(SystemAppearance::default()),
+    });
+    assert_eq!(
+        app.header_button_layout_for_test(),
+        layout,
+        "stale appearance completion must be dropped"
+    );
+    assert_eq!(app.appearance_apply_count_for_test(), applied);
+
+    let current = desktop_settings_core::theming::read_system_appearance(&config_home);
+    let _ = app.update(Message::SystemAppearanceLoaded {
+        generation,
+        appearance: Box::new(current),
+    });
+    assert_eq!(
+        app.appearance_apply_count_for_test(),
+        applied,
+        "equal fallback appearance must skip reapplying the theme"
+    );
+}
+
+#[test]
+fn appearance_generations_reject_stale_cross_source_completions() {
+    let home = temp_root("appearance-cross-source");
+    let config_home = home.join(".config");
+    let ashell_config = config_home.join("ashell/config.toml");
+    std::fs::create_dir_all(ashell_config.parent().expect("parent")).expect("create ashell dir");
+    std::fs::write(&ashell_config, THEMING_SOURCE).expect("write ashell config");
+    let settings_ini = config_home.join("gtk-3.0/settings.ini");
+    let write_layout = |layout: &str| {
+        std::fs::create_dir_all(settings_ini.parent().expect("parent")).expect("create gtk dir");
+        std::fs::write(
+            &settings_ini,
+            format!("[Settings]\ngtk-decoration-layout={layout}\n"),
+        )
+        .expect("write gtk layout");
+    };
+    write_layout("close:minimize");
+
+    let mut test_args = args();
+    test_args.ashell_config = Some(ashell_config);
+    let mut app = App::for_test_deferred(test_args, theming_detection());
+    app.set_appearance_config_home_for_test(config_home.clone());
+    app.set_theming_home_for_test(home.clone());
+    let old_appearance = desktop_settings_core::theming::read_system_appearance(&config_home);
+    app.reload_system_appearance_for_test();
+    assert_eq!(
+        app.header_button_layout_for_test().left,
+        vec![WindowButton::Close]
+    );
+
+    let _ = app.update(Message::RefreshSystemAppearance);
+    let stale_focus_generation = app.appearance_generation_for_test();
+    let _ = app.update(Message::OpenTheming);
+    let theming_generation = app.theming_data_generation_for_test();
+    let theming_appearance_generation = app.appearance_generation_for_test();
+    assert!(theming_appearance_generation > stale_focus_generation);
+    let _ = app.update(Message::SystemAppearanceLoaded {
+        generation: stale_focus_generation,
+        appearance: Box::new(old_appearance.clone()),
+    });
+    assert_eq!(
+        app.header_button_layout_for_test().left,
+        vec![WindowButton::Close],
+        "older focus completion must not overwrite newer theming request state"
+    );
+
+    write_layout(":maximize,close");
+    let new_appearance = desktop_settings_core::theming::read_system_appearance(&config_home);
+    let _ = app.update(Message::RefreshSystemAppearance);
+    let newest_focus_generation = app.appearance_generation_for_test();
+    let _ = app.update(Message::SystemAppearanceLoaded {
+        generation: newest_focus_generation,
+        appearance: Box::new(new_appearance),
+    });
+    let new_layout = app.header_button_layout_for_test();
+    assert!(new_layout.left.is_empty());
+    assert_eq!(
+        new_layout.right,
+        vec![WindowButton::Maximize, WindowButton::Close]
+    );
+
+    let stale_fallback = ThemingData::for_test(
+        None,
+        None,
+        Some("stale fallback".to_owned()),
+        old_appearance.clone(),
+    );
+    let _ = app.update(Message::ThemingDataLoaded {
+        generation: theming_generation,
+        appearance_generation: theming_appearance_generation,
+        show_minimize_edit_generation: 0,
+        reset_show_minimize: false,
+        preserve_error: false,
+        data: Box::new(stale_fallback),
+    });
+    assert_eq!(
+        app.header_button_layout_for_test(),
+        new_layout,
+        "stale fallback appearance must not revert newer focus state"
+    );
+
+    let stale_status = ThemingData::for_test(
+        Some(ThemingStatus {
+            available: false,
+            source: None,
+            targets: Vec::new(),
+            show_minimize: true,
+        }),
+        None,
+        None,
+        old_appearance,
+    );
+    let _ = app.update(Message::ThemingDataLoaded {
+        generation: theming_generation,
+        appearance_generation: theming_appearance_generation,
+        show_minimize_edit_generation: 0,
+        reset_show_minimize: false,
+        preserve_error: false,
+        data: Box::new(stale_status),
+    });
+    assert_eq!(app.header_button_layout_for_test(), new_layout);
+}
+
+#[test]
+fn focus_refresh_coalesces_inflight_requests_and_skips_equal_apply() {
+    let root = temp_root("appearance-coalesce");
+    let config_home = root.join("config");
+    std::fs::create_dir_all(&config_home).expect("create config home");
+    let mut app = App::for_test_deferred(args(), Detection::default());
+    app.set_appearance_config_home_for_test(config_home);
+    let before = app.appearance_apply_count_for_test();
+    let _ = app.update(Message::RefreshSystemAppearance);
+    let _ = app.update(Message::RefreshSystemAppearance);
+    let _ = app.update(Message::RefreshSystemAppearance);
+    assert!(app.run_next_operation(), "first coalesced worker");
+    assert!(app.run_next_operation(), "trailing latest worker");
+    assert!(
+        !app.run_next_operation(),
+        "focus storm must coalesce to one trailing worker"
+    );
+    assert_eq!(
+        app.appearance_apply_count_for_test(),
+        before,
+        "equal appearance must skip applying the theme"
+    );
+}
+
+#[test]
+fn initial_theming_reuses_supplied_appearance_without_second_read() {
+    let root = temp_root("initial-theming-reuse");
+    let config_home = root.join("config");
+    write_cosmic_light_files(&config_home, ":maximize,close");
+    let ashell = root.join("ashell.toml");
+    std::fs::write(&ashell, THEMING_SOURCE).expect("write ashell config");
+    let mut test_args = args();
+    test_args.ashell_config = Some(ashell);
+    let mut app = App::for_test(test_args, theming_detection());
+    app.set_appearance_config_home_for_test(config_home);
+    let supplied = SystemAppearance {
+        cosmic: Some(CosmicTheme {
+            dark: true,
+            background: "#010203".to_owned(),
+            foreground: "#040506".to_owned(),
+            primary: "#070809".to_owned(),
+            success: "#0a0b0c".to_owned(),
+            warning: "#0d0e0f".to_owned(),
+            error: "#101112".to_owned(),
+            corner_radius: None,
+        }),
+        decoration: DecorationPreference::ClientSide,
+        buttons: desktop_settings_core::theming::WindowButtonLayout {
+            left: vec![WindowButton::Close],
+            right: Vec::new(),
+        },
+    };
+    let _ = app.apply_initial_theming_for_test(supplied.clone());
+    assert_eq!(
+        app.current_theme().palette().background,
+        iced::Color::from_rgb8(0x01, 0x02, 0x03)
+    );
+    assert_eq!(app.header_button_layout_for_test(), supplied.buttons);
+    assert_ne!(
+        app.current_theme().palette().background,
+        iced::Color::from_rgb8(0xf1, 0xf2, 0xf3),
+        "startup theming must reuse the supplied appearance without re-reading disk"
+    );
+}
+
+#[test]
+fn cosmic_partial_light_and_removal_fall_back_to_ashell_theme() {
+    let (mut app, home, _config) = theming_app("cosmic-fallback-light", THEMING_SOURCE);
+    let config_home = home.join(".config");
+    let cosmic = config_home.join("cosmic");
+    let write = |relative: &str, contents: &str| {
+        let path = cosmic.join(relative);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("create cosmic dir");
+        std::fs::write(path, contents).expect("write cosmic file");
+    };
+    write("com.system76.CosmicTheme.Mode/v1/is_dark", "true");
+    write(
+        "com.system76.CosmicTheme.Dark/v2/background",
+        "(\n    base: \"#0a0b0cff\",\n    on: \"#eeeeeeff\",\n)\n",
+    );
+    app.reload_system_appearance_for_test();
+    assert_eq!(
+        app.current_theme().palette().primary,
+        iced::Color::from_rgb8(0x11, 0x22, 0x33),
+        "partial COSMIC must fall back to the Ashell snapshot"
+    );
+
+    write(
+        "com.system76.CosmicTheme.Dark/v2/accent",
+        "(\n    base: \"zzzzzz\",\n)\n",
+    );
+    write(
+        "com.system76.CosmicTheme.Dark/v2/success",
+        "(\n    base: \"#00ff00ff\",\n)\n",
+    );
+    write(
+        "com.system76.CosmicTheme.Dark/v2/warning",
+        "(\n    base: \"#ffff00ff\",\n)\n",
+    );
+    write(
+        "com.system76.CosmicTheme.Dark/v2/destructive",
+        "(\n    base: \"#0000ffff\",\n)\n",
+    );
+    app.reload_system_appearance_for_test();
+    assert_eq!(
+        app.current_theme().palette().primary,
+        iced::Color::from_rgb8(0x11, 0x22, 0x33),
+        "invalid COSMIC palette must fall back to the Ashell snapshot"
+    );
+
+    write_cosmic_light_files(&config_home, "close:minimize");
+    app.reload_system_appearance_for_test();
+    let palette = app.current_theme().palette();
+    assert_eq!(palette.background, iced::Color::from_rgb8(0xf1, 0xf2, 0xf3));
+    assert_eq!(palette.text, iced::Color::from_rgb8(0x11, 0x12, 0x13));
+    assert_eq!(palette.primary, iced::Color::from_rgb8(0x33, 0x66, 0xcc));
+    assert_eq!(palette.success, iced::Color::from_rgb8(0x22, 0xaa, 0x44));
+    assert_eq!(palette.warning, iced::Color::from_rgb8(0xe0, 0xaa, 0x00));
+    assert_eq!(palette.danger, iced::Color::from_rgb8(0xcc, 0x22, 0x33));
+
+    std::fs::remove_dir_all(config_home.join("cosmic")).expect("remove cosmic files");
+    app.reload_system_appearance_for_test();
+    let palette = app.current_theme().palette();
+    assert_eq!(palette.background, iced::Color::from_rgb8(0x10, 0x10, 0x10));
+    assert_eq!(
+        palette.primary,
+        iced::Color::from_rgb8(0x11, 0x22, 0x33),
+        "removing COSMIC must revert to the Ashell snapshot"
+    );
+}
+
+#[test]
+fn theming_apply_minimize_toggle_updates_header_layout() {
+    let (mut app, home, _config) = theming_app("minimize-header", THEMING_SOURCE);
+    let _ = app.update(Message::OpenTheming);
+    assert!(
+        app.header_button_layout_for_test()
+            .contains(WindowButton::Minimize)
+    );
+    let _ = app.update(Message::ThemingShowMinimize(false));
+    let confirm = confirm_window(&mut app, ConfirmKind::ApplyTheming);
+    let _ = app.update(Message::Confirm(confirm));
+    let layout = app.header_button_layout_for_test();
+    assert!(!layout.contains(WindowButton::Minimize));
+    assert!(layout.left.is_empty());
+    assert_eq!(
+        layout.right,
+        vec![WindowButton::Maximize, WindowButton::Close]
+    );
+    assert!(home.join(".config/gtk-3.0/settings.ini").is_file());
+
+    let _ = app.update(Message::ThemingShowMinimize(true));
+    let confirm = confirm_window(&mut app, ConfirmKind::ApplyTheming);
+    let _ = app.update(Message::Confirm(confirm));
+    assert!(
+        app.header_button_layout_for_test()
+            .contains(WindowButton::Minimize)
+    );
+}
+
+#[test]
+fn stale_theming_refresh_does_not_revert_header_layout() {
+    let home = temp_root("theming-stale-header");
+    let config_home = home.join(".config");
+    let config = config_home.join("ashell/config.toml");
+    std::fs::create_dir_all(config.parent().expect("parent")).expect("create ashell dir");
+    std::fs::write(&config, THEMING_SOURCE).expect("write ashell config");
+    let settings_ini = config_home.join("gtk-3.0/settings.ini");
+    std::fs::create_dir_all(settings_ini.parent().expect("parent")).expect("create gtk dir");
+    std::fs::write(
+        &settings_ini,
+        "[Settings]\ngtk-decoration-layout=close:minimize\n",
+    )
+    .expect("write old layout");
+    let mut test_args = args();
+    test_args.ashell_config = Some(config);
+    let mut app = App::for_test_deferred(test_args, theming_detection());
+    app.set_appearance_config_home_for_test(config_home.clone());
+    app.set_theming_home_for_test(home.clone());
+    let old_appearance = desktop_settings_core::theming::read_system_appearance(&config_home);
+    assert_eq!(
+        app.header_button_layout_for_test().left,
+        vec![WindowButton::Close]
+    );
+
+    let _ = app.update(Message::OpenTheming);
+    let theming_generation = app.theming_data_generation_for_test();
+    let old_appearance_generation = app.appearance_generation_for_test();
+    std::fs::write(
+        &settings_ini,
+        "[Settings]\ngtk-decoration-layout=:maximize,close\n",
+    )
+    .expect("write new layout");
+    let _ = app.update(Message::RefreshSystemAppearance);
+    let new_appearance_generation = app.appearance_generation_for_test();
+    let new_appearance = desktop_settings_core::theming::read_system_appearance(&config_home);
+    let _ = app.update(Message::SystemAppearanceLoaded {
+        generation: new_appearance_generation,
+        appearance: Box::new(new_appearance),
+    });
+    let new_layout = app.header_button_layout_for_test();
+    assert!(!new_layout.contains(WindowButton::Minimize));
+
+    let stale = ThemingData::for_test(
+        Some(ThemingStatus {
+            available: false,
+            source: None,
+            targets: Vec::new(),
+            show_minimize: true,
+        }),
+        None,
+        None,
+        old_appearance,
+    );
+    let _ = app.update(Message::ThemingDataLoaded {
+        generation: theming_generation,
+        appearance_generation: old_appearance_generation,
+        show_minimize_edit_generation: 0,
+        reset_show_minimize: false,
+        preserve_error: false,
+        data: Box::new(stale),
+    });
+    assert_eq!(app.header_button_layout_for_test(), new_layout);
+    assert!(app.run_next_operation(), "stale theming refresh completes");
+    assert_eq!(
+        app.header_button_layout_for_test(),
+        new_layout,
+        "stale theming refresh must not revert header layout"
+    );
+}
+
+#[test]
+fn theming_post_apply_refresh_preserves_edit_gates_apply_and_skips_focus() {
+    let home = temp_root("theming-post-apply-refresh");
+    let config = home.join(".config/ashell/config.toml");
+    std::fs::create_dir_all(config.parent().expect("parent")).expect("create ashell dir");
+    std::fs::write(&config, THEMING_SOURCE).expect("write ashell config");
+    let mut test_args = args();
+    test_args.ashell_config = Some(config);
+    let mut app = App::for_test_deferred(test_args, theming_detection());
+    app.set_appearance_config_home_for_test(home.join(".config"));
+    app.set_theming_home_for_test(home.clone());
+    let _ = app.update(Message::OpenTheming);
+    assert!(app.run_next_operation(), "initial theming refresh");
+
+    let _ = app.update(Message::ThemingShowMinimize(false));
+    let _ = app.update(Message::ApplyTheming);
+    let confirm = confirm_window(&mut app, ConfirmKind::ApplyTheming);
+    let _ = app.update(Message::Confirm(confirm));
+    assert!(app.theming_pending());
+    let _ = app.update(Message::RefreshSystemAppearance);
+    assert!(app.run_next_operation(), "apply worker completes");
+    assert!(app.theming_refresh_pending_for_test());
+
+    let _ = app.update(Message::ThemingShowMinimize(true));
+    assert!(
+        app.theming_show_minimize(),
+        "user toggle during post-apply refresh must take effect"
+    );
+    let _ = app.update(Message::ApplyTheming);
+    assert!(
+        app.theming_error().is_some(),
+        "apply must be gated while the refresh is pending"
+    );
+    assert!(!app.theming_pending());
+    assert!(app.run_next_operation(), "post-apply refresh completes");
+    assert!(!app.theming_refresh_pending_for_test());
+    assert!(
+        app.theming_show_minimize(),
+        "newer user toggle must survive the post-apply refresh"
+    );
+    assert!(
+        !app.run_next_operation(),
+        "focus refresh must be skipped while apply is pending"
+    );
+}
+
+#[test]
+fn header_close_matches_window_close_requested_for_dirty_pending_and_clean() {
+    for use_header in [true, false] {
+        let name = format!("header-close-dirty-{use_header}");
+        let path = temp_config(&name, b"position = \"Top\"\n");
+        let mut app = ashell_app(path);
+        let _ = app.update(Message::SelectComponent(Component::Ashell));
+        app.set_draft(Component::Ashell, b"position = \"Bottom\"\n".to_vec());
+        let main = app.main_window().expect("main window");
+        let message = if use_header {
+            Message::HeaderClose(main)
+        } else {
+            Message::WindowCloseRequested(main)
+        };
+        let _ = app.update(message);
+        assert!(app.is_dirty(Component::Ashell));
+        assert_eq!(app.main_window(), Some(main));
+        assert!(!app.shutdown_refused());
+        let confirm = iced::window::Id::unique();
+        let _ = app.update(Message::ChildOpened(
+            confirm,
+            WindowKind::Confirm(ConfirmKind::DiscardAndQuit),
+        ));
+        let _ = app.update(Message::Confirm(confirm));
+        assert!(!app.is_dirty(Component::Ashell));
+    }
+
+    for use_header in [true, false] {
+        let (script, marker) = counting_validator(&format!("header-close-pending-{use_header}"));
+        let path = temp_config(
+            &format!("header-close-pending-config-{use_header}"),
+            b"position = \"Top\"\n",
+        );
+        let mut test_args = args();
+        test_args.ashell_config = Some(path);
+        let detection = Detection {
+            ashell: Some(PathBuf::from("/bin/ashell")),
+            ashell_validate: Some(script),
+            ..Detection::default()
+        };
+        let mut app = App::for_test_deferred(test_args, detection);
+        let _ = app.update(Message::SelectComponent(Component::Ashell));
+        let main = app.main_window().expect("main window");
+        let _ = app.update(Message::ValidateCurrent);
+        assert_eq!(
+            app.pending_phase(Component::Ashell),
+            Some(PendingPhase::Validating)
+        );
+        let message = if use_header {
+            Message::HeaderClose(main)
+        } else {
+            Message::WindowCloseRequested(main)
+        };
+        let _ = app.update(message);
+        assert!(app.shutdown_refused());
+        assert_eq!(app.main_window(), Some(main));
+        assert_eq!(
+            app.pending_phase(Component::Ashell),
+            Some(PendingPhase::Validating)
+        );
+        assert!(app.run_next_operation());
+        assert_eq!(validation_calls(&marker), 1);
+        let _ = app.update(Message::WindowCloseRequested(main));
+        assert!(!app.shutdown_refused());
+        assert_eq!(app.main_window(), Some(main));
+    }
+
+    for use_header in [true, false] {
+        let name = format!("header-close-clean-{use_header}");
+        let path = temp_config(&name, b"position = \"Top\"\n");
+        let mut app = ashell_app(path);
+        let _ = app.update(Message::SelectComponent(Component::Ashell));
+        let main = app.main_window().expect("main window");
+        let message = if use_header {
+            Message::HeaderClose(main)
+        } else {
+            Message::WindowCloseRequested(main)
+        };
+        let _ = app.update(message);
+        assert!(!app.shutdown_refused());
+        assert_eq!(app.main_window(), Some(main));
+        assert!(!app.is_dirty(Component::Ashell));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn validation_cache_invalidates_for_raw_string_niri_include() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = temp_root("validation-raw-include");
+    let calls = root.join("calls");
+    let script = root.join("niri");
+    std::fs::write(
+        &script,
+        format!("#!/bin/sh\nprintf x >> '{}'\nexit 0\n", calls.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let config = root.join("config.kdl");
+    let draft = b"include r\"extra.kdl\"\nlayout {\n    gaps 8\n}\n";
+    std::fs::write(&config, draft).unwrap();
+    let extra = root.join("extra.kdl");
+    std::fs::write(&extra, b"prefer-no-csd\n").unwrap();
+    let mut test_args = args();
+    test_args.niri_config = Some(config.clone());
+    let detection = Detection {
+        niri: Some(script),
+        ..Detection::default()
+    };
+    let mut app = App::for_test(test_args, detection);
+    let _ = app.update(Message::SelectComponent(Component::Niri));
+    let _ = app.update(Message::ValidateCurrent);
+    assert_eq!(validation_calls(&calls), 1);
+    let _ = app.update(Message::ValidateCurrent);
+    assert_eq!(
+        validation_calls(&calls),
+        1,
+        "raw include must be fingerprinted and cached while unchanged"
+    );
+    assert!(validation_dependencies_complete_for_test(
+        Component::Niri,
+        draft,
+        Some(&config),
+        None
+    ));
+    std::fs::write(&extra, b"prefer-no-csd\nchanged\n").unwrap();
+    let _ = app.update(Message::ValidateCurrent);
+    assert_eq!(
+        validation_calls(&calls),
+        2,
+        "raw include change must invalidate the cache"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn validation_cache_refuses_incomplete_include_set_over_limit() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = temp_root("validation-include-limit");
+    let calls = root.join("calls");
+    let script = root.join("niri");
+    std::fs::write(
+        &script,
+        format!("#!/bin/sh\nprintf x >> '{}'\nexit 0\n", calls.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut source = String::new();
+    for index in 0..66 {
+        let name = format!("part-{index:02}.kdl");
+        source.push_str(&format!("include \"{name}\"\n"));
+        std::fs::write(
+            root.join(&name),
+            format!("environment {{\n    VAR{index} \"1\"\n}}\n"),
+        )
+        .unwrap();
+    }
+    source.push_str("layout {\n    gaps 8\n}\n");
+    let config = root.join("config.kdl");
+    std::fs::write(&config, &source).unwrap();
+    let mut test_args = args();
+    test_args.niri_config = Some(config.clone());
+    let detection = Detection {
+        niri: Some(script),
+        ..Detection::default()
+    };
+    let mut app = App::for_test(test_args, detection);
+    let _ = app.update(Message::SelectComponent(Component::Niri));
+    assert!(!validation_dependencies_complete_for_test(
+        Component::Niri,
+        source.as_bytes(),
+        Some(&config),
+        None
+    ));
+    let _ = app.update(Message::ValidateCurrent);
+    assert_eq!(validation_calls(&calls), 1);
+    let _ = app.update(Message::ValidateCurrent);
+    assert_eq!(
+        validation_calls(&calls),
+        2,
+        "incomplete include fingerprint must not be cached"
+    );
+    std::fs::write(root.join("part-65.kdl"), b"prefer-no-csd\n").unwrap();
+    let _ = app.update(Message::ValidateCurrent);
+    assert_eq!(
+        validation_calls(&calls),
+        3,
+        "65th include change must never hit a stale cache"
+    );
+}
+
+#[test]
+fn validation_dependency_hash_dedups_repeated_include_lines() {
+    let root = temp_root("validation-repeat-includes");
+    let config = root.join("config.kdl");
+    let large = root.join("large.kdl");
+    std::fs::write(&large, vec![b'\n'; 120 * 1024]).unwrap();
+    let single = b"include \"large.kdl\"\nlayout {\n    gaps 8\n}\n".to_vec();
+    let mut repeated = String::new();
+    for _ in 0..4096 {
+        repeated.push_str("include \"large.kdl\"\n");
+    }
+    repeated.push_str("layout {\n    gaps 8\n}\n");
+    let first =
+        validation_dependencies_hash_for_test(Component::Niri, &single, Some(&config), None);
+    let start = Instant::now();
+    let second = validation_dependencies_hash_for_test(
+        Component::Niri,
+        repeated.as_bytes(),
+        Some(&config),
+        None,
+    );
+    let elapsed = start.elapsed();
+    assert_eq!(first, second, "duplicate includes must hash once");
+    assert!(validation_dependencies_complete_for_test(
+        Component::Niri,
+        repeated.as_bytes(),
+        Some(&config),
+        None
+    ));
+    assert!(
+        elapsed < Duration::from_secs(3),
+        "repeated includes must be bounded: {elapsed:?}"
+    );
 }

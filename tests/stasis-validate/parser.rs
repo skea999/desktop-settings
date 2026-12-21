@@ -17,6 +17,19 @@ fn load_case(name: &str) -> String {
     read_text(&case_fixture(name))
 }
 
+fn assert_validation_error(source: &str, needle: &str) {
+    let report = validate_content(source);
+    assert!(!report.valid);
+    assert!(
+        report
+            .errors
+            .iter()
+            .any(|issue| issue.message.contains(needle)),
+        "{:?}",
+        report.errors
+    );
+}
+
 #[test]
 fn schema_version_is_pinned_to_feralos_stasis() {
     assert_eq!(SCHEMA_VERSION, "1.6.3");
@@ -169,6 +182,26 @@ fn legacy_aliases_and_use_loginctl_warn_but_validate() {
 }
 
 #[test]
+fn legacy_aliases_at_top_level_are_rejected_with_schema_placement_error() {
+    for key in [
+        "enable_loginctl",
+        "listen_browser_dbus_inhibit",
+        "use_loginctl",
+    ] {
+        let report = validate_content(&format!("{key} true\ndefault:\nend\n"));
+        assert!(!report.valid, "{key} accepted at top level");
+        assert!(
+            report
+                .errors
+                .iter()
+                .any(|issue| issue.message.contains("only valid inside `default:`")),
+            "{key}: {:?}",
+            report.errors
+        );
+    }
+}
+
+#[test]
 fn pattern_lists_accept_strings_and_regexes() {
     let report = validate_content(
         "default:\n  inhibit_apps [ \"mpv\" r\"steam_app_.*\" ]\n  media_blacklist [ ]\nend\n",
@@ -241,16 +274,7 @@ fn doubling_reference_expansion_is_rejected_under_depth_limit() {
         ));
     }
     source.push_str("default:\nend\n");
-    let report = validate_content(&source);
-    assert!(!report.valid);
-    assert!(
-        report
-            .errors
-            .iter()
-            .any(|issue| issue.message.contains("expansion")),
-        "{:?}",
-        report.errors
-    );
+    assert_validation_error(&source, "expansion");
 }
 
 #[test]
@@ -323,6 +347,41 @@ fn u64_fields_match_pinned_rune_cfg_float_boundaries() {
             report.errors
         );
     }
+}
+
+#[test]
+fn wide_empty_string_array_referenced_repeatedly_is_rejected() {
+    let mut source = String::from("wide [ ");
+    for _ in 0..4096 {
+        source.push_str("\"\" ");
+    }
+    source.push_str("]\ndefault:\n  inhibit_apps [");
+    for _ in 0..32 {
+        source.push_str(" $var.wide");
+    }
+    source.push_str(" ]\nend\n");
+    assert_validation_error(&source, "expansion");
+}
+
+#[test]
+fn escaped_dollars_remain_literal_and_do_not_resolve() {
+    for source in [
+        "delay 17\ndefault:\n  pre_suspend_command \"\\$delay\"\nend\n",
+        "default:\n  pre_suspend_command \"\\$var.missing\"\nend\n",
+        "default:\n  pre_suspend_command \"\\$env.NAME\"\nend\n",
+        "default:\n  pre_suspend_command \"\\$sys.not_a_sys_key\"\nend\n",
+        "default:\n  pre_suspend_command \"prefix \\$sys.not_a_sys_key suffix\"\nend\n",
+        "default:\n  pre_suspend_command \"prefix \\$env suffix\"\nend\n",
+        "default:\n  pre_suspend_command \"prefix \\$var.missing suffix\"\nend\n",
+    ] {
+        let report = validate_content(source);
+        assert!(report.valid, "{source}: {:?}", report.errors);
+    }
+    let report = validate_content("delay 17\ndefault:\n  pre_suspend_command \"$delay\"\nend\n");
+    assert!(
+        !report.valid,
+        "unescaped reference unexpectedly treated literally"
+    );
 }
 
 #[test]

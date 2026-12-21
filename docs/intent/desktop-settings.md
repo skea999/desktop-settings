@@ -68,9 +68,10 @@ daemon-free GUI that edits both configurations while preserving the files.
   and standalone validators `ashell-validate`, `veila-validate`, and
   `stasis-validate`. All application code lives under `src/<crate>/`; initial
   intent was three crates, expanded by ADR 0004 and its amendment.
-- Alpine 3.24 container build with pinned `niri=25.11-r2` and pinned
-  `musl`/`musl-dev`/`musl-utils` `1.2.6-r7` CVE-2026-107891 overlay; remaining
-  `@edge` tools are unversioned.
+- Alpine 3.24 container build with pinned `niri=25.11-r2` from the base
+  repositories and pinned `musl`/`musl-dev`/`musl-utils` `1.2.6-r7`
+  CVE-2026-107891 overlay from `@edge-main`; remaining `@edge` tools are
+  unversioned.
 - English and Italian Fluent catalogs, ready for more translations.
 - GPL-3.0-or-later (the separate `stasis-validate` binary is GPL-3.0-only).
   Ashell-, Veila-, and Stasis-derived validator code keeps upstream attribution.

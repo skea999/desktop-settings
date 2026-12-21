@@ -109,6 +109,21 @@ fn changed_detects_different_bytes() {
     assert!(guard::changed(&path, b"value = 1\n").expect("check changed"));
     assert!(!guard::changed(&path, b"value = 2\n").expect("check unchanged"));
 }
+
+#[cfg(unix)]
+#[test]
+fn read_rejects_a_dangling_symlink() {
+    use std::os::unix::fs::symlink;
+
+    let directory = case("dangling-symlink");
+    let link = directory.join("config.toml");
+    symlink(directory.join("missing.toml"), &link).expect("create dangling symlink");
+
+    let optional = guard::read_optional(&link).expect_err("dangling symlink must fail");
+    assert!(matches!(optional, GuardError::BrokenSymlink { .. }));
+    let error = guard::read(&link).expect_err("dangling symlink must fail");
+    assert!(matches!(error, GuardError::BrokenSymlink { .. }));
+}
 #[test]
 fn resolve_target_accepts_a_missing_nested_parent() {
     let directory = case("nested-parent");

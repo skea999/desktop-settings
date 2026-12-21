@@ -79,7 +79,7 @@ validated `HOME`.
 | Cava | marker-owned `[color]` section in `${XDG_CONFIG_HOME:-~/.config}/cava/config`; custom section preserved | config dir present |
 | Electron | `--gtk-version=4` appended once to `${XDG_CONFIG_HOME:-~/.config}/electron-flags.conf`, including Flatpak Logseq `~/.var/app/com.logseq.Logseq/config/electron-flags.conf` | flags file, Logseq dir, or binary present |
 | Galculator | five `display_*_color` keys merged into `[general]` of `${XDG_CONFIG_HOME:-~/.config}/galculator/galculator.conf`, other keys preserved | binary or config present |
-| COSMIC | direct RON writer under `${XDG_CONFIG_HOME:-~/.config}/cosmic/com.system76.CosmicTheme.{Dark,Light}/v2/<field>` and `com.system76.CosmicTheme.Mode/v1/{is_dark,auto_switch}`; hand-written libcosmic RON schema with `ColorRepr` `#rrggbbaa` values, no git dependencies, symlink-escape rejection | always |
+| COSMIC | direct RON writer under `${XDG_CONFIG_HOME:-~/.config}/cosmic/com.system76.CosmicTheme.{Dark,Light}/v2/<field>` and `com.system76.CosmicTheme.Mode/v1/{is_dark,auto_switch}`; hand-written libcosmic RON schema with `ColorRepr` `#rrggbbaa` values, no git dependencies, symlink-escape rejection; does not write the pre-existing `com.system76.CosmicComp/v1/decoration_preference` input | always |
 | LibreOffice | marker-owned XML block in `${XDG_CONFIG_HOME:-~/.config}/libreoffice/4/user/registrymodifications.xcu` and Flatpak `~/.var/app/org.libreoffice.LibreOffice/.config/libreoffice/4/user/registrymodifications.xcu` defining/selecting `desktop-settings-ashell` ColorScheme (real LO XCU items/colors, decimal RGB), preserving foreign XML/comments; skips when no profile dir exists | native or Flatpak LibreOffice profile dir |
 
 ## Implementation notes
@@ -97,14 +97,19 @@ validated `HOME`.
 `show_minimize` defaults to true; GTK3/GTK4 write
 `gtk-decoration-layout=:minimize,maximize,close` (or `:maximize,close` when
 false), KDE writes `ButtonsOnRight=IAX` (or `AX`) with `ButtonsOnLeft=`, and
-the state reads back from the written `settings.ini` files.
+the state reads back from the written `settings.ini` files through the same
+GTK3-then-GTK4 recognized-token layout reader used for the GUI header bar.
 
 ## CLI
 
 `dsctl theming` exposes the typed core API with an optional Ashell config
 override (`--config`) and the existing `ConfigPaths` resolution. All three
 subcommands require the Ashell component (`ashell` plus `ashell-validate`) like
-the GUI and exit `2` when either binary is missing:
+the GUI and exit `2` when either binary is missing. `theming status` and
+`theming show` also report the read-only `system_appearance` inputs
+(decoration preference and `header_bar_visible`, GTK button layout, and
+optional COSMIC palette) in text and JSON; `theming apply` never writes
+`CosmicComp/v1/decoration_preference`.
 
 - `dsctl theming status [--config PATH] [--json]` reports availability,
   source, minimize toggle state, and every target row. A missing config is
@@ -136,14 +141,22 @@ standard generated skin instead of a custom app-only config:
   `accent.base` -> primary, `success.base` -> success, `warning.base` -> warning,
   `destructive.base` -> danger/error, and `corner_radii.radius_s` -> header-bar
   radius into an iced custom palette.
-- Reads `cosmic/com.system76.CosmicComp/v1/decoration_preference`: `ClientSide`
-  (default) draws the client-side bar with window decorations disabled;
-  `ServerSide` hides the client bar and requests compositor decorations.
+- Reads `cosmic/com.system76.CosmicComp/v1/decoration_preference`, a
+  pre-existing COSMIC input that `theming apply` does not generate (only
+  `CosmicTheme.{Dark,Light}/v2/*` and `CosmicTheme.Mode/v1/*` are generated).
+  Upstream COSMIC defaults to `ServerSide`; the app uses `ClientSide` only as a
+  fallback when the file is missing or invalid, so it still draws its client
+  header bar on compositors without server decorations. When the file exists,
+  `ServerSide` hides the client bar and requests compositor decorations, while
+  `ClientSide` draws the client bar with window decorations disabled.
 - Reads standard `gtk-decoration-layout` from
   `gtk-3.0/settings.ini` then `gtk-4.0/settings.ini` for button order/count
   (for example `:minimize,maximize,close` vs `:maximize,close` or `close:`);
-  missing/invalid values use the default right-side minimize/maximize/close
-  layout.
+  recognized button tokens are deduplicated and bounded to the three supported
+  controls; missing/invalid values use the default right-side
+  minimize/maximize/close layout.
+- The hand-written RON reader is bounded (nesting-depth and node-count limits,
+  trailing input rejected); malformed or truncated appearance files fall back.
 - Refreshes on startup, Theming/Ashell refresh and Apply, and window focus.
   Missing/invalid COSMIC skin files fall back to the Ashell snapshot palette
   and then `Theme::Dark`.
@@ -172,8 +185,8 @@ them.
 - Loading, Reload, Ashell Reload, and successful Ashell Apply refresh the
   status, snapshot, target rows, minimize state, and GUI theme from disk.
 - Global GUI chrome: the iced header bar and theme read COSMIC's generated
-  `CosmicTheme.{Dark,Light}`, `CosmicTheme.Mode/is_dark`,
-  `CosmicComp/v1/decoration_preference`, and standard GTK
+  `CosmicTheme.{Dark,Light}/v2/*` and `CosmicTheme.Mode/v1/*` files, the
+  pre-existing `CosmicComp/v1/decoration_preference` input, and standard GTK
   `gtk-decoration-layout` files. Core `ThemeSnapshot` colors also remain the
   fallback and become an iced custom `Palette` via
   `desktop_settings_gui::theme::from_theming_snapshot`; COSMIC colors take
@@ -196,7 +209,10 @@ XCU injection/idempotency/escaping), idempotency, backup rotation, mode preserva
 symlink/`..` escape rejection, malicious-snapshot boundary rejection and
 normalization, Lua/RON escaping helpers, comment-preserving `user.js` merge,
 per-target written/skipped/failed reports, minimize toggle read-back,
-read-only Ashell config, and serialization shapes.
+read-only Ashell config, and serialization shapes. System appearance tests
+cover COSMIC generated-theme precedence, pre-existing decoration preference and
+`ClientSide` fallback, bounded RON parsing (nesting depth, node count, and
+trailing garbage), and deduplicated/bounded GTK header button layouts.
 
 `tests/desktop-settings-cli/cli.rs` covers status/show JSON fields, default
 and override config paths, apply writes under a temp HOME, target report
@@ -209,8 +225,10 @@ preservation, missing component/validator fail-closed behavior for
 `tests/desktop-settings-gui/app.rs` covers section visibility/inactive state,
 palette rendering and custom global theme, confirmation gating, apply success
 and per-target failure reports, minimize toggle, error/fallback handling,
-reload/re-apply theme updates (ignoring drafts until applied), deferred worker
-pending/stale handling, and deterministic inline/manual executors.
+COSMIC-driven header bar/theme precedence with decoration preference and GTK
+button layouts, reload/re-apply theme updates (ignoring drafts until applied),
+deferred worker pending/stale handling, and deterministic inline/manual
+executors.
 `tests/desktop-settings-i18n/i18n.rs` asserts every theming key exists in both
 catalogs. All tests use the shared Cargo target temp helper (no host `/tmp`
 writes).

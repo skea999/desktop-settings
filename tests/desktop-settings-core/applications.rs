@@ -154,6 +154,137 @@ fn ignores_directory_symlinks_loops_and_outside_targets() {
 }
 
 #[test]
+fn invalid_or_oversized_entries_do_not_shadow_lower_entries() {
+    let (home, system, user_apps, system_apps) = shadow_roots("invalid-fallback");
+    fs::File::create(user_apps.join("oversized.desktop"))
+        .unwrap()
+        .set_len(MAX_CONFIG_BYTES + 1)
+        .unwrap();
+    fs::write(user_apps.join("utf8.desktop"), [0xff, 0xfe]).unwrap();
+    fs::write(
+        user_apps.join("missing-name.desktop"),
+        "[Desktop Entry]\nType=Application\n",
+    )
+    .unwrap();
+    for (id, name) in [
+        ("oversized.desktop", "System Oversized"),
+        ("utf8.desktop", "System UTF8"),
+        ("missing-name.desktop", "System Named"),
+    ] {
+        fs::write(system_apps.join(id), entry(name, "")).unwrap();
+    }
+
+    let found = discover_in(Some(&home), &[system]);
+
+    assert_eq!(found.len(), 3, "invalid entries must not shadow: {found:?}");
+    for (id, expected) in [
+        ("oversized.desktop", "System Oversized"),
+        ("utf8.desktop", "System UTF8"),
+        ("missing-name.desktop", "System Named"),
+    ] {
+        let app = found
+            .iter()
+            .find(|app| app.id == id)
+            .unwrap_or_else(|| panic!("missing fallback entry {id}"));
+        assert_eq!(app.name, expected, "{id}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn unreadable_entry_does_not_shadow_lower_entry() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (home, system, user_apps, system_apps) = shadow_roots("unreadable-fallback");
+    let locked = user_apps.join("locked.desktop");
+    fs::write(&locked, entry("Locked", "")).unwrap();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+    let unreadable = fs::read(&locked).is_err();
+    fs::write(
+        system_apps.join("locked.desktop"),
+        entry("System Locked", ""),
+    )
+    .unwrap();
+
+    let found = discover_in(Some(&home), &[system]);
+
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o644)).unwrap();
+    if !unreadable {
+        return;
+    }
+    assert_eq!(
+        found.len(),
+        1,
+        "unreadable entry must not shadow: {found:?}"
+    );
+    assert_eq!(found[0].name, "System Locked");
+}
+
+#[cfg(unix)]
+#[test]
+fn ignores_symlinked_applications_roots() {
+    use std::os::unix::fs::symlink;
+
+    let home = fixture("symlink-root");
+    let apps = home.join("applications");
+    let outside = home.join("outside-apps");
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join("outside.desktop"), entry("Outside", "")).unwrap();
+    fs::remove_dir(&apps).unwrap();
+    symlink(&outside, &apps).unwrap();
+    assert!(discover_in(Some(&home), &[]).is_empty());
+
+    let system = home.join("system");
+    fs::create_dir_all(&system).unwrap();
+    symlink(&outside, system.join("applications")).unwrap();
+    assert!(discover_in(None, &[system]).is_empty());
+
+    let real_root = home.join("real");
+    let real_apps = real_root.join("applications");
+    fs::create_dir_all(&real_apps).unwrap();
+    fs::write(real_apps.join("visible.desktop"), entry("Visible", "")).unwrap();
+    symlink(
+        outside.join("outside.desktop"),
+        real_apps.join("linked.desktop"),
+    )
+    .unwrap();
+    let found = discover_in(None, &[real_root]);
+    assert_eq!(
+        found.iter().map(|app| app.id.as_str()).collect::<Vec<_>>(),
+        vec!["visible.desktop"]
+    );
+}
+
+#[test]
+fn first_localized_name_wins_when_plain_name_is_absent() {
+    let home = fixture("localized-name");
+    let apps = home.join("applications");
+    fs::write(
+        apps.join("localized.desktop"),
+        "[Desktop Entry]\nType=Application\nName[fr]=Premier\nName[de]=Zweite\n",
+    )
+    .unwrap();
+    fs::write(
+        apps.join("plain.desktop"),
+        "[Desktop Entry]\nType=Application\nName[de]=Deutsch\nName=Plain\n",
+    )
+    .unwrap();
+
+    let found = discover_in(Some(&home), &[]);
+
+    let localized = found
+        .iter()
+        .find(|app| app.id == "localized.desktop")
+        .expect("localized entry");
+    assert_eq!(localized.name, "Premier");
+    let plain = found
+        .iter()
+        .find(|app| app.id == "plain.desktop")
+        .expect("plain entry");
+    assert_eq!(plain.name, "Plain");
+}
+
+#[test]
 fn ignores_oversized_desktop_entries() {
     let home = fixture("oversized-entry");
     let apps = home.join("applications");
@@ -179,6 +310,13 @@ fn relative_xdg_paths_are_ignored() {
         resolve_data_home(Some(OsStr::new("relative/share")), None),
         None
     );
+    for home in [Path::new("relative/home"), Path::new(""), Path::new(".")] {
+        assert_eq!(resolve_data_home(None, Some(home)), None);
+        assert_eq!(
+            resolve_data_home(Some(OsStr::new("relative/share")), Some(home)),
+            None
+        );
+    }
     assert_eq!(
         resolve_dirs(
             Some(OsStr::new("relative:/opt/share:")),

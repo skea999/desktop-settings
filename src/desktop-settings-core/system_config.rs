@@ -143,6 +143,7 @@ impl SystemConfig {
         let root = match document {
             Yaml::Hash(root) => root,
             Yaml::Null => return Ok(Self::defaults()),
+            Yaml::String(value) if is_null_scalar(value) => return Ok(Self::defaults()),
             _ => {
                 return Err(SystemConfigError::Parse(
                     "root must be a mapping".to_owned(),
@@ -458,6 +459,12 @@ fn edit_feature_source(
     feature: Feature,
     enabled: bool,
 ) -> Result<String, SystemConfigError> {
+    if let Some((token_start, token_end)) = root_null_token(source) {
+        return replace_root_null(source, token_start, token_end, feature, enabled);
+    }
+    if let Some((open, close)) = root_flow_map_span(source) {
+        return edit_root_flow_map(source, open, close, feature, enabled);
+    }
     let mut lines = split_lines(source);
     let features_index = lines.iter().enumerate().find_map(|(index, line)| {
         parse_mapping_line(&line.text)
@@ -467,13 +474,20 @@ fn edit_feature_source(
     let Some((index, colon)) = features_index else {
         return append_features_block(source, feature, enabled);
     };
+    let line_start: usize = lines[..index]
+        .iter()
+        .map(|line| line.text.len() + line.ending.len())
+        .sum();
+    let colon_offset = line_start + colon;
+    let flow_start = skip_yaml_ws_comments(source, colon_offset + 1, source.len());
+    if source.as_bytes().get(flow_start) == Some(&b'{') {
+        let close = find_matching_flow(source, flow_start)
+            .ok_or_else(|| SystemConfigError::Update("invalid `features` mapping".to_owned()))?;
+        return update_flow_mapping(source, flow_start, close, feature, enabled);
+    }
     let after = &lines[index].text[colon + 1..];
     let (value, comment) = split_inline_comment(after);
     let trimmed = value.trim();
-    if trimmed.starts_with('{') {
-        lines[index].text = update_flow_features(&lines[index].text, colon, feature, enabled)?;
-        return join_lines(&lines);
-    }
     if !trimmed.is_empty() {
         if !is_null_scalar(trimmed) {
             return Err(SystemConfigError::Update(
@@ -489,6 +503,157 @@ fn edit_feature_source(
         return update_block_features(&mut lines, index, feature, enabled);
     }
     update_block_features(&mut lines, index, feature, enabled)
+}
+
+fn root_content_start(source: &str) -> Option<usize> {
+    let bytes = source.as_bytes();
+    let len = bytes.len();
+    let mut index = 0usize;
+    while index < len {
+        while index < len && bytes[index].is_ascii_whitespace() {
+            index += 1;
+        }
+        if index >= len {
+            return None;
+        }
+        if index == 0 && source.starts_with('\u{feff}') {
+            index += '\u{feff}'.len_utf8();
+            continue;
+        }
+        if bytes[index] == b'#' {
+            while index < len && bytes[index] != b'\n' {
+                index += 1;
+            }
+            continue;
+        }
+        if (source[index..].starts_with("---") || source[index..].starts_with("..."))
+            && source
+                .as_bytes()
+                .get(index + 3)
+                .is_none_or(|byte| byte.is_ascii_whitespace())
+        {
+            index += 3;
+            continue;
+        }
+        if bytes[index] == b'%' && (index == 0 || bytes[index - 1] == b'\n') {
+            while index < len && bytes[index] != b'\n' {
+                index += 1;
+            }
+            continue;
+        }
+        return Some(index);
+    }
+    None
+}
+
+fn root_null_token(source: &str) -> Option<(usize, usize)> {
+    let start = root_content_start(source)?;
+    let rest = &source[start..];
+    let len = if rest.starts_with('~') {
+        1
+    } else if rest.starts_with("null") || rest.starts_with("Null") || rest.starts_with("NULL") {
+        4
+    } else {
+        return None;
+    };
+    let next = source.as_bytes().get(start + len).copied();
+    let boundary = next.is_none_or(|byte| byte.is_ascii_whitespace() || byte == b'#');
+    boundary.then_some((start, start + len))
+}
+
+fn root_flow_map_span(source: &str) -> Option<(usize, usize)> {
+    let start = root_content_start(source)?;
+    if source.as_bytes().get(start) != Some(&b'{') {
+        return None;
+    }
+    let close = find_matching_flow(source, start)?;
+    Some((start, close))
+}
+
+fn replace_root_null(
+    source: &str,
+    token_start: usize,
+    token_end: usize,
+    feature: Feature,
+    enabled: bool,
+) -> Result<String, SystemConfigError> {
+    let newline = if source.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let line_end = source[token_end..]
+        .find('\n')
+        .map_or(source.len(), |offset| token_end + offset + 1);
+    let mut rendered = String::with_capacity(source.len() + 64);
+    rendered.push_str(&source[..token_start]);
+    rendered.push_str("features:");
+    rendered.push_str(&source[token_end..line_end]);
+    if !source[..line_end].ends_with('\n') {
+        rendered.push_str(newline);
+    }
+    rendered.push_str("  ");
+    rendered.push_str(feature.key());
+    rendered.push_str(": ");
+    rendered.push_str(bool_text(enabled));
+    rendered.push_str(newline);
+    rendered.push_str(&source[line_end..]);
+    Ok(rendered)
+}
+
+fn edit_root_flow_map(
+    source: &str,
+    open: usize,
+    close: usize,
+    feature: Feature,
+    enabled: bool,
+) -> Result<String, SystemConfigError> {
+    let spans = flow_entry_spans(source, open + 1, close);
+    let mut features_entry = None;
+    for span in spans.iter().copied() {
+        let Some(info) = parse_flow_entry(source, span) else {
+            continue;
+        };
+        if info.key == "features" {
+            features_entry = Some(info);
+            break;
+        }
+    }
+    if let Some(info) = features_entry {
+        let Some((value_start, value_end)) = info.value else {
+            let replacement = format!(" {{{}: {}}}", feature.key(), bool_text(enabled));
+            let mut rendered = String::with_capacity(source.len() + replacement.len());
+            rendered.push_str(&source[..=info.colon]);
+            rendered.push_str(&replacement);
+            rendered.push_str(&source[info.colon + 1..]);
+            return Ok(rendered);
+        };
+        if source.as_bytes().get(value_start) == Some(&b'{') {
+            let inner_close = find_matching_flow(source, value_start)
+                .filter(|inner_close| *inner_close == value_end - 1)
+                .ok_or_else(|| {
+                    SystemConfigError::Update("invalid `features` mapping".to_owned())
+                })?;
+            return update_flow_mapping(source, value_start, inner_close, feature, enabled);
+        }
+        if is_null_scalar(&source[value_start..value_end]) {
+            let replacement = if value_start == info.colon + 1 {
+                format!(" {{{}: {}}}", feature.key(), bool_text(enabled))
+            } else {
+                format!("{{{}: {}}}", feature.key(), bool_text(enabled))
+            };
+            let mut rendered = String::with_capacity(source.len() + replacement.len());
+            rendered.push_str(&source[..value_start]);
+            rendered.push_str(&replacement);
+            rendered.push_str(&source[value_end..]);
+            return Ok(rendered);
+        }
+        return Err(SystemConfigError::Update(
+            "`features` uses an unsupported YAML layout".to_owned(),
+        ));
+    }
+    let entry_text = format!("features: {{{}: {}}}", feature.key(), bool_text(enabled));
+    insert_flow_entry(source, open, close, &spans, &entry_text)
 }
 
 fn is_null_scalar(value: &str) -> bool {
@@ -589,70 +754,35 @@ fn append_features_block(
     Ok(rendered)
 }
 
-fn update_flow_features(
-    line: &str,
-    colon: usize,
-    feature: Feature,
-    enabled: bool,
-) -> Result<String, SystemConfigError> {
-    let open = line[colon + 1..]
-        .find('{')
-        .map(|offset| colon + 1 + offset)
-        .ok_or_else(|| SystemConfigError::Update("invalid `features` mapping".to_owned()))?;
-    let close = matching_brace(line, open)
-        .ok_or_else(|| SystemConfigError::Update("invalid `features` mapping".to_owned()))?;
-    let inner = &line[open + 1..close];
-    let spans = flow_entry_spans(inner);
-    for (start, end) in spans.iter().copied() {
-        let entry = &inner[start..end];
-        let Some((_, key, entry_colon)) = parse_flow_mapping_line(entry) else {
-            continue;
-        };
-        if key == feature.key() {
-            let updated = set_line_bool(entry, entry_colon, enabled);
-            let mut rendered = String::new();
-            rendered.push_str(&line[..open + 1]);
-            rendered.push_str(&inner[..start]);
-            rendered.push_str(&updated);
-            rendered.push_str(&inner[end..]);
-            rendered.push_str(&line[close..]);
-            return Ok(rendered);
-        }
-    }
-    let trimmed = inner.trim();
-    let replacement = if trimmed.is_empty() {
-        format!("{}: {}", feature.key(), bool_text(enabled))
-    } else {
-        let content_end = inner.trim_end().len();
-        let content = &inner[..content_end];
-        let trailing = &inner[content_end..];
-        if let Some(content_without_comma) = content.strip_suffix(',') {
-            format!(
-                "{}, {}: {},{}",
-                content_without_comma,
-                feature.key(),
-                bool_text(enabled),
-                trailing
-            )
-        } else {
-            format!(
-                "{}, {}: {}{}",
-                content,
-                feature.key(),
-                bool_text(enabled),
-                trailing
-            )
-        }
-    };
-    let mut rendered = String::new();
-    rendered.push_str(&line[..open + 1]);
-    rendered.push_str(&replacement);
-    rendered.push_str(&line[close..]);
-    Ok(rendered)
+fn is_comment_start(bytes: &[u8], index: usize) -> bool {
+    bytes.get(index) == Some(&b'#') && (index == 0 || bytes[index - 1].is_ascii_whitespace())
 }
 
-fn matching_brace(line: &str, open: usize) -> Option<usize> {
-    let bytes = line.as_bytes();
+fn skip_yaml_ws_comments(source: &str, mut index: usize, end: usize) -> usize {
+    let bytes = source.as_bytes();
+    while index < end {
+        let byte = bytes[index];
+        if byte.is_ascii_whitespace() {
+            index += 1;
+        } else if is_comment_start(bytes, index) {
+            while index < end && bytes[index] != b'\n' {
+                index += 1;
+            }
+        } else {
+            break;
+        }
+    }
+    index
+}
+
+fn find_matching_flow(source: &str, open: usize) -> Option<usize> {
+    let bytes = source.as_bytes();
+    let open_byte = *bytes.get(open)?;
+    let close_byte = match open_byte {
+        b'{' => b'}',
+        b'[' => b']',
+        _ => return None,
+    };
     let mut quote = None::<u8>;
     let mut escaped = false;
     let mut depth = 0usize;
@@ -668,7 +798,7 @@ fn matching_brace(line: &str, open: usize) -> Option<usize> {
                 } else if byte == b'"' {
                     quote = None;
                 }
-            } else if byte == b'\'' {
+            } else if active == b'\'' {
                 if bytes.get(index + 1) == Some(&b'\'') {
                     index += 2;
                     continue;
@@ -677,9 +807,17 @@ fn matching_brace(line: &str, open: usize) -> Option<usize> {
             }
         } else if byte == b'"' || byte == b'\'' {
             quote = Some(byte);
-        } else if byte == b'{' {
+        } else if is_comment_start(bytes, index) {
+            while index < bytes.len() && bytes[index] != b'\n' {
+                index += 1;
+            }
+            continue;
+        } else if byte == open_byte {
             depth += 1;
-        } else if byte == b'}' {
+        } else if byte == close_byte {
+            if depth == 0 {
+                return None;
+            }
             depth -= 1;
             if depth == 0 {
                 return Some(index);
@@ -690,15 +828,30 @@ fn matching_brace(line: &str, open: usize) -> Option<usize> {
     None
 }
 
-fn flow_entry_spans(inner: &str) -> Vec<(usize, usize)> {
-    let bytes = inner.as_bytes();
+#[derive(Clone, Copy)]
+struct FlowEntrySpan {
+    start: usize,
+    end: usize,
+    comma: Option<usize>,
+}
+
+struct FlowEntryInfo {
+    key: String,
+    key_start: usize,
+    colon: usize,
+    value: Option<(usize, usize)>,
+    content_end: usize,
+}
+
+fn flow_entry_spans(source: &str, start: usize, end: usize) -> Vec<FlowEntrySpan> {
+    let bytes = source.as_bytes();
     let mut spans = Vec::new();
     let mut quote = None::<u8>;
     let mut escaped = false;
     let mut depth = 0usize;
-    let mut start = 0usize;
-    let mut index = 0usize;
-    while index < bytes.len() {
+    let mut entry_start = start;
+    let mut index = start;
+    while index < end {
         let byte = bytes[index];
         if let Some(active) = quote {
             if active == b'"' {
@@ -709,42 +862,309 @@ fn flow_entry_spans(inner: &str) -> Vec<(usize, usize)> {
                 } else if byte == b'"' {
                     quote = None;
                 }
-            } else if byte == b'\'' {
+            } else if active == b'\'' {
                 if bytes.get(index + 1) == Some(&b'\'') {
                     index += 2;
                     continue;
                 }
                 quote = None;
             }
+        } else if byte == b'"' || byte == b'\'' {
+            quote = Some(byte);
+        } else if is_comment_start(bytes, index) {
+            while index < end && bytes[index] != b'\n' {
+                index += 1;
+            }
+            continue;
         } else {
             match byte {
-                b'"' | b'\'' => quote = Some(byte),
                 b'{' | b'[' => depth += 1,
                 b'}' | b']' => depth = depth.saturating_sub(1),
                 b',' if depth == 0 => {
-                    spans.push((start, index));
-                    start = index + 1;
+                    spans.push(FlowEntrySpan {
+                        start: entry_start,
+                        end: index,
+                        comma: Some(index),
+                    });
+                    entry_start = index + 1;
                 }
                 _ => {}
             }
         }
         index += 1;
     }
-    if start < inner.len() {
-        spans.push((start, inner.len()));
-    }
+    spans.push(FlowEntrySpan {
+        start: entry_start,
+        end,
+        comma: None,
+    });
     spans
 }
 
+fn parse_flow_entry(source: &str, span: FlowEntrySpan) -> Option<FlowEntryInfo> {
+    let bytes = source.as_bytes();
+    let key_start = skip_yaml_ws_comments(source, span.start, span.end);
+    if key_start >= span.end {
+        return None;
+    }
+    let mut quote = None::<u8>;
+    let mut escaped = false;
+    let mut depth = 0usize;
+    let mut colon = None;
+    let mut index = key_start;
+    while index < span.end {
+        let byte = bytes[index];
+        if let Some(active) = quote {
+            if active == b'"' {
+                if escaped {
+                    escaped = false;
+                } else if byte == b'\\' {
+                    escaped = true;
+                } else if byte == b'"' {
+                    quote = None;
+                }
+            } else if active == b'\'' {
+                if bytes.get(index + 1) == Some(&b'\'') {
+                    index += 2;
+                    continue;
+                }
+                quote = None;
+            }
+        } else if byte == b'"' || byte == b'\'' {
+            quote = Some(byte);
+        } else if is_comment_start(bytes, index) {
+            while index < span.end && bytes[index] != b'\n' {
+                index += 1;
+            }
+            continue;
+        } else {
+            match byte {
+                b'{' | b'[' => depth += 1,
+                b'}' | b']' => depth = depth.saturating_sub(1),
+                b':' if depth == 0 => {
+                    colon = Some(index);
+                    break;
+                }
+                _ => {}
+            }
+        }
+        index += 1;
+    }
+    let colon = colon?;
+    let raw_key = source[key_start..colon].trim();
+    if raw_key.is_empty() || raw_key.contains('\n') {
+        return None;
+    }
+    let key = unquote_key(raw_key)?;
+    let value_start = skip_yaml_ws_comments(source, colon + 1, span.end);
+    let value = if value_start < span.end {
+        let value_end = flow_value_end(source, value_start, span.end);
+        (value_end > value_start).then_some((value_start, value_end))
+    } else {
+        None
+    };
+    let content_end = value.map_or(colon + 1, |(_, end)| end);
+    Some(FlowEntryInfo {
+        key,
+        key_start,
+        colon,
+        value,
+        content_end,
+    })
+}
+
+fn flow_value_end(source: &str, start: usize, end: usize) -> usize {
+    let bytes = source.as_bytes();
+    let first = bytes[start];
+    if first == b'{' || first == b'[' {
+        return find_matching_flow(source, start)
+            .filter(|close| *close < end)
+            .map_or(end, |close| close + 1);
+    }
+    if first == b'"' || first == b'\'' {
+        let quote = first;
+        let mut index = start + 1;
+        while index < end {
+            let byte = bytes[index];
+            if quote == b'"' {
+                if byte == b'\\' {
+                    index += 2;
+                    continue;
+                }
+                if byte == b'"' {
+                    return index + 1;
+                }
+            } else if byte == b'\'' {
+                if bytes.get(index + 1) == Some(&b'\'') {
+                    index += 2;
+                    continue;
+                }
+                return index + 1;
+            }
+            index += 1;
+        }
+        return end;
+    }
+    let mut index = start;
+    while index < end {
+        let byte = bytes[index];
+        if byte.is_ascii_whitespace() || matches!(byte, b',' | b'}' | b']') {
+            break;
+        }
+        if is_comment_start(bytes, index) {
+            break;
+        }
+        index += 1;
+    }
+    index
+}
+
+fn update_flow_mapping(
+    source: &str,
+    open: usize,
+    close: usize,
+    feature: Feature,
+    enabled: bool,
+) -> Result<String, SystemConfigError> {
+    let spans = flow_entry_spans(source, open + 1, close);
+    for span in spans.iter().copied() {
+        let Some(entry) = parse_flow_entry(source, span) else {
+            continue;
+        };
+        if entry.key != feature.key() {
+            continue;
+        }
+        let Some((value_start, value_end)) = entry.value else {
+            return Err(SystemConfigError::Update(
+                "invalid `features` mapping".to_owned(),
+            ));
+        };
+        let mut rendered = String::with_capacity(source.len() + 8);
+        rendered.push_str(&source[..value_start]);
+        if value_start == entry.colon + 1 {
+            rendered.push(' ');
+        }
+        rendered.push_str(bool_text(enabled));
+        rendered.push_str(&source[value_end..]);
+        return Ok(rendered);
+    }
+    let entry_text = format!("{}: {}", feature.key(), bool_text(enabled));
+    insert_flow_entry(source, open, close, &spans, &entry_text)
+}
+
+fn insert_flow_entry(
+    source: &str,
+    open: usize,
+    close: usize,
+    spans: &[FlowEntrySpan],
+    entry_text: &str,
+) -> Result<String, SystemConfigError> {
+    let newline = if source[..close].contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let meaningful: Vec<(FlowEntrySpan, FlowEntryInfo)> = spans
+        .iter()
+        .copied()
+        .filter_map(|span| parse_flow_entry(source, span).map(|info| (span, info)))
+        .collect();
+    let mut edits = Vec::<(usize, String)>::new();
+    if let Some((last_span, last_info)) = meaningful.last() {
+        if last_span.comma.is_none() {
+            edits.push((last_info.content_end, ",".to_owned()));
+        }
+        if source[open + 1..close].contains('\n') {
+            let line_start = source[..close]
+                .rfind('\n')
+                .map_or(open + 1, |index| index + 1);
+            let close_prefix = &source[line_start..close];
+            if close_prefix
+                .bytes()
+                .all(|byte| byte == b' ' || byte == b'\t')
+            {
+                let indent = entry_indent(source, last_info.key_start, open);
+                edits.push((line_start, format!("{indent}{entry_text}{newline}")));
+            } else {
+                let separator = if prefix_ends_with_whitespace(source, close) {
+                    ""
+                } else {
+                    " "
+                };
+                edits.push((close, format!("{separator}{entry_text}")));
+            }
+        } else {
+            let separator = if prefix_ends_with_whitespace(source, close) {
+                ""
+            } else {
+                " "
+            };
+            edits.push((close, format!("{separator}{entry_text}")));
+        }
+    } else if source[open + 1..close].contains('\n') {
+        let line_start = source[..close]
+            .rfind('\n')
+            .map_or(open + 1, |index| index + 1);
+        let close_prefix = &source[line_start..close];
+        if close_prefix
+            .bytes()
+            .all(|byte| byte == b' ' || byte == b'\t')
+        {
+            let indent = if close_prefix.is_empty() {
+                "  "
+            } else {
+                close_prefix
+            };
+            edits.push((line_start, format!("{indent}{entry_text}{newline}")));
+        } else {
+            let separator = if prefix_ends_with_whitespace(source, close) {
+                ""
+            } else {
+                " "
+            };
+            edits.push((close, format!("{separator}{entry_text}")));
+        }
+    } else {
+        edits.push((open + 1, entry_text.to_owned()));
+    }
+    Ok(apply_text_edits(source, edits))
+}
+
+fn entry_indent(source: &str, key_start: usize, open: usize) -> String {
+    let line_start = source[..key_start]
+        .rfind('\n')
+        .map_or(open + 1, |index| index + 1);
+    let prefix = &source[line_start..key_start];
+    if !prefix.is_empty() && prefix.bytes().all(|byte| byte == b' ' || byte == b'\t') {
+        prefix.to_owned()
+    } else {
+        "  ".to_owned()
+    }
+}
+
+fn prefix_ends_with_whitespace(source: &str, end: usize) -> bool {
+    source[..end]
+        .chars()
+        .next_back()
+        .is_some_and(|ch| ch.is_whitespace())
+}
+
+fn apply_text_edits(source: &str, edits: Vec<(usize, String)>) -> String {
+    let mut by_position = BTreeMap::<usize, String>::new();
+    for (position, replacement) in edits {
+        by_position
+            .entry(position)
+            .or_default()
+            .push_str(&replacement);
+    }
+    let mut rendered = source.to_owned();
+    for (position, replacement) in by_position.into_iter().rev() {
+        rendered.insert_str(position, &replacement);
+    }
+    rendered
+}
+
 fn parse_mapping_line(text: &str) -> Option<(usize, String, usize)> {
-    parse_mapping_line_with(text, false)
-}
-
-fn parse_flow_mapping_line(text: &str) -> Option<(usize, String, usize)> {
-    parse_mapping_line_with(text, true)
-}
-
-fn parse_mapping_line_with(text: &str, flow: bool) -> Option<(usize, String, usize)> {
     let indent = leading_indent(text);
     let rest = &text[indent..];
     if rest.is_empty()
@@ -780,7 +1200,7 @@ fn parse_mapping_line_with(text: &str, flow: bool) -> Option<(usize, String, usi
             quote = Some(byte);
         } else if byte == b':' {
             let next = bytes.get(index + 1).copied();
-            if flow || next.is_none() || matches!(next, Some(b' ' | b'\t')) {
+            if next.is_none() || matches!(next, Some(b' ' | b'\t')) {
                 let raw_key = rest[..index].trim();
                 if raw_key.is_empty() {
                     return None;
@@ -1035,9 +1455,9 @@ fn apply_direct(
     }
     let backup = backup::create(&target)?;
     let result = if overwrite {
-        atomic::write_with_parent_mode(&target, proposed, 0o640, 0o755)
+        atomic::write_with_parent_mode(&target, proposed, 0o644, 0o755)
     } else {
-        atomic::write_if_unchanged_with_parent_mode(&target, proposed, 0o640, original, 0o755)
+        atomic::write_if_unchanged_with_parent_mode(&target, proposed, 0o644, original, 0o755)
     };
     result.map_err(|error| match error {
         atomic::AtomicError::ExternalChange { .. } => SystemConfigApplyError::ExternalChange,

@@ -10125,7 +10125,7 @@ fn run_settings(settings: &Path, args: &[&str]) -> Output {
 }
 
 #[test]
-fn settings_show_and_set_preserve_unknown_content_and_create_0640() {
+fn settings_show_and_set_preserve_unknown_content_and_create_0644() {
     use std::os::unix::fs::PermissionsExt;
 
     let missing = settings_fixture("defaults-missing", "");
@@ -10145,7 +10145,7 @@ fn settings_show_and_set_preserve_unknown_content_and_create_0640() {
     assert!(created.status.success(), "{}", stderr(&created));
     assert_eq!(
         fs::metadata(&missing).unwrap().permissions().mode() & 0o777,
-        0o640
+        0o644
     );
     assert!(
         fs::read_to_string(&missing)
@@ -10300,4 +10300,441 @@ fn settings_feature_flags_gate_cli_operations_and_detect_availability() {
     assert!(show.status.success(), "{}", stderr(&show));
     let detect = run_settings(&settings, &["detect"]);
     assert!(stdout(&detect).contains("ashell available: available"));
+}
+
+#[test]
+fn invalid_system_config_is_reported_before_feature_gates() {
+    let settings = settings_fixture("invalid-gates", "features:\n  ashell: nope\n");
+    let ashell = temp_config("invalid-gates-ashell", b"position = \"Top\"\n");
+    let niri = temp_config("invalid-gates-niri", b"layout {\n    gaps 8\n}\n");
+    let ashell_arg = ashell.to_str().unwrap();
+    let niri_arg = niri.to_str().unwrap();
+    let ashell_before = fs::read(&ashell).expect("read ashell before");
+    let niri_before = fs::read(&niri).expect("read niri before");
+    let cases: Vec<Vec<&str>> = vec![
+        vec!["show", "ashell", "--config", ashell_arg],
+        vec!["validate", "ashell", "--config", ashell_arg],
+        vec![
+            "set",
+            "ashell",
+            "--path",
+            "position",
+            "--value",
+            "\"Bottom\"",
+            "--config",
+            ashell_arg,
+        ],
+        vec![
+            "item",
+            "ashell",
+            "modules-left",
+            "add",
+            "--data",
+            "[\"clock\"]",
+            "--config",
+            ashell_arg,
+        ],
+        vec![
+            "apply",
+            "ashell",
+            "--data",
+            "{\"position\":\"Bottom\"}",
+            "--config",
+            ashell_arg,
+        ],
+        vec!["reset", "ashell", "--config", ashell_arg],
+        vec!["theming", "status"],
+        vec!["theming", "show"],
+        vec!["theming", "apply"],
+        vec!["apps", "list"],
+        vec!["awww", "--remove", "--config", niri_arg],
+        vec!["awww-session", "--image", "/missing.png"],
+    ];
+    for args in &cases {
+        let output = run_settings(&settings, args.as_slice());
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "{args:?}: {}",
+            stderr(&output)
+        );
+        let message = stderr(&output);
+        assert!(
+            message.contains("invalid system config"),
+            "{args:?}: {message}"
+        );
+        assert!(!message.contains("is false"), "{args:?}: {message}");
+        assert!(!message.contains(" is disabled"), "{args:?}: {message}");
+    }
+    assert_eq!(fs::read(&ashell).expect("read ashell after"), ashell_before);
+    assert_eq!(fs::read(&niri).expect("read niri after"), niri_before);
+}
+
+fn split_doc_shell_words(input: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut current = String::new();
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut chars = input.chars();
+    while let Some(character) = chars.next() {
+        match character {
+            '\'' if !in_double => in_single = !in_single,
+            '"' if !in_single => in_double = !in_double,
+            '\\' if in_double => {
+                if let Some(next) = chars.next() {
+                    current.push(next);
+                }
+            }
+            c if c.is_whitespace() && !in_single && !in_double => {
+                if !current.is_empty() {
+                    words.push(std::mem::take(&mut current));
+                }
+            }
+            c => current.push(c),
+        }
+    }
+    if !current.is_empty() {
+        words.push(current);
+    }
+    words
+}
+
+#[test]
+fn documented_set_examples_execute() {
+    let docs_dir = workspace().join("docs/cli");
+    let mut docs: Vec<PathBuf> = fs::read_dir(&docs_dir)
+        .expect("read docs/cli")
+        .map(|entry| entry.expect("doc entry").path())
+        .filter(|path| path.extension().and_then(|extension| extension.to_str()) == Some("md"))
+        .collect();
+    docs.sort();
+    let mut executed = 0;
+    for doc in docs {
+        let text = fs::read_to_string(&doc).expect("read doc");
+        for (line_index, line) in text.lines().enumerate() {
+            let trimmed = line.trim();
+            let Some(rest) = trimmed.strip_prefix("dsctl set ") else {
+                continue;
+            };
+            if trimmed.contains('<') {
+                continue;
+            }
+            let words = split_doc_shell_words(rest);
+            assert!(
+                words.len() >= 5,
+                "{}:{}: {trimmed}",
+                doc.display(),
+                line_index + 1
+            );
+            let component = words[0].as_str();
+            let baseline: &[u8] = match component {
+                "ashell" => &b"position = \"Top\"\n"[..],
+                "niri" => &b"layout {\n    gaps 8\n}\n"[..],
+                "veila" => &b"theme = \"normandy\"\n"[..],
+                "stasis" => {
+                    &b"default:\n  monitor_games true\n\n  startup:\n    timeout 0\n    command \"true\"\n  end\nend\n"[..]
+                }
+                "raffi" => &b"version: 1\ngeneral:\n  theme: dark\n"[..],
+                other => panic!("unexpected component {other} in {}:{}", doc.display(), line_index + 1),
+            };
+            let path = temp_config(&format!("documented-set-{executed}"), baseline);
+            let config = path.to_str().unwrap();
+            let mut args = vec!["set"];
+            args.extend(words.iter().map(String::as_str));
+            args.push("--config");
+            args.push(config);
+            let output = run(&args);
+            assert!(
+                output.status.success(),
+                "{}:{} `{}`: {}",
+                doc.display(),
+                line_index + 1,
+                trimmed,
+                stderr(&output)
+            );
+            executed += 1;
+        }
+    }
+    assert!(
+        executed >= 20,
+        "expected documented set examples, ran {executed}"
+    );
+}
+
+#[test]
+fn documented_item_keyed_move_and_add_without_identity() {
+    let path = temp_config("item-doc-keyed", b"layout {\n    gaps 8\n}\n");
+    for (key, data) in [("DP-1", "{\"scale\":2}"), ("DP-2", "{\"scale\":1}")] {
+        let added = run_item(
+            "niri",
+            "outputs",
+            "add",
+            &["--key", key, "--data", data],
+            &path,
+        );
+        assert!(added.status.success(), "{key}: {}", stderr(&added));
+    }
+    let rendered = fs::read_to_string(&path).expect("read keyed outputs");
+    assert!(rendered.contains("output \"DP-1\""), "{rendered}");
+    assert!(rendered.contains("output \"DP-2\""), "{rendered}");
+
+    let moved = run_item(
+        "niri",
+        "outputs",
+        "move",
+        &["--key", "DP-1", "--to", "1"],
+        &path,
+    );
+    assert!(
+        moved.status.success(),
+        "keyed move without --index: {}",
+        stderr(&moved)
+    );
+    let rendered = fs::read_to_string(&path).expect("read moved outputs");
+    let config =
+        desktop_settings_model::niri::NiriConfig::parse(rendered).expect("parse moved outputs");
+    assert_eq!(
+        config
+            .values()
+            .outputs
+            .iter()
+            .map(|output| output.name.as_str())
+            .collect::<Vec<_>>(),
+        ["DP-2", "DP-1"]
+    );
+
+    let ashell = temp_config("item-doc-key", b"[settings]\n");
+    let added = run_item(
+        "ashell",
+        "custom-modules",
+        "add",
+        &["--key", "alpha", "--data", "{\"command\":\"a\"}"],
+        &ashell,
+    );
+    assert!(added.status.success(), "{}", stderr(&added));
+    let rendered = fs::read_to_string(&ashell).expect("read custom modules");
+    assert!(rendered.contains("name = \"alpha\""), "{rendered}");
+
+    let indexed = temp_config("item-doc-indexed", b"layout {\n    gaps 8\n}\n");
+    for command in ["waybar", "foot"] {
+        let data = format!("{{\"command\":[\"{command}\"]}}");
+        let added = run_item("niri", "spawn", "add", &["--data", &data], &indexed);
+        assert!(added.status.success(), "{command}: {}", stderr(&added));
+    }
+    let missing_index = run_item("niri", "spawn", "move", &["--to", "0"], &indexed);
+    assert_eq!(missing_index.status.code(), Some(2));
+    assert!(
+        stderr(&missing_index).contains("needs --index"),
+        "{}",
+        stderr(&missing_index)
+    );
+    let moved = run_item(
+        "niri",
+        "spawn",
+        "move",
+        &["--index", "0", "--to", "1"],
+        &indexed,
+    );
+    assert!(moved.status.success(), "{}", stderr(&moved));
+}
+
+fn write_cli_cosmic_appearance(home: &Path, decoration: Option<&str>, layout: &str) {
+    let config = home.join(".config");
+    let write = |relative: &str, contents: &str| {
+        let path = config.join(relative);
+        fs::create_dir_all(path.parent().expect("cosmic parent")).expect("create cosmic dir");
+        fs::write(&path, contents).expect("write cosmic file");
+    };
+    write("cosmic/com.system76.CosmicTheme.Mode/v1/is_dark", "true");
+    write(
+        "cosmic/com.system76.CosmicTheme.Dark/v2/background",
+        "(\n    base: \"#0a0b0cff\",\n    on: \"#eeeeeeff\",\n)\n",
+    );
+    write(
+        "cosmic/com.system76.CosmicTheme.Dark/v2/accent",
+        "(\n    base: \"#ff0000ff\",\n)\n",
+    );
+    write(
+        "cosmic/com.system76.CosmicTheme.Dark/v2/success",
+        "(\n    base: \"#00ff00ff\",\n)\n",
+    );
+    write(
+        "cosmic/com.system76.CosmicTheme.Dark/v2/warning",
+        "(\n    base: \"#ffff00ff\",\n)\n",
+    );
+    write(
+        "cosmic/com.system76.CosmicTheme.Dark/v2/destructive",
+        "(\n    base: \"#0000ffff\",\n)\n",
+    );
+    write(
+        "cosmic/com.system76.CosmicTheme.Dark/v2/corner_radii",
+        "(\n    radius_s: (12.0, 12.0, 12.0, 12.0),\n)\n",
+    );
+    write(
+        "gtk-3.0/settings.ini",
+        &format!("[Settings]\ngtk-decoration-layout={layout}\n"),
+    );
+    if let Some(decoration) = decoration {
+        write(
+            "cosmic/com.system76.CosmicComp/v1/decoration_preference",
+            &format!("{decoration}\n"),
+        );
+    }
+}
+
+#[test]
+fn theming_status_and_show_report_system_appearance() {
+    let (home, config) = theming_case("system-appearance");
+    write_cli_cosmic_appearance(&home, Some("ServerSide"), "close:minimize,maximize");
+    let preference = home.join(".config/cosmic/com.system76.CosmicComp/v1/decoration_preference");
+    let background = home.join(".config/cosmic/com.system76.CosmicTheme.Dark/v2/background");
+    let preference_before = fs::read(&preference).expect("read preference before");
+    let background_before = fs::read(&background).expect("read background before");
+    let config_arg = config.to_str().unwrap();
+
+    for command in ["status", "show"] {
+        let output = run_theming(
+            &["theming", command, "--json", "--config", config_arg],
+            &home,
+        );
+        assert!(output.status.success(), "{command}: {}", stderr(&output));
+        let value = json_output(&output);
+        let appearance = &value["system_appearance"];
+        assert_eq!(appearance["decoration_preference"], "server_side");
+        assert_eq!(appearance["header_bar_visible"], false);
+        assert_eq!(
+            appearance["button_layout"]["left"],
+            serde_json::json!(["close"])
+        );
+        assert_eq!(
+            appearance["button_layout"]["right"],
+            serde_json::json!(["minimize", "maximize"])
+        );
+        assert_eq!(appearance["cosmic_theme"]["available"], true);
+        let palette = &appearance["cosmic_theme"]["palette"];
+        assert_eq!(palette["dark"], true);
+        assert_eq!(palette["background"], "#0a0b0cff");
+        assert_eq!(palette["foreground"], "#eeeeeeff");
+        assert_eq!(palette["primary"], "#ff0000ff");
+        assert_eq!(palette["success"], "#00ff00ff");
+        assert_eq!(palette["warning"], "#ffff00ff");
+        assert_eq!(palette["error"], "#0000ffff");
+        assert_eq!(palette["corner_radius"], serde_json::json!(12.0));
+
+        let human = run_theming(&["theming", command, "--config", config_arg], &home);
+        assert!(human.status.success(), "{command}: {}", stderr(&human));
+        let text = stdout(&human);
+        for expected in [
+            "decoration_preference: server_side",
+            "header_bar_visible: false",
+            "button_layout_left: close",
+            "button_layout_right: minimize, maximize",
+            "cosmic_theme: available",
+            "cosmic_background: #0a0b0cff",
+            "cosmic_primary: #ff0000ff",
+        ] {
+            assert!(
+                text.contains(expected),
+                "{command} missing {expected}: {text}"
+            );
+        }
+    }
+    assert_eq!(
+        fs::read(&preference).expect("read preference after"),
+        preference_before,
+        "theming status/show modified decoration_preference"
+    );
+    assert_eq!(
+        fs::read(&background).expect("read background after"),
+        background_before,
+        "theming status/show modified cosmic theme files"
+    );
+}
+
+#[test]
+fn theming_system_appearance_falls_back_when_cosmic_and_gtk_files_missing() {
+    let (home, config) = theming_case("system-appearance-missing");
+    let config_arg = config.to_str().unwrap();
+    assert!(!home.join(".config/cosmic").exists());
+
+    for command in ["status", "show"] {
+        let output = run_theming(
+            &["theming", command, "--json", "--config", config_arg],
+            &home,
+        );
+        assert!(output.status.success(), "{command}: {}", stderr(&output));
+        let value = json_output(&output);
+        let appearance = &value["system_appearance"];
+        assert_eq!(appearance["decoration_preference"], "client_side");
+        assert_eq!(appearance["header_bar_visible"], true);
+        assert_eq!(appearance["button_layout"]["left"], serde_json::json!([]));
+        assert_eq!(
+            appearance["button_layout"]["right"],
+            serde_json::json!(["minimize", "maximize", "close"])
+        );
+        assert_eq!(appearance["cosmic_theme"]["available"], false);
+        assert!(appearance["cosmic_theme"]["palette"].is_null());
+
+        let human = run_theming(&["theming", command, "--config", config_arg], &home);
+        assert!(human.status.success(), "{command}: {}", stderr(&human));
+        let text = stdout(&human);
+        for expected in [
+            "decoration_preference: client_side",
+            "header_bar_visible: true",
+            "button_layout_right: minimize, maximize, close",
+            "cosmic_theme: unavailable",
+        ] {
+            assert!(
+                text.contains(expected),
+                "{command} missing {expected}: {text}"
+            );
+        }
+    }
+    assert!(
+        !home.join(".config/cosmic").exists(),
+        "read-only status/show created COSMIC files"
+    );
+}
+
+#[test]
+fn theming_apply_does_not_generate_or_modify_decoration_preference() {
+    let (home, config) = theming_case("decoration-preference-input");
+    let preference = home.join(".config/cosmic/com.system76.CosmicComp/v1/decoration_preference");
+    fs::create_dir_all(preference.parent().expect("preference parent"))
+        .expect("create cosmic comp dir");
+    fs::write(&preference, "ServerSide\n").expect("write decoration preference");
+    let config_arg = config.to_str().unwrap();
+    let apply = run_theming(&["theming", "apply", "--config", config_arg], &home);
+    assert!(apply.status.success(), "{}", stderr(&apply));
+    assert_eq!(
+        fs::read_to_string(&preference).expect("read preference after apply"),
+        "ServerSide\n"
+    );
+    let status = run_theming(
+        &["theming", "status", "--json", "--config", config_arg],
+        &home,
+    );
+    assert!(status.status.success(), "{}", stderr(&status));
+    assert_eq!(
+        json_output(&status)["system_appearance"]["decoration_preference"],
+        "server_side"
+    );
+
+    let (missing_home, missing_config) = theming_case("decoration-preference-absent");
+    let apply_missing = run_theming(
+        &[
+            "theming",
+            "apply",
+            "--config",
+            missing_config.to_str().unwrap(),
+        ],
+        &missing_home,
+    );
+    assert!(apply_missing.status.success(), "{}", stderr(&apply_missing));
+    assert!(
+        !missing_home
+            .join(".config/cosmic/com.system76.CosmicComp/v1/decoration_preference")
+            .exists(),
+        "theming apply must not generate decoration_preference"
+    );
 }

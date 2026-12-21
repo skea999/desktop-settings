@@ -38,8 +38,9 @@ no secrets.
 - [x] **T1.4** Create the `Makefile` targets: `check`, `build`, `run`, `fmt`,
   `upstream-check`.
 - [x] **T1.5** Create `ci/Containerfile` on Alpine 3.24 with the pinned Rust
-  toolchain, build dependencies, pinned `niri` and musl packages, and other
-  `@edge` tools (remaining edge tools are unversioned). Include `niri` for
+  toolchain, build dependencies, pinned `niri=25.11-r2` from the base
+  repositories, pinned musl packages from `@edge-main`, and other `@edge`
+  tools (remaining edge tools are unversioned). Include `niri` for
   `niri validate` tests.
 - [x] **T1.6** Create the gate scripts:
   `scripts/run-dir.sh`, `scripts/test-gate.sh`, `scripts/static-check.sh`,
@@ -503,9 +504,9 @@ Deferred: no new review deferrals; existing open gaps remain listed below.
 - [x] Extend `PrivilegedComponent` with `settings` targeting fixed
   `/etc/desktop-settings/config.yaml` under allowed root
   `/etc/desktop-settings`: helper allowlist, YAML validation, missing-original
-  creation, external-change checks, `0640` new files, preserved existing modes,
-  backups/atomic replace, symlink/non-regular refusal, and updated polkit policy
-  text.
+  creation, external-change checks, `0644` new files (readable by normal users,
+  writable only by root), preserved existing modes, backups/atomic replace,
+  symlink/non-regular refusal, and updated polkit policy text.
 - [x] Add always-visible GUI Settings section listing all known features with
   labels/descriptions (en-US/it-IT), config path, load error, Reload, Save
   confirmation, worker pending/error/notice states, and post-save detection/

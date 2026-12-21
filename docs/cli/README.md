@@ -152,8 +152,9 @@ Additional guarantees:
 Feature flags live in `/etc/desktop-settings/config.yaml` (override with
 `--settings-config PATH`). Defaults enable every feature except `legacy_awww`.
 A missing file uses safe defaults; an unreadable or invalid existing file fails
-closed: all gated features are disabled, the error is surfaced, and gated
-commands exit `2`.
+closed: all gated features are disabled, the config error is surfaced first,
+and gated commands exit `2` reporting the config error instead of a disabled
+feature flag.
 
 | Feature | Default | Gates |
 | --- | --- | --- |
@@ -213,8 +214,14 @@ the base directory for Niri includes and Veila relative includes/themes.
 - `apps show` prints `mime=value` for roles or a single value for `--type`.
 - `settings show` prints `path: ...` plus one `feature: true|false` line per
   feature; `--json` emits `{"path":"...","features":{...}}`.
-- `theming status/show/apply` support `--json`; see
-  [commands.md](commands.md) for shapes.
+- `theming status/show` support `--json`; both include `system_appearance`
+  (decoration preference, header-bar visibility, button layout left/right,
+  COSMIC theme availability/palette) in JSON and matching text lines. See
+  [commands.md](commands.md) for the shape. `theming apply` writes COSMIC
+  theme files and GTK button-layout but never `CosmicComp/v1/decoration_preference`:
+  that file is pre-existing COSMIC input. When missing or invalid,
+  desktop-settings falls back to `client_side` (header bar visible), while
+  upstream COSMIC's own default is `ServerSide`.
 - `awww-session --json` emits `{"image":"...","marker":"..."}`.
 
 ## Components and validators

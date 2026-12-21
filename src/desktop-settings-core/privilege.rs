@@ -536,7 +536,7 @@ pub fn privileged_apply_in(
     }
     backup::create(&target).map_err(|error| error.to_string())?;
     let default_mode = match component {
-        PrivilegedComponent::Settings => 0o640,
+        PrivilegedComponent::Settings => 0o644,
         PrivilegedComponent::Greetd | PrivilegedComponent::Regreet => 0o600,
     };
     let parent_mode = match component {

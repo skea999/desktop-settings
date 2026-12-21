@@ -64,8 +64,8 @@ and atomically replaces the config.
 ## Action behavior
 
 - `add`:
-  - Parses `--data`; `--key` fills/validates identity for keyed kinds and
-    must match any identity already present in `--data`.
+  - Parses `--data`; for keyed kinds `--key` fills a missing identity in
+    `--data` and must match any identity already present in `--data`.
   - Rejects duplicate identities.
   - Stasis `profiles add` without `--data` (or `{}`) defaults to
     `{"mode":"overlay"}`.
@@ -80,8 +80,11 @@ and atomically replaces the config.
   remove the empty block from the config (for example an empty `binds` block);
   validation must still pass. Deleting `output-modeline` tokens is rejected
   because modelines have a fixed 11-argument shape.
-- `move`: requires `--index` and `--to`; reorders the array. Not available for
-  `profiles`, `env`, or Stasis action blocks.
+- `move`: requires `--to`. Selection matches `update`/`delete`: keyed kinds
+  accept `--key` (or `--index`), index-based kinds require `--index`, and
+  output hot-corner/modeline or rule-exclude entries require their parent
+  selector plus `--index`. Reorders the array. Not available for `profiles`,
+  `env`, or Stasis action blocks.
 - `rename` (profiles only): `--key OLD --data '"new-name"'` or
   `--key OLD --data '{"name":"new-name"}'`. Renaming to an existing profile
   or invalid profile name exits `2`; same-name rename verifies the source
@@ -121,6 +124,7 @@ Examples:
 ```bash
 dsctl item niri outputs add --data '{"name":"DP-1","scale":2}'
 dsctl item niri outputs update --key DP-1 --data '{"scale":3}'
+dsctl item niri outputs move --key DP-1 --to 0
 dsctl item niri outputs delete --key DP-1
 dsctl item niri binds add --key Mod+E --data '{"key":"Mod+E","actions":[{"name":"spawn","args":["foot"]}]}'
 dsctl item niri environment add --data '{"name":"FOO","value":"1"}'

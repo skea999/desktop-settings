@@ -141,22 +141,25 @@ dsctl validate veila --data 'theme = "catppuccin"'
 ## set
 
 ```text
-dsctl set <COMPONENT> --path PATH --value TOML [--config PATH] [--overwrite]
+dsctl set <COMPONENT> --path PATH --value VALUE [--config PATH] [--overwrite]
 ```
 
 Changes one field, validates the result, backs up, and applies. Requires the
-component feature flag and binaries/validator. `--value` accepts TOML syntax
-and hyphenated values are allowed.
+component feature flag and binaries/validator. `--value` syntax depends on the
+component; hyphenated values are allowed.
 
 Path/value behavior by component:
 
 - `ashell`, `greetd`, `regreet`: dotted TOML table path. `--value` is a TOML
   literal (`150`, `"Bottom"`, `true`, `[ "a", "b" ]`). Unknown paths are
   rejected; existing unknown keys remain preserved and cannot be edited.
-- `niri`: dotted path into the `NiriValues` JSON model (for example
-  `layout_gaps`, `debug.preview_render`, nested override paths). Values are
-  parsed as the target field type; booleans use `true`/`false`, numbers finite
-  decimals/integers, list fields accept comma-separated values where modeled.
+- `niri`: dotted path using Niri KDL field names (for example `layout.gaps`,
+  `debug.preview-render`, and nested override paths). JSON names such as
+  `layout_gaps` are only for `apply --data`/`show --json`. Values are parsed
+  as the target field type: booleans use `true`/`false`, numbers are finite
+  decimals/integers, strings are literal (surrounding double quotes optional;
+  `debug.preview-render` takes a string such as `"screencast"`), and list
+  fields accept comma-separated values where modeled.
 - `veila`: dotted path into the Veila typed model. `--value` is parsed as a
   TOML value; patches are schema-validated.
 - `stasis`: dotted RUNE path. Scalar paths like `default.enable_dbus_inhibit`,
@@ -164,19 +167,23 @@ Path/value behavior by component:
   profile paths like `profiles.work.mode` are supported. Strings are taken
   literally (quotes optional); `none` clears an optional value; booleans are
   `true`/`false`; integers are non-negative decimal.
-- `raffi`: dotted YAML path, including `addons.<name>.enabled` and
-  `general.theme_colors.<key>` paths. YAML syntax is validated before write.
+- `raffi`: dotted YAML path, including addon toggles
+  `addons.<name>.enabled` (for example `addons.clipboard.enabled`; the
+  `web_searches` addon is a list edited with `dsctl item raffi web-search`
+  instead) and `general.theme_colors.<key>` paths. YAML syntax is validated
+  before write.
 
 Examples:
 
 ```bash
 dsctl set ashell --path appearance.bar.surface --value '"solid"'
 dsctl set ashell --path settings.max_volume --value 150
-dsctl set niri --path layout_gaps --value 20
+dsctl set niri --path layout.gaps --value 20
+dsctl set niri --path debug.preview-render --value '"screencast"'
 dsctl set veila --path theme --value '"catppuccin"'
 dsctl set stasis --path default.startup.timeout --value 120
 dsctl set stasis --path profiles.work.mode --value overlay
-dsctl set raffi --path addons.web_search.enabled --value true
+dsctl set raffi --path addons.clipboard.enabled --value true
 ```
 
 ## item
@@ -207,21 +214,23 @@ Item options:
 
 Behavior details:
 
-- `add`: parses `--data` per kind; `--key` supplies and validates identity for
-  keyed kinds (`--key` must match an identity already present in `--data`).
-  Duplicate identities are rejected. String-list kinds accept either
+- `add`: parses `--data` per kind; for keyed kinds `--key` fills a missing
+  identity in `--data` and must match any identity already present in
+  `--data`. Duplicate identities are rejected. String-list kinds accept either
   `--data '"value"'` or `--key value`. Stasis profile `add` without data
   defaults to `{"mode":"overlay"}`.
 - `update`: selects by `--key` or `--index` (index required for index-based
   kinds). Object items merge the JSON patch; `--clear KEY` removes top-level
-  keys. String-list items replace the selected value. Stasis `custom-modules`
+  keys. String-list items replace the selected value. Ashell `custom-modules`
   and rule-exclude items merge fields; merges are revalidated.
 - `delete`: removes selected item; Niri list kinds may remove the containing
   block when the last entry is deleted (e.g. `binds {}`). Deleting tokens from
   `output-modeline` is rejected because the modeline has a fixed 11-argument
   shape.
-- `move`: requires `--index` and `--to`; unavailable for Stasis profiles,
-  environment entries, and Stasis action blocks.
+- `move`: requires `--to`; selects the item by `--key` for keyed kinds or
+  `--index` for index-based kinds. Output hot-corner/modeline and rule-exclude
+  entries require their parent selector plus `--index`. Unavailable for Stasis
+  profiles, environment entries, and Stasis action blocks.
 - `rename`: available only for Stasis `profiles`; `--key OLD --data
   '"new-name"'` or `--data '{"name":"new-name"}'`. Valid profile names are
   enforced.
@@ -388,6 +397,56 @@ to available desktop targets. Requires `features.theming: true` and Ashell
 availability (`ashell` plus `ashell-validate`). The Ashell config is never
 modified.
 
+`theming status` and `theming show` also report the effective system
+appearance that the GUI reads for its iced header bar and palette:
+decoration preference, client header-bar visibility, GTK button layout
+left/right, and COSMIC theme availability/palette. These reads use the
+resolved `HOME`/`XDG_CONFIG_HOME` roots and are read-only.
+
+`system_appearance` JSON shape (included in both `status --json` and
+`show --json`):
+
+```json
+{
+  "decoration_preference": "client_side",
+  "header_bar_visible": true,
+  "button_layout": {
+    "left": ["close"],
+    "right": ["minimize", "maximize"]
+  },
+  "cosmic_theme": {
+    "available": true,
+    "palette": {
+      "dark": true,
+      "background": "#0a0b0cff",
+      "foreground": "#eeeeeeff",
+      "primary": "#ff0000ff",
+      "success": "#00ff00ff",
+      "warning": "#ffff00ff",
+      "error": "#0000ffff",
+      "corner_radius": 12.0
+    }
+  }
+}
+```
+
+- `decoration_preference` is `client_side` or `server_side`, read from
+  `${XDG_CONFIG_HOME:-$HOME/.config}/cosmic/com.system76.CosmicComp/v1/decoration_preference`.
+  That file is pre-existing COSMIC input: `theming apply` does not generate or
+  modify it. Missing or invalid files fall back to `client_side` for
+  desktop-settings (upstream COSMIC itself defaults to `ServerSide`).
+- `header_bar_visible` is `true` when `decoration_preference` is
+  `client_side` (the client-side header bar is shown) and `false` for
+  `server_side`.
+- `button_layout.left` and `button_layout.right` list standard GTK
+  `gtk-decoration-layout` button names (`minimize`, `maximize`, `close`) read
+  from `gtk-3.0/settings.ini` then `gtk-4.0/settings.ini`; missing or invalid
+  layouts fall back to right-side `minimize`, `maximize`, `close`.
+- `cosmic_theme` reports `available: true` plus the normalized palette read
+  from the generated COSMIC theme files (`CosmicTheme.Mode/v1/is_dark`,
+  `CosmicTheme.{Dark,Light}/v2/{background,accent,success,warning,destructive,corner_radii}`);
+  missing or invalid theme files report `available: false` and `"palette": null`.
+
 ### theming status
 
 ```text
@@ -395,11 +454,15 @@ dsctl theming status [--config PATH] [--json]
 ```
 
 Reports availability, source, current minimize setting read from GTK/KDE
-state, and every target row (`available` plus detail). Missing Ashell config
-is reported `available: false` with exit `0`; invalid Home/XDG roots exit `2`.
+state, every target row (`available` plus detail), and effective
+`system_appearance`. Missing Ashell config is reported `available: false`
+with exit `0`; invalid Home/XDG roots exit `2`.
 
-JSON shape: `available`, optional `source`, `show_minimize`, and `targets`
-array of `{target, available, detail?}`.
+JSON shape: `available`, optional `source`, `show_minimize`, `targets` array
+of `{target, available, detail?}`, and `system_appearance` (shape above).
+Text output prints the status/target lines and matching flat
+`decoration_preference`, `header_bar_visible`, `button_layout_left`,
+`button_layout_right`, `cosmic_theme`, and palette lines.
 
 ### theming show
 
@@ -409,8 +472,9 @@ dsctl theming show [--config PATH] [--json]
 
 Prints the normalized palette snapshot (background, foreground, primary,
 secondary, surface, error, success, warning, outline, muted, workspace
-colors, fonts, weight, scale, dark/light, radius) plus target availability and
-the minimize toggle. JSON adds `targets` and `show_minimize` to the snapshot.
+colors, fonts, weight, scale, dark/light, radius) plus target availability,
+the minimize toggle, and effective `system_appearance`. JSON adds `targets`,
+`show_minimize`, and `system_appearance` to the snapshot.
 
 ### theming apply
 
@@ -422,10 +486,11 @@ dsctl theming apply [--config PATH] [--json]
 Applies the palette to every available target with per-target reports,
 backups, markers, and atomic writes under validated `HOME`,
 `XDG_CONFIG_HOME`, and `XDG_DATA_HOME` roots. The GUI's own client-side iced
-header bar and theme read the generated COSMIC files
-(`CosmicTheme.{Dark,Light}/v2/*`, `CosmicTheme.Mode/v1/is_dark`,
-`CosmicComp/v1/decoration_preference`) and standard GTK
-`gtk-decoration-layout`, refreshing after apply/reload/focus; no separate
+header bar and theme read the generated COSMIC theme files
+(`CosmicTheme.{Dark,Light}/v2/*`, `CosmicTheme.Mode/v1/is_dark`) and standard
+GTK `gtk-decoration-layout` along with COSMIC's pre-existing
+`CosmicComp/v1/decoration_preference` (read-only input; not generated or
+modified by `theming apply`), refreshing after apply/reload/focus; no separate
 desktop-settings theme file exists.
 
 - `--show-minimize BOOL` controls the GTK/KDE decoration layout.

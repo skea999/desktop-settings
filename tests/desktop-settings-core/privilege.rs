@@ -810,7 +810,7 @@ fn helper_settings_component_name_and_args_are_allowed() {
 }
 
 #[test]
-fn settings_privileged_apply_creates_0640_preserves_mode_and_validates() {
+fn settings_privileged_apply_creates_0644_preserves_mode_and_validates() {
     let directory = root("settings-apply");
     let target = directory.join("config.yaml");
     let original = directory.join("original.tmp");
@@ -830,7 +830,7 @@ fn settings_privileged_apply_creates_0640_preserves_mode_and_validates() {
         uid,
     )
     .expect("create system config");
-    assert_eq!(mode(&target), 0o640);
+    assert_eq!(mode(&target), 0o644);
     assert_eq!(fs::read(&target).unwrap(), first);
 
     fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).expect("set existing mode");
@@ -923,7 +923,7 @@ fn settings_privileged_apply_creates_and_fixes_traversable_parent() {
     )
     .expect("create system config with missing parent");
     assert_eq!(mode(&directory), 0o755);
-    assert_eq!(mode(&target), 0o640);
+    assert_eq!(mode(&target), 0o644);
     assert_eq!(fs::read(&target).unwrap(), first);
 
     fs::set_permissions(&directory, fs::Permissions::from_mode(0o700))
@@ -969,7 +969,7 @@ fn settings_privileged_overwrite_replaces_external_change_with_backup_and_mode()
     let external = b"features:\n  legacy_awww: true\n";
     let next = b"features:\n  niri: false\n";
     fs::write(&target, external).expect("write external change");
-    fs::set_permissions(&target, fs::Permissions::from_mode(0o640)).expect("chmod target");
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o644)).expect("chmod target");
     fs::write(&original, staged).expect("write staged original");
     fs::write(&proposed, next).expect("write proposal");
     let uid = owner(&original);
@@ -986,7 +986,7 @@ fn settings_privileged_overwrite_replaces_external_change_with_backup_and_mode()
     .expect("privileged overwrite");
 
     assert_eq!(fs::read(&target).unwrap(), next);
-    assert_eq!(mode(&target), 0o640);
+    assert_eq!(mode(&target), 0o644);
     let backups: Vec<Vec<u8>> = fs::read_dir(&directory)
         .expect("read backup directory")
         .filter_map(Result::ok)

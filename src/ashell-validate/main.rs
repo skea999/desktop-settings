@@ -4,8 +4,8 @@
 //! Exit codes: `0` valid, `1` invalid, `2` usage or I/O error.
 
 use std::ffi::OsString;
-use std::fs;
-use std::io::Read;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -114,20 +114,70 @@ fn parse_args(args: impl Iterator<Item = OsString>) -> Result<Command, String> {
     Ok(Command::Validate(Options { path, json }))
 }
 
-fn read_config(path: &Path) -> Result<Vec<u8>, String> {
-    let metadata =
-        fs::metadata(path).map_err(|error| format!("cannot read {}: {error}", path.display()))?;
-    check_metadata(path, &metadata)?;
+// Linux `open(2)` flags from asm-generic/fcntl.h. Defined locally because
+// ashell-validate keeps its dependency set minimal and has no libc crate.
+#[cfg(target_os = "linux")]
+const O_NONBLOCK: i32 = 0o4000;
+#[cfg(target_os = "linux")]
+const O_NOFOLLOW: i32 = 0o400000;
+#[cfg(target_os = "linux")]
+const O_CLOEXEC: i32 = 0o2000000;
+#[cfg(target_os = "linux")]
+const ELOOP: i32 = 40;
+#[cfg(target_os = "linux")]
+const ENXIO: i32 = 6;
 
-    let file =
-        fs::File::open(path).map_err(|error| format!("cannot read {}: {error}", path.display()))?;
-    let metadata = file
+fn open_nofollow(path: &Path) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+    }
+    options.open(path)
+}
+
+fn open_failure(path: &Path, error: io::Error) -> String {
+    #[cfg(target_os = "linux")]
+    {
+        if error.raw_os_error() == Some(ENXIO) {
+            return format!("not a regular file: {}", path.display());
+        }
+    }
+    format!("cannot read {}: {error}", path.display())
+}
+
+fn open_regular(path: &Path) -> Result<File, String> {
+    match open_nofollow(path) {
+        Ok(file) => Ok(file),
+        Err(error) => {
+            #[cfg(target_os = "linux")]
+            {
+                if error.raw_os_error() == Some(ELOOP) {
+                    // Preserve symlinked config paths while still refusing a
+                    // symlink at the final open by opening the resolved target
+                    // with O_NOFOLLOW.
+                    let resolved = fs::canonicalize(path)
+                        .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+                    return open_nofollow(&resolved).map_err(|error| open_failure(path, error));
+                }
+            }
+            Err(open_failure(path, error))
+        }
+    }
+}
+
+fn read_config(path: &Path) -> Result<Vec<u8>, String> {
+    let mut handle = open_regular(path)?;
+    let metadata = handle
         .metadata()
         .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
     check_metadata(path, &metadata)?;
 
     let mut bytes = Vec::new();
-    file.take(MAX_CONFIG_BYTES + 1)
+    (&mut handle)
+        .take(MAX_CONFIG_BYTES + 1)
         .read_to_end(&mut bytes)
         .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
     if bytes.len() as u64 > MAX_CONFIG_BYTES {

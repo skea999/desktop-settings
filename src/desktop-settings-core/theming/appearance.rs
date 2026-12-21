@@ -15,6 +15,10 @@ const MODE_DIR: &str = "com.system76.CosmicTheme.Mode/v1";
 const DARK_DIR: &str = "com.system76.CosmicTheme.Dark/v2";
 const LIGHT_DIR: &str = "com.system76.CosmicTheme.Light/v2";
 const COMP_DIR: &str = "com.system76.CosmicComp/v1";
+/// Maximum RON nesting depth accepted by the appearance reader.
+const MAX_RON_DEPTH: usize = 64;
+/// Maximum RON values parsed from one appearance file.
+const MAX_RON_NODES: usize = 4096;
 
 /// COSMIC palette and radius read from the generated theme files.
 #[derive(Debug, Clone, PartialEq)]
@@ -30,6 +34,11 @@ pub struct CosmicTheme {
 }
 
 /// COSMIC's standard client/server decoration preference.
+///
+/// `ClientSide` is the application-specific fallback used by
+/// [`read_decoration_preference`] when no valid value is present. COSMIC
+/// upstream defaults to `ServerSide`, but this app renders its own header bar
+/// for compositors without server-side decorations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum DecorationPreference {
     #[default]
@@ -68,7 +77,9 @@ impl Default for WindowButtonLayout {
 impl WindowButtonLayout {
     /// Parse a standard `left:right` decoration layout string.
     ///
-    /// Unknown tokens (for example `menu` or `icon`) are ignored. Returns
+    /// Unknown tokens (for example `menu` or `icon`) are ignored. Each
+    /// recognized button appears at most once across both sides, keeping its
+    /// first occurrence, so the result holds at most three buttons. Returns
     /// `None` when no recognized button remains or the separator is invalid.
     #[must_use]
     pub fn parse(value: &str) -> Option<Self> {
@@ -80,20 +91,14 @@ impl WindowButtonLayout {
             Some(parts) => parts,
             None => ("", trimmed),
         };
-        let parse_side = |text: &str| {
-            text.split(',')
-                .filter_map(|token| match token.trim() {
-                    "minimize" => Some(WindowButton::Minimize),
-                    "maximize" => Some(WindowButton::Maximize),
-                    "close" => Some(WindowButton::Close),
-                    _ => None,
-                })
-                .collect::<Vec<_>>()
+        let mut seen = [false; 3];
+        let left = parse_layout_buttons(left_text, &mut seen);
+        let right = if seen.iter().all(|seen| *seen) {
+            Vec::new()
+        } else {
+            parse_layout_buttons(right_text, &mut seen)
         };
-        let layout = Self {
-            left: parse_side(left_text),
-            right: parse_side(right_text),
-        };
+        let layout = Self { left, right };
         if layout.left.is_empty() && layout.right.is_empty() {
             None
         } else {
@@ -106,6 +111,26 @@ impl WindowButtonLayout {
     pub fn contains(&self, button: WindowButton) -> bool {
         self.left.contains(&button) || self.right.contains(&button)
     }
+}
+
+fn parse_layout_buttons(text: &str, seen: &mut [bool; 3]) -> Vec<WindowButton> {
+    let mut buttons = Vec::new();
+    for token in text.split(',') {
+        if seen.iter().all(|seen| *seen) {
+            break;
+        }
+        let (button, index) = match token.trim() {
+            "minimize" => (WindowButton::Minimize, 0),
+            "maximize" => (WindowButton::Maximize, 1),
+            "close" => (WindowButton::Close, 2),
+            _ => continue,
+        };
+        if !seen[index] {
+            seen[index] = true;
+            buttons.push(button);
+        }
+    }
+    buttons
 }
 
 /// Everything the app needs to style its own client-side header bar.
@@ -168,7 +193,10 @@ pub fn read_cosmic_theme(config_home: &Path) -> Option<CosmicTheme> {
 }
 
 /// Read `com.system76.CosmicComp/v1/decoration_preference`.
-/// Missing/invalid files default to client-side decorations.
+///
+/// Missing or invalid files default to [`DecorationPreference::ClientSide`].
+/// This is an application-specific fallback for compositors without
+/// server-side decorations; COSMIC upstream defaults to `ServerSide`.
 #[must_use]
 pub fn read_decoration_preference(config_home: &Path) -> DecorationPreference {
     let path = config_home
@@ -221,7 +249,7 @@ fn read_ini_value(config_home: &Path, path: &Path, key: &str) -> Option<String> 
 fn read_ron(config_home: &Path, path: &Path) -> Option<RonValue> {
     let text = read_file(config_home, path)?;
     let mut parser = RonParser::new(&text);
-    parser.parse_value()
+    parser.parse_complete()
 }
 
 fn field_text(value: &RonValue, name: &str) -> Option<String> {
@@ -270,6 +298,7 @@ impl RonValue {
 struct RonParser<'a> {
     input: &'a [u8],
     pos: usize,
+    nodes: usize,
 }
 
 impl<'a> RonParser<'a> {
@@ -277,13 +306,35 @@ impl<'a> RonParser<'a> {
         Self {
             input: input.as_bytes(),
             pos: 0,
+            nodes: 0,
         }
     }
 
+    fn parse_complete(&mut self) -> Option<RonValue> {
+        let value = self.parse_value()?;
+        if !self.skip_space() || self.pos != self.input.len() {
+            return None;
+        }
+        Some(value)
+    }
+
     fn parse_value(&mut self) -> Option<RonValue> {
-        self.skip_space();
+        self.parse_value_at(0)
+    }
+
+    fn parse_value_at(&mut self, depth: usize) -> Option<RonValue> {
+        if depth > MAX_RON_DEPTH {
+            return None;
+        }
+        self.nodes = self.nodes.saturating_add(1);
+        if self.nodes > MAX_RON_NODES {
+            return None;
+        }
+        if !self.skip_space() {
+            return None;
+        }
         match *self.input.get(self.pos)? {
-            b'(' => self.parse_group(),
+            b'(' => self.parse_group(depth),
             b'"' => self.parse_string().map(RonValue::Str),
             b'-' | b'0'..=b'9' => self.parse_number().map(RonValue::Number),
             byte if byte.is_ascii_alphabetic() || byte == b'_' => {
@@ -294,46 +345,56 @@ impl<'a> RonParser<'a> {
         }
     }
 
-    fn parse_group(&mut self) -> Option<RonValue> {
+    fn parse_group(&mut self, depth: usize) -> Option<RonValue> {
         self.bump(b'(')?;
-        self.skip_space();
+        if !self.skip_space() {
+            return None;
+        }
         if self.peek() == Some(b')') {
             self.pos += 1;
             return Some(RonValue::Struct(Vec::new()));
         }
         let saved = self.pos;
         if let Some(name) = self.parse_ident() {
-            self.skip_space();
+            if !self.skip_space() {
+                return None;
+            }
             if self.peek() == Some(b':') {
                 self.pos += 1;
-                return self.parse_struct(Some(name));
+                return self.parse_struct(depth, Some(name));
             }
         }
         self.pos = saved;
-        self.parse_tuple()
+        self.parse_tuple(depth)
     }
 
-    fn parse_struct(&mut self, first: Option<String>) -> Option<RonValue> {
+    fn parse_struct(&mut self, depth: usize, first: Option<String>) -> Option<RonValue> {
         let mut fields = Vec::new();
         let mut name = first;
         loop {
             let name = match name.take() {
                 Some(name) => name,
                 None => {
-                    self.skip_space();
+                    if !self.skip_space() {
+                        return None;
+                    }
                     if self.peek() == Some(b')') {
                         self.pos += 1;
                         break;
                     }
                     let parsed = self.parse_ident()?;
-                    self.skip_space();
+                    if !self.skip_space() {
+                        return None;
+                    }
                     self.bump(b':')?;
                     parsed
                 }
             };
-            let value = self.parse_value()?;
+            let value = self.parse_value_at(depth.saturating_add(1))?;
             fields.push((name, value));
-            self.skip_space();
+            if !self.skip_space() {
+                return None;
+            }
             match self.peek()? {
                 b',' => {
                     self.pos += 1;
@@ -348,16 +409,20 @@ impl<'a> RonParser<'a> {
         Some(RonValue::Struct(fields))
     }
 
-    fn parse_tuple(&mut self) -> Option<RonValue> {
+    fn parse_tuple(&mut self, depth: usize) -> Option<RonValue> {
         let mut values = Vec::new();
         loop {
-            self.skip_space();
+            if !self.skip_space() {
+                return None;
+            }
             if self.peek() == Some(b')') {
                 self.pos += 1;
                 break;
             }
-            values.push(self.parse_value()?);
-            self.skip_space();
+            values.push(self.parse_value_at(depth.saturating_add(1))?);
+            if !self.skip_space() {
+                return None;
+            }
             match self.peek()? {
                 b',' => self.pos += 1,
                 b')' => {
@@ -435,7 +500,9 @@ impl<'a> RonParser<'a> {
             .map(str::to_owned)
     }
 
-    fn skip_space(&mut self) {
+    /// Skip whitespace and comments. Returns false on an unterminated block
+    /// comment.
+    fn skip_space(&mut self) -> bool {
         loop {
             while self
                 .input
@@ -453,16 +520,20 @@ impl<'a> RonParser<'a> {
             }
             if self.input.get(self.pos..self.pos + 2) == Some(b"/*") {
                 self.pos += 2;
-                while self.input.get(self.pos..self.pos + 2) != Some(b"*/") {
-                    if self.pos >= self.input.len() {
-                        return;
+                loop {
+                    let end = self.input.get(self.pos..self.pos + 2);
+                    if end == Some(b"*/") {
+                        self.pos += 2;
+                        break;
+                    }
+                    if self.input.get(self.pos).is_none() {
+                        return false;
                     }
                     self.pos += 1;
                 }
-                self.pos += 2;
                 continue;
             }
-            break;
+            return true;
         }
     }
 

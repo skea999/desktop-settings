@@ -1,5 +1,5 @@
 # System feature configuration for desktop-settings.
-# Installed as /etc/desktop-settings/config.yaml (root-owned, 0640).
+# Installed as /etc/desktop-settings/config.yaml (root-owned, 0644).
 # Missing keys use defaults: all features are enabled except legacy_awww.
 # Checkbox values can also be changed from the Settings page or with
 # `dsctl settings set <feature> <true|false>`.

@@ -98,11 +98,7 @@ fn apply_inner(
         apply_switch_events(&mut document, &values.switch_events);
     }
     if values.environment != config.values.environment {
-        apply_environment(
-            &mut document,
-            &config.values.environment,
-            &values.environment,
-        );
+        apply_environment(&mut document, &values.environment);
     }
     if values.spawn_at_startup != config.values.spawn_at_startup {
         apply_spawn(&mut document, &values.spawn_at_startup);
@@ -1144,7 +1140,7 @@ fn apply_gradient_at(
                     children.nodes_mut().clear();
                 }
             }
-            update_gradient_node(node, current, desired);
+            update_gradient_node(node, current, desired, full_state);
         }
     }
 }
@@ -1153,20 +1149,21 @@ fn update_gradient_node(
     node: &mut KdlNode,
     current: Option<&NiriGradient>,
     desired: &NiriGradient,
+    full_state: bool,
 ) {
     let current = current.cloned().unwrap_or_default();
     for (key, old, new) in [
         ("from", current.from.as_deref(), desired.from.as_deref()),
         ("to", current.to.as_deref(), desired.to.as_deref()),
     ] {
-        if old != new {
+        if scalar_changed_ref(new, old, full_state) {
             match new {
                 Some(value) => set_property(node, key, KdlValue::String(value.to_owned())),
                 None => remove_property(node, key),
             }
         }
     }
-    if current.angle != desired.angle {
+    if scalar_changed(desired.angle, current.angle, full_state) {
         match desired.angle {
             Some(angle) => set_property(node, "angle", KdlValue::Integer(i128::from(angle))),
             None => remove_property(node, "angle"),
@@ -1180,7 +1177,7 @@ fn update_gradient_node(
         ),
         ("in", current.in_.as_deref(), desired.in_.as_deref()),
     ] {
-        if old != new {
+        if scalar_changed_ref(new, old, full_state) {
             match new {
                 Some(value) => set_property(node, key, KdlValue::String(value.to_owned())),
                 None => remove_property(node, key),
@@ -2115,30 +2112,45 @@ fn set_vrr(node: &mut KdlNode, vrr: NiriVrr) {
     }
 }
 
-fn apply_environment(document: &mut KdlDocument, current: &[NiriEnvVar], desired: &[NiriEnvVar]) {
+fn apply_environment(document: &mut KdlDocument, desired: &[NiriEnvVar]) {
     let root = ensure_node(document, "environment");
     let children = root.ensure_children();
-    let names: HashSet<&str> = desired.iter().map(|item| item.name.as_str()).collect();
-    children
-        .nodes_mut()
-        .retain(|node| names.contains(node.name().value()));
-    let mut current_by_name: HashMap<&str, &NiriEnvVar> = HashMap::new();
-    for item in current {
-        current_by_name.entry(item.name.as_str()).or_insert(item);
-    }
-    for variable in desired {
-        let previous = current_by_name.get(variable.name.as_str()).copied();
-        let node = ensure_child(children, &variable.name);
-        if previous.is_none_or(|item| item.value != variable.value) {
-            set_arg(node, KdlValue::String(variable.value.clone()));
-        }
-    }
-    let desired_names: Vec<String> = desired.iter().map(|item| item.name.clone()).collect();
-    reorder_nodes_by_keys(
+    let desired_nodes: Vec<KdlNode> = desired
+        .iter()
+        .map(|variable| {
+            let mut node = new_node(&variable.name);
+            set_arg(&mut node, KdlValue::String(variable.value.clone()));
+            node
+        })
+        .collect();
+    reconcile_managed_nodes(
         children,
+        |_| true,
+        desired_nodes,
+        |node| {
+            Some(format!(
+                "{}\0{}",
+                node.name().value(),
+                environment_node_value(node)
+            ))
+        },
         |node| Some(node.name().value().to_owned()),
-        &desired_names,
+        |node, prototype| {
+            set_arg(node, KdlValue::String(environment_node_value(prototype)));
+        },
     );
+}
+
+fn environment_node_value(node: &KdlNode) -> String {
+    let mut entries = node.entries().iter().filter(|entry| entry.name().is_none());
+    let first = entries.next();
+    if entries.next().is_some() {
+        return String::new();
+    }
+    first
+        .and_then(|entry| entry.value().as_string())
+        .unwrap_or_default()
+        .to_owned()
 }
 
 fn apply_spawn(document: &mut KdlDocument, desired: &[NiriSpawn]) {
@@ -3318,7 +3330,29 @@ fn validate(
         .iter()
         .map(|variable| (variable.name.as_str(), variable.value.as_str()))
         .collect();
+    let mut current_environment_counts: HashMap<&str, usize> = HashMap::new();
+    for variable in &current.environment {
+        *current_environment_counts
+            .entry(variable.name.as_str())
+            .or_default() += 1;
+    }
+    let mut desired_environment_counts: HashMap<&str, usize> = HashMap::new();
     for variable in &values.environment {
+        let count = desired_environment_counts
+            .entry(variable.name.as_str())
+            .or_default();
+        *count += 1;
+        let allowed = current_environment_counts
+            .get(variable.name.as_str())
+            .copied()
+            .unwrap_or(0)
+            .max(1);
+        if *count > allowed {
+            return Err(Error::Invalid(format!(
+                "duplicate environment name `{}`",
+                variable.name
+            )));
+        }
         if !current_environment.contains(&(variable.name.as_str(), variable.value.as_str())) {
             check_safe_identifier(&variable.name, 128, "environment name")?;
         }
@@ -5663,7 +5697,7 @@ fn apply_rule_gradient_group(
                         children.nodes_mut().clear();
                     }
                 }
-                update_gradient_node(node, current[index], desired_gradient);
+                update_gradient_node(node, current[index], desired_gradient, true);
             }
             None => {
                 if let Some(inner) = children
