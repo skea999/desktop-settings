@@ -313,10 +313,14 @@ predicates, split `scroll-factor` forms, invalid gradient forms) are listed in
   their validated user-owned roots: `HOME`, `config_home` (absolute non-empty
   `XDG_CONFIG_HOME`, else `~/.config`), and `data_home` (absolute non-empty
   `XDG_DATA_HOME`, else `~/.local/share`).
-- **DS-077** Every GUI capability has a headless `dsctl` equivalent. List
-  editors expose per-item add, update, delete, and move commands; a
-  whole-document JSON replacement is not sufficient. A feature is not complete
-  until both surfaces expose it.
+- **DS-077** GUI, CLI, and CLI documentation always move in lockstep. Every GUI
+  capability has a headless `dsctl` equivalent and a matching entry in
+  `docs/cli/`; every CLI feature, option, item kind, gate, or behavior change is
+  documented there and has a GUI equivalent. List editors expose per-item add,
+  update, delete, and move commands; a whole-document JSON replacement is not
+  sufficient. A feature is not complete until all three surfaces (GUI, CLI,
+  docs) expose it. Never ship a GUI-only action, a CLI-only change, or
+  undocumented CLI behaviour.
 - **DS-078** Every feature, option, and bugfix has at least one automated test.
   A change is not complete until its behavior is covered; tests are never
   skipped.

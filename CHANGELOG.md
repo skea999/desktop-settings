@@ -13,6 +13,9 @@ All notable changes to this project are documented in this file (Keep a Changelo
 
 ### Changed
 
+- Documented the mandatory development rule that GUI, `dsctl`, and `docs/cli/`
+  must always move together (AGENTS.md, CONTRIBUTING.md, PROJECT.md DS-077,
+  CLI reference).
 - Theming writes are confined to validated user-owned roots: `HOME` plus
   absolute non-empty `XDG_CONFIG_HOME`/`XDG_DATA_HOME` overrides (defaults
   `~/.config` and `~/.local/share`), checked per owning root.

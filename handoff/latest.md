@@ -10,7 +10,8 @@
 committed and pushed: full container gate (`make check`) passes with zero
 clippy/typos/duplicates findings and passing release binary/package smoke.
 A complete `dsctl` documentation package lives under `docs/cli/` (overview,
-commands, all item kinds, workflows).
+commands, all item kinds, workflows). Development rule: GUI, CLI, and
+`docs/cli/` must always move together in the same change.
 
 Round 5-6 hardening shipped:
 

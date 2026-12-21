@@ -88,6 +88,11 @@ The gate runs with the project root read-only and only `artifacts/` writable.
 
 ## Rules
 
+- GUI/CLI/docs parity: GUI, `dsctl`, and the `docs/cli/` reference always move
+  together. Every user-visible feature, option, workflow, or behavior change
+  updates the GUI surface, the matching CLI command/option/item, and the CLI
+  documentation in the same change. Never leave a GUI-only action, a CLI-only
+  change, or stale CLI documentation.
 - CLI parity: `dsctl` must expose every GUI capability. Add the CLI command in
   the same change as each new GUI feature; never leave a GUI-only action.
 - CLI list parity is per item: add/update/delete/move commands, not only a

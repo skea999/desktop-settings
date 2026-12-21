@@ -4,6 +4,15 @@ Complete reference for `dsctl`, the headless command-line interface of
 `desktop-settings` v0.67.0. `dsctl` exposes every GUI capability for safe,
 lossless configuration editing and validation.
 
+## Development rule: GUI, CLI, and docs move together
+
+GUI, `dsctl`, and this `docs/cli/` package must always stay in lockstep. A
+change to a GUI feature/option/behavior updates the CLI and these docs in the
+same change; a CLI change updates these docs and the GUI equivalent. A feature
+is not complete until GUI, CLI, and documentation all agree. See
+[CONTRIBUTING.md](../../CONTRIBUTING.md) and `DS-077` in
+[docs/PROJECT.md](../PROJECT.md).
+
 ## Documentation map
 
 - [Commands](commands.md) — every subcommand, option, output, and exit code.
