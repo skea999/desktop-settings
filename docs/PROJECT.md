@@ -261,7 +261,7 @@ predicates, split `scroll-factor` forms, invalid gradient forms) are listed in
   reports every target result, and reads the persisted config (never an
   unapplied draft). Loading, Reload, Ashell Reload, and successful Ashell
   Apply refresh the section from disk.
-- **DS-088** The external `iced-headerbar` crate (`v0.1.0` git tag in
+- **DS-088** The external `iced-headerbar` crate (`v0.1.1` git tag in
   `https://github.com/skea999/iced-headerbar`) provides the reusable
   client-side iced header bar widget behind its `widget` feature (default;
   optional iced dependency) and a pure GTK4 appearance reader/layout parser
@@ -473,7 +473,7 @@ predicates, split `scroll-factor` forms, invalid gradient forms) are listed in
 Cargo workspace with eight crates and five shipped binaries. Split by
 responsibility: `core` is framework-agnostic, GUI and CLI are thin adapters,
 and the external `iced-headerbar` crate is a reusable header bar/appearance
-library pinned to tag `v0.1.0`. See
+library pinned to tag `v0.1.1`. See
 [ADR 0004](adr/0004-validator-and-model-workspace.md).
 
 | Crate | Kind | Ships | Contains |
@@ -495,7 +495,7 @@ cli -> core -> model
 gui, cli -> i18n
 gui -> iced-headerbar (default `widget` feature)
 core, cli -> iced-headerbar (default features off: pure GTK4 reader, no iced)
-iced-headerbar: external git dependency (`v0.1.0`); optional iced only under the `widget` feature
+iced-headerbar: external git dependency (`v0.1.1`); optional iced only under the `widget` feature
 ashell-validate, veila-validate, stasis-validate: standalone, depend on nothing of ours
 ```
 
@@ -733,7 +733,7 @@ Each crate declares its tests with `[[test]] name = "..." path =
 - Model: `kdl` (`=6.5.0` with `v1-fallback`), `serde`, `thiserror`, `toml`,
   `toml_edit` (`serde`), `yaml-rust2`.
 - i18n: `fluent-bundle`, `thiserror`, `unic-langid`.
-- `iced-headerbar` (external git dependency, tag `v0.1.0`): `rustix`; optional
+- `iced-headerbar` (external git dependency, tag `v0.1.1`): `rustix`; optional
   `iced` 0.14 behind the default `widget` feature (`--no-default-features`
   omits iced); the pure GTK4 appearance reader/layout parser has no GTK/C
   bindings or unsafe code.
