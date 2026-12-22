@@ -67,6 +67,9 @@ still have explicitly deferred coverage documented in `docs/coverage/`.
   containment under validated user-owned roots (`HOME` plus absolute
   `XDG_CONFIG_HOME`/`XDG_DATA_HOME` overrides; defaults `~/.config` and
   `~/.local/share`), a three-button minimize toggle, and per-target reports.
+  System/toolkit targets (GTK2/3/4, Qt5/6, KDE/Konsole, Flatpak, COSMIC,
+  environment.d, Portal) always generate defaults even when no consuming
+  application is installed; single-application targets remain presence-gated.
   LibreOffice color schemes are written into a marker-owned XML block in native
   and Flatpak `registrymodifications.xcu` files, preserving foreign XML and
   comments. The GUI Theming section (gated by `features.theming`, default true)

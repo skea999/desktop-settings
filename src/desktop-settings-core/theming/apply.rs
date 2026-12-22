@@ -11,7 +11,7 @@ use super::write::{
 };
 use super::{
     ApplyOutcome, TargetResult, TargetStatus, ThemeApplyReport, ThemeRoots, ThemeSnapshot,
-    ThemingError, ThemingTarget, qtct_ready, target_statuses_with_roots,
+    ThemingError, ThemingTarget, qtct_tool_installed, target_statuses_with_roots,
 };
 
 /// Marker line: files we own carry it so a hand-edited file is never stomped.
@@ -30,8 +30,8 @@ pub(super) fn run_blocking(
     exists: &dyn Fn(&str) -> bool,
 ) -> ThemeApplyReport {
     let statuses = target_statuses_with_roots(roots, exists);
-    let qt5_ready = qtct_ready(roots, exists, "qt5ct");
-    let qt6_ready = qtct_ready(roots, exists, "qt6ct");
+    let qt5_ready = qtct_tool_installed(exists, "qt5ct");
+    let qt6_ready = qtct_tool_installed(exists, "qt6ct");
     let mut results = Vec::with_capacity(statuses.len());
     for status in &statuses {
         results.push(write_target(
@@ -77,7 +77,7 @@ fn write_target(
         ThemingTarget::Gtk4 => gtk_settings(roots, show_minimize, snap, "gtk-4.0", exists),
         ThemingTarget::Gtk2 => gtk2(roots, snap),
         ThemingTarget::Qt5 => qtct(roots, snap, "qt5ct"),
-        ThemingTarget::Qt6 => qt6(roots, snap, qt6_ready),
+        ThemingTarget::Qt6 => qt6(roots, snap),
         ThemingTarget::Kde => kde(roots, show_minimize, snap),
         ThemingTarget::Flatpak => flatpak(roots),
         ThemingTarget::Cosmic => cosmic::write(roots, snap),
@@ -354,44 +354,21 @@ fn qtct(roots: &ThemeRoots, snap: &ThemeSnapshot, dir_name: &str) -> Result<Appl
     )))
 }
 
-/// Qt6 target: qt6ct config when present, plus OBS Studio themes when its
-/// config directory exists.
-fn qt6(
-    roots: &ThemeRoots,
-    snap: &ThemeSnapshot,
-    qt6ct_ready: bool,
-) -> Result<Applied, ThemingError> {
+/// Qt6 target: qt6ct config always generated, plus OBS Studio themes when
+/// its config directory exists.
+fn qt6(roots: &ThemeRoots, snap: &ThemeSnapshot) -> Result<Applied, ThemingError> {
     let mut notes: Vec<String> = Vec::new();
-    let mut wrote = false;
-    if qt6ct_ready {
-        match qtct(roots, snap, "qt6ct")? {
-            Applied::Wrote(detail) => {
-                wrote = true;
-                notes.push(detail);
-            }
-            Applied::Kept(detail) => notes.push(detail),
-        }
+    match qtct(roots, snap, "qt6ct")? {
+        Applied::Wrote(detail) => notes.push(detail),
+        Applied::Kept(detail) => notes.push(detail),
     }
     if roots.config_home.join("obs-studio").is_dir() {
         match apps::obs(roots, snap)? {
-            Applied::Wrote(detail) => {
-                wrote = true;
-                notes.push(detail);
-            }
+            Applied::Wrote(detail) => notes.push(detail),
             Applied::Kept(detail) => notes.push(detail),
         }
     }
-    if notes.is_empty() {
-        return Ok(Applied::Kept(
-            "qt6ct not installed; OBS Studio not configured".to_string(),
-        ));
-    }
-    let detail = notes.join("; ");
-    if wrote {
-        Ok(Applied::Wrote(detail))
-    } else {
-        Ok(Applied::Kept(detail))
-    }
+    Ok(Applied::Wrote(notes.join("; ")))
 }
 
 /// qtct positional palette (`QPalette` role order, best-effort mapping).

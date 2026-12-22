@@ -8021,6 +8021,28 @@ fn theming_snapshot_palette_and_global_theme() {
     let status = app.theming_status().expect("theming status");
     assert!(status.available);
     assert_eq!(status.targets.len(), 21);
+    for system_target in [
+        "gtk3", "gtk4", "gtk2", "qt5", "qt6", "kde", "flatpak", "portal",
+    ] {
+        let row = status
+            .targets
+            .iter()
+            .find(|row| row.target.as_str() == system_target)
+            .expect("system target row");
+        assert!(
+            row.available,
+            "{system_target} must be available without apps"
+        );
+    }
+    let app_target = status
+        .targets
+        .iter()
+        .find(|row| row.target.as_str() == "vscodium")
+        .expect("app target row");
+    assert!(
+        !app_target.available,
+        "single-app target must stay presence-gated"
+    );
     assert!(app.theming_show_minimize());
 
     let theme = app.current_theme();

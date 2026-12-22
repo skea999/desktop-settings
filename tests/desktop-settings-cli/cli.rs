@@ -8730,6 +8730,117 @@ fn xdg_roots_outside_home_receive_cli_theming_writes() {
 }
 
 #[test]
+fn theming_bare_home_generates_system_targets_and_skips_apps() {
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("theming-cli-bare")
+        .join(std::process::id().to_string());
+    let _ = fs::remove_dir_all(&root);
+    let home = root.join("home");
+    let config = home.join(".config/ashell/config.toml");
+    fs::create_dir_all(config.parent().unwrap()).expect("create ashell config dir");
+    fs::copy(
+        fixture("desktop-settings-core/fixtures/ashell-appearance-simple.toml"),
+        &config,
+    )
+    .expect("copy theming fixture");
+
+    let status_output = run_theming(
+        &[
+            "theming",
+            "status",
+            "--json",
+            "--config",
+            config.to_str().unwrap(),
+        ],
+        &home,
+    );
+    assert!(status_output.status.success(), "{}", stderr(&status_output));
+    let status = json_output(&status_output);
+    let targets = status["targets"].as_array().expect("targets array");
+    for target in [
+        "qt5",
+        "qt6",
+        "kde",
+        "flatpak",
+        "cosmic",
+        "environment",
+        "portal",
+    ] {
+        let row = targets
+            .iter()
+            .find(|row| row["target"] == target)
+            .expect("system target row");
+        assert_eq!(row["available"], true, "{target}");
+    }
+    let app_row = targets
+        .iter()
+        .find(|row| row["target"] == "vscodium")
+        .expect("app target row");
+    assert_eq!(app_row["available"], false);
+
+    let apply_output = run_theming(
+        &[
+            "theming",
+            "apply",
+            "--json",
+            "--config",
+            config.to_str().unwrap(),
+        ],
+        &home,
+    );
+    assert!(apply_output.status.success(), "{}", stderr(&apply_output));
+    let report = json_output(&apply_output);
+    let results = report["results"].as_array().expect("results array");
+    let outcome = |target: &str| {
+        results
+            .iter()
+            .find(|row| row["target"] == target)
+            .expect("result row")["outcome"]
+            .as_str()
+            .expect("outcome string")
+            .to_owned()
+    };
+    for target in [
+        "gtk3",
+        "gtk4",
+        "gtk2",
+        "qt5",
+        "qt6",
+        "kde",
+        "flatpak",
+        "cosmic",
+        "environment",
+    ] {
+        assert_eq!(outcome(target), "written", "{target}");
+    }
+    assert_eq!(outcome("portal"), "skipped");
+    for target in [
+        "firefox",
+        "vscodium",
+        "alacritty",
+        "kitty",
+        "wezterm",
+        "libreoffice",
+    ] {
+        assert_eq!(outcome(target), "skipped", "{target}");
+    }
+    for rel in [
+        ".gtkrc-2.0",
+        ".config/qt5ct/qt5ct.conf",
+        ".config/qt6ct/qt6ct.conf",
+        ".config/kdeglobals",
+        ".config/konsolerc",
+        ".config/environment.d/95-desktop-settings-theme.conf",
+        ".local/share/flatpak/overrides/global",
+    ] {
+        assert!(home.join(rel).is_file(), "missing generated default {rel}");
+    }
+    assert!(!home.join(".config/VSCodium").exists());
+    assert!(!home.join(".config/wezterm/wezterm.lua").exists());
+    assert!(!home.join(".config/libreoffice").exists());
+}
+
+#[test]
 fn theming_status_json_reports_availability_targets_and_toggle() {
     let (home, config) = theming_case("status-json");
     let output = run_theming(
@@ -8862,7 +8973,7 @@ fn theming_apply_writes_targets_under_home_and_reports_results() {
         .iter()
         .filter(|result| result["outcome"] == "written")
         .count();
-    assert_eq!(written, 18, "{value}");
+    assert_eq!(written, 19, "{value}");
 
     for file in [
         ".config/gtk-3.0/settings.ini",

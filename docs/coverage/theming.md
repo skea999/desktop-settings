@@ -66,11 +66,11 @@ validated `HOME`.
 | GTK3 | `${XDG_CONFIG_HOME:-~/.config}/gtk-3.0/settings.ini` (`gtk-theme-name` with adw-gtk3-dark when installed, `gtk-application-prefer-dark-theme`, font, decoration layout) + generated `gtk.css` (palette, GTK3 legacy aliases, `.titlebutton` restyle); custom `gtk.css` without marker preserved; existing LibreOffice registry untouched by GTK3; LibreOffice has its own target row | always |
 | GTK4 | `${XDG_CONFIG_HOME:-~/.config}/gtk-4.0/settings.ini` (`gtk-application-prefer-dark-theme`, font, decoration layout) + generated `gtk.css` (`windowcontrols` restyle); custom `gtk.css` without marker preserved | always |
 | GTK2 | `~/.gtkrc-2.0` color scheme; custom file without marker preserved | always |
-| Qt5/Qt6 | `${XDG_CONFIG_HOME:-~/.config}/qt5ct/colors/desktop-settings-ashell.conf` and `qt6ct` equivalent + `color_scheme` merged into `qt*ct.conf`; OBS Studio `.ovt` variant + `user.ini` merge under `${XDG_CONFIG_HOME:-~/.config}/obs-studio` when present (attached to Qt6) | config dir or `/usr/bin`, `/usr/local/bin` tool present; OBS config dir for OBS |
-| KDE | `${XDG_DATA_HOME:-~/.local/share}/color-schemes/desktop-settings-ashell.colors` + merged `${XDG_CONFIG_HOME:-~/.config}/kdeglobals` (`ColorScheme`, `[WM] ButtonsOnLeft=`, `ButtonsOnRight=IAX/AX`, font) + Konsole scheme/profile under `${XDG_DATA_HOME:-~/.local/share}/konsole` and `DefaultProfile` merged into `${XDG_CONFIG_HOME:-~/.config}/konsolerc` | `kwriteconfig5/6`, `kdeglobals`, color-schemes, Konsole, or `konsolerc` present |
-| Flatpak | `${XDG_DATA_HOME:-~/.local/share}/flatpak/overrides/global` `[Context] filesystems=` read-only mounts for gtk-3.0/gtk-4.0/qt5ct/qt6ct | `/usr/bin/flatpak` |
+| Qt5/Qt6 | `${XDG_CONFIG_HOME:-~/.config}/qt5ct/colors/desktop-settings-ashell.conf` and `qt6ct` equivalent + `color_scheme` merged into `qt*ct.conf`; OBS Studio `.ovt` variant + `user.ini` merge under `${XDG_CONFIG_HOME:-~/.config}/obs-studio` only when present (attached to Qt6) | always for Qt5/Qt6 defaults; OBS config dir for OBS |
+| KDE | `${XDG_DATA_HOME:-~/.local/share}/color-schemes/desktop-settings-ashell.colors` + merged `${XDG_CONFIG_HOME:-~/.config}/kdeglobals` (`ColorScheme`, `[WM] ButtonsOnLeft=`, `ButtonsOnRight=IAX/AX`, font) + Konsole scheme/profile under `${XDG_DATA_HOME:-~/.local/share}/konsole` and `DefaultProfile` merged into `${XDG_CONFIG_HOME:-~/.config}/konsolerc` | always |
+| Flatpak | `${XDG_DATA_HOME:-~/.local/share}/flatpak/overrides/global` `[Context] filesystems=` read-only mounts for gtk-3.0/gtk-4.0/qt5ct/qt6ct | always |
 | Environment | `${XDG_CONFIG_HOME:-~/.config}/environment.d/95-desktop-settings-theme.conf` (`QT_QPA_PLATFORMTHEME=qt6ct`/`qt5ct` when that tool is available) | always |
-| Portal | no direct file; reported skipped because the portal derives color/font from GTK/Qt/KDE | portal config or `/usr/share/xdg-desktop-portal` |
+| Portal | no direct file; reported skipped because the portal derives color/font from GTK/Qt/KDE | always |
 | Firefox | every Firefox and Thunderbird profile in host/flatpak `profiles.ini`: `chrome/userChrome.css` (marker-owned; custom preserved) + merged `user.js` prefs; escaped/outside profiles rejected | `profiles.ini` present |
 | VSCodium/Code | in-place JSONC merge of `User/settings.json` `workbench.colorCustomizations` + terminal palette, preserving comments, formatting, trailing commas, key order, and unrelated/duplicate members | `${XDG_CONFIG_HOME:-~/.config}/VSCodium` or `Code` |
 | Alacritty | `${XDG_CONFIG_HOME:-~/.config}/alacritty/desktop-settings-ashell.toml` + `general.import` entry in `alacritty.toml` | config dir or binary present |
@@ -88,7 +88,12 @@ validated `HOME`.
 
 - All targets in the table above are implemented; target availability still
   decides whether a row is offered. GUI and CLI use the typed core API (see
-  below).
+  below). System/toolkit ecosystem targets (GTK2/3/4, Qt5/6, KDE/Konsole,
+  Flatpak, COSMIC, environment.d, Portal) are always available and generated
+  even when no consuming application is installed; single-application targets
+  (Firefox/Thunderbird, VSCodium/Code, Alacritty, Kitty, Ghostty, Foot,
+  Wezterm, Cava, Electron/Logseq, Galculator, LibreOffice, and the optional OBS
+  Studio part of Qt6) remain presence-gated.
 - VSCodium/Code JSONC merging splices only affected values: comments,
   whitespace, formatting, trailing commas, key order, and unrelated or duplicate
   members stay byte-for-byte; the first matching target key is updated, and

@@ -131,8 +131,8 @@ fn prepare_full_home(name: &str) -> (PathBuf, PathBuf) {
     (home, config)
 }
 
-fn flatpak_probe(path: &str) -> bool {
-    path == "/usr/bin/flatpak"
+fn system_probe(path: &str) -> bool {
+    matches!(path, "/usr/bin/flatpak" | "/usr/bin/qt6ct")
 }
 
 #[test]
@@ -265,7 +265,18 @@ fn target_availability_in_temp_home() {
     assert_eq!(bare.targets.len(), ThemingTarget::ALL.len());
     assert_eq!(
         available_names(&bare),
-        vec!["gtk3", "gtk4", "gtk2", "cosmic", "environment"]
+        vec![
+            "gtk3",
+            "gtk4",
+            "gtk2",
+            "qt5",
+            "qt6",
+            "kde",
+            "flatpak",
+            "cosmic",
+            "environment",
+            "portal"
+        ]
     );
     let cosmic = bare
         .targets
@@ -308,7 +319,7 @@ fn target_availability_in_temp_home() {
         &home.join(".config/galculator/galculator.conf"),
         "[general]\n",
     );
-    let full = theming::status_in_with(&home, &config, &flatpak_probe);
+    let full = theming::status_in_with(&home, &config, &system_probe);
     let names = available_names(&full);
     assert_eq!(names.len(), ThemingTarget::ALL.len());
     assert!(names.contains(&"cosmic"));
@@ -319,6 +330,129 @@ fn target_availability_in_temp_home() {
     let real = theming::status_in(&home, &config);
     assert!(real.available);
     assert_eq!(real.source, Some(ThemeSource::Ashell));
+}
+
+#[test]
+fn system_targets_apply_without_apps_while_app_targets_stay_presence_gated() {
+    let home = case("system-defaults");
+    let config = config_in(&home, SIMPLE);
+    let status = theming::status_in_with(&home, &config, &|_| false);
+    let names = available_names(&status);
+    for target in [
+        "gtk3",
+        "gtk4",
+        "gtk2",
+        "qt5",
+        "qt6",
+        "kde",
+        "flatpak",
+        "cosmic",
+        "environment",
+        "portal",
+    ] {
+        assert!(
+            names.contains(&target),
+            "missing system target {target}: {names:?}"
+        );
+    }
+    for app_target in [
+        "firefox",
+        "vscodium",
+        "alacritty",
+        "kitty",
+        "ghostty",
+        "foot",
+        "wezterm",
+        "cava",
+        "electron",
+        "galculator",
+        "libreoffice",
+    ] {
+        let row = status
+            .targets
+            .iter()
+            .find(|row| row.target.as_str() == app_target)
+            .expect("app status row");
+        assert!(!row.available, "{app_target} should stay presence-gated");
+    }
+
+    let report = theming::apply_in_with(&home, &config, true, &|_| false).expect("apply");
+    for target in [
+        ThemingTarget::Gtk3,
+        ThemingTarget::Gtk4,
+        ThemingTarget::Gtk2,
+        ThemingTarget::Qt5,
+        ThemingTarget::Qt6,
+        ThemingTarget::Kde,
+        ThemingTarget::Flatpak,
+        ThemingTarget::Cosmic,
+        ThemingTarget::Environment,
+    ] {
+        assert_eq!(
+            result(&report, target).outcome,
+            ApplyOutcome::Written,
+            "{target:?}"
+        );
+    }
+    assert_eq!(
+        result(&report, ThemingTarget::Portal).outcome,
+        ApplyOutcome::Skipped
+    );
+    for app_target in [
+        ThemingTarget::Firefox,
+        ThemingTarget::Vscodium,
+        ThemingTarget::Alacritty,
+        ThemingTarget::Kitty,
+        ThemingTarget::Ghostty,
+        ThemingTarget::Foot,
+        ThemingTarget::Wezterm,
+        ThemingTarget::Cava,
+        ThemingTarget::Electron,
+        ThemingTarget::Galculator,
+        ThemingTarget::Libreoffice,
+    ] {
+        assert_eq!(
+            result(&report, app_target).outcome,
+            ApplyOutcome::Skipped,
+            "{app_target:?}"
+        );
+    }
+
+    for rel in [
+        ".gtkrc-2.0",
+        ".config/gtk-3.0/settings.ini",
+        ".config/gtk-4.0/settings.ini",
+        ".config/qt5ct/qt5ct.conf",
+        ".config/qt6ct/qt6ct.conf",
+        ".config/kdeglobals",
+        ".config/konsolerc",
+        ".config/environment.d/95-desktop-settings-theme.conf",
+        ".config/cosmic/com.system76.CosmicTheme.Mode/v1/is_dark",
+        ".local/share/color-schemes/desktop-settings-ashell.colors",
+        ".local/share/konsole/desktop-settings.colorscheme",
+        ".local/share/flatpak/overrides/global",
+    ] {
+        assert!(home.join(rel).is_file(), "missing generated default {rel}");
+    }
+    for app_dir in [
+        ".config/VSCodium",
+        ".config/alacritty",
+        ".config/kitty",
+        ".config/ghostty",
+        ".config/foot",
+        ".config/wezterm",
+        ".config/cava",
+        ".config/electron-flags.conf",
+        ".config/galculator",
+        ".config/libreoffice",
+        ".config/obs-studio",
+        ".mozilla",
+    ] {
+        assert!(
+            !home.join(app_dir).exists(),
+            "app target generated files without presence: {app_dir}"
+        );
+    }
 }
 
 #[test]
@@ -345,7 +479,7 @@ fn apply_writes_all_available_targets_idempotently() {
     let (home, config) = prepare_full_home("apply-all");
     let source_before = fs::read(&config).expect("read source config");
 
-    let report = theming::apply_in_with(&home, &config, true, &flatpak_probe).expect("apply");
+    let report = theming::apply_in_with(&home, &config, true, &system_probe).expect("apply");
     assert_eq!(report.results.len(), ThemingTarget::ALL.len());
     for target in ThemingTarget::ALL {
         let count = report
@@ -532,7 +666,7 @@ fn apply_writes_all_available_targets_idempotently() {
         source_before,
         "Ashell config must stay read-only"
     );
-    let second = theming::apply_in_with(&home, &config, true, &flatpak_probe).expect("re-apply");
+    let second = theming::apply_in_with(&home, &config, true, &system_probe).expect("re-apply");
     assert!(
         second
             .results
@@ -1576,6 +1710,10 @@ fn obs_theme_variant_and_user_ini_merge() {
         qt6.detail.as_deref().unwrap_or("").contains("OBS"),
         "{qt6:?}"
     );
+    assert!(
+        home.join(".config/qt6ct/qt6ct.conf").is_file(),
+        "Qt6 target must generate qt6ct defaults alongside OBS"
+    );
     let ovt = read_to_string(&home.join(".config/obs-studio/themes/desktop-settings.ovt"));
     assert!(ovt.starts_with("/* Written by desktop-settings (uniform theming) */"));
     assert!(ovt.contains("@OBSThemeMeta"));
@@ -1591,10 +1729,6 @@ fn obs_theme_variant_and_user_ini_merge() {
     assert!(ini.contains("AutoReload=true"));
     assert_eq!(ini.matches("Theme=").count(), 1);
     assert!(ini.contains("Theme=com.desktop-settings.ashell"));
-    assert!(
-        !home.join(".config/qt6ct").exists(),
-        "OBS-only apply created qt6ct config"
-    );
     let first = collect_files(&home);
     theming::apply_in_with(&home, &config, true, &|_| false).expect("re-apply");
     assert_eq!(collect_files(&home), first);
@@ -1608,13 +1742,17 @@ fn obs_theme_variant_and_user_ini_merge() {
     let report =
         theming::apply_in_with(&foreign, &foreign_config, true, &|_| false).expect("apply");
     let qt6 = result(&report, ThemingTarget::Qt6);
-    assert_eq!(qt6.outcome, ApplyOutcome::Skipped, "{qt6:?}");
+    assert_eq!(qt6.outcome, ApplyOutcome::Written, "{qt6:?}");
     assert!(
         qt6.detail.as_deref().unwrap_or("").contains("preserved"),
         "{qt6:?}"
     );
     assert_eq!(read_to_string(&foreign_ovt), "/* my own variant */\n");
     assert_eq!(read_to_string(&foreign_ini), "[Appearance]\nTheme=Yami\n");
+    assert!(
+        foreign.join(".config/qt6ct/qt6ct.conf").is_file(),
+        "Qt6 target must still generate qt6ct defaults when OBS theme is foreign"
+    );
 }
 
 #[test]
@@ -2177,7 +2315,7 @@ fn xdg_roots_outside_home_config_drive_status_apply_and_wezterm() {
     assert_eq!(roots.config_home, config_home);
     assert_eq!(roots.data_home, data_home);
 
-    let status = theming::status_in_with_roots(&roots, &config, &flatpak_probe);
+    let status = theming::status_in_with_roots(&roots, &config, &system_probe);
     assert!(status.available);
     assert!(!status.show_minimize);
     let names = available_names(&status);
@@ -2188,8 +2326,7 @@ fn xdg_roots_outside_home_config_drive_status_apply_and_wezterm() {
     assert!(names.contains(&"libreoffice"));
     assert!(!home.join(".config/wezterm").exists());
 
-    let report =
-        theming::apply_in_with_roots(&roots, &config, true, &flatpak_probe).expect("apply");
+    let report = theming::apply_in_with_roots(&roots, &config, true, &system_probe).expect("apply");
     assert_eq!(
         result(&report, ThemingTarget::Wezterm).outcome,
         ApplyOutcome::Written

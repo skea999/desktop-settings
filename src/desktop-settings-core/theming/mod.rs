@@ -449,15 +449,13 @@ pub fn target_statuses_in(home: &Path) -> Vec<TargetStatus> {
     }
 }
 
-/// True when `qt5ct`/`qt6ct` is installed or already configured for `roots`.
-pub(super) fn qtct_ready(
-    roots: &ThemeRoots,
-    exists: &dyn Fn(&str) -> bool,
-    dir_name: &str,
-) -> bool {
-    exists(&format!("/usr/bin/{dir_name}"))
-        || exists(&format!("/usr/local/bin/{dir_name}"))
-        || roots.config_home.join(dir_name).is_dir()
+/// True when the `qt5ct`/`qt6ct` platform-theme tool binary is installed.
+///
+/// Generated config directories do not count: theming now always creates
+/// `qt5ct`/`qt6ct` defaults, so environment readiness must not change between
+/// the first and second apply.
+pub(super) fn qtct_tool_installed(exists: &dyn Fn(&str) -> bool, dir_name: &str) -> bool {
+    exists(&format!("/usr/bin/{dir_name}")) || exists(&format!("/usr/local/bin/{dir_name}"))
 }
 
 /// Per-target availability with an injectable system-path probe (test seam).
@@ -479,7 +477,6 @@ pub fn target_statuses_with_roots(
         return unavailable_target_statuses(&error);
     }
     let has_config = |rel: &str| roots.config_home.join(rel).exists();
-    let has_data = |rel: &str| roots.data_home.join(rel).exists();
     let has_home = |rel: &str| roots.home.join(rel).exists();
     let firefox = has_home(".mozilla/firefox/profiles.ini")
         || has_home(".var/app/org.mozilla.firefox/.mozilla/firefox/profiles.ini")
@@ -489,42 +486,16 @@ pub fn target_statuses_with_roots(
         TargetStatus::available(ThemingTarget::Gtk3, "settings.ini + gtk.css"),
         TargetStatus::available(ThemingTarget::Gtk4, "settings.ini + gtk.css"),
         TargetStatus::available(ThemingTarget::Gtk2, "~/.gtkrc-2.0"),
-        if qtct_ready(roots, exists, "qt5ct") {
-            TargetStatus::available(ThemingTarget::Qt5, "~/.config/qt5ct")
-        } else {
-            TargetStatus::unavailable(ThemingTarget::Qt5, "qt5ct not installed")
-        },
-        if qtct_ready(roots, exists, "qt6ct") || has_config("obs-studio") {
-            TargetStatus::available(ThemingTarget::Qt6, "~/.config/qt6ct + OBS Studio themes")
-        } else {
-            TargetStatus::unavailable(ThemingTarget::Qt6, "qt6ct not installed")
-        },
-        if exists("/usr/bin/kwriteconfig5")
-            || exists("/usr/bin/kwriteconfig6")
-            || has_config("kdeglobals")
-            || has_data("color-schemes")
-            || has_data("konsole")
-            || has_config("konsolerc")
-        {
-            TargetStatus::available(ThemingTarget::Kde, "kdeglobals + color scheme + Konsole")
-        } else {
-            TargetStatus::unavailable(ThemingTarget::Kde, "KDE not detected")
-        },
-        if exists("/usr/bin/flatpak") {
-            TargetStatus::available(ThemingTarget::Flatpak, "flatpak overrides/global")
-        } else {
-            TargetStatus::unavailable(ThemingTarget::Flatpak, "flatpak not installed")
-        },
+        TargetStatus::available(ThemingTarget::Qt5, "~/.config/qt5ct"),
+        TargetStatus::available(ThemingTarget::Qt6, "~/.config/qt6ct + OBS Studio themes"),
+        TargetStatus::available(ThemingTarget::Kde, "kdeglobals + color scheme + Konsole"),
+        TargetStatus::available(ThemingTarget::Flatpak, "flatpak overrides/global"),
         TargetStatus::available(
             ThemingTarget::Cosmic,
             "~/.config/cosmic (RON themes + mode)",
         ),
         TargetStatus::available(ThemingTarget::Environment, "~/.config/environment.d"),
-        if has_config("xdg-desktop-portal") || exists("/usr/share/xdg-desktop-portal") {
-            TargetStatus::available(ThemingTarget::Portal, "settings portal reads GTK/Qt config")
-        } else {
-            TargetStatus::unavailable(ThemingTarget::Portal, "no xdg portal")
-        },
+        TargetStatus::available(ThemingTarget::Portal, "settings portal reads GTK/Qt config"),
         if firefox {
             TargetStatus::available(
                 ThemingTarget::Firefox,

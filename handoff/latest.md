@@ -16,7 +16,10 @@ own client-side iced header bar via the external `iced-headerbar` crate
 (`github.com/skea999/iced-headerbar`, GPL-3.0-or-later, pinned tag `v0.1.2`)
 and reads GTK4 `gtk-4.0/settings.ini` + `gtk-4.0/gtk.css` as its only app
 appearance source, refreshing on startup, theming apply/reload, and window
-focus. COSMIC/KDE remain theming writer destinations only. Review rounds 3-4 hardening fixed
+focus. COSMIC/KDE remain theming writer destinations only. Theming always
+generates defaults for microsystem targets (GTK2/3/4, Qt5/6, KDE/Konsole,
+Flatpak, COSMIC, environment.d, Portal) even without apps; single-app targets
+stay presence-gated. Review rounds 3-4 hardening fixed
 concurrency, parser-budget, dependency-cache, discovery, YAML-edit, security
 mode, validator/RUNE/Niri parity, CLI parity/docs, CI artifact isolation, and
 code/test findings; `/etc/desktop-settings/config.yaml` is now readable

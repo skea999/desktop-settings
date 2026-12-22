@@ -232,7 +232,10 @@ default mimeapps path resolution for `apps show/set/reset`.
   `theming apply` still writes every available target, including COSMIC theme
   files and GTK/KDE decoration layouts; COSMIC is a writer destination only,
   not an app appearance source. `theming apply` never generates or modifies
-  `CosmicComp/v1/decoration_preference`.
+  `CosmicComp/v1/decoration_preference`. Toolkit/ecosystem targets (GTK2/3/4,
+  Qt5/6, KDE/Konsole, Flatpak, COSMIC, environment.d, Portal) are always
+  generated even without consuming apps; single-application targets remain
+  presence-gated.
 - `awww-session --json` emits `{"image":"...","marker":"..."}`.
 
 ## Components and validators

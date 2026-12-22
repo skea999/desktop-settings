@@ -34,6 +34,12 @@ All notable changes to this project are documented in this file (Keep a Changelo
 
 ### Changed
 
+- Uniform theming now always generates defaults for toolkit/ecosystem targets
+  (GTK2/3/4, Qt5/6 including qt5ct/qt6ct configs, KDE/Konsole, Flatpak,
+  COSMIC, environment.d, Portal) even when the consuming application is absent;
+  single-application targets (Firefox/Thunderbird, VSCodium/Code, terminals,
+  Cava, Electron/Logseq, Galculator, LibreOffice, and OBS Studio) remain
+  presence-gated.
 - App appearance is GTK4-only through `iced-headerbar`: there is no
   Ashell-snapshot app theme fallback and no COSMIC/KDE config reading for app
   appearance or decoration. KDE and GTK3 are no longer read back, COSMIC

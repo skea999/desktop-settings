@@ -421,7 +421,11 @@ Feature keys: `ashell`, `niri`, `greetd`, `regreet`, `veila`, `stasis`,
 ## theming
 
 Uniform theming reads the Ashell config `[appearance]` palette and applies it
-to available desktop targets. Requires `features.theming: true` and Ashell
+to available desktop targets. System/toolkit targets (GTK2/3/4, Qt5/6,
+KDE/Konsole, Flatpak, COSMIC, environment.d, Portal) are always generated even
+when no consuming application is installed; single-application targets stay
+presence-gated (requiring the application/profile to exist). Requires
+`features.theming: true` and Ashell
 availability (`ashell` plus `ashell-validate`). The Ashell config is never
 modified.
 
