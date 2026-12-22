@@ -1210,8 +1210,8 @@ dependencies = [
 
 [[package]]
 name = "iced-headerbar"
-version = "0.1.1"
-source = "git+https://github.com/skea999/iced-headerbar?tag=v0.1.1#992150106f50065f5906541cabcf32a7949905c0"
+version = "0.1.2"
+source = "git+https://github.com/skea999/iced-headerbar?tag=v0.1.2#d54ebe99baf0f7f90238c354416a98148b9d6eb6"
 dependencies = [
  "iced",
  "rustix 1.1.6",

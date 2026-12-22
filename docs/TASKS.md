@@ -554,7 +554,7 @@ Deferred: no new review deferrals; existing open gaps remain listed below.
 ## GTK4-only app appearance and iced-headerbar crate (completed)
 
 - [x] Split reusable `iced-headerbar` crate (published as external GPL-3.0-or-later
-  repository `skea999/iced-headerbar`, pinned at tag `v0.1.1`): `widget`
+  repository `skea999/iced-headerbar`, pinned at tag `v0.1.2`): `widget`
   feature (default) with optional iced dependency for the client-side header
   bar, plus pure GTK4 appearance reader/layout parser usable without iced and
   without GTK/C bindings or unsafe code.

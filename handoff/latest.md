@@ -13,7 +13,7 @@ A complete `dsctl` documentation package lives under `docs/cli/` (overview,
 commands, all item kinds, workflows). Development rule: GUI, CLI, and
 `docs/cli/` must always move together in the same change. The GUI draws its
 own client-side iced header bar via the external `iced-headerbar` crate
-(`github.com/skea999/iced-headerbar`, GPL-3.0-or-later, pinned tag `v0.1.1`)
+(`github.com/skea999/iced-headerbar`, GPL-3.0-or-later, pinned tag `v0.1.2`)
 and reads GTK4 `gtk-4.0/settings.ini` + `gtk-4.0/gtk.css` as its only app
 appearance source, refreshing on startup, theming apply/reload, and window
 focus. COSMIC/KDE remain theming writer destinations only. Review rounds 3-4 hardening fixed

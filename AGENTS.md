@@ -13,7 +13,7 @@ FeralOS awww session. No daemon, no IPC, no background service.
   (each shipping its own validator binary); libraries: `desktop-settings-core`,
   `desktop-settings-model`, and `desktop-settings-i18n`. GUI and CLI are thin
   adapters over `core`; `core` is framework-agnostic.
-- External git dependency `iced-headerbar` (`v0.1.1` tag, repository
+- External git dependency `iced-headerbar` (`v0.1.2` tag, repository
   `https://github.com/skea999/iced-headerbar`, GPL-3.0-or-later) provides the
   reusable client-side header bar and pure GTK4 appearance reader. Its default
   `widget` feature adds the iced widget and optional iced dependency; building
@@ -71,7 +71,7 @@ FeralOS awww session. No daemon, no IPC, no background service.
   `core, cli -> iced-headerbar` (default features off: pure GTK4 reader,
   no iced); `ashell-validate`, `veila-validate`, and `stasis-validate` stand
   alone. `iced-headerbar` is an external git dependency pinned to tag
-  `v0.1.1` in the root manifest and `deny.toml`; it depends on no workspace
+  `v0.1.2` in the root manifest and `deny.toml`; it depends on no workspace
   crate and adds iced only with the default `widget` feature. No cycles.
 - Crate roots live under `src/<crate>/` and hold `Cargo.toml` plus compiled
   source files directly, with no nested `src/`. All tests and fixtures live in
