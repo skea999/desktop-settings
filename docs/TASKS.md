@@ -120,7 +120,7 @@ Veila-derived code only in `veila-validate`, and Stasis-derived code only in
   Validate/Apply/section visibility, packaging, Nix flake, and tests; document
   extracted vs not-extracted validators in `docs/validators.md`.
 
-**Verification:** `sh scripts/verify.sh` passes with nine crates; validators
+**Verification:** `sh scripts/verify.sh` passes with eight crates; validators
 accept their full/FeralOS/upstream fixtures and reject every invalid fixture;
 lossless round-trips are byte-identical outside touched values; `dsctl detect`,
 `dsctl show`, and `dsctl validate` work headless with mandatory validators.
@@ -553,10 +553,11 @@ Deferred: no new review deferrals; existing open gaps remain listed below.
 
 ## GTK4-only app appearance and iced-headerbar crate (completed)
 
-- [x] Split reusable `iced-headerbar` workspace library crate: `widget` feature
-  (default) with optional iced dependency for the client-side header bar, plus
-  pure GTK4 appearance reader/layout parser usable without iced and without
-  GTK/C bindings or unsafe code.
+- [x] Split reusable `iced-headerbar` crate (published as external GPL-3.0-or-later
+  repository `skea999/iced-headerbar`, pinned at tag `v0.1.0`): `widget`
+  feature (default) with optional iced dependency for the client-side header
+  bar, plus pure GTK4 appearance reader/layout parser usable without iced and
+  without GTK/C bindings or unsafe code.
 - [x] Make GTK4 the single app appearance source: read
   `gtk-4.0/settings.ini` `[Settings]` (`gtk-decoration-layout`,
   `gtk-application-prefer-dark-theme`, `gtk-theme-name`, `gtk-font-name`) and

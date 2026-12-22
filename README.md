@@ -76,9 +76,10 @@ still have explicitly deferred coverage documented in `docs/coverage/`.
   touching the pre-existing `CosmicComp/v1/decoration_preference` input. The
   Ashell config is never modified.
 - App appearance and the window header bar use GTK4 as the single source of
-  truth through the reusable workspace crate `iced-headerbar` (`widget`
-  feature, default; optional iced dependency; `--no-default-features` leaves
-  the pure GTK4 appearance reader/layout parser without iced). The GUI reads
+  truth through the external `iced-headerbar` crate (`v0.1.0` git tag;
+  `widget` feature, default; optional iced dependency; `--no-default-features`
+  leaves the pure GTK4 appearance reader/layout parser without iced). The GUI
+  reads
   `${XDG_CONFIG_HOME:-$HOME/.config}/gtk-4.0/settings.ini` `[Settings]`
   (`gtk-decoration-layout`, `gtk-application-prefer-dark-theme`,
   `gtk-theme-name`, `gtk-font-name`) and
@@ -128,12 +129,12 @@ still have explicitly deferred coverage documented in `docs/coverage/`.
 ## Stack
 
 - Rust 2024, MSRV 1.89
-- Cargo workspace: nine crates, five release binaries (`desktop-settings`,
+- Cargo workspace: eight crates, five release binaries (`desktop-settings`,
   `dsctl`, `ashell-validate`, `veila-validate`, `stasis-validate`)
 - iced 0.14 with wgpu and a tiny-skia fallback
-- `iced-headerbar` workspace library for the reusable client-side header bar
-  widget (`widget` feature, default; optional iced dependency) and pure GTK4
-  appearance reader usable without iced
+- External `iced-headerbar` git dependency (`v0.1.0`) for the reusable
+  client-side header bar widget (`widget` feature, default; optional iced
+  dependency) and pure GTK4 appearance reader usable without iced
 - Alpine 3.24 build container (musl 1.2.6-r7 from edge/main)
 - Nix flake and GitHub release tarball
 - GPL-3.0-or-later (the separate `stasis-validate` binary is GPL-3.0-only;

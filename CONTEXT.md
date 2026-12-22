@@ -5,7 +5,8 @@ Use these terms consistently in code, docs, commits, and conversation.
 ## Terms
 
 **Header bar crate**
-`iced-headerbar`: reusable workspace library that provides the client-side
+`iced-headerbar`: external GPL-3.0-or-later crate (GitHub
+`skea999/iced-headerbar`, pinned tag `v0.1.0`) that provides the client-side
 iced header bar widget behind the default `widget` feature (optional iced
 dependency) and a pure GTK4 appearance reader/layout parser usable without
 iced when default features are disabled. It uses plain text readers with no

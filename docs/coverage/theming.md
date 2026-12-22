@@ -142,7 +142,7 @@ optional `gtk.css` palette, theme/font names) in text and JSON (see
 
 The GUI renders its own client-side iced header bar on every window (title,
 draggable area, minimize/maximize/close controls) and always disables
-compositor decorations (`decorations=false`). The reusable workspace crate
+compositor decorations (`decorations=false`). The external crate
 `iced-headerbar` provides the header bar widget behind its `widget` feature
 (default; optional iced dependency) and the pure GTK4 appearance reader/layout
 parser, which works without iced when default features are disabled. These are
@@ -226,16 +226,17 @@ normalization, Lua/RON escaping helpers, comment-preserving `user.js` merge,
 per-target written/skipped/failed reports, GTK4-only minimize toggle read-back,
 read-only Ashell config, and serialization shapes.
 
-`tests/iced-headerbar/layout.rs` covers default/layout parsing, unknown-token
-filtering, cross-side deduplication bounded to three controls, multi-colon
-rejection, and empty/no-recognized-button rejection. `tests/iced-headerbar/gtk4.rs`
-covers the pure GTK4 appearance reader and iced theme conversion:
+`iced-headerbar` crate tests cover button layout parsing (default/layout parsing,
+unknown-token filtering, cross-side deduplication bounded to three controls,
+multi-colon rejection, and empty/no-recognized-button rejection) and the pure
+GTK4 appearance reader and iced theme conversion:
 `gtk-4.0/settings.ini` `[Settings]` section scoping (`gtk-decoration-layout`,
 dark preference, theme/font), malformed multi-colon layout rejection,
 `gtk-4.0/gtk.css` `@define-color` complete palette parsing and present/dark
 Light/Dark selection (dark or missing GTK4 appearance means Dark), CSS
 `color-scheme` override, bounded/no-follow/symlink/directory/FIFO read
-rejection, and custom palette iced theme conversion and fallbacks.
+rejection, and custom palette iced theme conversion and fallbacks. The tests
+live in the external repository (`tests/layout.rs` and `tests/gtk4.rs`).
 
 `tests/desktop-settings-cli/cli.rs` covers status/show JSON fields, GTK4
 appearance inputs, default

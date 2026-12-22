@@ -6,7 +6,8 @@ All notable changes to this project are documented in this file (Keep a Changelo
 
 ### Added
 
-- Reusable `iced-headerbar` workspace library crate: client-side iced header bar
+- External `iced-headerbar` crate (`v0.1.0` git tag in
+  `https://github.com/skea999/iced-headerbar`): client-side iced header bar
   widget behind the default `widget` feature (optional iced dependency) and a
   pure GTK4 appearance reader/layout parser usable without iced when default
   features are disabled, with no GTK/C bindings or unsafe code.

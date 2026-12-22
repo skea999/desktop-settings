@@ -62,14 +62,15 @@ daemon-free GUI that edits both configurations while preserving the files.
 
 - Rust 2024, MSRV 1.89.
 - iced 0.14, wgpu renderer with tiny-skia fallback.
-- Cargo workspace: nine crates and five binaries — `desktop-settings-gui`
+- Cargo workspace: eight crates and five binaries — `desktop-settings-gui`
   (GUI), `desktop-settings-cli` (`dsctl`), `desktop-settings-core`,
   `desktop-settings-model` (hand-written typed models), `desktop-settings-i18n`,
-  library-only `iced-headerbar` (reusable header bar widget and pure GTK4
-  appearance reader), and standalone validators `ashell-validate`,
-  `veila-validate`, and `stasis-validate`. All application code lives under
-  `src/<crate>/`; initial intent was three crates, expanded by ADR 0004 and
-  its amendment.
+  and standalone validators `ashell-validate`, `veila-validate`, and
+  `stasis-validate`. The external GPL-3.0-or-later `iced-headerbar` crate
+  (`skea999/iced-headerbar`, pinned tag `v0.1.0`) supplies the reusable header
+  bar widget and pure GTK4 appearance reader. All application code lives under
+  `src/<crate>/`; initial intent was three crates, expanded by ADR 0004 and its
+  amendment.
 - Alpine 3.24 container build with pinned `niri=25.11-r2` from the base
   repositories and pinned `musl`/`musl-dev`/`musl-utils` `1.2.6-r7`
   CVE-2026-107891 overlay from `@edge-main`; remaining `@edge` tools are
@@ -95,7 +96,7 @@ daemon-free GUI that edits both configurations while preserving the files.
 
 | Decision | Choice |
 |----------|--------|
-| Workspace | Nine crates / five binaries: GUI, CLI, core, model, i18n, iced-headerbar, three standalone validators (ADR 0004) |
+| Workspace | Eight crates / five binaries: GUI, CLI, core, model, i18n, three standalone validators (ADR 0004); external `iced-headerbar` crate pinned to tag `v0.1.0` |
 | Component detection | Feature flag enabled plus component binaries; Ashell, Veila, and Stasis also need their validators; Niri needs `niri` |
 | Ashell schema | Hand-written typed `AshellValues` in the model crate; no ashell upstream code in the GUI |
 | Ashell validation | Standalone `ashell-validate` binary, exit `1` blocks Apply |

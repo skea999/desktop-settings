@@ -261,12 +261,13 @@ predicates, split `scroll-factor` forms, invalid gradient forms) are listed in
   reports every target result, and reads the persisted config (never an
   unapplied draft). Loading, Reload, Ashell Reload, and successful Ashell
   Apply refresh the section from disk.
-- **DS-088** The workspace library crate `iced-headerbar` provides the
-  reusable client-side iced header bar widget behind its `widget` feature
-  (default; optional iced dependency) and a pure GTK4 appearance reader/layout
-  parser usable without iced when default features are disabled. The parser
-  uses plain text readers with no GTK/C bindings or unsafe code. The GUI
-  always draws its own client-side
+- **DS-088** The external `iced-headerbar` crate (`v0.1.0` git tag in
+  `https://github.com/skea999/iced-headerbar`) provides the reusable
+  client-side iced header bar widget behind its `widget` feature (default;
+  optional iced dependency) and a pure GTK4 appearance reader/layout parser
+  usable without iced when default features are disabled. The parser uses
+  plain text readers with no GTK/C bindings or unsafe code. The GUI always
+  draws its own client-side
   iced header bar on every window (title, draggable region,
   minimize/maximize/close controls) with `decorations=false`; it has no
   decoration-preference mode or server/client switch. App appearance and
@@ -469,9 +470,10 @@ predicates, split `scroll-factor` forms, invalid gradient forms) are listed in
 
 ### 7.1 Shape
 
-Cargo workspace with nine crates and five shipped binaries. Split by
+Cargo workspace with eight crates and five shipped binaries. Split by
 responsibility: `core` is framework-agnostic, GUI and CLI are thin adapters,
-and `iced-headerbar` is a reusable header bar/appearance library. See
+and the external `iced-headerbar` crate is a reusable header bar/appearance
+library pinned to tag `v0.1.0`. See
 [ADR 0004](adr/0004-validator-and-model-workspace.md).
 
 | Crate | Kind | Ships | Contains |
@@ -481,7 +483,6 @@ and `iced-headerbar` is a reusable header bar/appearance library. See
 | `desktop-settings-core` | library only | nothing | detection, paths, prefs, system feature config, validation orchestration, backup/atomic/apply pipeline, uniform theming snapshot/targets/writers, XDG application discovery/mimeapps, wallpaper runtime, privileged helper |
 | `desktop-settings-model` | library only | nothing | hand-written typed models + lossless readers/appliers |
 | `desktop-settings-i18n` | library only | nothing | Fluent catalogs + loader |
-| `iced-headerbar` | library only | nothing | reusable iced client-side header bar widget (`widget` feature, default; optional iced dependency) and pure GTK4 appearance reader/palette/layout parser usable without iced; no GTK/C bindings or unsafe code |
 | `ashell-validate` | lib + thin bin `ashell-validate` | validator CLI | ashell-derived schema + validation (PR candidate) |
 | `veila-validate` | lib + thin bin `veila-validate` | validator CLI | Veila-derived schema, layering, color/enum/idle validation |
 | `stasis-validate` | lib + thin bin `stasis-validate` | validator CLI | Stasis-derived RUNE schema/parser (GPL-3.0-only crate) |
@@ -494,7 +495,7 @@ cli -> core -> model
 gui, cli -> i18n
 gui -> iced-headerbar (default `widget` feature)
 core, cli -> iced-headerbar (default features off: pure GTK4 reader, no iced)
-iced-headerbar: standalone; optional iced only under the `widget` feature
+iced-headerbar: external git dependency (`v0.1.0`); optional iced only under the `widget` feature
 ashell-validate, veila-validate, stasis-validate: standalone, depend on nothing of ours
 ```
 
@@ -562,13 +563,6 @@ src/
 │   ├── Cargo.toml
 │   ├── lib.rs
 │   └── locales/{en-US,it-IT}/desktop-settings.ftl
-├── iced-headerbar/              # reusable header bar + pure GTK4 appearance reader
-│   ├── Cargo.toml
-│   ├── lib.rs                   # feature-gated exports (`widget` adds iced header/theme)
-│   ├── layout.rs                # WindowButton/WindowButtonLayout parser
-│   ├── gtk4.rs                  # bounded GTK4 settings.ini/gtk.css reader
-│   ├── header.rs                # iced HeaderBar widget (`widget` feature)
-│   └── theme.rs                 # iced theme conversion + header styles (`widget` feature)
 ├── ashell-validate/             # validator crate (ashell-derived code lives here only)
 │   ├── Cargo.toml
 │   ├── lib.rs                   # exposes parse_and_validate + report types
@@ -660,9 +654,6 @@ tests/
 │   ├── validate.rs         # subprocess orchestration with fake binaries
 │   ├── wallpaper.rs        # wallpaper runtime tests
 │   └── fixtures/           # Ashell appearance fixtures + fake-bin scripts
-├── iced-headerbar/
-│   ├── layout.rs           # button layout parser tests (crate: iced-headerbar)
-│   └── gtk4.rs             # GTK4 appearance, bounded reads, iced theme tests
 ├── desktop-settings-cli/
 │   ├── cli.rs              # dsctl commands (crate: desktop-settings-cli)
 │   └── fixtures/fake-bin/  # fake component/validator executables
@@ -732,18 +723,20 @@ Each crate declares its tests with `[[test]] name = "..." path =
 
 - GUI: `iced` 0.14, `clap`, `env_logger`, `serde_json`, `toml`; depends on
   `desktop-settings-core`, `desktop-settings-model`,
-  `desktop-settings-i18n`, and `iced-headerbar`.
+  `desktop-settings-i18n`, and `iced-headerbar` (`widget` feature).
 - CLI: `clap`, `serde`, `serde_ignored`, `serde_json`, `toml`, `toml_edit`;
-  depends on `desktop-settings-core`, `desktop-settings-model`, and
-  `desktop-settings-i18n`.
+  depends on `desktop-settings-core`, `desktop-settings-model`,
+  `desktop-settings-i18n`, and `iced-headerbar` (default features off).
 - Core: `libc`, `rustix`, `serde`, `serde_json`, `thiserror`, `toml`,
-  `toml_edit`, `yaml-rust2`; depends on `desktop-settings-model`.
+  `toml_edit`, `yaml-rust2`; depends on `desktop-settings-model` and
+  `iced-headerbar` (default features off).
 - Model: `kdl` (`=6.5.0` with `v1-fallback`), `serde`, `thiserror`, `toml`,
   `toml_edit` (`serde`), `yaml-rust2`.
 - i18n: `fluent-bundle`, `thiserror`, `unic-langid`.
-- `iced-headerbar`: `rustix`; optional `iced` 0.14 behind the default `widget`
-  feature (`--no-default-features` omits iced); the pure GTK4 appearance
-  reader/layout parser has no GTK/C bindings or unsafe code.
+- `iced-headerbar` (external git dependency, tag `v0.1.0`): `rustix`; optional
+  `iced` 0.14 behind the default `widget` feature (`--no-default-features`
+  omits iced); the pure GTK4 appearance reader/layout parser has no GTK/C
+  bindings or unsafe code.
 - `ashell-validate`: `hex_color`, `regex`, `serde`, `serde_ignored`,
   `serde_json`, `toml`.
 - `veila-validate`: `libc`, `serde`, `serde_json`, `toml`.

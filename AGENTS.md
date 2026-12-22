@@ -7,16 +7,18 @@ FeralOS awww session. No daemon, no IPC, no background service.
 ## Stack
 
 - Rust 2024, MSRV 1.89.
-- Cargo workspace, nine crates, five binaries:
+- Cargo workspace, eight crates, five binaries:
   `desktop-settings-gui` (bin `desktop-settings`), `desktop-settings-cli`
   (bin `dsctl`), `ashell-validate`, `veila-validate`, and `stasis-validate`
   (each shipping its own validator binary); libraries: `desktop-settings-core`,
-  `desktop-settings-model`, `desktop-settings-i18n`, and `iced-headerbar`. GUI
-  and CLI are thin adapters over `core`; `core` is framework-agnostic.
-  `iced-headerbar` is a reusable client-side header bar crate: its default
-  `widget` feature adds the iced widget and optional iced dependency, while
-  building without default features leaves the pure GTK4 appearance
-  reader/layout parser working without iced.
+  `desktop-settings-model`, and `desktop-settings-i18n`. GUI and CLI are thin
+  adapters over `core`; `core` is framework-agnostic.
+- External git dependency `iced-headerbar` (`v0.1.0` tag, repository
+  `https://github.com/skea999/iced-headerbar`, GPL-3.0-or-later) provides the
+  reusable client-side header bar and pure GTK4 appearance reader. Its default
+  `widget` feature adds the iced widget and optional iced dependency; building
+  without default features leaves the pure GTK4 appearance reader/layout parser
+  working without iced.
 - iced 0.14, multi-window, wgpu renderer with tiny-skia fallback.
 - Alpine 3.24 container build.
 - Nix flake and GitHub release tarball.
@@ -41,9 +43,9 @@ FeralOS awww session. No daemon, no IPC, no background service.
   client-side iced header bar (`decorations=false`).
   COSMIC remains a theming writer destination; the app does not read
   COSMIC/KDE config for its own appearance, KDE/GTK3 are no longer read back,
-  and `baseline_show_minimize` is GTK4-only. `iced-headerbar` uses pure text
-  readers with no GTK/C bindings or unsafe code: GTK4 is the single source and
-  the widget crate is reusable.
+  and `baseline_show_minimize` is GTK4-only. The external `iced-headerbar`
+  crate uses pure text readers with no GTK/C bindings or unsafe code: GTK4 is
+  the single source and the widget crate is reusable.
 - Ashell: full pinned tag `0.12.1` config UI driven by the hand-written
   `AshellValues` model. Validation runs the standalone `ashell-validate`
   binary as a subprocess.
@@ -68,8 +70,9 @@ FeralOS awww session. No daemon, no IPC, no background service.
   `gui, cli -> i18n`; `gui -> iced-headerbar` (default `widget` feature);
   `core, cli -> iced-headerbar` (default features off: pure GTK4 reader,
   no iced); `ashell-validate`, `veila-validate`, and `stasis-validate` stand
-  alone. `iced-headerbar` depends on no workspace crate and adds iced only
-  with the default `widget` feature. No cycles.
+  alone. `iced-headerbar` is an external git dependency pinned to tag
+  `v0.1.0` in the root manifest and `deny.toml`; it depends on no workspace
+  crate and adds iced only with the default `widget` feature. No cycles.
 - Crate roots live under `src/<crate>/` and hold `Cargo.toml` plus compiled
   source files directly, with no nested `src/`. All tests and fixtures live in
   the workspace `tests/` tree, wired per crate with explicit `[[test]]`
