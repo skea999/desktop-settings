@@ -18,7 +18,6 @@ use crate::fs::guard;
 use crate::paths::{ConfigPaths, PathError, PathOverrides};
 use color::{mix, normalize_hex, sane_label};
 
-mod appearance;
 mod apply;
 mod apps;
 mod ashell;
@@ -26,12 +25,6 @@ mod color;
 mod cosmic;
 mod libreoffice;
 mod write;
-
-pub use appearance::{
-    CosmicTheme, DecorationPreference, SystemAppearance, WindowButton, WindowButtonLayout,
-    read_cosmic_theme, read_decoration_preference, read_system_appearance,
-    read_window_button_layout,
-};
 
 /// Stable source name for the Ashell palette.
 pub const SOURCE_NAME: &str = "ashell";
@@ -175,7 +168,7 @@ pub struct ThemingStatus {
     /// Per-target availability for the target user's home.
     pub targets: Vec<TargetStatus>,
     /// Whether the three-button baseline currently includes minimize
-    /// (initialized from the written settings.ini; GUI checkbox source).
+    /// (initialized from GTK4 `gtk-decoration-layout`; GUI checkbox source).
     #[serde(default = "default_show_minimize")]
     pub show_minimize: bool,
 }
@@ -947,12 +940,13 @@ fn read_ashell_source(ashell_config: &Path) -> Result<String, ThemingError> {
     })
 }
 
-/// Current state of the minimize toggle: read back from the written
-/// settings.ini or KDE kdeglobals (our source of truth) using the same
-/// GTK3-then-GTK4-then-KDE reader and token parser as the appearance layer;
-/// absent layout = trio on.
+/// Current state of the minimize toggle: read back from GTK4 settings.ini
+/// (`gtk-decoration-layout`) so the app uses the same GTK4-only appearance
+/// source as its header bar; absent or invalid layout = trio on.
 fn baseline_show_minimize(roots: &ThemeRoots) -> bool {
-    read_window_button_layout(&roots.config_home).contains(WindowButton::Minimize)
+    iced_headerbar::read_gtk4_appearance(&roots.config_home)
+        .buttons
+        .contains(iced_headerbar::WindowButton::Minimize)
 }
 
 fn system_exists(path: &str) -> bool {

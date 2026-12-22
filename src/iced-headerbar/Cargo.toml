@@ -1,0 +1,34 @@
+[package]
+name = "iced-headerbar"
+description = "Reusable client-side iced header bar and GTK4 appearance reader"
+keywords = [ "wayland", "gtk4", "headerbar", "iced" ]
+categories = [ "gui" ]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[lib]
+name = "iced_headerbar"
+path = "lib.rs"
+
+[[test]]
+name = "layout"
+path = "../../tests/iced-headerbar/layout.rs"
+
+[[test]]
+name = "gtk4"
+path = "../../tests/iced-headerbar/gtk4.rs"
+
+[features]
+default = [ "widget" ]
+widget = [ "dep:iced" ]
+
+[dependencies]
+iced = { workspace = true, optional = true }
+rustix.workspace = true
+
+[lints]
+workspace = true

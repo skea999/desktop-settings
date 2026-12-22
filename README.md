@@ -8,8 +8,9 @@ directly. No daemon, no IPC, no background service.
 **Status:** alpha; v0.67.0 released. The Ashell editor, Niri managed subset,
 greetd, ReGreet, Veila, Stasis, and Raffi config-subset editors, the
 Applications editor, the FeralOS awww wallpaper session, uniform theming from
-the Ashell palette (GUI + CLI), global GUI theme, validation/apply pipeline,
-CLI, i18n, packaging, and release automation are implemented. Niri and Raffi
+the Ashell palette (GUI + CLI), GTK4-only app appearance and header bar
+(`iced-headerbar`), validation/apply pipeline, CLI, i18n, packaging, and
+release automation are implemented. Niri and Raffi
 still have explicitly deferred coverage documented in `docs/coverage/`.
 
 ## Features
@@ -69,20 +70,30 @@ still have explicitly deferred coverage documented in `docs/coverage/`.
   LibreOffice color schemes are written into a marker-owned XML block in native
   and Flatpak `registrymodifications.xcu` files, preserving foreign XML and
   comments. The GUI Theming section (gated by `features.theming`, default true)
-  shows swatches/palette/fonts/targets, gates Apply behind confirmation, runs
-  writes off the UI thread, and themes the whole GUI with the Ashell palette
-  (falling back to `Theme::Dark`). The GUI draws its own client-side iced
-  header bar and reads COSMIC's generated theme files plus the pre-existing
-  `CosmicComp/v1/decoration_preference` input and standard GTK
-  `gtk-decoration-layout` (`[Settings]` in `gtk-3.0` then `gtk-4.0`
-  `settings.ini`, falling back to KDE `kdeglobals` `[WM]`
-  `ButtonsOnLeft`/`ButtonsOnRight`) so theme and window-button layout follow
-  standard settings; upstream COSMIC's decoration preference defaults to
-  `ServerSide`, while missing or invalid app input falls back to `ClientSide`
-  so the client bar still draws on compositors without server decorations.
-  `theming apply` generates only `CosmicTheme.{Dark,Light}/v2/*`
-  and `CosmicTheme.Mode/v1/*`, not `decoration_preference`. The Ashell config
-  is never modified. See `docs/coverage/theming.md`.
+  shows swatches/palette/fonts/targets, gates Apply behind confirmation, and
+  runs writes off the UI thread. `theming apply` writes COSMIC's
+  `CosmicTheme.{Dark,Light}/v2/*` and `CosmicTheme.Mode/v1/*` files without
+  touching the pre-existing `CosmicComp/v1/decoration_preference` input. The
+  Ashell config is never modified.
+- App appearance and the window header bar use GTK4 as the single source of
+  truth through the reusable workspace crate `iced-headerbar` (`widget`
+  feature, default; optional iced dependency; `--no-default-features` leaves
+  the pure GTK4 appearance reader/layout parser without iced). The GUI reads
+  `${XDG_CONFIG_HOME:-$HOME/.config}/gtk-4.0/settings.ini` `[Settings]`
+  (`gtk-decoration-layout`, `gtk-application-prefer-dark-theme`,
+  `gtk-theme-name`, `gtk-font-name`) and
+  `${XDG_CONFIG_HOME:-$HOME/.config}/gtk-4.0/gtk.css` `@define-color` palette
+  variables (`headerbar_*`, `window_*`, `theme_*`, `accent_bg_color`,
+  `theme_selected_bg_color`, `success_color`, `warning_color`,
+  `destructive_bg_color`, `error_bg_color`). It uses the `gtk.css` custom
+  palette when complete, else Light when GTK4 appearance is present and not
+  dark, and Dark when dark or missing. The GUI always draws its client-side
+  iced header bar with `decorations=false`. There is no Ashell-snapshot app
+  theme fallback and no COSMIC/KDE config read for app appearance or
+  decoration; COSMIC remains a theming writer destination only, KDE/GTK3 are
+  no longer read back, and `show_minimize` is GTK4-only. Pure text readers add
+  no GTK/C bindings or unsafe code, and the widget crate is reusable. See
+  `docs/coverage/theming.md`.
 - Sections are hidden when their required binaries are absent: `ashell` plus
   `ashell-validate`, `veila` plus `veila-validate`, `stasis` plus
   `stasis-validate`, `niri`, `greetd`, `regreet`, `raffi`, or `awww` (FeralOS
@@ -107,18 +118,22 @@ still have explicitly deferred coverage documented in `docs/coverage/`.
   `awww-session --image`, `settings show|set`, config-gated legacy `awww`, and
   `theming status|show|apply` commands; every GUI capability has a CLI
   equivalent. `--settings-config PATH` overrides the system feature file
-  globally. `dsctl theming status|show` reports the `system_appearance` inputs
-  used by the GUI header bar (decoration preference, header-bar visibility,
-  button layout, and COSMIC palette); `dsctl theming apply` prints per-target
-  results and exits `1` on target failures or `2` on palette/parse/config
-  errors.
+  globally. `dsctl theming status|show` reports the read-only GTK4 appearance
+  inputs used by the GUI header bar (see `docs/cli/`); `dsctl theming apply`
+  prints per-target results and exits `1` on target failures or `2` on
+  palette/parse/config errors.
 - Complete `dsctl` reference, item-kind tables, and workflow examples:
   [`docs/cli/README.md`](docs/cli/README.md).
 
 ## Stack
 
 - Rust 2024, MSRV 1.89
+- Cargo workspace: nine crates, five release binaries (`desktop-settings`,
+  `dsctl`, `ashell-validate`, `veila-validate`, `stasis-validate`)
 - iced 0.14 with wgpu and a tiny-skia fallback
+- `iced-headerbar` workspace library for the reusable client-side header bar
+  widget (`widget` feature, default; optional iced dependency) and pure GTK4
+  appearance reader usable without iced
 - Alpine 3.24 build container (musl 1.2.6-r7 from edge/main)
 - Nix flake and GitHub release tarball
 - GPL-3.0-or-later (the separate `stasis-validate` binary is GPL-3.0-only;

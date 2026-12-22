@@ -568,6 +568,7 @@ dependencies = [
  "desktop-settings-core",
  "desktop-settings-i18n",
  "desktop-settings-model",
+ "iced-headerbar",
  "serde",
  "serde_ignored",
  "serde_json",
@@ -580,6 +581,7 @@ name = "desktop-settings-core"
 version = "0.67.0"
 dependencies = [
  "desktop-settings-model",
+ "iced-headerbar",
  "libc",
  "rustix 1.1.6",
  "serde",
@@ -600,6 +602,7 @@ dependencies = [
  "desktop-settings-model",
  "env_logger",
  "iced",
+ "iced-headerbar",
  "serde_json",
  "toml",
 ]
@@ -1203,6 +1206,14 @@ dependencies = [
  "iced_widget",
  "iced_winit",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "iced-headerbar"
+version = "0.67.0"
+dependencies = [
+ "iced",
+ "rustix 1.1.6",
 ]
 
 [[package]]

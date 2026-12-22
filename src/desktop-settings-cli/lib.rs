@@ -17,10 +17,7 @@ use desktop_settings_core::prefs::Preferences;
 use desktop_settings_core::privilege::{self, PrivilegedComponent};
 use desktop_settings_core::subprocess::{self, Limits};
 use desktop_settings_core::system_config::{self, Feature, SYSTEM_CONFIG_PATH};
-use desktop_settings_core::theming::{
-    self, ApplyOutcome, DecorationPreference, SystemAppearance, ThemeApplyReport, ThemingStatus,
-    WindowButton,
-};
+use desktop_settings_core::theming::{self, ApplyOutcome, ThemeApplyReport, ThemingStatus};
 use desktop_settings_core::validate::{
     self, ASHELL_SCHEMA_VERSION, NIRI_TARGET_VERSION, STASIS_SCHEMA_VERSION, VEILA_SCHEMA_VERSION,
     ValidationReport,
@@ -45,6 +42,7 @@ use desktop_settings_model::veila::{
     VeilaConfig, VeilaValues, Visuals, WeatherIconVisual, WeatherLocationVisual,
     WeatherTemperatureVisual, WeatherVisual,
 };
+use iced_headerbar::{Gtk4Appearance, WindowButton};
 use toml_edit::{DocumentMut, InlineTable, Item, Table, TableLike, Value};
 
 const NIRI_VERSION_TIMEOUT: Duration = Duration::from_secs(2);
@@ -452,7 +450,8 @@ pub enum ThemingCommand {
         /// Emit JSON.
         #[arg(long)]
         json: bool,
-        /// Include the minimize button in the GTK/KDE decoration layout.
+        /// Include the minimize button in the written GTK and KDE decoration
+        /// layouts (the app's readback uses GTK4).
         #[arg(
             long,
             value_name = "BOOL",
@@ -913,17 +912,10 @@ fn theming_overrides(config: Option<&Path>) -> PathOverrides {
     }
 }
 
-fn current_system_appearance() -> Result<SystemAppearance, CliError> {
+fn current_system_appearance() -> Result<Gtk4Appearance, CliError> {
     let home = theming::user_home().map_err(failure)?;
     let roots = theming::ThemeRoots::from_env(&home).map_err(failure)?;
-    Ok(theming::read_system_appearance(&roots.config_home))
-}
-
-fn decoration_preference_name(preference: DecorationPreference) -> &'static str {
-    match preference {
-        DecorationPreference::ClientSide => "client_side",
-        DecorationPreference::ServerSide => "server_side",
-    }
+    Ok(iced_headerbar::read_gtk4_appearance(&roots.config_home))
 }
 
 fn window_button_name(button: WindowButton) -> &'static str {
@@ -938,40 +930,35 @@ fn button_names(buttons: &[WindowButton]) -> Vec<&'static str> {
     buttons.iter().copied().map(window_button_name).collect()
 }
 
-fn system_appearance_json(appearance: &SystemAppearance) -> serde_json::Value {
-    let cosmic_theme = match &appearance.cosmic {
-        Some(theme) => serde_json::json!({
-            "available": true,
-            "palette": {
-                "dark": theme.dark,
-                "background": theme.background,
-                "foreground": theme.foreground,
-                "primary": theme.primary,
-                "success": theme.success,
-                "warning": theme.warning,
-                "error": theme.error,
-                "corner_radius": theme.corner_radius,
-            },
+fn system_appearance_json(appearance: &Gtk4Appearance) -> serde_json::Value {
+    let colors = match &appearance.colors {
+        Some(colors) => serde_json::json!({
+            "background": colors.background,
+            "foreground": colors.foreground,
+            "primary": colors.primary,
+            "success": colors.success,
+            "warning": colors.warning,
+            "error": colors.error,
         }),
-        None => serde_json::json!({
-            "available": false,
-            "palette": serde_json::Value::Null,
-        }),
+        None => serde_json::Value::Null,
     };
     serde_json::json!({
-        "decoration_preference": decoration_preference_name(appearance.decoration),
-        "header_bar_visible": appearance.decoration == DecorationPreference::ClientSide,
+        "source": "gtk4",
+        "present": appearance.present,
+        "dark": appearance.dark,
         "button_layout": {
             "left": button_names(&appearance.buttons.left),
             "right": button_names(&appearance.buttons.right),
         },
-        "cosmic_theme": cosmic_theme,
+        "colors": colors,
+        "theme_name": appearance.theme_name,
+        "font_name": appearance.font_name,
     })
 }
 
 fn insert_system_appearance(
     object: &mut serde_json::Map<String, serde_json::Value>,
-    appearance: &SystemAppearance,
+    appearance: &Gtk4Appearance,
 ) {
     object.insert(
         "system_appearance".to_owned(),
@@ -979,15 +966,10 @@ fn insert_system_appearance(
     );
 }
 
-fn print_system_appearance(appearance: &SystemAppearance) {
-    println!(
-        "decoration_preference: {}",
-        decoration_preference_name(appearance.decoration)
-    );
-    println!(
-        "header_bar_visible: {}",
-        appearance.decoration == DecorationPreference::ClientSide
-    );
+fn print_system_appearance(appearance: &Gtk4Appearance) {
+    println!("source: gtk4");
+    println!("present: {}", appearance.present);
+    println!("dark: {}", appearance.dark);
     println!(
         "button_layout_left: {}",
         button_names(&appearance.buttons.left).join(", ")
@@ -996,21 +978,24 @@ fn print_system_appearance(appearance: &SystemAppearance) {
         "button_layout_right: {}",
         button_names(&appearance.buttons.right).join(", ")
     );
-    match &appearance.cosmic {
-        Some(theme) => {
-            println!("cosmic_theme: available");
-            println!("cosmic_dark: {}", theme.dark);
-            println!("cosmic_background: {}", theme.background);
-            println!("cosmic_foreground: {}", theme.foreground);
-            println!("cosmic_primary: {}", theme.primary);
-            println!("cosmic_success: {}", theme.success);
-            println!("cosmic_warning: {}", theme.warning);
-            println!("cosmic_error: {}", theme.error);
-            if let Some(radius) = theme.corner_radius {
-                println!("cosmic_corner_radius: {radius}");
-            }
+    println!(
+        "theme_name: {}",
+        appearance.theme_name.as_deref().unwrap_or("none")
+    );
+    println!(
+        "font_name: {}",
+        appearance.font_name.as_deref().unwrap_or("none")
+    );
+    match &appearance.colors {
+        Some(colors) => {
+            println!("background: {}", colors.background);
+            println!("foreground: {}", colors.foreground);
+            println!("primary: {}", colors.primary);
+            println!("success: {}", colors.success);
+            println!("warning: {}", colors.warning);
+            println!("error: {}", colors.error);
         }
-        None => println!("cosmic_theme: unavailable"),
+        None => println!("colors: unavailable"),
     }
 }
 

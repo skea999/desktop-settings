@@ -5,9 +5,7 @@ use std::time::{Duration, Instant};
 
 use desktop_settings_core::detect::{Component, Detection};
 use desktop_settings_core::system_config::{Feature, SystemConfig};
-use desktop_settings_core::theming::{
-    CosmicTheme, DecorationPreference, SystemAppearance, ThemingStatus, WindowButton,
-};
+use desktop_settings_core::theming::ThemingStatus;
 use desktop_settings_gui::app::{
     AshellField, ButtonField, ConfirmKind, CustomModuleField, GreetdField, NiriAnimationField,
     NiriAnimationKind, NiriEnvField, NiriField, NiriLayerRuleField, NiriLayoutField,
@@ -27,6 +25,7 @@ use desktop_settings_model::raffi::RaffiConfig;
 use desktop_settings_model::regreet::RegreetConfig;
 use desktop_settings_model::stasis::StasisConfig;
 use desktop_settings_model::veila::{Color, VeilaConfig, VeilaValues};
+use iced_headerbar::{Gtk4Appearance, WindowButton, read_gtk4_appearance};
 
 fn args() -> Args {
     Args {
@@ -8025,14 +8024,11 @@ fn theming_snapshot_palette_and_global_theme() {
     assert!(app.theming_show_minimize());
 
     let theme = app.current_theme();
-    assert!(matches!(theme, iced::Theme::Custom(_)));
-    let palette = theme.palette();
-    assert_eq!(palette.background, iced::Color::from_rgb8(0x10, 0x10, 0x10));
-    assert_eq!(palette.text, iced::Color::from_rgb8(0xf0, 0xf0, 0xf0));
-    assert_eq!(palette.primary, iced::Color::from_rgb8(0x11, 0x22, 0x33));
-    assert_eq!(palette.success, iced::Color::from_rgb8(0x22, 0x33, 0x44));
-    assert_eq!(palette.warning, iced::Color::from_rgb8(0x33, 0x44, 0x55));
-    assert_eq!(palette.danger, iced::Color::from_rgb8(0x44, 0x55, 0x66));
+    assert_eq!(
+        theme,
+        iced::Theme::Dark,
+        "app chrome follows GTK4 only, not the Ashell snapshot"
+    );
     app.render_content_for_test();
 }
 
@@ -8043,7 +8039,7 @@ fn theming_apply_requires_confirmation_and_writes_after_confirm() {
     let (mut app, home, config) = theming_app("confirm", THEMING_SOURCE);
     let before = std::fs::read(&config).expect("read config before");
     let _ = app.update(Message::OpenTheming);
-    let settings_ini = home.join(".config/gtk-3.0/settings.ini");
+    let settings_ini = home.join(".config/gtk-4.0/settings.ini");
     assert!(!settings_ini.exists());
 
     let _ = app.update(Message::ApplyTheming);
@@ -8061,19 +8057,24 @@ fn theming_apply_requires_confirmation_and_writes_after_confirm() {
     assert!(!app.theming_pending());
     assert!(settings_ini.is_file(), "confirm must run the writer");
     let report = app.theming_report().expect("apply report");
-    let gtk3 = report
+    let gtk4 = report
         .results
         .iter()
-        .find(|result| result.target == ThemingTarget::Gtk3)
-        .expect("gtk3 result");
-    assert_eq!(gtk3.outcome, ApplyOutcome::Written);
+        .find(|result| result.target == ThemingTarget::Gtk4)
+        .expect("gtk4 result");
+    assert_eq!(gtk4.outcome, ApplyOutcome::Written);
     assert!(app.theming_notice().is_some());
     assert!(app.theming_error().is_none());
     assert_eq!(std::fs::read(&config).expect("read config after"), before);
     assert!(
         std::fs::read_to_string(&settings_ini)
-            .expect("read gtk3 settings")
+            .expect("read gtk4 settings")
             .contains("gtk-decoration-layout=:minimize,maximize,close")
+    );
+    assert_eq!(
+        app.current_theme().palette().primary,
+        iced::Color::from_rgb8(0x11, 0x22, 0x33),
+        "post-apply refresh must load the generated GTK4 palette"
     );
     app.render_content_for_test();
 }
@@ -8087,8 +8088,8 @@ fn theming_show_minimize_toggle_reaches_gtk_layout() {
     assert!(!app.theming_show_minimize());
     let confirm = confirm_window(&mut app, ConfirmKind::ApplyTheming);
     let _ = app.update(Message::Confirm(confirm));
-    let settings_ini = home.join(".config/gtk-3.0/settings.ini");
-    let text = std::fs::read_to_string(&settings_ini).expect("read gtk3 settings off");
+    let settings_ini = home.join(".config/gtk-4.0/settings.ini");
+    let text = std::fs::read_to_string(&settings_ini).expect("read gtk4 settings off");
     assert!(
         text.contains("gtk-decoration-layout=:maximize,close"),
         "{text}"
@@ -8099,16 +8100,24 @@ fn theming_show_minimize_toggle_reaches_gtk_layout() {
         app.theming_status()
             .is_some_and(|status| !status.show_minimize)
     );
+    assert!(
+        !app.header_button_layout_for_test()
+            .contains(WindowButton::Minimize)
+    );
 
     let _ = app.update(Message::ThemingShowMinimize(true));
     let confirm = confirm_window(&mut app, ConfirmKind::ApplyTheming);
     let _ = app.update(Message::Confirm(confirm));
     assert!(
         std::fs::read_to_string(&settings_ini)
-            .expect("read gtk3 settings on")
+            .expect("read gtk4 settings on")
             .contains("gtk-decoration-layout=:minimize,maximize,close")
     );
     assert!(app.theming_show_minimize());
+    assert!(
+        app.header_button_layout_for_test()
+            .contains(WindowButton::Minimize)
+    );
 }
 
 #[test]
@@ -8133,7 +8142,7 @@ fn theming_apply_errors_and_target_failure_report() {
         app.theming_error()
             .is_some_and(|error| error.contains("hex"))
     );
-    assert!(!home.join(".config/gtk-3.0/settings.ini").exists());
+    assert!(!home.join(".config/gtk-4.0/settings.ini").exists());
 
     let (mut app, home, _config) = theming_app("target-failure", THEMING_SOURCE);
     let vscodium = home.join(".config/VSCodium/User/settings.json");
@@ -8155,7 +8164,7 @@ fn theming_apply_errors_and_target_failure_report() {
     );
     assert!(app.theming_notice().is_none());
     assert!(matches!(app.current_theme(), iced::Theme::Custom(_)));
-    assert!(home.join(".config/gtk-3.0/settings.ini").is_file());
+    assert!(home.join(".config/gtk-4.0/settings.ini").is_file());
     app.render_content_for_test();
 }
 
@@ -8164,8 +8173,9 @@ fn theming_theme_updates_on_reload_and_applied_ashell_only() {
     let (mut app, _home, config) = theming_app("reload-theme", THEMING_SOURCE);
     let _ = app.update(Message::OpenTheming);
     assert_eq!(
-        app.current_theme().palette().primary,
-        iced::Color::from_rgb8(0x11, 0x22, 0x33)
+        app.current_theme(),
+        iced::Theme::Dark,
+        "app chrome stays on GTK4 default until theming writes gtk.css"
     );
 
     let changed = br##"[appearance]
@@ -8178,8 +8188,9 @@ primary_color = "#aa0000"
         "#aa0000"
     );
     assert_eq!(
-        app.current_theme().palette().primary,
-        iced::Color::from_rgb8(0xaa, 0x00, 0x00)
+        app.current_theme(),
+        iced::Theme::Dark,
+        "reloading Ashell config must not change the app theme without theming apply"
     );
 
     let _ = app.update(Message::SelectComponent(Component::Ashell));
@@ -8190,16 +8201,13 @@ primary_color = "#00ff00"
 "##
         .to_vec(),
     );
+    let _ = app.update(Message::OpenTheming);
+    let confirm = confirm_window(&mut app, ConfirmKind::ApplyTheming);
+    let _ = app.update(Message::Confirm(confirm));
     assert_eq!(
         app.current_theme().palette().primary,
         iced::Color::from_rgb8(0xaa, 0x00, 0x00),
-        "draft must not change the theme before Apply"
-    );
-    let _ = app.update(Message::ReloadTheming);
-    assert_eq!(
-        app.current_theme().palette().primary,
-        iced::Color::from_rgb8(0xaa, 0x00, 0x00),
-        "ReloadTheming must read disk, not the draft"
+        "theming apply must derive GTK4 chrome from persisted Ashell config, not the draft"
     );
 
     let _ = app.update(Message::Apply(Component::Ashell));
@@ -8210,7 +8218,16 @@ primary_color = "#00ff00"
     );
     assert_eq!(
         app.current_theme().palette().primary,
-        iced::Color::from_rgb8(0x00, 0xff, 0x00)
+        iced::Color::from_rgb8(0xaa, 0x00, 0x00),
+        "applying Ashell config alone must not rewrite GTK4 files"
+    );
+
+    let confirm = confirm_window(&mut app, ConfirmKind::ApplyTheming);
+    let _ = app.update(Message::Confirm(confirm));
+    assert_eq!(
+        app.current_theme().palette().primary,
+        iced::Color::from_rgb8(0x00, 0xff, 0x00),
+        "theming apply must write the applied Ashell palette into GTK4"
     );
 
     std::fs::write(
@@ -8223,14 +8240,18 @@ primary_color = "#123456"
     let _ = app.update(Message::Reload(Component::Ashell));
     assert_eq!(
         app.current_theme().palette().primary,
-        iced::Color::from_rgb8(0x12, 0x34, 0x56)
+        iced::Color::from_rgb8(0x00, 0xff, 0x00),
+        "reloading Ashell without theming apply must keep the GTK4-derived theme"
     );
 
     std::fs::remove_file(&config).expect("remove config");
     let _ = app.update(Message::ReloadTheming);
     assert!(app.theming_snapshot().is_none());
     assert!(app.theming_status().is_some_and(|status| !status.available));
-    assert_eq!(app.current_theme(), iced::Theme::Dark);
+    assert!(
+        matches!(app.current_theme(), iced::Theme::Custom(_)),
+        "GTK4 palette persists after the Ashell config is removed"
+    );
 }
 
 #[test]
@@ -8247,7 +8268,7 @@ primary_color = "#ff0000"
     let _ = app.update(Message::OpenTheming);
     let confirm = confirm_window(&mut app, ConfirmKind::ApplyTheming);
     let _ = app.update(Message::Confirm(confirm));
-    let css = std::fs::read_to_string(home.join(".config/gtk-3.0/gtk.css")).expect("read gtk css");
+    let css = std::fs::read_to_string(home.join(".config/gtk-4.0/gtk.css")).expect("read gtk css");
     assert!(css.contains("#112233"), "persisted color missing:\n{css}");
     assert!(!css.contains("#ff0000"), "draft color leaked:\n{css}");
     assert_eq!(
@@ -8285,7 +8306,7 @@ fn theming_deferred_apply_runs_only_when_driven() {
     let _ = app.update(Message::Confirm(confirm));
     assert!(app.theming_pending());
     assert!(app.has_pending_work());
-    let settings_ini = home.join(".config/gtk-3.0/settings.ini");
+    let settings_ini = home.join(".config/gtk-4.0/settings.ini");
     assert!(!settings_ini.exists());
 
     let _ = app.update(Message::ThemingApplyFinished {
@@ -9103,7 +9124,7 @@ fn theming_and_ashell_apply_do_not_overlap() {
     let confirm = confirm_window(&mut app, ConfirmKind::ApplyTheming);
     let _ = app.update(Message::Confirm(confirm));
     assert!(!app.theming_pending());
-    assert!(!home.join(".config/gtk-3.0/settings.ini").exists());
+    assert!(!home.join(".config/gtk-4.0/settings.ini").exists());
     assert_eq!(std::fs::read(&config).unwrap(), THEMING_SOURCE);
 
     let home = temp_root("ashell-theming-race");
@@ -9135,7 +9156,7 @@ fn theming_and_ashell_apply_do_not_overlap() {
         assert!(steps < 10, "unexpected extra operations: {steps}");
     }
     assert_eq!(std::fs::read(&config).unwrap(), THEMING_SOURCE);
-    assert!(home.join(".config/gtk-3.0/settings.ini").is_file());
+    assert!(home.join(".config/gtk-4.0/settings.ini").is_file());
 }
 
 #[test]
@@ -10624,7 +10645,7 @@ fn disabled_theming_feature_rejects_stale_confirmation_without_worker() {
     );
     assert!(!app.theming_pending());
     assert!(!app.run_next_operation(), "no theming worker may be queued");
-    assert!(!home.join(".config/gtk-3.0/settings.ini").exists());
+    assert!(!home.join(".config/gtk-4.0/settings.ini").exists());
 }
 
 #[test]
@@ -10774,50 +10795,80 @@ fn disabled_applications_feature_rejects_write_without_worker() {
     assert_eq!(std::fs::read_to_string(&mimeapps).unwrap(), "");
 }
 
-fn write_cosmic_files(home: &Path, layout: &str) {
-    let config = home.join(".config");
-    let write = |relative: &str, contents: &str| {
-        let path = config.join(relative);
-        std::fs::create_dir_all(path.parent().expect("parent")).expect("create cosmic dir");
-        std::fs::write(path, contents).expect("write cosmic file");
-    };
-    write("cosmic/com.system76.CosmicTheme.Mode/v1/is_dark", "true");
-    write(
-        "cosmic/com.system76.CosmicTheme.Dark/v2/background",
-        "(\n    base: \"#0a0b0cff\",\n    on: \"#eeeeeeff\",\n)\n",
+fn write_gtk4_appearance(
+    config_home: &Path,
+    layout: &str,
+    dark: Option<bool>,
+    colors: Option<[&str; 6]>,
+) {
+    let dir = config_home.join("gtk-4.0");
+    std::fs::create_dir_all(&dir).expect("create gtk4 dir");
+    let mut ini = format!(
+        "[Settings]\ngtk-decoration-layout={layout}\ngtk-theme-name=Adwaita\ngtk-font-name=Noto Sans 11\n"
     );
-    write(
-        "cosmic/com.system76.CosmicTheme.Dark/v2/accent",
-        "(\n    base: \"#ff0000ff\",\n)\n",
-    );
-    write(
-        "cosmic/com.system76.CosmicTheme.Dark/v2/success",
-        "(\n    base: \"#00ff00ff\",\n)\n",
-    );
-    write(
-        "cosmic/com.system76.CosmicTheme.Dark/v2/warning",
-        "(\n    base: \"#ffff00ff\",\n)\n",
-    );
-    write(
-        "cosmic/com.system76.CosmicTheme.Dark/v2/destructive",
-        "(\n    base: \"#0000ffff\",\n)\n",
-    );
-    write(
-        "cosmic/com.system76.CosmicTheme.Dark/v2/corner_radii",
-        "(\n    radius_s: (12.0, 12.0, 12.0, 12.0),\n)\n",
-    );
-    write(
-        "gtk-3.0/settings.ini",
-        &format!("[Settings]\ngtk-decoration-layout={layout}\n"),
-    );
+    if let Some(dark) = dark {
+        ini.push_str(&format!("gtk-application-prefer-dark-theme={dark}\n"));
+    }
+    std::fs::write(dir.join("settings.ini"), ini).expect("write gtk4 settings");
+    let css_path = dir.join("gtk.css");
+    if let Some([background, foreground, primary, success, warning, error]) = colors {
+        let scheme = if dark.unwrap_or(true) {
+            "dark"
+        } else {
+            "light"
+        };
+        let css = format!(
+            concat!(
+                "@define-color theme_bg_color {background};\n",
+                "@define-color theme_fg_color {foreground};\n",
+                "@define-color theme_selected_bg_color {primary};\n",
+                "@define-color error_color {error};\n",
+                "@define-color warning_color {warning};\n",
+                "@define-color success_color {success};\n",
+                "@define-color window_bg_color {background};\n",
+                "@define-color window_fg_color {foreground};\n",
+                "@define-color headerbar_bg_color {background};\n",
+                "@define-color headerbar_fg_color {foreground};\n",
+                "@define-color accent_bg_color {primary};\n",
+                "@define-color destructive_bg_color {error};\n",
+                "@define-color error_bg_color {error};\n",
+                "color-scheme: {scheme};\n",
+            ),
+            background = background,
+            foreground = foreground,
+            primary = primary,
+            error = error,
+            warning = warning,
+            success = success,
+            scheme = scheme,
+        );
+        std::fs::write(css_path, css).expect("write gtk4 css");
+    } else if css_path.exists() {
+        std::fs::remove_file(css_path).expect("remove gtk4 css");
+    }
 }
 
 #[test]
-fn cosmic_generated_theme_and_decoration_drive_gui_header_bar() {
-    let (mut app, home, _config) = theming_app("cosmic-gui", THEMING_SOURCE);
-    write_cosmic_files(&home, "close:minimize");
+fn gtk4_appearance_drives_gui_theme_and_header_bar() {
+    let (mut app, home, _config) = theming_app("gtk4-gui", THEMING_SOURCE);
+    let config_home = home.join(".config");
+    assert_eq!(
+        app.current_theme(),
+        iced::Theme::Dark,
+        "missing GTK4 files default to Dark"
+    );
+    assert!(app.header_bar_visible_for_test());
     app.reload_system_appearance_for_test();
 
+    write_gtk4_appearance(
+        &config_home,
+        "close:minimize",
+        Some(true),
+        Some([
+            "#0a0b0c", "#eeeeee", "#ff0000", "#00ff00", "#ffff00", "#0000ff",
+        ]),
+    );
+    app.reload_system_appearance_for_test();
     let palette = app.current_theme().palette();
     assert_eq!(palette.background, iced::Color::from_rgb8(0x0a, 0x0b, 0x0c));
     assert_eq!(palette.text, iced::Color::from_rgb8(0xee, 0xee, 0xee));
@@ -10827,72 +10878,45 @@ fn cosmic_generated_theme_and_decoration_drive_gui_header_bar() {
     assert_eq!(palette.danger, iced::Color::from_rgb8(0x00, 0x00, 0xff));
     assert!(app.header_bar_visible_for_test());
     let layout = app.header_button_layout_for_test();
-    assert_eq!(
-        layout.left,
-        vec![desktop_settings_core::theming::WindowButton::Close]
-    );
-    assert_eq!(
-        layout.right,
-        vec![desktop_settings_core::theming::WindowButton::Minimize]
-    );
+    assert_eq!(layout.left, vec![WindowButton::Close]);
+    assert_eq!(layout.right, vec![WindowButton::Minimize]);
     app.render_content_for_test();
     if let Some(id) = app.main_window_id_for_test() {
         app.render_window_for_test(id);
     }
+    let confirm = confirm_window(&mut app, ConfirmKind::ApplyTheming);
+    app.render_window_for_test(confirm);
 
-    write_cosmic_files(&home, ":close");
+    // GTK3 layout files are no longer read for the GUI header bar.
+    let gtk3 = config_home.join("gtk-3.0");
+    std::fs::create_dir_all(&gtk3).expect("create gtk3 dir");
+    std::fs::write(
+        gtk3.join("settings.ini"),
+        "[Settings]\ngtk-decoration-layout=:minimize,maximize,close\n",
+    )
+    .expect("write gtk3 settings");
+    write_gtk4_appearance(
+        &config_home,
+        ":close",
+        Some(true),
+        Some([
+            "#0a0b0c", "#eeeeee", "#ff0000", "#00ff00", "#ffff00", "#0000ff",
+        ]),
+    );
     app.reload_system_appearance_for_test();
     let one_button = app.header_button_layout_for_test();
     assert!(one_button.left.is_empty());
-    assert_eq!(
-        one_button.right,
-        vec![desktop_settings_core::theming::WindowButton::Close]
-    );
+    assert_eq!(one_button.right, vec![WindowButton::Close]);
 
-    let preference = home.join(".config/cosmic/com.system76.CosmicComp/v1/decoration_preference");
+    // Server-side decoration preference is gone; the iced header bar is always drawn.
+    let preference = config_home.join("cosmic/com.system76.CosmicComp/v1/decoration_preference");
     std::fs::create_dir_all(preference.parent().expect("parent")).expect("create cosmic comp dir");
     std::fs::write(&preference, "ServerSide\n").expect("write server side preference");
     app.reload_system_appearance_for_test();
-    assert!(!app.header_bar_visible_for_test());
-    std::fs::write(&preference, "ClientSide\n").expect("write client side preference");
-    app.reload_system_appearance_for_test();
     assert!(app.header_bar_visible_for_test());
-}
-
-fn write_cosmic_light_files(config_home: &Path, layout: &str) {
-    let write = |relative: &str, contents: &str| {
-        let path = config_home.join(relative);
-        std::fs::create_dir_all(path.parent().expect("parent")).expect("create cosmic dir");
-        std::fs::write(path, contents).expect("write cosmic file");
-    };
-    write("cosmic/com.system76.CosmicTheme.Mode/v1/is_dark", "false");
-    write(
-        "cosmic/com.system76.CosmicTheme.Light/v2/background",
-        "(\n    base: \"#f1f2f3ff\",\n    on: \"#111213ff\",\n)\n",
-    );
-    write(
-        "cosmic/com.system76.CosmicTheme.Light/v2/accent",
-        "(\n    base: \"#3366ccff\",\n)\n",
-    );
-    write(
-        "cosmic/com.system76.CosmicTheme.Light/v2/success",
-        "(\n    base: \"#22aa44ff\",\n)\n",
-    );
-    write(
-        "cosmic/com.system76.CosmicTheme.Light/v2/warning",
-        "(\n    base: \"#e0aa00ff\",\n)\n",
-    );
-    write(
-        "cosmic/com.system76.CosmicTheme.Light/v2/destructive",
-        "(\n    base: \"#cc2233ff\",\n)\n",
-    );
-    write(
-        "cosmic/com.system76.CosmicTheme.Light/v2/corner_radii",
-        "(\n    radius_s: (14.0, 14.0, 14.0, 14.0),\n)\n",
-    );
-    write(
-        "gtk-3.0/settings.ini",
-        &format!("[Settings]\ngtk-decoration-layout={layout}\n"),
+    assert!(
+        app.header_button_layout_for_test()
+            .contains(WindowButton::Close)
     );
 }
 
@@ -10997,13 +11021,7 @@ fn niri_wallpaper_and_remove_discard_raw_spawn_buffers() {
 fn appearance_generation_rejects_stale_and_skips_equal_apply() {
     let root = temp_root("appearance-generation");
     let config_home = root.join("config");
-    let gtk_dir = config_home.join("gtk-3.0");
-    std::fs::create_dir_all(&gtk_dir).expect("create gtk dir");
-    std::fs::write(
-        gtk_dir.join("settings.ini"),
-        "[Settings]\ngtk-decoration-layout=close:minimize\n",
-    )
-    .expect("write gtk layout");
+    write_gtk4_appearance(&config_home, "close:minimize", Some(true), None);
 
     let mut app = App::for_test_deferred(args(), Detection::default());
     app.set_appearance_config_home_for_test(config_home.clone());
@@ -11021,7 +11039,7 @@ fn appearance_generation_rejects_stale_and_skips_equal_apply() {
     let stale_generation = generation.wrapping_sub(1);
     let _ = app.update(Message::SystemAppearanceLoaded {
         generation: stale_generation,
-        appearance: Box::new(SystemAppearance::default()),
+        appearance: Box::new(Gtk4Appearance::default()),
     });
     assert_eq!(
         app.header_button_layout_for_test(),
@@ -11030,7 +11048,7 @@ fn appearance_generation_rejects_stale_and_skips_equal_apply() {
     );
     assert_eq!(app.appearance_apply_count_for_test(), applied);
 
-    let current = desktop_settings_core::theming::read_system_appearance(&config_home);
+    let current = read_gtk4_appearance(&config_home);
     let _ = app.update(Message::SystemAppearanceLoaded {
         generation,
         appearance: Box::new(current),
@@ -11049,7 +11067,7 @@ fn appearance_generations_reject_stale_cross_source_completions() {
     let ashell_config = config_home.join("ashell/config.toml");
     std::fs::create_dir_all(ashell_config.parent().expect("parent")).expect("create ashell dir");
     std::fs::write(&ashell_config, THEMING_SOURCE).expect("write ashell config");
-    let settings_ini = config_home.join("gtk-3.0/settings.ini");
+    let settings_ini = config_home.join("gtk-4.0/settings.ini");
     let write_layout = |layout: &str| {
         std::fs::create_dir_all(settings_ini.parent().expect("parent")).expect("create gtk dir");
         std::fs::write(
@@ -11065,7 +11083,7 @@ fn appearance_generations_reject_stale_cross_source_completions() {
     let mut app = App::for_test_deferred(test_args, theming_detection());
     app.set_appearance_config_home_for_test(config_home.clone());
     app.set_theming_home_for_test(home.clone());
-    let old_appearance = desktop_settings_core::theming::read_system_appearance(&config_home);
+    let old_appearance = read_gtk4_appearance(&config_home);
     app.reload_system_appearance_for_test();
     assert_eq!(
         app.header_button_layout_for_test().left,
@@ -11089,7 +11107,7 @@ fn appearance_generations_reject_stale_cross_source_completions() {
     );
 
     write_layout(":maximize,close");
-    let new_appearance = desktop_settings_core::theming::read_system_appearance(&config_home);
+    let new_appearance = read_gtk4_appearance(&config_home);
     let _ = app.update(Message::RefreshSystemAppearance);
     let newest_focus_generation = app.appearance_generation_for_test();
     let _ = app.update(Message::SystemAppearanceLoaded {
@@ -11172,37 +11190,40 @@ fn focus_refresh_coalesces_inflight_requests_and_skips_equal_apply() {
 #[test]
 fn initial_theming_reuses_supplied_appearance_without_second_read() {
     let root = temp_root("initial-theming-reuse");
-    let config_home = root.join("config");
-    write_cosmic_light_files(&config_home, ":maximize,close");
+    let config_home = root.join(".config");
+    write_gtk4_appearance(
+        &config_home,
+        "close:",
+        Some(true),
+        Some([
+            "#010203", "#040506", "#070809", "#0a0b0c", "#0d0e0f", "#101112",
+        ]),
+    );
     let ashell = root.join("ashell.toml");
     std::fs::write(&ashell, THEMING_SOURCE).expect("write ashell config");
+    let supplied = read_gtk4_appearance(&config_home);
+    write_gtk4_appearance(
+        &config_home,
+        ":maximize,close",
+        Some(false),
+        Some([
+            "#f1f2f3", "#111213", "#3366cc", "#22aa44", "#e0aa00", "#cc2233",
+        ]),
+    );
     let mut test_args = args();
     test_args.ashell_config = Some(ashell);
     let mut app = App::for_test(test_args, theming_detection());
     app.set_appearance_config_home_for_test(config_home);
-    let supplied = SystemAppearance {
-        cosmic: Some(CosmicTheme {
-            dark: true,
-            background: "#010203".to_owned(),
-            foreground: "#040506".to_owned(),
-            primary: "#070809".to_owned(),
-            success: "#0a0b0c".to_owned(),
-            warning: "#0d0e0f".to_owned(),
-            error: "#101112".to_owned(),
-            corner_radius: None,
-        }),
-        decoration: DecorationPreference::ClientSide,
-        buttons: desktop_settings_core::theming::WindowButtonLayout {
-            left: vec![WindowButton::Close],
-            right: Vec::new(),
-        },
-    };
     let _ = app.apply_initial_theming_for_test(supplied.clone());
     assert_eq!(
         app.current_theme().palette().background,
         iced::Color::from_rgb8(0x01, 0x02, 0x03)
     );
     assert_eq!(app.header_button_layout_for_test(), supplied.buttons);
+    assert_eq!(
+        app.header_button_layout_for_test().left,
+        vec![WindowButton::Close]
+    );
     assert_ne!(
         app.current_theme().palette().background,
         iced::Color::from_rgb8(0xf1, 0xf2, 0xf3),
@@ -11211,51 +11232,38 @@ fn initial_theming_reuses_supplied_appearance_without_second_read() {
 }
 
 #[test]
-fn cosmic_partial_light_and_removal_fall_back_to_ashell_theme() {
-    let (mut app, home, _config) = theming_app("cosmic-fallback-light", THEMING_SOURCE);
+fn gtk4_partial_css_and_removal_fall_back_to_light_and_dark_theme() {
+    let (mut app, home, _config) = theming_app("gtk4-fallback-light", THEMING_SOURCE);
     let config_home = home.join(".config");
-    let cosmic = config_home.join("cosmic");
-    let write = |relative: &str, contents: &str| {
-        let path = cosmic.join(relative);
-        std::fs::create_dir_all(path.parent().expect("parent")).expect("create cosmic dir");
-        std::fs::write(path, contents).expect("write cosmic file");
-    };
-    write("com.system76.CosmicTheme.Mode/v1/is_dark", "true");
-    write(
-        "com.system76.CosmicTheme.Dark/v2/background",
-        "(\n    base: \"#0a0b0cff\",\n    on: \"#eeeeeeff\",\n)\n",
-    );
+    let gtk4 = config_home.join("gtk-4.0");
+    std::fs::create_dir_all(&gtk4).expect("create gtk4 dir");
+    std::fs::write(
+        gtk4.join("settings.ini"),
+        "[Settings]\ngtk-decoration-layout=close:minimize\ngtk-application-prefer-dark-theme=false\n",
+    )
+    .expect("write gtk4 settings");
+
+    // Incomplete gtk.css has no complete palette, so fallback uses prefer-dark.
+    std::fs::write(
+        gtk4.join("gtk.css"),
+        "@define-color theme_bg_color #0a0b0c;\n@define-color theme_fg_color #eeeeee;\n",
+    )
+    .expect("write partial gtk4 css");
     app.reload_system_appearance_for_test();
+    assert_eq!(app.current_theme(), iced::Theme::Light);
     assert_eq!(
-        app.current_theme().palette().primary,
-        iced::Color::from_rgb8(0x11, 0x22, 0x33),
-        "partial COSMIC must fall back to the Ashell snapshot"
+        app.header_button_layout_for_test().left,
+        vec![WindowButton::Close]
     );
 
-    write(
-        "com.system76.CosmicTheme.Dark/v2/accent",
-        "(\n    base: \"zzzzzz\",\n)\n",
+    write_gtk4_appearance(
+        &config_home,
+        "close:minimize",
+        Some(false),
+        Some([
+            "#f1f2f3", "#111213", "#3366cc", "#22aa44", "#e0aa00", "#cc2233",
+        ]),
     );
-    write(
-        "com.system76.CosmicTheme.Dark/v2/success",
-        "(\n    base: \"#00ff00ff\",\n)\n",
-    );
-    write(
-        "com.system76.CosmicTheme.Dark/v2/warning",
-        "(\n    base: \"#ffff00ff\",\n)\n",
-    );
-    write(
-        "com.system76.CosmicTheme.Dark/v2/destructive",
-        "(\n    base: \"#0000ffff\",\n)\n",
-    );
-    app.reload_system_appearance_for_test();
-    assert_eq!(
-        app.current_theme().palette().primary,
-        iced::Color::from_rgb8(0x11, 0x22, 0x33),
-        "invalid COSMIC palette must fall back to the Ashell snapshot"
-    );
-
-    write_cosmic_light_files(&config_home, "close:minimize");
     app.reload_system_appearance_for_test();
     let palette = app.current_theme().palette();
     assert_eq!(palette.background, iced::Color::from_rgb8(0xf1, 0xf2, 0xf3));
@@ -11265,15 +11273,22 @@ fn cosmic_partial_light_and_removal_fall_back_to_ashell_theme() {
     assert_eq!(palette.warning, iced::Color::from_rgb8(0xe0, 0xaa, 0x00));
     assert_eq!(palette.danger, iced::Color::from_rgb8(0xcc, 0x22, 0x33));
 
-    std::fs::remove_dir_all(config_home.join("cosmic")).expect("remove cosmic files");
+    // Removing gtk.css reverts to the Light/Dark preference fallback.
+    std::fs::remove_file(gtk4.join("gtk.css")).expect("remove gtk4 css");
     app.reload_system_appearance_for_test();
-    let palette = app.current_theme().palette();
-    assert_eq!(palette.background, iced::Color::from_rgb8(0x10, 0x10, 0x10));
-    assert_eq!(
-        palette.primary,
-        iced::Color::from_rgb8(0x11, 0x22, 0x33),
-        "removing COSMIC must revert to the Ashell snapshot"
-    );
+    assert_eq!(app.current_theme(), iced::Theme::Light);
+    std::fs::write(
+        gtk4.join("settings.ini"),
+        "[Settings]\ngtk-decoration-layout=close:minimize\ngtk-application-prefer-dark-theme=true\n",
+    )
+    .expect("write dark gtk4 settings");
+    app.reload_system_appearance_for_test();
+    assert_eq!(app.current_theme(), iced::Theme::Dark);
+
+    // Missing GTK4 files also default to Dark.
+    std::fs::remove_dir_all(&gtk4).expect("remove gtk4 files");
+    app.reload_system_appearance_for_test();
+    assert_eq!(app.current_theme(), iced::Theme::Dark);
 }
 
 #[test]
@@ -11294,7 +11309,7 @@ fn theming_apply_minimize_toggle_updates_header_layout() {
         layout.right,
         vec![WindowButton::Maximize, WindowButton::Close]
     );
-    assert!(home.join(".config/gtk-3.0/settings.ini").is_file());
+    assert!(home.join(".config/gtk-4.0/settings.ini").is_file());
 
     let _ = app.update(Message::ThemingShowMinimize(true));
     let confirm = confirm_window(&mut app, ConfirmKind::ApplyTheming);
@@ -11312,7 +11327,7 @@ fn stale_theming_refresh_does_not_revert_header_layout() {
     let config = config_home.join("ashell/config.toml");
     std::fs::create_dir_all(config.parent().expect("parent")).expect("create ashell dir");
     std::fs::write(&config, THEMING_SOURCE).expect("write ashell config");
-    let settings_ini = config_home.join("gtk-3.0/settings.ini");
+    let settings_ini = config_home.join("gtk-4.0/settings.ini");
     std::fs::create_dir_all(settings_ini.parent().expect("parent")).expect("create gtk dir");
     std::fs::write(
         &settings_ini,
@@ -11324,7 +11339,7 @@ fn stale_theming_refresh_does_not_revert_header_layout() {
     let mut app = App::for_test_deferred(test_args, theming_detection());
     app.set_appearance_config_home_for_test(config_home.clone());
     app.set_theming_home_for_test(home.clone());
-    let old_appearance = desktop_settings_core::theming::read_system_appearance(&config_home);
+    let old_appearance = read_gtk4_appearance(&config_home);
     assert_eq!(
         app.header_button_layout_for_test().left,
         vec![WindowButton::Close]
@@ -11340,7 +11355,7 @@ fn stale_theming_refresh_does_not_revert_header_layout() {
     .expect("write new layout");
     let _ = app.update(Message::RefreshSystemAppearance);
     let new_appearance_generation = app.appearance_generation_for_test();
-    let new_appearance = desktop_settings_core::theming::read_system_appearance(&config_home);
+    let new_appearance = read_gtk4_appearance(&config_home);
     let _ = app.update(Message::SystemAppearanceLoaded {
         generation: new_appearance_generation,
         appearance: Box::new(new_appearance),
@@ -11383,7 +11398,7 @@ fn focus_during_inflight_theming_refresh_keeps_theming_data_and_newer_appearance
     let config = config_home.join("ashell/config.toml");
     std::fs::create_dir_all(config.parent().expect("parent")).expect("create ashell dir");
     std::fs::write(&config, THEMING_SOURCE).expect("write ashell config");
-    let settings_ini = config_home.join("gtk-3.0/settings.ini");
+    let settings_ini = config_home.join("gtk-4.0/settings.ini");
     std::fs::create_dir_all(settings_ini.parent().expect("parent")).expect("create gtk dir");
     std::fs::write(
         &settings_ini,

@@ -52,6 +52,7 @@ path = "lib.rs"
 
 [dependencies]
 desktop-settings-model.workspace = true
+iced-headerbar.workspace = true
 libc.workspace = true
 rustix.workspace = true
 serde.workspace = true

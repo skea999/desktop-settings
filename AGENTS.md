@@ -7,12 +7,16 @@ FeralOS awww session. No daemon, no IPC, no background service.
 ## Stack
 
 - Rust 2024, MSRV 1.89.
-- Cargo workspace, eight crates, five binaries:
+- Cargo workspace, nine crates, five binaries:
   `desktop-settings-gui` (bin `desktop-settings`), `desktop-settings-cli`
   (bin `dsctl`), `ashell-validate`, `veila-validate`, and `stasis-validate`
   (each shipping its own validator binary); libraries: `desktop-settings-core`,
-  `desktop-settings-model`, `desktop-settings-i18n`. GUI and CLI are thin
-  adapters over `core`; `core` is framework-agnostic.
+  `desktop-settings-model`, `desktop-settings-i18n`, and `iced-headerbar`. GUI
+  and CLI are thin adapters over `core`; `core` is framework-agnostic.
+  `iced-headerbar` is a reusable client-side header bar crate: its default
+  `widget` feature adds the iced widget and optional iced dependency, while
+  building without default features leaves the pure GTK4 appearance
+  reader/layout parser working without iced.
 - iced 0.14, multi-window, wgpu renderer with tiny-skia fallback.
 - Alpine 3.24 container build.
 - Nix flake and GitHub release tarball.
@@ -24,6 +28,22 @@ FeralOS awww session. No daemon, no IPC, no background service.
 - Elm architecture in the GUI: `App`, `Message`, `update`, `view`,
   `subscription`.
 - Main window plus child windows for confirmations and long lists.
+- App appearance and decoration source is GTK4 only:
+  `${XDG_CONFIG_HOME:-$HOME/.config}/gtk-4.0/settings.ini` `[Settings]`
+  (`gtk-decoration-layout`, `gtk-application-prefer-dark-theme`,
+  `gtk-theme-name`, `gtk-font-name`) and
+  `${XDG_CONFIG_HOME:-$HOME/.config}/gtk-4.0/gtk.css` `@define-color` palette
+  variables (`headerbar_*`, `window_*`, `theme_*`, `accent_bg_color`,
+  `theme_selected_bg_color`, `success_color`, `warning_color`,
+  `destructive_bg_color`, `error_bg_color`). The app theme is a custom palette
+  from `gtk.css` when complete, else Light when GTK4 appearance is present and
+  not dark, and Dark when dark or missing. The GUI always draws its
+  client-side iced header bar (`decorations=false`).
+  COSMIC remains a theming writer destination; the app does not read
+  COSMIC/KDE config for its own appearance, KDE/GTK3 are no longer read back,
+  and `baseline_show_minimize` is GTK4-only. `iced-headerbar` uses pure text
+  readers with no GTK/C bindings or unsafe code: GTK4 is the single source and
+  the widget crate is reusable.
 - Ashell: full pinned tag `0.12.1` config UI driven by the hand-written
   `AshellValues` model. Validation runs the standalone `ashell-validate`
   binary as a subprocess.
@@ -45,8 +65,11 @@ FeralOS awww session. No daemon, no IPC, no background service.
 - `desktop-settings` and `dsctl` never contain ashell, Veila, or Stasis
   upstream code.
 - Dependency direction: `gui -> core -> model`; `cli -> core -> model`;
-  `gui, cli -> i18n`; `ashell-validate`, `veila-validate`, and
-  `stasis-validate` stand alone. No cycles.
+  `gui, cli -> i18n`; `gui -> iced-headerbar` (default `widget` feature);
+  `core, cli -> iced-headerbar` (default features off: pure GTK4 reader,
+  no iced); `ashell-validate`, `veila-validate`, and `stasis-validate` stand
+  alone. `iced-headerbar` depends on no workspace crate and adds iced only
+  with the default `widget` feature. No cycles.
 - Crate roots live under `src/<crate>/` and hold `Cargo.toml` plus compiled
   source files directly, with no nested `src/`. All tests and fixtures live in
   the workspace `tests/` tree, wired per crate with explicit `[[test]]`

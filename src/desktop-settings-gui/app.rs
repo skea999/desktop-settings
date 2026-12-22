@@ -19,8 +19,8 @@ use desktop_settings_core::privilege::{self, PrivilegedComponent};
 use desktop_settings_core::subprocess::{self, Limits};
 use desktop_settings_core::system_config::{self, Feature, SYSTEM_CONFIG_PATH, SystemConfig};
 use desktop_settings_core::theming::{
-    self, ApplyOutcome as ThemingOutcome, DecorationPreference, SystemAppearance, ThemeApplyReport,
-    ThemeSnapshot, ThemingStatus, ThemingTarget, WindowButtonLayout,
+    self, ApplyOutcome as ThemingOutcome, ThemeApplyReport, ThemeSnapshot, ThemingStatus,
+    ThemingTarget,
 };
 use desktop_settings_core::validate::{
     self, ASHELL_SCHEMA_VERSION, NIRI_TARGET_VERSION, ValidationReport,
@@ -50,6 +50,9 @@ use iced::widget::{
     button, checkbox, column, container, pick_list, row, scrollable, text, text_input,
 };
 use iced::{Element, Fill, Length, Size, Subscription, Task, Theme, window};
+use iced_headerbar::{
+    Gtk4Appearance, HeaderBar, WindowButton, WindowButtonLayout, read_gtk4_appearance,
+};
 use serde_json::{Map as JsonMap, Value as JsonValue};
 
 use crate::cli::Args;
@@ -123,7 +126,7 @@ pub struct ThemingData {
     status: Option<ThemingStatus>,
     snapshot: Option<ThemeSnapshot>,
     error: Option<String>,
-    appearance: SystemAppearance,
+    appearance: Gtk4Appearance,
 }
 
 impl ThemingData {
@@ -134,7 +137,7 @@ impl ThemingData {
         status: Option<ThemingStatus>,
         snapshot: Option<ThemeSnapshot>,
         error: Option<String>,
-        appearance: SystemAppearance,
+        appearance: Gtk4Appearance,
     ) -> Self {
         Self {
             status,
@@ -147,7 +150,7 @@ impl ThemingData {
     /// Appearance carried by this theming data, exposed for tests.
     #[doc(hidden)]
     #[must_use]
-    pub fn appearance_for_test(&self) -> &SystemAppearance {
+    pub fn appearance_for_test(&self) -> &Gtk4Appearance {
         &self.appearance
     }
 }
@@ -223,14 +226,12 @@ pub struct App {
     settings: SettingsState,
     home: Option<PathBuf>,
     theming: ThemingState,
-    theme: Theme,
-    system_appearance: SystemAppearance,
+    system_appearance: Gtk4Appearance,
     appearance_generation: u64,
     appearance_refresh_generation: Option<u64>,
     appearance_refresh_queued: bool,
     appearance_apply_count: u64,
     appearance_config_home: Option<PathBuf>,
-    decorations_enabled: bool,
     locale: Locale,
     translator: Translator,
     editors: BTreeMap<Component, EditorState>,
@@ -2775,7 +2776,7 @@ pub enum Message {
     RefreshSystemAppearance,
     SystemAppearanceLoaded {
         generation: u64,
-        appearance: Box<SystemAppearance>,
+        appearance: Box<Gtk4Appearance>,
     },
     RefreshDetection,
     DetectionLoaded {
@@ -2997,23 +2998,23 @@ pub enum Message {
     Quit,
 }
 
-fn system_appearance_for_home(home: Option<&Path>) -> SystemAppearance {
+fn system_appearance_for_home(home: Option<&Path>) -> Gtk4Appearance {
     system_appearance_for_config_home(home, None)
 }
 
 fn system_appearance_for_config_home(
     home: Option<&Path>,
     config_home_override: Option<&Path>,
-) -> SystemAppearance {
+) -> Gtk4Appearance {
     if let Some(config_home) = config_home_override {
-        return theming::read_system_appearance(config_home);
+        return read_gtk4_appearance(config_home);
     }
     let Some(home) = home else {
-        return SystemAppearance::default();
+        return Gtk4Appearance::default();
     };
     match theming::ThemeRoots::from_env(home) {
-        Ok(roots) => theming::read_system_appearance(&roots.config_home),
-        Err(_) => SystemAppearance::default(),
+        Ok(roots) => read_gtk4_appearance(&roots.config_home),
+        Err(_) => Gtk4Appearance::default(),
     }
 }
 
@@ -3073,7 +3074,7 @@ fn compute_theming_data_with_appearance(
     config: Result<PathBuf, String>,
     fallback_show_minimize: bool,
     config_home_override: Option<&Path>,
-    appearance: SystemAppearance,
+    appearance: Gtk4Appearance,
 ) -> ThemingData {
     let config = match config {
         Ok(path) => path,
@@ -3161,17 +3162,12 @@ impl App {
     fn new(args: Args) -> (Self, Task<Message>) {
         let home = theming::user_home().ok();
         let system_appearance = system_appearance_for_home(home.as_deref());
-        let decorations_enabled = system_appearance.decoration == DecorationPreference::ServerSide;
         let (id, open) = window::open(window::Settings {
             size: Size::new(1080.0, 720.0),
             min_size: Some(Size::new(760.0, 520.0)),
-            decorations: decorations_enabled,
-            closeable: system_appearance
-                .buttons
-                .contains(theming::WindowButton::Close),
-            minimizable: system_appearance
-                .buttons
-                .contains(theming::WindowButton::Minimize),
+            decorations: false,
+            closeable: system_appearance.buttons.contains(WindowButton::Close),
+            minimizable: system_appearance.buttons.contains(WindowButton::Minimize),
             ..window::Settings::default()
         });
 
@@ -3200,14 +3196,12 @@ impl App {
             settings,
             home,
             theming: ThemingState::default(),
-            theme: Theme::Dark,
             system_appearance,
             appearance_generation: 0,
             appearance_refresh_generation: None,
             appearance_refresh_queued: false,
             appearance_apply_count: 0,
             appearance_config_home: None,
-            decorations_enabled,
             locale,
             translator: translator(locale),
             editors: BTreeMap::new(),
@@ -3348,14 +3342,12 @@ impl App {
             settings,
             home: None,
             theming: ThemingState::default(),
-            theme: Theme::Dark,
-            system_appearance: SystemAppearance::default(),
+            system_appearance: Gtk4Appearance::default(),
             appearance_generation: 0,
             appearance_refresh_generation: None,
             appearance_refresh_queued: false,
             appearance_apply_count: 0,
             appearance_config_home: None,
-            decorations_enabled: false,
             locale,
             translator: translator(locale),
             editors: BTreeMap::new(),
@@ -4437,7 +4429,7 @@ impl App {
         let _ = self.refresh_theming_data();
     }
 
-    /// Re-read COSMIC/GTK appearance files synchronously for tests.
+    /// Re-read GTK4 appearance files synchronously for tests.
     #[doc(hidden)]
     pub fn reload_system_appearance_for_test(&mut self) {
         let appearance = system_appearance_for_config_home(
@@ -4479,7 +4471,7 @@ impl App {
     #[doc(hidden)]
     #[must_use]
     pub fn header_bar_visible_for_test(&self) -> bool {
-        self.shows_header_bar()
+        true
     }
 
     /// Active header bar button layout, exposed for tests.
@@ -4555,7 +4547,7 @@ impl App {
     #[doc(hidden)]
     #[must_use]
     pub fn current_theme(&self) -> Theme {
-        self.theme.clone()
+        iced_headerbar::iced_theme(&self.system_appearance)
     }
 
     /// Current locale, exposed for tests.
@@ -5066,15 +5058,12 @@ impl App {
     fn open_child(&self, kind: WindowKind, size: (f32, f32)) -> Task<Message> {
         let (_, open) = window::open(window::Settings {
             size: Size::new(size.0, size.1),
-            decorations: self.decorations_enabled,
-            closeable: self
-                .system_appearance
-                .buttons
-                .contains(theming::WindowButton::Close),
+            decorations: false,
+            closeable: self.system_appearance.buttons.contains(WindowButton::Close),
             minimizable: self
                 .system_appearance
                 .buttons
-                .contains(theming::WindowButton::Minimize),
+                .contains(WindowButton::Minimize),
             ..window::Settings::default()
         });
         open.map(move |id| Message::ChildOpened(id, kind))
@@ -5387,7 +5376,7 @@ impl App {
         self.appearance_refresh_queued = false;
     }
 
-    fn apply_initial_theming(&mut self, appearance: SystemAppearance) -> Task<Message> {
+    fn apply_initial_theming(&mut self, appearance: Gtk4Appearance) -> Task<Message> {
         let data = compute_theming_data_with_appearance(
             self.home.clone(),
             self.component_path(Component::Ashell),
@@ -5401,10 +5390,7 @@ impl App {
 
     /// Apply startup theming with an already-read appearance, exposed for tests.
     #[doc(hidden)]
-    pub fn apply_initial_theming_for_test(
-        &mut self,
-        appearance: SystemAppearance,
-    ) -> Task<Message> {
+    pub fn apply_initial_theming_for_test(&mut self, appearance: Gtk4Appearance) -> Task<Message> {
         self.apply_initial_theming(appearance)
     }
 
@@ -5456,7 +5442,7 @@ impl App {
     fn handle_system_appearance_loaded(
         &mut self,
         generation: u64,
-        appearance: SystemAppearance,
+        appearance: Gtk4Appearance,
     ) -> Task<Message> {
         if self.appearance_refresh_generation == Some(generation) {
             self.appearance_refresh_generation = None;
@@ -5478,40 +5464,10 @@ impl App {
         Task::batch([apply_task, follow_up])
     }
 
-    fn apply_system_appearance(&mut self, appearance: SystemAppearance) -> Task<Message> {
+    fn apply_system_appearance(&mut self, appearance: Gtk4Appearance) -> Task<Message> {
         self.appearance_apply_count = self.appearance_apply_count.wrapping_add(1);
-        let old_decorations = self.decorations_enabled;
-        let new_decorations = appearance.decoration == DecorationPreference::ServerSide;
         self.system_appearance = appearance;
-        self.decorations_enabled = new_decorations;
-        self.theme = self.computed_theme().unwrap_or(Theme::Dark);
-        if old_decorations == new_decorations {
-            Task::none()
-        } else {
-            Task::batch(
-                self.windows
-                    .keys()
-                    .map(|id| window::toggle_decorations(*id))
-                    .collect::<Vec<Task<Message>>>(),
-            )
-        }
-    }
-
-    fn computed_theme(&self) -> Option<Theme> {
-        self.system_appearance
-            .cosmic
-            .as_ref()
-            .and_then(theme::from_cosmic_theme)
-            .or_else(|| {
-                self.theming
-                    .snapshot
-                    .as_ref()
-                    .and_then(theme::from_theming_snapshot)
-            })
-    }
-
-    fn shows_header_bar(&self) -> bool {
-        self.system_appearance.decoration == DecorationPreference::ClientSide
+        Task::none()
     }
 
     fn request_theming_refresh(
@@ -5604,12 +5560,6 @@ impl App {
             self.theming.show_minimize = status.show_minimize;
         }
         self.theming.status = Some(status);
-        if snapshot
-            .as_ref()
-            .is_some_and(|snapshot| theme::from_theming_snapshot(snapshot).is_none())
-        {
-            self.theming.error = Some(self.tr("theming-invalid-colors", &[]));
-        }
         self.theming.snapshot = snapshot;
         if let Some(error) = error {
             self.theming.error = Some(error);
@@ -11921,28 +11871,21 @@ impl App {
             Some(WindowKind::Confirm(kind)) => self.view_confirm(window_id, *kind),
             None => container(text("")).into(),
         };
-        if !self.shows_header_bar() {
-            return body;
-        }
-        let header = crate::header::view(
+        let header = HeaderBar::new(
             self.window_title(window_id),
             window_id,
-            &self.system_appearance.buttons,
-            self.header_radius(),
-        );
+            self.system_appearance.buttons.clone(),
+        )
+        .radius(8.0)
+        .on_drag(Message::HeaderDrag)
+        .on_minimize(Message::HeaderMinimize)
+        .on_maximize(Message::HeaderMaximize)
+        .on_close(Message::HeaderClose)
+        .view();
         column![header, container(body).width(Fill).height(Fill)]
             .width(Fill)
             .height(Fill)
             .into()
-    }
-
-    fn header_radius(&self) -> f32 {
-        self.system_appearance
-            .cosmic
-            .as_ref()
-            .and_then(|cosmic| cosmic.corner_radius)
-            .unwrap_or(8.0)
-            .clamp(0.0, 16.0)
     }
 
     fn view_main(&self) -> Element<'_, Message> {
@@ -22192,7 +22135,7 @@ impl App {
     }
 
     fn theme(&self, _window: window::Id) -> Option<Theme> {
-        Some(self.theme.clone())
+        Some(iced_headerbar::iced_theme(&self.system_appearance))
     }
 
     fn subscription(&self) -> Subscription<Message> {

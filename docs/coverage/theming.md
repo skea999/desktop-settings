@@ -6,7 +6,9 @@ Status: **complete** (core, GUI, and CLI phase 2). COSMIC is written directly
 as RON config under the resolved config root without adding git crates; Wezterm
 writes a generated config only when no user config exists. LibreOffice color
 schemes are written via marker-owned `registrymodifications.xcu` XML for native
-and Flatpak profiles.
+and Flatpak profiles. App appearance and the GUI header bar read GTK4 only
+through the reusable `iced-headerbar` crate; COSMIC and KDE are writer
+destinations only.
 
 ## Snapshot source
 
@@ -65,7 +67,7 @@ validated `HOME`.
 | GTK4 | `${XDG_CONFIG_HOME:-~/.config}/gtk-4.0/settings.ini` (`gtk-application-prefer-dark-theme`, font, decoration layout) + generated `gtk.css` (`windowcontrols` restyle); custom `gtk.css` without marker preserved | always |
 | GTK2 | `~/.gtkrc-2.0` color scheme; custom file without marker preserved | always |
 | Qt5/Qt6 | `${XDG_CONFIG_HOME:-~/.config}/qt5ct/colors/desktop-settings-ashell.conf` and `qt6ct` equivalent + `color_scheme` merged into `qt*ct.conf`; OBS Studio `.ovt` variant + `user.ini` merge under `${XDG_CONFIG_HOME:-~/.config}/obs-studio` when present (attached to Qt6) | config dir or `/usr/bin`, `/usr/local/bin` tool present; OBS config dir for OBS |
-| KDE | `${XDG_DATA_HOME:-~/.local/share}/color-schemes/desktop-settings-ashell.colors` + merged `${XDG_CONFIG_HOME:-~/.config}/kdeglobals` (`ColorScheme`, `[WM] ButtonsOnLeft=`, `ButtonsOnRight=IAX/AX`, font) + Konsole scheme/profile under `${XDG_DATA_HOME:-~/.local/share}/konsole` and `DefaultProfile` merged into `${XDG_CONFIG_HOME:-~/.config}/konsolerc`; `kdeglobals` `[WM]` buttons also feed the minimize/header-bar readback fallback when GTK layouts are absent or invalid | `kwriteconfig5/6`, `kdeglobals`, color-schemes, Konsole, or `konsolerc` present |
+| KDE | `${XDG_DATA_HOME:-~/.local/share}/color-schemes/desktop-settings-ashell.colors` + merged `${XDG_CONFIG_HOME:-~/.config}/kdeglobals` (`ColorScheme`, `[WM] ButtonsOnLeft=`, `ButtonsOnRight=IAX/AX`, font) + Konsole scheme/profile under `${XDG_DATA_HOME:-~/.local/share}/konsole` and `DefaultProfile` merged into `${XDG_CONFIG_HOME:-~/.config}/konsolerc` | `kwriteconfig5/6`, `kdeglobals`, color-schemes, Konsole, or `konsolerc` present |
 | Flatpak | `${XDG_DATA_HOME:-~/.local/share}/flatpak/overrides/global` `[Context] filesystems=` read-only mounts for gtk-3.0/gtk-4.0/qt5ct/qt6ct | `/usr/bin/flatpak` |
 | Environment | `${XDG_CONFIG_HOME:-~/.config}/environment.d/95-desktop-settings-theme.conf` (`QT_QPA_PLATFORMTHEME=qt6ct`/`qt5ct` when that tool is available) | always |
 | Portal | no direct file; reported skipped because the portal derives color/font from GTK/Qt/KDE | portal config or `/usr/share/xdg-desktop-portal` |
@@ -96,16 +98,14 @@ validated `HOME`.
 
 `show_minimize` defaults to true; GTK3/GTK4 write
 `gtk-decoration-layout=:minimize,maximize,close` (or `:maximize,close` when
-false), KDE writes `ButtonsOnRight=IAX` (or `AX`) with `ButtonsOnLeft=`, and
-the state reads back (`show_minimize` is true when the layout contains the
-minimize button) through the same GTK3-then-GTK4-then-KDE layout reader used
-for the GUI header bar: `[Settings] gtk-decoration-layout` from
-`gtk-3.0/settings.ini` then `gtk-4.0/settings.ini`, falling back to KDE
-`kdeglobals` `[WM]` `ButtonsOnLeft`/`ButtonsOnRight` (`I` minimize, `A`
-maximize, `X` close; unknown letters invalidate the KDE layout and duplicate
-recognized letters are deduplicated), then the built-in right-side
-`minimize,maximize,close` default. GTK layout values with multiple `:`
-separators are invalid and fall through to the KDE/default reader.
+false), and KDE writes `ButtonsOnRight=IAX` (or `AX`) with `ButtonsOnLeft=`.
+The state reads back (`show_minimize` is true when the layout contains the
+minimize button) through the same GTK4-only layout reader used for the GUI
+header bar: `[Settings] gtk-decoration-layout` from `gtk-4.0/settings.ini`.
+GTK4 layout values with multiple `:` separators are invalid and fall back to
+the built-in right-side `minimize,maximize,close` default; recognized tokens
+are deduplicated and bounded to minimize/maximize/close. KDE and GTK3 are no
+longer read back, and COSMIC/KDE configs are not read for app appearance.
 
 ## CLI
 
@@ -113,14 +113,15 @@ separators are invalid and fall through to the KDE/default reader.
 override (`--config`) and the existing `ConfigPaths` resolution. All three
 subcommands require the Ashell component (`ashell` plus `ashell-validate`) like
 the GUI and exit `2` when either binary is missing. `theming status` and
-`theming show` also report the read-only `system_appearance` inputs
-(decoration preference and `header_bar_visible`, GTK button layout, and
-optional COSMIC palette) in text and JSON; `theming apply` never writes
-`CosmicComp/v1/decoration_preference`.
+`theming show` also report the read-only GTK4 `system_appearance` inputs used
+by the GUI header bar (source `gtk4`, presence, dark state, button layout,
+optional `gtk.css` palette, theme/font names) in text and JSON (see
+`docs/cli/`). `theming apply` never writes
+`CosmicComp/v1/decoration_preference` and does not feed app appearance.
 
 - `dsctl theming status [--config PATH] [--json]` reports availability,
-  source, the minimize toggle state (read back from GTK3/GTK4 `settings.ini`
-  with KDE `kdeglobals` fallback), and every target row. A missing config is
+  source, the minimize toggle state (read back from GTK4 `gtk-4.0/settings.ini`
+  only), and every target row. A missing config is
   inactive (`available: false`) and exits `0`; invalid or unreadable
   `HOME`/XDG root exits `2`.
 - `dsctl theming show [--config PATH] [--json]` prints the normalized
@@ -140,37 +141,41 @@ optional COSMIC palette) in text and JSON; `theming apply` never writes
 ## App header bar and theme
 
 The GUI renders its own client-side iced header bar on every window (title,
-draggable area, and minimize/maximize/close buttons) and follows COSMIC's
-standard generated skin instead of a custom app-only config:
+draggable area, minimize/maximize/close controls) and always disables
+compositor decorations (`decorations=false`). The reusable workspace crate
+`iced-headerbar` provides the header bar widget behind its `widget` feature
+(default; optional iced dependency) and the pure GTK4 appearance reader/layout
+parser, which works without iced when default features are disabled. These are
+plain text readers with no GTK/C bindings or unsafe code; reads are bounded
+(1 MiB per file), no-follow, and nonblocking regular-file checks under the
+resolved `config_home`. GTK4 is the single source of truth, and the widget
+crate is reusable. COSMIC and KDE are writer destinations only, not sources for
+the app's own appearance or decoration.
 
-- Reads `${XDG_CONFIG_HOME:-$HOME/.config}/cosmic/com.system76.CosmicTheme.Mode/v1/is_dark`
-  and selects `com.system76.CosmicTheme.Dark/v2/*` or `Light/v2/*`.
-- Maps `background.base` -> background, `background.on` -> foreground,
-  `accent.base` -> primary, `success.base` -> success, `warning.base` -> warning,
-  `destructive.base` -> danger/error, and `corner_radii.radius_s` -> header-bar
-  radius into an iced custom palette.
-- Reads `cosmic/com.system76.CosmicComp/v1/decoration_preference`, a
-  pre-existing COSMIC input that `theming apply` does not generate (only
-  `CosmicTheme.{Dark,Light}/v2/*` and `CosmicTheme.Mode/v1/*` are generated).
-  Upstream COSMIC defaults to `ServerSide`; the app uses `ClientSide` only as a
-  fallback when the file is missing or invalid, so it still draws its client
-  header bar on compositors without server decorations. When the file exists,
-  `ServerSide` hides the client bar and requests compositor decorations, while
-  `ClientSide` draws the client bar with window decorations disabled.
-- Reads standard `gtk-decoration-layout` from `[Settings]` in
-  `gtk-3.0/settings.ini` then `gtk-4.0/settings.ini` for button order/count
-  (for example `:minimize,maximize,close` vs `:maximize,close` or `close:`);
-  layouts with more than one `:` separator are rejected. When no valid GTK
-  layout is present, falls back to KDE `kdeglobals` `[WM]`
-  `ButtonsOnLeft`/`ButtonsOnRight` (`I` minimize, `A` maximize, `X` close;
-  unknown letters invalidate the KDE layout). Recognized button tokens are
-  deduplicated and bounded to the three supported controls; missing/invalid
-  values use the default right-side minimize/maximize/close layout.
-- The hand-written RON reader is bounded (nesting-depth and node-count limits,
-  trailing input rejected); malformed or truncated appearance files fall back.
+- Reads `${XDG_CONFIG_HOME:-$HOME/.config}/gtk-4.0/settings.ini` `[Settings]`
+  for `gtk-decoration-layout`, `gtk-application-prefer-dark-theme`,
+  `gtk-theme-name`, and `gtk-font-name`.
+- Reads `${XDG_CONFIG_HOME:-$HOME/.config}/gtk-4.0/gtk.css` `@define-color`
+  palette variables: `headerbar_*`, `window_*`, `theme_*`, `accent_bg_color`,
+  `theme_selected_bg_color`, `success_color`, `warning_color`,
+  `destructive_bg_color`, and `error_bg_color`.
+- App theme: builds a custom palette from `gtk.css` when the palette is
+  complete; otherwise uses Light when GTK4 appearance is present and not dark,
+  and Dark when dark or when GTK4 appearance is missing (a CSS `color-scheme`
+  value overrides the settings dark preference). There is no Ashell-snapshot
+  app theme fallback and no COSMIC/KDE config read for app appearance or
+  decoration; the app always draws its own client-side header bar.
+- Header button order/count comes only from GTK4 `gtk-decoration-layout` in
+  `[Settings]` (for example `:minimize,maximize,close` vs `:maximize,close` or
+  `close:`); layouts with more than one `:` separator are rejected. Recognized
+  button tokens are deduplicated and bounded to the three supported controls;
+  missing or invalid values use the default right-side minimize/maximize/close
+  layout. The `show_minimize` baseline reads back through the same GTK4-only
+  reader; KDE `kdeglobals` and GTK3 are no longer read back.
 - Refreshes on startup, Theming/Ashell refresh and Apply, and window focus.
-  Missing/invalid COSMIC skin files fall back to the Ashell snapshot palette
-  and then `Theme::Dark`.
+  `theming apply` writes COSMIC's `CosmicTheme.{Dark,Light}/v2/*` and
+  `CosmicTheme.Mode/v1/*` files and never writes
+  `CosmicComp/v1/decoration_preference`; the app ignores that file.
 
 ## GUI
 
@@ -184,7 +189,8 @@ the persisted file only; unsaved Ashell drafts are never used until Apply writes
 them.
 
 - Inactive/missing config is shown clearly; invalid colors/parse errors and
-  reload errors are displayed, and the theme falls back to `Theme::Dark`.
+  reload errors are displayed. The GUI's own theme and header bar follow GTK4
+  appearance (see above), independent of the Ashell snapshot.
 - The section renders color swatches and palette values, fonts, dark/light
   mode, radius, workspace colors, target availability rows, the Show minimize
   checkbox, Reload, and Apply.
@@ -194,17 +200,15 @@ them.
   success/partial error notices. The Ashell config is unchanged by theming
   apply.
 - Loading, Reload, Ashell Reload, and successful Ashell Apply refresh the
-  status, snapshot, target rows, minimize state, and GUI theme from disk.
-- Global GUI chrome: the iced header bar and theme read COSMIC's generated
-  `CosmicTheme.{Dark,Light}/v2/*` and `CosmicTheme.Mode/v1/*` files, the
-  pre-existing `CosmicComp/v1/decoration_preference` input, and standard GTK
-  `gtk-decoration-layout` files. Core `ThemeSnapshot` colors also remain the
-  fallback and become an iced custom `Palette` via
-  `desktop_settings_gui::theme::from_theming_snapshot`; COSMIC colors take
-  precedence through `theme::from_cosmic_theme`. Applied through `App::theme`
-  to every window and widget; extended palette colors derive from that base so
-  sidebar/button styles stay readable. Unavailable or invalid snapshots fall
-  back to `Theme::Dark`.
+  status, snapshot, target rows, minimize state, and GTK4 app appearance from
+  disk.
+- Global GUI chrome: the client-side iced header bar and app theme come from
+  `iced-headerbar` reading GTK4 `gtk-4.0/settings.ini` and `gtk-4.0/gtk.css`
+  only, applied through `App::theme` to every window and widget. Extended
+  palette colors derive from the base so sidebar/button styles stay readable.
+  A complete `gtk.css` palette is used directly; otherwise Light when GTK4
+  appearance is present and not dark, and Dark when dark or missing. COSMIC/KDE
+  configs are not read for app appearance or decoration.
 - All labels, target names, statuses, outcomes, notices, and confirmation
   strings are in both `en-US` and `it-IT` catalogs with key-parity tests.
 
@@ -219,16 +223,22 @@ Konsole/KDE, OBS, GTK prefer-dark, Flatpak Electron/Logseq, and LibreOffice
 XCU injection/idempotency/escaping), idempotency, backup rotation, mode preservation,
 symlink/`..` escape rejection, malicious-snapshot boundary rejection and
 normalization, Lua/RON escaping helpers, comment-preserving `user.js` merge,
-per-target written/skipped/failed reports, minimize toggle read-back,
-read-only Ashell config, and serialization shapes. System appearance tests
-cover COSMIC generated-theme precedence, pre-existing decoration preference and
-`ClientSide` fallback, bounded RON parsing (nesting depth, node count, and
-trailing garbage), deduplicated/bounded GTK header button layouts with
-`[Settings]` section scoping and malformed multi-colon rejection, and KDE
-`kdeglobals` `[WM]` button layout readback for appearance and minimize state
-(including GTK precedence, invalid letters, empty layouts, and deduplication).
+per-target written/skipped/failed reports, GTK4-only minimize toggle read-back,
+read-only Ashell config, and serialization shapes.
 
-`tests/desktop-settings-cli/cli.rs` covers status/show JSON fields, default
+`tests/iced-headerbar/layout.rs` covers default/layout parsing, unknown-token
+filtering, cross-side deduplication bounded to three controls, multi-colon
+rejection, and empty/no-recognized-button rejection. `tests/iced-headerbar/gtk4.rs`
+covers the pure GTK4 appearance reader and iced theme conversion:
+`gtk-4.0/settings.ini` `[Settings]` section scoping (`gtk-decoration-layout`,
+dark preference, theme/font), malformed multi-colon layout rejection,
+`gtk-4.0/gtk.css` `@define-color` complete palette parsing and present/dark
+Light/Dark selection (dark or missing GTK4 appearance means Dark), CSS
+`color-scheme` override, bounded/no-follow/symlink/directory/FIFO read
+rejection, and custom palette iced theme conversion and fallbacks.
+
+`tests/desktop-settings-cli/cli.rs` covers status/show JSON fields, GTK4
+appearance inputs, default
 and override config paths, apply writes under a temp HOME, target report
 outcomes (including COSMIC and Wezterm written), minimize toggle effects and
 `--no-minimize`, invalid colors/missing config exit `2`, failed target exit
@@ -237,12 +247,12 @@ preservation, missing component/validator fail-closed behavior for
 `show`/`theming`, unchanged Ashell config, and CLI/GUI command parity.
 
 `tests/desktop-settings-gui/app.rs` covers section visibility/inactive state,
-palette rendering and custom global theme, confirmation gating, apply success
-and per-target failure reports, minimize toggle, error/fallback handling,
-COSMIC-driven header bar/theme precedence with decoration preference and GTK
-button layouts, reload/re-apply theme updates (ignoring drafts until applied),
-deferred worker pending/stale handling, and deterministic inline/manual
-executors.
+palette rendering and custom GTK4 theme, confirmation gating, apply success
+and per-target failure reports, minimize toggle, error handling,
+GTK4-driven header bar/theme appearance with layout and palette,
+no COSMIC/KDE app config readback, reload/re-apply theme updates (ignoring
+drafts until applied), deferred worker pending/stale handling, and
+deterministic inline/manual executors.
 `tests/desktop-settings-i18n/i18n.rs` asserts every theming key exists in both
 catalogs. All tests use the shared Cargo target temp helper (no host `/tmp`
 writes).

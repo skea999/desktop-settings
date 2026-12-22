@@ -222,16 +222,17 @@ default mimeapps path resolution for `apps show/set/reset`.
 - `settings show` prints `path: ...` plus one `feature: true|false` line per
   feature; `--json` emits `{"path":"...","features":{...}}`.
 - `theming status/show` support `--json`; both include `system_appearance`
-  (decoration preference, header-bar visibility, button layout left/right,
-  COSMIC theme availability/palette) in JSON and matching text lines. Button
-  layout reads GTK3 then GTK4, falls back to KDE `kdeglobals` `[WM]`
-  `ButtonsOnLeft`/`ButtonsOnRight` (`I`/`A`/`X`), then right-side `minimize`,
-  `maximize`, `close`. See [commands.md](commands.md) for the shape.
-  `theming apply` writes COSMIC
-  theme files and GTK button-layout but never `CosmicComp/v1/decoration_preference`:
-  that file is pre-existing COSMIC input. When missing or invalid,
-  desktop-settings falls back to `client_side` (header bar visible), while
-  upstream COSMIC's own default is `ServerSide`.
+  (GTK4 source/present/dark, button layout left/right, palette colors, theme
+  and font names) in JSON and matching text lines. The app reads only GTK4
+  appearance: `${XDG_CONFIG_HOME:-$HOME/.config}/gtk-4.0/settings.ini`
+  (`gtk-decoration-layout`, `gtk-application-prefer-dark-theme`,
+  `gtk-theme-name`, `gtk-font-name`) and `gtk-4.0/gtk.css` `@define-color`
+  palette variables. Missing GTK4 files report `present: false`, default
+  buttons and `colors: null`. See [commands.md](commands.md) for the shape.
+  `theming apply` still writes every available target, including COSMIC theme
+  files and GTK/KDE decoration layouts; COSMIC is a writer destination only,
+  not an app appearance source. `theming apply` never generates or modifies
+  `CosmicComp/v1/decoration_preference`.
 - `awww-session --json` emits `{"image":"...","marker":"..."}`.
 
 ## Components and validators

@@ -225,28 +225,28 @@ dsctl theming apply --show-minimize true
 
 - Ashell config is read-only.
 - `theming status` and `theming show` include effective `system_appearance`
-  in JSON (and matching text lines): decoration preference, client header-bar
-  visibility, GTK button layout left/right, and COSMIC theme
-  availability/palette, read read-only from the resolved
-  `HOME`/`XDG_CONFIG_HOME` roots.
-- `cosmic/com.system76.CosmicComp/v1/decoration_preference` is pre-existing
-  COSMIC input and is never generated or modified by `theming apply`. When
-  missing or invalid, desktop-settings falls back to `client_side` (showing its
-  client-side header bar), whereas upstream COSMIC itself defaults to
-  `ServerSide`. Missing/invalid COSMIC theme files report
-  `cosmic_theme.available: false`; GTK button layout reads GTK3 then GTK4, falls
-  back to KDE `kdeglobals` `[WM]` `ButtonsOnLeft`/`ButtonsOnRight` (`I`, `A`,
-  `X`), then right-side `minimize`, `maximize`, `close`.
+  in JSON (and matching text lines): GTK4 source/present/dark, button layout
+  left/right, custom palette colors, theme name, and font name, read
+  read-only from the resolved `HOME`/`XDG_CONFIG_HOME` roots without writing.
+- App appearance is GTK4 only:
+  `${XDG_CONFIG_HOME:-$HOME/.config}/gtk-4.0/settings.ini`
+  (`gtk-decoration-layout`, `gtk-application-prefer-dark-theme`,
+  `gtk-theme-name`, `gtk-font-name`) and `gtk-4.0/gtk.css` `@define-color`
+  palette variables. Missing GTK4 files report `present: false`, default
+  button layout, `colors: null`, and null theme/font names. GTK3, KDE, and
+  COSMIC config are not read for app appearance.
+- `cosmic` remains a theming writer target (`CosmicTheme.{Dark,Light}/v2/*`
+  and `CosmicTheme.Mode/v1/is_dark`), but `theming apply` never generates or
+  modifies `cosmic/com.system76.CosmicComp/v1/decoration_preference`.
 - Omitted `--show-minimize`/`--no-minimize` preserves the existing minimize
-  state read from GTK/KDE settings.
+  state read from GTK4 `gtk-4.0/settings.ini` `gtk-decoration-layout`.
 - Any target failure prints per-target results and exits `1`.
 - Missing/invalid palette or config/roots exits `2`.
 - Targets are confined under validated user-owned roots: `HOME`,
   `XDG_CONFIG_HOME` (default `~/.config`), `XDG_DATA_HOME` (default
-  `~/.local/share`). The GUI reads the generated COSMIC theme and GTK
-  button-layout files along with pre-existing COSMIC decoration preference,
-  so its client-side header bar and palette update after Apply/Reload/focus
-  with no separate app theme settings.
+  `~/.local/share`). The GUI's always-visible client-side iced header bar
+  reads GTK4 settings and palette files, so its palette and controls update
+  after Apply/Reload/focus with no separate app theme settings.
 
 JSON apply report example:
 

@@ -12,9 +12,10 @@ clippy/typos/duplicates findings and passing release binary/package smoke.
 A complete `dsctl` documentation package lives under `docs/cli/` (overview,
 commands, all item kinds, workflows). Development rule: GUI, CLI, and
 `docs/cli/` must always move together in the same change. The GUI draws its
-own client-side iced header bar and reads COSMIC standard generated theme and
-decoration files (plus GTK button layout), refreshing on startup, theming
-apply/reload, and window focus. Review rounds 3-4 hardening fixed
+own client-side iced header bar via the reusable `iced-headerbar` crate and
+reads GTK4 `gtk-4.0/settings.ini` + `gtk-4.0/gtk.css` as its only app
+appearance source, refreshing on startup, theming apply/reload, and window
+focus. COSMIC/KDE remain theming writer destinations only. Review rounds 3-4 hardening fixed
 concurrency, parser-budget, dependency-cache, discovery, YAML-edit, security
 mode, validator/RUNE/Niri parity, CLI parity/docs, CI artifact isolation, and
 code/test findings; `/etc/desktop-settings/config.yaml` is now readable

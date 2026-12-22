@@ -1,7 +1,7 @@
 # desktop-settings — Implementation Plan
 
-**Status:** Phases 0–8 and 10–12 complete (Phase 12 includes GUI/CLI/global theme, COSMIC direct RON writer, safe Wezterm config, and marker-owned LibreOffice XCU merge); Phase 9 backlogged
-**Updated:** 2026-12-18
+**Status:** Phases 0–8 and 10–12 complete (Phase 12 includes GUI/CLI theming, GTK4-only app appearance/header bar, COSMIC direct RON writer, safe Wezterm config, and marker-owned LibreOffice XCU merge); Phase 9 backlogged
+**Updated:** 2026-12-22
 **Spec:** [`docs/PROJECT.md`](PROJECT.md)
 
 ## How to use this plan
@@ -54,7 +54,7 @@ mount with only `artifacts/` writable.
 
 ## Phase 2 — Validator, models, and configuration core
 
-Architecture: [ADR 0004](adr/0004-validator-and-model-workspace.md). Eight
+Architecture: [ADR 0004](adr/0004-validator-and-model-workspace.md). Nine
 crates, five binaries. Ashell-derived code lives only in `ashell-validate`,
 Veila-derived code only in `veila-validate`, and Stasis-derived code only in
 `stasis-validate` (GPL-3.0-only).
@@ -120,7 +120,7 @@ Veila-derived code only in `veila-validate`, and Stasis-derived code only in
   Validate/Apply/section visibility, packaging, Nix flake, and tests; document
   extracted vs not-extracted validators in `docs/validators.md`.
 
-**Verification:** `sh scripts/verify.sh` passes with eight crates; validators
+**Verification:** `sh scripts/verify.sh` passes with nine crates; validators
 accept their full/FeralOS/upstream fixtures and reject every invalid fixture;
 lossless round-trips are byte-identical outside touched values; `dsctl detect`,
 `dsctl show`, and `dsctl validate` work headless with mandatory validators.
@@ -323,8 +323,10 @@ cover the same operations; tests pass in the container gate.
   with JSON, config override, minimize toggle, exit-code/report semantics; GUI
   Theming section with inactive/error state, palette/fonts/targets rendering,
   confirmation-gated worker Apply, per-target reports, reload, en-US/it-IT
-  keys, and the global iced custom theme derived from Ashell colors with
-  `Theme::Dark` fallback and reload/apply refresh.
+  keys, and GTK4-only app appearance/header bar via `iced-headerbar` (custom
+  palette when complete, else Light when present and not dark, Dark when dark
+  or missing; no Ashell-snapshot theme fallback and no COSMIC/KDE app config
+  readback).
 - [x] **T12.5** COSMIC direct RON writer implemented: writes hand-written
   libcosmic RON theme and mode config under `~/.config/cosmic` without adding
   git-only `cosmic-config`/`cosmic-theme` dependencies; supersedes the earlier
@@ -337,9 +339,9 @@ cover the same operations; tests pass in the container gate.
 
 **Verification:** core, CLI, GUI, and i18n theming tests pass in the container
 gate; the Ashell config stays read-only; failed targets leave files untouched;
-the GUI theme uses the custom Ashell palette and falls back to dark when
-unavailable/invalid; CLI and GUI expose the same status/show/apply/minimize
-capabilities.
+the GUI app theme and header bar read GTK4 only via `iced-headerbar` (custom
+palette when complete, else Light when present and not dark, Dark when dark or
+missing); CLI and GUI expose the same status/show/apply/minimize capabilities.
 
 ## Raffi decisions
 
@@ -548,6 +550,23 @@ Deferred: no new review deferrals; existing open gaps remain listed below.
   crate-source license files, and SPDX fallbacks; packaged in release/Nix/smoke.
 - [x] FeralOS `desktop-settings` APKBUILD updated for the new release and
   installed artifacts including the system feature YAML.
+
+## GTK4-only app appearance and iced-headerbar crate (completed)
+
+- [x] Split reusable `iced-headerbar` workspace library crate: `widget` feature
+  (default) with optional iced dependency for the client-side header bar, plus
+  pure GTK4 appearance reader/layout parser usable without iced and without
+  GTK/C bindings or unsafe code.
+- [x] Make GTK4 the single app appearance source: read
+  `gtk-4.0/settings.ini` `[Settings]` (`gtk-decoration-layout`,
+  `gtk-application-prefer-dark-theme`, `gtk-theme-name`, `gtk-font-name`) and
+  `gtk-4.0/gtk.css` `@define-color` palette variables; custom palette when
+  complete, else Light when present and not dark, Dark when dark or missing.
+- [x] Always draw the client-side header bar (`decorations=false`); remove old
+  decoration-preference/client-server switch docs and COSMIC/KDE app readback,
+  remove the Ashell-snapshot app theme fallback, keep COSMIC as a writer
+  destination, make `baseline_show_minimize` GTK4-only, and update CLI/coverage
+  docs and tests.
 
 ## Known gaps (open)
 

@@ -425,57 +425,59 @@ to available desktop targets. Requires `features.theming: true` and Ashell
 availability (`ashell` plus `ashell-validate`). The Ashell config is never
 modified.
 
-`theming status` and `theming show` also report the effective system
-appearance that the GUI reads for its iced header bar and palette:
-decoration preference, client header-bar visibility, GTK button layout
-left/right, and COSMIC theme availability/palette. These reads use the
-resolved `HOME`/`XDG_CONFIG_HOME` roots and are read-only.
+`theming status` and `theming show` also report the effective GTK4 system
+appearance that the GUI reads for its iced header bar and palette. These reads
+use the resolved `HOME`/`XDG_CONFIG_HOME` roots, are read-only, and read only
+GTK4 files: `${XDG_CONFIG_HOME:-$HOME/.config}/gtk-4.0/settings.ini`
+(`gtk-decoration-layout`, `gtk-application-prefer-dark-theme`,
+`gtk-theme-name`, `gtk-font-name`) and
+`${XDG_CONFIG_HOME:-$HOME/.config}/gtk-4.0/gtk.css` `@define-color` palette
+variables (`headerbar_*`, `window_*`, `theme_*`, `accent_bg_color`,
+`theme_selected_bg_color`, `success_color`, `warning_color`,
+`destructive_bg_color`, `error_bg_color`). COSMIC, KDE, and GTK3 config are
+not read for app appearance; COSMIC remains a theming writer target only.
 
 `system_appearance` JSON shape (included in both `status --json` and
 `show --json`):
 
 ```json
 {
-  "decoration_preference": "client_side",
-  "header_bar_visible": true,
+  "source": "gtk4",
+  "present": true,
+  "dark": true,
   "button_layout": {
     "left": ["close"],
     "right": ["minimize", "maximize"]
   },
-  "cosmic_theme": {
-    "available": true,
-    "palette": {
-      "dark": true,
-      "background": "#0a0b0cff",
-      "foreground": "#eeeeeeff",
-      "primary": "#ff0000ff",
-      "success": "#00ff00ff",
-      "warning": "#ffff00ff",
-      "error": "#0000ffff",
-      "corner_radius": 12.0
-    }
-  }
+  "colors": {
+    "background": "#0a0b0c",
+    "foreground": "#eeeeee",
+    "primary": "#ff0000",
+    "success": "#00ff00",
+    "warning": "#ffff00",
+    "error": "#0000ff"
+  },
+  "theme_name": "Adwaita-dark",
+  "font_name": "Noto Sans 11"
 }
 ```
 
-- `decoration_preference` is `client_side` or `server_side`, read from
-  `${XDG_CONFIG_HOME:-$HOME/.config}/cosmic/com.system76.CosmicComp/v1/decoration_preference`.
-  That file is pre-existing COSMIC input: `theming apply` does not generate or
-  modify it. Missing or invalid files fall back to `client_side` for
-  desktop-settings (upstream COSMIC itself defaults to `ServerSide`).
-- `header_bar_visible` is `true` when `decoration_preference` is
-  `client_side` (the client-side header bar is shown) and `false` for
-  `server_side`.
+- `source` is always `gtk4`.
+- `present` reports whether GTK4 appearance files are present.
+- `dark` is the GTK4 dark preference (`gtk-application-prefer-dark-theme` or
+  CSS `color-scheme`, `false` when missing). Without `present` files or a
+  complete CSS palette, the app uses its built-in Dark fallback.
 - `button_layout.left` and `button_layout.right` list standard GTK
   `gtk-decoration-layout` button names (`minimize`, `maximize`, `close`) read
-  from `gtk-3.0/settings.ini` then `gtk-4.0/settings.ini`. If both are missing
-  or invalid, they fall back to KDE `kdeglobals` `[WM]`
-  `ButtonsOnLeft`/`ButtonsOnRight` (`I` = minimize, `A` = maximize,
-  `X` = close), then to right-side `minimize`, `maximize`, `close`.
-- `cosmic_theme` reports `available: true` plus the normalized palette read
-  from the generated COSMIC theme files (`CosmicTheme.Mode/v1/is_dark`,
-  `CosmicTheme.{Dark,Light}/v2/{background,accent,success,warning,destructive,corner_radii}`);
-  missing or invalid theme files report `available: false` and `"palette": null`.
+  only from `gtk-4.0/settings.ini`. KDE `kdeglobals` and GTK3 settings are
+  ignored; missing or invalid GTK4 layout falls back to right-side `minimize`,
+  `maximize`, `close`.
+- `colors` is the custom palette from complete `gtk-4.0/gtk.css`
+  `@define-color` variables, or `null` when absent/incomplete. In that case the
+  app uses its built-in Light/Dark palette (present Light/Dark config follows
+  `dark`; missing configuration falls back to Dark).
+- `theme_name` and `font_name` come from `gtk-theme-name` and `gtk-font-name`
+  in `gtk-4.0/settings.ini` (or `null` when absent).
 
 ### theming status
 
@@ -483,17 +485,19 @@ resolved `HOME`/`XDG_CONFIG_HOME` roots and are read-only.
 dsctl theming status [--config PATH] [--json]
 ```
 
-Reports availability, source, current minimize setting read from GTK/KDE
-state (GTK3, then GTK4, then KDE `kdeglobals` fallback), every target row
-(`available` plus detail), and effective
-`system_appearance`. Missing Ashell config is reported `available: false`
-with exit `0`; invalid Home/XDG roots exit `2`.
+Reports availability, source, current minimize setting read from GTK4
+`gtk-4.0/settings.ini` `gtk-decoration-layout` only, every target row
+(`available` plus detail), and effective `system_appearance`. Missing Ashell
+config is reported `available: false` with exit `0`; invalid Home/XDG roots
+exit `2`.
 
 JSON shape: `available`, optional `source`, `show_minimize`, `targets` array
 of `{target, available, detail?}`, and `system_appearance` (shape above).
-Text output prints the status/target lines and matching flat
-`decoration_preference`, `header_bar_visible`, `button_layout_left`,
-`button_layout_right`, `cosmic_theme`, and palette lines.
+Text output prints the status/target lines plus flat `source`, `present`,
+`dark`, `button_layout_left`, `button_layout_right`, `theme_name`,
+`font_name`, and color lines (`background`, `foreground`, `primary`,
+`success`, `warning`, `error`) when colors are present, else
+`colors: unavailable`.
 
 ### theming show
 
@@ -517,16 +521,20 @@ dsctl theming apply [--config PATH] [--json]
 Applies the palette to every available target with per-target reports,
 backups, markers, and atomic writes under validated `HOME`,
 `XDG_CONFIG_HOME`, and `XDG_DATA_HOME` roots. The GUI's own client-side iced
-header bar and theme read the generated COSMIC theme files
-(`CosmicTheme.{Dark,Light}/v2/*`, `CosmicTheme.Mode/v1/is_dark`) and standard
-GTK `gtk-decoration-layout` along with COSMIC's pre-existing
-`CosmicComp/v1/decoration_preference` (read-only input; not generated or
-modified by `theming apply`), refreshing after apply/reload/focus; no separate
-desktop-settings theme file exists.
+header bar and palette read GTK4 appearance only: `gtk-4.0/settings.ini` and
+`gtk-4.0/gtk.css`, refreshing after apply/reload/focus; no separate
+desktop-settings theme file exists, and the header bar is always drawn
+client-side (`decorations=false`). COSMIC remains a theming writer destination
+(`cosmic` writes generated `CosmicTheme.{Dark,Light}/v2/*` and
+`CosmicTheme.Mode/v1/is_dark`), but the app does not read COSMIC or KDE config
+for its own appearance. `theming apply` never generates or modifies
+`CosmicComp/v1/decoration_preference`.
 
-- `--show-minimize BOOL` controls the GTK/KDE decoration layout.
+- `--show-minimize BOOL` controls the written GTK3, GTK4, and KDE decoration
+  layouts; the app's minimize readback uses GTK4 `gtk-decoration-layout` only.
 - `--no-minimize` is an alias for `--show-minimize false`.
-- If both flags are omitted, the existing minimize state is preserved.
+- If both flags are omitted, the existing minimize state is preserved (read
+  from GTK4 `gtk-4.0/settings.ini`).
 - Target failures are reported per target; any failed target exits `1`.
   Missing/invalid palette, config, or roots exits `2`.
 - `--json` emits `{"results":[{"target":"gtk3","outcome":"written|skipped|failed","detail":"..."}]}`.

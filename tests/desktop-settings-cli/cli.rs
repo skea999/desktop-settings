@@ -10627,61 +10627,50 @@ fn documented_item_keyed_move_and_add_without_identity() {
     assert!(moved.status.success(), "{}", stderr(&moved));
 }
 
-fn write_cli_cosmic_appearance_at(config: &Path, decoration: Option<&str>, layout: &str) {
+fn write_cli_gtk4_appearance_at(config: &Path, layout: &str) {
     let write = |relative: &str, contents: &str| {
         let path = config.join(relative);
-        fs::create_dir_all(path.parent().expect("cosmic parent")).expect("create cosmic dir");
-        fs::write(&path, contents).expect("write cosmic file");
+        fs::create_dir_all(path.parent().expect("gtk4 parent")).expect("create gtk4 dir");
+        fs::write(&path, contents).expect("write gtk4 file");
     };
-    write("cosmic/com.system76.CosmicTheme.Mode/v1/is_dark", "true");
     write(
-        "cosmic/com.system76.CosmicTheme.Dark/v2/background",
-        "(\n    base: \"#0a0b0cff\",\n    on: \"#eeeeeeff\",\n)\n",
+        "gtk-4.0/settings.ini",
+        &format!(
+            "[Settings]\ngtk-theme-name=Adwaita-dark\ngtk-font-name=Noto Sans 11\ngtk-application-prefer-dark-theme=true\ngtk-decoration-layout={layout}\n"
+        ),
     );
     write(
-        "cosmic/com.system76.CosmicTheme.Dark/v2/accent",
-        "(\n    base: \"#ff0000ff\",\n)\n",
+        "gtk-4.0/gtk.css",
+        "\
+@define-color theme_bg_color #0a0b0c;
+@define-color theme_fg_color #eeeeee;
+@define-color theme_selected_bg_color #ff0000;
+@define-color accent_bg_color #ff0000;
+@define-color success_color #00ff00;
+@define-color warning_color #ffff00;
+@define-color destructive_bg_color #0000ff;
+@define-color error_bg_color #0000ff;
+@define-color window_bg_color #0a0b0c;
+@define-color window_fg_color #eeeeee;
+@define-color headerbar_bg_color #0a0b0c;
+@define-color headerbar_fg_color #eeeeee;
+color-scheme: dark;
+",
     );
-    write(
-        "cosmic/com.system76.CosmicTheme.Dark/v2/success",
-        "(\n    base: \"#00ff00ff\",\n)\n",
-    );
-    write(
-        "cosmic/com.system76.CosmicTheme.Dark/v2/warning",
-        "(\n    base: \"#ffff00ff\",\n)\n",
-    );
-    write(
-        "cosmic/com.system76.CosmicTheme.Dark/v2/destructive",
-        "(\n    base: \"#0000ffff\",\n)\n",
-    );
-    write(
-        "cosmic/com.system76.CosmicTheme.Dark/v2/corner_radii",
-        "(\n    radius_s: (12.0, 12.0, 12.0, 12.0),\n)\n",
-    );
-    write(
-        "gtk-3.0/settings.ini",
-        &format!("[Settings]\ngtk-decoration-layout={layout}\n"),
-    );
-    if let Some(decoration) = decoration {
-        write(
-            "cosmic/com.system76.CosmicComp/v1/decoration_preference",
-            &format!("{decoration}\n"),
-        );
-    }
 }
 
-fn write_cli_cosmic_appearance(home: &Path, decoration: Option<&str>, layout: &str) {
-    write_cli_cosmic_appearance_at(&home.join(".config"), decoration, layout);
+fn write_cli_gtk4_appearance(home: &Path, layout: &str) {
+    write_cli_gtk4_appearance_at(&home.join(".config"), layout);
 }
 
 #[test]
-fn theming_status_and_show_report_system_appearance() {
+fn theming_status_and_show_report_gtk4_system_appearance() {
     let (home, config) = theming_case("system-appearance");
-    write_cli_cosmic_appearance(&home, Some("ServerSide"), "close:minimize,maximize");
-    let preference = home.join(".config/cosmic/com.system76.CosmicComp/v1/decoration_preference");
-    let background = home.join(".config/cosmic/com.system76.CosmicTheme.Dark/v2/background");
-    let preference_before = fs::read(&preference).expect("read preference before");
-    let background_before = fs::read(&background).expect("read background before");
+    write_cli_gtk4_appearance(&home, "close:minimize,maximize");
+    let settings_path = home.join(".config/gtk-4.0/settings.ini");
+    let css_path = home.join(".config/gtk-4.0/gtk.css");
+    let settings_before = fs::read(&settings_path).expect("read settings before");
+    let css_before = fs::read(&css_path).expect("read gtk.css before");
     let config_arg = config.to_str().unwrap();
 
     for command in ["status", "show"] {
@@ -10692,8 +10681,9 @@ fn theming_status_and_show_report_system_appearance() {
         assert!(output.status.success(), "{command}: {}", stderr(&output));
         let value = json_output(&output);
         let appearance = &value["system_appearance"];
-        assert_eq!(appearance["decoration_preference"], "server_side");
-        assert_eq!(appearance["header_bar_visible"], false);
+        assert_eq!(appearance["source"], "gtk4");
+        assert_eq!(appearance["present"], true);
+        assert_eq!(appearance["dark"], true);
         assert_eq!(
             appearance["button_layout"]["left"],
             serde_json::json!(["close"])
@@ -10702,28 +10692,33 @@ fn theming_status_and_show_report_system_appearance() {
             appearance["button_layout"]["right"],
             serde_json::json!(["minimize", "maximize"])
         );
-        assert_eq!(appearance["cosmic_theme"]["available"], true);
-        let palette = &appearance["cosmic_theme"]["palette"];
-        assert_eq!(palette["dark"], true);
-        assert_eq!(palette["background"], "#0a0b0cff");
-        assert_eq!(palette["foreground"], "#eeeeeeff");
-        assert_eq!(palette["primary"], "#ff0000ff");
-        assert_eq!(palette["success"], "#00ff00ff");
-        assert_eq!(palette["warning"], "#ffff00ff");
-        assert_eq!(palette["error"], "#0000ffff");
-        assert_eq!(palette["corner_radius"], serde_json::json!(12.0));
+        let colors = &appearance["colors"];
+        assert_eq!(colors["background"], "#0a0b0c");
+        assert_eq!(colors["foreground"], "#eeeeee");
+        assert_eq!(colors["primary"], "#ff0000");
+        assert_eq!(colors["success"], "#00ff00");
+        assert_eq!(colors["warning"], "#ffff00");
+        assert_eq!(colors["error"], "#0000ff");
+        assert_eq!(appearance["theme_name"], "Adwaita-dark");
+        assert_eq!(appearance["font_name"], "Noto Sans 11");
 
         let human = run_theming(&["theming", command, "--config", config_arg], &home);
         assert!(human.status.success(), "{command}: {}", stderr(&human));
         let text = stdout(&human);
         for expected in [
-            "decoration_preference: server_side",
-            "header_bar_visible: false",
+            "source: gtk4",
+            "present: true",
+            "dark: true",
             "button_layout_left: close",
             "button_layout_right: minimize, maximize",
-            "cosmic_theme: available",
-            "cosmic_background: #0a0b0cff",
-            "cosmic_primary: #ff0000ff",
+            "theme_name: Adwaita-dark",
+            "font_name: Noto Sans 11",
+            "background: #0a0b0c",
+            "foreground: #eeeeee",
+            "primary: #ff0000",
+            "success: #00ff00",
+            "warning: #ffff00",
+            "error: #0000ff",
         ] {
             assert!(
                 text.contains(expected),
@@ -10732,22 +10727,48 @@ fn theming_status_and_show_report_system_appearance() {
         }
     }
     assert_eq!(
-        fs::read(&preference).expect("read preference after"),
-        preference_before,
-        "theming status/show modified decoration_preference"
+        fs::read(&settings_path).expect("read settings after"),
+        settings_before,
+        "theming status/show modified GTK4 settings.ini"
     );
     assert_eq!(
-        fs::read(&background).expect("read background after"),
-        background_before,
-        "theming status/show modified cosmic theme files"
+        fs::read(&css_path).expect("read gtk.css after"),
+        css_before,
+        "theming status/show modified GTK4 gtk.css"
     );
 }
 
 #[test]
-fn theming_system_appearance_falls_back_when_cosmic_and_gtk_files_missing() {
+fn theming_system_appearance_falls_back_when_gtk4_files_missing() {
     let (home, config) = theming_case("system-appearance-missing");
     let config_arg = config.to_str().unwrap();
-    assert!(!home.join(".config/cosmic").exists());
+    let write = |relative: &str, contents: &str| {
+        let path = home.join(relative);
+        fs::create_dir_all(path.parent().expect("parent")).expect("create parent");
+        fs::write(&path, contents).expect("write fixture");
+    };
+    write(
+        ".config/gtk-3.0/settings.ini",
+        "[Settings]\ngtk-decoration-layout=close:minimize\n",
+    );
+    write(".config/kdeglobals", "[WM]\nButtonsOnRight=AX\n");
+    write(
+        ".config/cosmic/com.system76.CosmicComp/v1/decoration_preference",
+        "ServerSide\n",
+    );
+    write(
+        ".config/cosmic/com.system76.CosmicTheme.Mode/v1/is_dark",
+        "true\n",
+    );
+    write(
+        ".config/cosmic/com.system76.CosmicTheme.Dark/v2/background",
+        "(\n    base: \"#0a0b0cff\",\n    on: \"#eeeeeeff\",\n)\n",
+    );
+    write(
+        ".config/cosmic/com.system76.CosmicTheme.Dark/v2/accent",
+        "(\n    base: \"#ff0000ff\",\n)\n",
+    );
+    assert!(!home.join(".config/gtk-4.0").exists());
 
     for command in ["status", "show"] {
         let output = run_theming(
@@ -10757,24 +10778,37 @@ fn theming_system_appearance_falls_back_when_cosmic_and_gtk_files_missing() {
         assert!(output.status.success(), "{command}: {}", stderr(&output));
         let value = json_output(&output);
         let appearance = &value["system_appearance"];
-        assert_eq!(appearance["decoration_preference"], "client_side");
-        assert_eq!(appearance["header_bar_visible"], true);
+        assert_eq!(appearance["source"], "gtk4");
+        assert_eq!(appearance["present"], false);
+        assert_eq!(appearance["dark"], false);
         assert_eq!(appearance["button_layout"]["left"], serde_json::json!([]));
         assert_eq!(
             appearance["button_layout"]["right"],
             serde_json::json!(["minimize", "maximize", "close"])
         );
-        assert_eq!(appearance["cosmic_theme"]["available"], false);
-        assert!(appearance["cosmic_theme"]["palette"].is_null());
+        assert!(appearance["colors"].is_null());
+        assert!(appearance["theme_name"].is_null());
+        assert!(appearance["font_name"].is_null());
+        assert!(
+            appearance.get("cosmic_theme").is_none(),
+            "COSMIC theme leaked into system_appearance: {appearance}"
+        );
+        assert!(
+            appearance.get("decoration_preference").is_none(),
+            "COSMIC decoration preference leaked into system_appearance: {appearance}"
+        );
 
         let human = run_theming(&["theming", command, "--config", config_arg], &home);
         assert!(human.status.success(), "{command}: {}", stderr(&human));
         let text = stdout(&human);
         for expected in [
-            "decoration_preference: client_side",
-            "header_bar_visible: true",
+            "source: gtk4",
+            "present: false",
+            "dark: false",
             "button_layout_right: minimize, maximize, close",
-            "cosmic_theme: unavailable",
+            "theme_name: none",
+            "font_name: none",
+            "colors: unavailable",
         ] {
             assert!(
                 text.contains(expected),
@@ -10783,8 +10817,8 @@ fn theming_system_appearance_falls_back_when_cosmic_and_gtk_files_missing() {
         }
     }
     assert!(
-        !home.join(".config/cosmic").exists(),
-        "read-only status/show created COSMIC files"
+        !home.join(".config/gtk-4.0").exists(),
+        "read-only status/show created GTK4 files"
     );
 }
 
@@ -10807,10 +10841,9 @@ fn theming_apply_does_not_generate_or_modify_decoration_preference() {
         &home,
     );
     assert!(status.status.success(), "{}", stderr(&status));
-    assert_eq!(
-        json_output(&status)["system_appearance"]["decoration_preference"],
-        "server_side"
-    );
+    let appearance = &json_output(&status)["system_appearance"];
+    assert_eq!(appearance["source"], "gtk4");
+    assert!(appearance.get("decoration_preference").is_none());
 
     let (missing_home, missing_config) = theming_case("decoration-preference-absent");
     let apply_missing = run_theming(
@@ -11367,7 +11400,7 @@ fn theming_system_appearance_reads_xdg_config_home_outside_home_without_home_wri
     fs::create_dir_all(&home).expect("create home");
     fs::create_dir_all(&config_home).expect("create xdg config home");
     fs::create_dir_all(&data_home).expect("create xdg data home");
-    write_cli_cosmic_appearance_at(&config_home, Some("ServerSide"), "close:minimize,maximize");
+    write_cli_gtk4_appearance_at(&config_home, "close:maximize");
     let config = config_home.join("ashell/config.toml");
     fs::create_dir_all(config.parent().expect("ashell config parent")).expect("create ashell dir");
     fs::copy(
@@ -11375,8 +11408,10 @@ fn theming_system_appearance_reads_xdg_config_home_outside_home_without_home_wri
         &config,
     )
     .expect("copy ashell appearance fixture");
-    let preference = config_home.join("cosmic/com.system76.CosmicComp/v1/decoration_preference");
-    let preference_before = fs::read(&preference).expect("read xdg preference before");
+    let settings_path = config_home.join("gtk-4.0/settings.ini");
+    let css_path = config_home.join("gtk-4.0/gtk.css");
+    let settings_before = fs::read(&settings_path).expect("read xdg settings before");
+    let css_before = fs::read(&css_path).expect("read xdg gtk.css before");
 
     for command in ["status", "show"] {
         let output = dsctl_command()
@@ -11397,22 +11432,25 @@ fn theming_system_appearance_reads_xdg_config_home_outside_home_without_home_wri
             .expect("run dsctl theming with XDG roots outside HOME");
         assert!(output.status.success(), "{command}: {}", stderr(&output));
         let value = json_output(&output);
+        assert_eq!(
+            value["show_minimize"], false,
+            "GTK4 layout without minimize must set show_minimize false"
+        );
         let appearance = &value["system_appearance"];
-        assert_eq!(appearance["decoration_preference"], "server_side");
-        assert_eq!(appearance["header_bar_visible"], false);
+        assert_eq!(appearance["source"], "gtk4");
+        assert_eq!(appearance["present"], true);
+        assert_eq!(appearance["dark"], true);
         assert_eq!(
             appearance["button_layout"]["left"],
             serde_json::json!(["close"])
         );
         assert_eq!(
             appearance["button_layout"]["right"],
-            serde_json::json!(["minimize", "maximize"])
+            serde_json::json!(["maximize"])
         );
-        assert_eq!(appearance["cosmic_theme"]["available"], true);
-        assert_eq!(
-            appearance["cosmic_theme"]["palette"]["background"],
-            "#0a0b0cff"
-        );
+        assert_eq!(appearance["colors"]["background"], "#0a0b0c");
+        assert_eq!(appearance["theme_name"], "Adwaita-dark");
+        assert_eq!(appearance["font_name"], "Noto Sans 11");
     }
     assert_eq!(
         fs::read_dir(&home).expect("read home").count(),
@@ -11420,9 +11458,14 @@ fn theming_system_appearance_reads_xdg_config_home_outside_home_without_home_wri
         "read-only system appearance wrote under HOME"
     );
     assert_eq!(
-        fs::read(&preference).expect("read xdg preference after"),
-        preference_before,
-        "read-only system appearance modified XDG decoration_preference"
+        fs::read(&settings_path).expect("read xdg settings after"),
+        settings_before,
+        "read-only system appearance modified XDG GTK4 settings.ini"
+    );
+    assert_eq!(
+        fs::read(&css_path).expect("read xdg gtk.css after"),
+        css_before,
+        "read-only system appearance modified XDG GTK4 gtk.css"
     );
 }
 

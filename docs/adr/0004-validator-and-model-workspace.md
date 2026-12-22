@@ -5,20 +5,25 @@
 **Supersedes:** [ADR 0001](0001-upstream-config-integration.md)
 **Decision owners:** skea999
 
-> **Amendment 2026-12-17:** The workspace now has eight crates and five shipped
+> **Amendment 2026-12-17:** The workspace now has nine crates and five shipped
 > binaries. `veila-validate` and `stasis-validate` follow the same standalone
 > validator pattern for Veila `0.6.0` and FeralOS Stasis `1.6.3` (the Stasis
-> crate/binary is GPL-3.0-only as a separate derivative aggregate). See
-> `docs/validators.md` and `UPSTREAM.toml` for pins and licensing.
+> crate/binary is GPL-3.0-only as a separate derivative aggregate). The
+> library-only `iced-headerbar` crate provides the reusable client-side header
+> bar widget (default `widget` feature) and pure GTK4 appearance reader for
+> app chrome; `gui` uses the widget feature, while `core` and `cli` depend on
+> it with default features off for the pure reader. See `docs/validators.md`, `docs/coverage/theming.md`, and
+> `UPSTREAM.toml` for pins, coverage, and licensing.
 >
 > **Historical body note:** The decision text below records the original
 > 2026-12-04 six-crate, three-binary split and the then-current
 > `detect`/`show`/`validate` CLI scope. The amendment above supersedes those
-> counts and the CLI list: the workspace now has eight crates and five shipped
+> counts and the CLI list: the workspace now has nine crates and five shipped
 > binaries (`desktop-settings`, `dsctl`, `ashell-validate`, `veila-validate`,
-> `stasis-validate`), and `dsctl` exposes the full command surface documented in
-> `docs/PROJECT.md`. Upstream pin checks verify recorded hashes and report latest
-> tags; managed-field review remains manual.
+> `stasis-validate`), including library-only `iced-headerbar`, and `dsctl`
+> exposes the full command surface documented in `docs/PROJECT.md`. Upstream
+> pin checks verify recorded hashes and report latest tags; managed-field
+> review remains manual.
 
 ## Context
 

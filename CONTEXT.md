@@ -4,6 +4,23 @@ Use these terms consistently in code, docs, commits, and conversation.
 
 ## Terms
 
+**Header bar crate**
+`iced-headerbar`: reusable workspace library that provides the client-side
+iced header bar widget behind the default `widget` feature (optional iced
+dependency) and a pure GTK4 appearance reader/layout parser usable without
+iced when default features are disabled. It uses plain text readers with no
+GTK/C bindings or unsafe code.
+_Avoid_: header module, titlebar widget.
+
+**App appearance**
+The GTK4-only inputs for the GUI's own chrome:
+`${XDG_CONFIG_HOME:-$HOME/.config}/gtk-4.0/settings.ini` `[Settings]` and
+`gtk-4.0/gtk.css` `@define-color` palette variables. The app uses a custom
+palette when `gtk.css` is complete, else Light when GTK4 appearance is present
+and not dark, and Dark when dark or missing. COSMIC and KDE are theming writer
+destinations, not app appearance sources.
+_Avoid_: global GUI theme, COSMIC app theme, KDE readback.
+
 **Component**
 One configurable program: `ashell`, `niri`, `greetd`, `ReGreet`, `Veila`,
 `Stasis`, `Raffi`, or `awww`. A component has a binary, a config path, a

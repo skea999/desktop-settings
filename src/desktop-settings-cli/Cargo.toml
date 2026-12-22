@@ -27,6 +27,7 @@ clap.workspace = true
 desktop-settings-core.workspace = true
 desktop-settings-i18n.workspace = true
 desktop-settings-model.workspace = true
+iced-headerbar.workspace = true
 serde.workspace = true
 serde_ignored.workspace = true
 serde_json.workspace = true
