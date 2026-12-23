@@ -222,7 +222,7 @@ fn unreadable_entry_does_not_shadow_lower_entry() {
 
 #[cfg(unix)]
 #[test]
-fn ignores_symlinked_applications_roots() {
+fn ignores_symlinked_application_roots_but_follows_desktop_symlinks() {
     use std::os::unix::fs::symlink;
 
     let home = fixture("symlink-root");
@@ -251,7 +251,57 @@ fn ignores_symlinked_applications_roots() {
     let found = discover_in(None, &[real_root]);
     assert_eq!(
         found.iter().map(|app| app.id.as_str()).collect::<Vec<_>>(),
-        vec!["visible.desktop"]
+        vec!["linked.desktop", "visible.desktop"]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn discovers_flatpak_style_symlinked_desktop_entries_and_skips_non_files() {
+    use std::os::unix::fs::symlink;
+
+    let home = fixture("flatpak-symlink");
+    let export_root = home.join("flatpak/exports/share");
+    let export_apps = export_root.join("applications");
+    fs::create_dir_all(&export_apps).unwrap();
+    let target = home.join(
+        "flatpak/app/net.example.Browser/current/active/export/share/applications/net.example.Browser.desktop",
+    );
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent).unwrap();
+    }
+    fs::write(
+        &target,
+        entry(
+            "Example Browser",
+            "MimeType=text/html;x-scheme-handler/http;\n",
+        ),
+    )
+    .unwrap();
+    symlink(&target, export_apps.join("net.example.Browser.desktop")).unwrap();
+    symlink(
+        export_apps.join("missing-target.desktop"),
+        export_apps.join("dangling.desktop"),
+    )
+    .unwrap();
+    symlink(
+        export_apps.join("loop.desktop"),
+        export_apps.join("loop.desktop"),
+    )
+    .unwrap();
+    let folder = home.join("folder-target");
+    fs::create_dir_all(&folder).unwrap();
+    symlink(&folder, export_apps.join("folder.desktop")).unwrap();
+
+    let found = discover_in(None, &[export_root]);
+    assert_eq!(
+        found.iter().map(|app| app.id.as_str()).collect::<Vec<_>>(),
+        vec!["net.example.Browser.desktop"]
+    );
+    assert_eq!(found[0].name, "Example Browser");
+    assert_eq!(
+        found[0].mime_types,
+        vec!["text/html", "x-scheme-handler/http"]
     );
 }
 

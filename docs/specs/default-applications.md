@@ -67,8 +67,10 @@ localized `Name[...]` value when `Name` is absent.
 
 Relative XDG environment paths are ignored per the XDG Base Directory
 specification. Directory symlinks are not followed, scan cycles are skipped,
-and entries larger than 1 MiB or non-regular files are ignored. Mimeapps read
-sources use the same bounded regular-file reads.
+and entries larger than 1 MiB or non-regular files are ignored. Final-component
+`.desktop` symlinks are followed when they resolve to regular files, including
+Flatpak export entries; dangling symlinks and non-regular targets are ignored.
+Mimeapps read sources use the same bounded regular-file reads.
 
 ## 5. Roles
 

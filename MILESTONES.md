@@ -1,3 +1,11 @@
+## 2026-12-23 — v0.67.1 — dsctl man page, Niri theming, Flatpak discovery fix
+
+- Added installed `man/dsctl.1` and ADR 0007 GUI/CLI/man triple parity with
+  clap-tree man coverage tests, mandoc linting, release/Nix installation.
+- Added always-available system/toolkit theming defaults, conditional Niri
+  color target with overwrite notice, and Flatpak symlink desktop-entry
+  discovery fix (issue #2).
+
 ## 2026-12-17 — v0.67.0 — YAML feature settings, LibreOffice, full licenses
 
 - Root-owned `/etc/desktop-settings/config.yaml` feature flags replace the

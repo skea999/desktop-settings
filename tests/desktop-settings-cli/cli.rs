@@ -2933,6 +2933,63 @@ fn apps_set_show_and_reset_roles_and_types() {
     assert!(!missing.status.success());
 }
 
+#[cfg(unix)]
+#[test]
+fn apps_cli_discovers_and_sets_symlinked_flatpak_desktop_entries() {
+    use std::os::unix::fs::symlink;
+
+    let home = prefs_home("apps-flatpak-symlink");
+    let export_root = home.join("flatpak/exports/share");
+    let export_apps = export_root.join("applications");
+    fs::create_dir_all(&export_apps).expect("create flatpak export applications");
+    let target = home.join(
+        "flatpak/app/net.example.Browser/current/active/export/share/applications/net.example.Browser.desktop",
+    );
+    fs::create_dir_all(target.parent().expect("target parent")).expect("create flatpak app dir");
+    fs::write(
+        &target,
+        "[Desktop Entry]\nType=Application\nName=Example Browser\nMimeType=text/html;x-scheme-handler/http;\n",
+    )
+    .expect("write flatpak desktop entry");
+    symlink(&target, export_apps.join("net.example.Browser.desktop"))
+        .expect("symlink flatpak desktop entry");
+
+    let run_cli = |args: &[&str]| {
+        dsctl_command()
+            .args(args)
+            .env("PATH", fake_bin())
+            .env("HOME", &home)
+            .env("XDG_CONFIG_HOME", &home)
+            .env("XDG_DATA_HOME", home.join(".local/share"))
+            .env("XDG_DATA_DIRS", &export_root)
+            .env("LC_MESSAGES", "en-US")
+            .env("LANG", "en-US")
+            .output()
+            .expect("run dsctl apps")
+    };
+    let list = run_cli(&["apps", "list", "--search", "example"]);
+    assert!(list.status.success(), "{}", stderr(&list));
+    assert!(
+        stdout(&list).contains("net.example.Browser.desktop"),
+        "{}",
+        stdout(&list)
+    );
+    let set = run_cli(&[
+        "apps",
+        "set",
+        "--role",
+        "browser",
+        "--desktop",
+        "net.example.Browser.desktop",
+    ]);
+    assert!(set.status.success(), "{}", stderr(&set));
+    let mimeapps = fs::read_to_string(home.join("mimeapps.list")).expect("read mimeapps");
+    assert!(
+        mimeapps.contains("text/html=net.example.Browser.desktop"),
+        "{mimeapps}"
+    );
+}
+
 #[test]
 fn apps_show_falls_back_to_system_associations() {
     let home = prefs_home("apps-system-home");

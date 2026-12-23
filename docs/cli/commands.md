@@ -335,6 +335,10 @@ dsctl apps list [--search TEXT]
 
 Lists discovered desktop applications, optionally filtering case-insensitively
 by display name or desktop ID. Output is `desktop-id<TAB>display-name`.
+Final-component `.desktop` symlinks (for example Flatpak export links) are
+followed when they resolve to regular files; directory symlinks, cycles,
+dangling links, and non-regular targets are ignored. The GUI uses the same
+discovery rules.
 
 ### apps show
 

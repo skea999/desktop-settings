@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file (Keep a Changelo
 
 ## [Unreleased]
 
+## [0.67.1] — 2026-12-23
+
 ### Added
 
 - `dsctl` man page `man/dsctl.1` covering every command, option, argument
@@ -43,6 +45,14 @@ All notable changes to this project are documented in this file (Keep a Changelo
   matrix (`README.md`), every command and option (`commands.md`), all per-item
   kinds/actions/aliases (`items.md`), and worked workflow/JSON examples
   (`workflows.md`).
+
+### Fixed
+
+- `dsctl apps` and GUI application discovery now follow final-component
+  `.desktop` symlinks (including Flatpak export entries) while still skipping
+  directory symlinks, cycles, dangling links, and non-regular targets; the CLI
+  now lists and accepts Flatpak desktop IDs consistently with the GUI
+  (issue #2).
 
 ### Changed
 

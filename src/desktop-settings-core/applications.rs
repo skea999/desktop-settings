@@ -173,10 +173,17 @@ fn scan_dir(root: &Path, directory: &Path, state: &mut ScanState, depth: usize) 
             }
             continue;
         }
-        if !file_type.is_file() {
+        if path.extension().and_then(|extension| extension.to_str()) != Some("desktop") {
             continue;
         }
-        if path.extension().and_then(|extension| extension.to_str()) != Some("desktop") {
+        // Flatpak export dirs publish each .desktop entry as a symlink into the
+        // app's per-version export tree. Follow final-component symlinks while
+        // still skipping dangling links, directories, FIFOs, and other
+        // non-regular targets.
+        let Ok(metadata) = std::fs::metadata(&path) else {
+            continue;
+        };
+        if !metadata.is_file() {
             continue;
         }
         let Ok(relative) = path.strip_prefix(root) else {

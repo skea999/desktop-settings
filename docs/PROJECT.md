@@ -1,7 +1,7 @@
 # desktop-settings — Product Specification
 
-**Status:** implemented; v0.67.0 released
-**Version:** 0.67.0
+**Status:** implemented; v0.67.1 released
+**Version:** 0.67.1
 **Date:** 2026-12-16
 **Intent:** [`docs/intent/desktop-settings.md`](intent/desktop-settings.md)
 **Plan:** [`docs/TASKS.md`](TASKS.md)
@@ -442,7 +442,10 @@ predicates, split `scroll-factor` forms, invalid gradient forms) are listed in
   `additional issues omitted; report truncated` marker.
 - **DS-081** Bounded regular-file reads apply to configs, preferences, desktop
   entries, and mimeapps files. Application discovery ignores relative XDG
-  paths, directory symlinks, cycles, and entries over 1 MiB.
+  paths, directory symlinks, cycles, and entries over 1 MiB; final-component
+  `.desktop` symlinks are followed when they resolve to regular files
+  (including Flatpak export entries), while dangling symlinks and non-regular
+  targets are ignored.
 - **DS-082** `awww` image paths are canonicalized to regular absolute files and
   passed after `--`.
 - **DS-096** System feature flags live in root-owned
