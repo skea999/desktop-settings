@@ -295,6 +295,72 @@ pub struct ThemeFonts {
     pub scale: f64,
 }
 
+/// True when Ashell supplied a UI font family to propagate. Existing target
+/// fonts stay untouched when the source leaves `font_name` unset.
+pub(super) fn font_enabled(snapshot: &ThemeSnapshot) -> bool {
+    !snapshot.fonts.ui.is_empty()
+}
+
+/// Point size for propagated fonts: scaled 11pt, clamped to sane bounds.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // clamped 6..=32
+pub(super) fn font_point(scale: f64) -> u32 {
+    (11.0 * scale).round().clamp(6.0, 32.0) as u32
+}
+
+/// Pixel size for web/UI preferences: scaled base, clamped to sane bounds.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // clamped 6..=96
+pub(super) fn font_px(base: u32, scale: f64) -> u32 {
+    (f64::from(base) * scale).round().clamp(6.0, 96.0) as u32
+}
+
+/// Monospace family fallback when the snapshot did not carry one.
+pub(super) fn mono_font(snapshot: &ThemeSnapshot) -> &str {
+    if snapshot.fonts.mono.is_empty() {
+        "Monospace"
+    } else {
+        snapshot.fonts.mono.as_str()
+    }
+}
+
+/// Qt 5/6 legacy weight scale accepted by 10-field `QFont` strings.
+pub(super) fn qt_legacy_weight(weight: u16) -> u16 {
+    match weight {
+        0..=149 => 0,
+        150..=249 => 12,
+        250..=349 => 25,
+        350..=449 => 50,
+        450..=549 => 57,
+        550..=649 => 63,
+        650..=749 => 75,
+        750..=849 => 81,
+        _ => 87,
+    }
+}
+
+/// Ten-field `QFont` description valid for Qt 5 and Qt 6 configs.
+pub(super) fn qt_font_string(family: &str, scale: f64, weight: u16) -> String {
+    format!(
+        "{family},{},-1,5,{},0,0,0,0,0",
+        font_point(scale),
+        qt_legacy_weight(weight)
+    )
+}
+
+/// Iced/COSMIC weight enum variant for a numeric CSS weight.
+pub(super) fn iced_weight_name(weight: u16) -> &'static str {
+    match weight {
+        0..=149 => "Thin",
+        150..=249 => "ExtraLight",
+        250..=349 => "Light",
+        350..=449 => "Normal",
+        450..=549 => "Medium",
+        550..=649 => "Semibold",
+        650..=749 => "Bold",
+        750..=849 => "ExtraBold",
+        _ => "Black",
+    }
+}
+
 /// Cursor theme + size (GTK, env, KDE). Ashell does not expose one, so the
 /// snapshot leaves it `None` and writers skip cursor keys.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

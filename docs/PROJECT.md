@@ -246,6 +246,18 @@ predicates, split `scroll-factor` forms, invalid gradient forms) are listed in
   config only when no user config exists), Cava, Electron (including Flatpak
   Logseq), and galculator with marker-protected atomic writes, backup rotation,
   `0600` new files, per-target reports, and a three-button minimize toggle.
+  Fonts from Ashell `[appearance]` (`font_name`, `font_weight`, `scale_factor`)
+  are propagated to target font settings when `font_name` is present (GTK2/3/4
+  `gtk-font-name`, Qt5/6 `[Fonts] general/fixed`, KDE `kdeglobals` UI/fixed
+  fonts + Konsole profile `Font`, COSMIC `font`/`mono_font` RON fields,
+  Firefox/Thunderbird `user.js` font name/size prefs, VSCodium/Code editor and
+  terminal fonts/size/weight, Alacritty/Kitty/Ghostty/Foot/Wezterm font
+  family/size, Galculator display/button fonts, LibreOffice Writer
+  `DefaultFont` family/height, Raffi general/preview fonts, and Veila widget
+  `font_family`/`font_weight`/`font_size`); absent `font_name` leaves existing
+  target fonts unchanged. Niri, Cava, Flatpak, environment.d, Portal, and
+  Electron have no direct font key and inherit/derive fonts through their
+  existing config mounts/flags/terminal.
   System/toolkit targets (GTK2/3/4, Qt5/6, KDE/Konsole, Flatpak, COSMIC, Niri,
   environment.d, Portal) always generate defaults even without consuming
   applications (Niri requires the `niri` executable on `PATH`);

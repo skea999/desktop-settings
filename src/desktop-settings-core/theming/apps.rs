@@ -14,7 +14,10 @@ use super::write::{
     merge_ini, merge_json, mkdir_under_home, read_under_home, replace_block, replace_ini_section,
     write_under_home,
 };
-use super::{ThemeRoots, ThemeSnapshot, ThemingError, ThemingTarget};
+use super::{
+    ThemeRoots, ThemeSnapshot, ThemingError, ThemingTarget, font_enabled, font_point, font_px,
+    mono_font,
+};
 
 /// Route an application target (availability already checked by `apply`).
 pub(super) fn write_target(
@@ -168,25 +171,43 @@ fn mozilla_css(snap: &ThemeSnapshot) -> String {
     format!("{}\n", css_lines.join("\n"))
 }
 
-fn mozilla_prefs(snap: &ThemeSnapshot) -> Vec<(&'static str, &'static str)> {
-    vec![
+fn mozilla_prefs(snap: &ThemeSnapshot) -> Vec<(&'static str, String)> {
+    let mut prefs = vec![
         (
             "toolkit.legacyUserProfileCustomizations.stylesheets",
-            "true",
+            "true".to_string(),
         ),
-        ("ui.systemUsesDarkTheme", if snap.dark { "1" } else { "0" }),
+        (
+            "ui.systemUsesDarkTheme",
+            if snap.dark { "1" } else { "0" }.to_string(),
+        ),
         (
             "browser.theme.content-theme",
-            if snap.dark { "0" } else { "1" },
+            if snap.dark { "0" } else { "1" }.to_string(),
         ),
-    ]
+    ];
+    if font_enabled(snap) {
+        let quote =
+            |value: &str| serde_json::to_string(value).unwrap_or_else(|_| "\"\"".to_string());
+        prefs.push(("font.name.sans-serif.x-western", quote(&snap.fonts.ui)));
+        prefs.push(("font.name.monospace.x-western", quote(mono_font(snap))));
+        prefs.push((
+            "font.size.variable.x-western",
+            font_px(16, snap.fonts.scale).to_string(),
+        ));
+        prefs.push((
+            "font.size.monospace.x-western",
+            font_px(13, snap.fonts.scale).to_string(),
+        ));
+    }
+    prefs
 }
 
 fn apply_mozilla_profiles(
     home: &Path,
     profiles: &[PathBuf],
     css: &str,
-    prefs: &[(&str, &str)],
+    prefs: &[(&str, String)],
 ) -> Result<(usize, usize), ThemingError> {
     let mut touched = 0;
     let mut preserved = 0;
@@ -239,7 +260,7 @@ fn firefox(roots: &ThemeRoots, snap: &ThemeSnapshot) -> Result<Applied, ThemingE
 /// Merge our `user_pref` lines into `user.js`, preserving every other pref
 /// and comment. Lines inside `//` or `/* ... */` comments are never treated as
 /// active preferences, and an existing inline suffix after `);` is kept.
-fn merge_user_prefs(existing: &str, updates: &[(&str, &str)]) -> String {
+fn merge_user_prefs(existing: &str, updates: &[(&str, String)]) -> String {
     let mut out: Vec<String> = Vec::new();
     let mut matched: Vec<&str> = Vec::new();
     if existing.trim().is_empty() {
@@ -264,7 +285,7 @@ fn merge_user_prefs(existing: &str, updates: &[(&str, &str)]) -> String {
             }
             let mut replaced = false;
             if !trimmed.starts_with("//") {
-                for &(key, value) in updates {
+                for &(key, ref value) in updates {
                     let needle = format!("user_pref(\"{key}\"");
                     if trimmed.starts_with(&needle) {
                         let indent = &line[..line.len() - trimmed.len()];
@@ -283,7 +304,7 @@ fn merge_user_prefs(existing: &str, updates: &[(&str, &str)]) -> String {
             }
         }
     }
-    for &(key, value) in updates {
+    for &(key, ref value) in updates {
         if !matched.contains(&key) {
             out.push(format!("user_pref(\"{key}\", {value});"));
         }
@@ -398,16 +419,29 @@ fn vscodium(roots: &ThemeRoots, snap: &ThemeSnapshot) -> Result<Applied, Theming
         json!(mix(&c.foreground, &c.background, 0.5)),
     );
     let color_overrides = serde_json::Value::Object(color_overrides);
-    // Only colorCustomizations + the terminal palette; the user's chosen
-    // workbench colorTheme stays untouched.
+    let mut updates: Vec<(&str, serde_json::Value)> =
+        vec![("workbench.colorCustomizations", color_overrides)];
+    if font_enabled(snap) {
+        let point = font_point(snap.fonts.scale);
+        updates.push((
+            "editor.fontFamily",
+            json!(format!("'{}', monospace", snap.fonts.ui)),
+        ));
+        updates.push((
+            "terminal.integrated.fontFamily",
+            json!(format!("'{}', monospace", mono_font(snap))),
+        ));
+        updates.push(("editor.fontSize", json!(point)));
+        updates.push(("terminal.integrated.fontSize", json!(point)));
+        updates.push(("editor.fontWeight", json!(snap.fonts.weight.to_string())));
+    }
+    // Only colorCustomizations + the terminal palette + propagated fonts; the
+    // user's chosen workbench colorTheme stays untouched.
     let existing = read_under_home(&roots.config_home, &path)?;
-    let merged = merge_json(
-        &existing,
-        &[("workbench.colorCustomizations", color_overrides)],
-    )?;
+    let merged = merge_json(&existing, &updates)?;
     write_under_home(&roots.config_home, &path, merged.as_bytes())?;
     Ok(Applied::Wrote(format!(
-        "{label}: workbench.colorCustomizations + terminal palette merged"
+        "{label}: workbench.colorCustomizations + terminal palette + fonts merged"
     )))
 }
 
@@ -502,8 +536,18 @@ pub(super) fn ansi_palette(snap: &ThemeSnapshot) -> ([String; 8], [String; 8]) {
 fn alacritty_colors(snap: &ThemeSnapshot) -> String {
     let c = &snap.colors;
     let accents = terminal_accents(snap);
-    let mut lines = vec![
-        MARKER.to_string(),
+    let mut lines = vec![MARKER.to_string()];
+    if font_enabled(snap) {
+        let point = font_point(snap.fonts.scale);
+        lines.push(String::new());
+        lines.push("[font]".to_string());
+        lines.push(format!("size = {point}.0"));
+        lines.push(String::new());
+        lines.push("[font.normal]".to_string());
+        lines.push(format!("family = '{}'", snap.fonts.ui));
+    }
+    lines.extend([
+        String::new(),
         "[colors.primary]".to_string(),
         format!("background = '{}'", c.background),
         format!("foreground = '{}'", c.foreground),
@@ -516,7 +560,7 @@ fn alacritty_colors(snap: &ThemeSnapshot) -> String {
         format!("text = '{}'", c.foreground),
         format!("background = '{}'", accents.selected),
         String::new(),
-    ];
+    ]);
     let normal = [
         ("black", c.background.as_str()),
         ("red", c.error.as_str()),
@@ -558,6 +602,10 @@ fn kitty(roots: &ThemeRoots, snap: &ThemeSnapshot) -> Result<Applied, ThemingErr
         format!("selection_background {}", accents.selected),
         format!("selection_foreground {}", c.foreground),
     ];
+    if font_enabled(snap) {
+        lines.push(format!("font_family {}", snap.fonts.ui));
+        lines.push(format!("font_size {}", font_point(snap.fonts.scale)));
+    }
     let normal = [
         c.background.as_str(),
         c.error.as_str(),
@@ -680,6 +728,12 @@ fn wezterm_lua(snap: &ThemeSnapshot, marker: &str) -> String {
         marker.to_string(),
         "local wezterm = require 'wezterm'".to_string(),
         "return {".to_string(),
+    ];
+    if font_enabled(snap) {
+        lines.push(format!("  font = wezterm.font('{}'),", lua(&snap.fonts.ui)));
+        lines.push(format!("  font_size = {}.0,", font_point(snap.fonts.scale)));
+    }
+    lines.extend([
         "  colors = {".to_string(),
         format!("    background = '{}',", lua(&c.background)),
         format!("    foreground = '{}',", lua(&c.foreground)),
@@ -691,7 +745,7 @@ fn wezterm_lua(snap: &ThemeSnapshot, marker: &str) -> String {
         format!("    scrollbar_thumb = '{}',", lua(&accents.dim)),
         format!("    split = '{}',", lua(&c.outline)),
         "    ansi = {".to_string(),
-    ];
+    ]);
     for color in &normal {
         lines.push(format!("      '{}',", lua(color)));
     }
@@ -713,7 +767,7 @@ fn ghostty(roots: &ThemeRoots, snap: &ThemeSnapshot) -> Result<Applied, ThemingE
     let path = dir.join("config");
     let c = &snap.colors;
     let accents = terminal_accents(snap);
-    let lines = [
+    let mut lines = vec![
         format!("background = {}", c.background),
         format!("foreground = {}", c.foreground),
         format!("cursor-color = {}", c.primary),
@@ -725,6 +779,10 @@ fn ghostty(roots: &ThemeRoots, snap: &ThemeSnapshot) -> Result<Applied, ThemingE
         format!("palette = 4={}", c.primary),
         format!("palette = 7={}", c.foreground),
     ];
+    if font_enabled(snap) {
+        lines.push(format!("font-family = \"{}\"", snap.fonts.ui));
+        lines.push(format!("font-size = {}", font_point(snap.fonts.scale)));
+    }
     let body = format!("{}\n", lines.join("\n"));
     let existing = read_under_home(&roots.config_home, &path)?;
     let merged = replace_block(&existing, BEGIN, END, &body);
@@ -768,11 +826,65 @@ fn foot(roots: &ThemeRoots, snap: &ThemeSnapshot) -> Result<Applied, ThemingErro
         format!("bright7={}", no_hash(&c.foreground)),
     ];
     let body = format!("{}\n", lines.join("\n"));
-    let merged = replace_ini_section(&existing, "colors", &body);
+    let mut merged = replace_ini_section(&existing, "colors", &body);
+    if font_enabled(snap) {
+        let font = format!("{}:size={}", snap.fonts.ui, font_point(snap.fonts.scale));
+        merged = merge_foot_main_font(&merged, &font);
+    }
     write_under_home(&roots.config_home, &path, merged.as_bytes())?;
     Ok(Applied::Wrote(
-        "foot.ini: [colors] section written".to_string(),
+        "foot.ini: [colors] section + font written".to_string(),
     ))
+}
+
+/// Merge `[main] font=` in foot.ini. Foot's FontConfig syntax contains `=`
+/// (`Family:size=14`), so it cannot pass the stricter generic INI validator.
+fn merge_foot_main_font(existing: &str, value: &str) -> String {
+    let mut out: Vec<String> = Vec::new();
+    let mut in_main = false;
+    let mut main_seen = false;
+    let mut replaced = false;
+    for line in existing.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            if in_main && !replaced {
+                out.push(format!("font={value}"));
+                replaced = true;
+            }
+            in_main = trimmed == "[main]";
+            if in_main {
+                main_seen = true;
+            }
+            out.push(line.to_string());
+            continue;
+        }
+        if in_main
+            && !replaced
+            && let Some(rest) = line.trim_start().strip_prefix("font")
+            && rest.trim_start().starts_with('=')
+        {
+            out.push(format!("font={value}"));
+            replaced = true;
+            continue;
+        }
+        out.push(line.to_string());
+    }
+    if in_main && !replaced {
+        out.push(format!("font={value}"));
+        replaced = true;
+    }
+    if !replaced && !main_seen {
+        if !out.is_empty() {
+            out.push(String::new());
+        }
+        out.push("[main]".to_string());
+        out.push(format!("font={value}"));
+    }
+    let mut text = out.join("\n");
+    if !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text
 }
 
 /// cava: replace the `[color]` section only when absent or marker-owned.
@@ -834,7 +946,7 @@ fn galculator(roots: &ThemeRoots, snap: &ThemeSnapshot) -> Result<Applied, Themi
     let existing = read_under_home(&roots.config_home, &path)?;
     let c = &snap.colors;
     let (bg, fg) = (c.background.as_str(), c.foreground.as_str());
-    let updates = [
+    let mut updates: Vec<(&str, String)> = vec![
         ("display_bkg_color", format!("\"{bg}\"")),
         ("display_result_color", format!("\"{fg}\"")),
         ("display_stack_color", format!("\"{}\"", mix(fg, bg, 0.65))),
@@ -844,6 +956,17 @@ fn galculator(roots: &ThemeRoots, snap: &ThemeSnapshot) -> Result<Applied, Themi
             format!("\"{}\"", mix(fg, bg, 0.45)),
         ),
     ];
+    if font_enabled(snap) {
+        let font = format!("\"{} {}\"", snap.fonts.ui, font_point(snap.fonts.scale));
+        for key in [
+            "display_result_font",
+            "display_stack_font",
+            "display_module_font",
+            "button_font",
+        ] {
+            updates.push((key, font.clone()));
+        }
+    }
     let refs: Vec<(&str, &str)> = updates
         .iter()
         .map(|(key, value)| (*key, value.as_str()))
@@ -851,7 +974,7 @@ fn galculator(roots: &ThemeRoots, snap: &ThemeSnapshot) -> Result<Applied, Themi
     let merged = merge_ini(&existing, "general", &refs)?;
     write_under_home(&roots.config_home, &path, merged.as_bytes())?;
     Ok(Applied::Wrote(
-        "galculator display colors from Ashell palette".to_string(),
+        "galculator display colors + fonts from Ashell palette".to_string(),
     ))
 }
 

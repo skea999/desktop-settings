@@ -54,7 +54,9 @@ parent path containment checks, and symlink/`..` rejection. The public apply
 boundary validates and normalizes snapshot colors (`#rrggbb`/`#rrggbbaa`),
 labels (no controls, `=`, or quotes), cursor/icon fields, weight/scale, and
 radius bounds; writers also escape Wezterm Lua single-quoted strings, reject
-newline/`=` in INI/env values, and escape RON controls/quotes/backslashes. The
+newline/`=` in INI/env values (the foot `[main] font=Family:size=N` value is
+built from the validated label and checked point size, not arbitrary input),
+and escape RON controls/quotes/backslashes. The
 Ashell config and all read-only sources are never modified.
 
 In the table, `${XDG_CONFIG_HOME:-~/.config}` resolves to `config_home` and
@@ -63,31 +65,43 @@ validated `HOME`.
 
 | Target | Written artifact | Availability |
 |---|---|---|
-| GTK3 | `${XDG_CONFIG_HOME:-~/.config}/gtk-3.0/settings.ini` (`gtk-theme-name` with adw-gtk3-dark when installed, `gtk-application-prefer-dark-theme`, font, decoration layout) + generated `gtk.css` (palette, GTK3 legacy aliases, `.titlebutton` restyle); custom `gtk.css` without marker preserved; existing LibreOffice registry untouched by GTK3; LibreOffice has its own target row | always |
-| GTK4 | `${XDG_CONFIG_HOME:-~/.config}/gtk-4.0/settings.ini` (`gtk-application-prefer-dark-theme`, font, decoration layout) + generated `gtk.css` (`windowcontrols` restyle); custom `gtk.css` without marker preserved | always |
-| GTK2 | `~/.gtkrc-2.0` color scheme; custom file without marker preserved | always |
-| Qt5/Qt6 | `${XDG_CONFIG_HOME:-~/.config}/qt5ct/colors/desktop-settings-ashell.conf` and `qt6ct` equivalent + `color_scheme` merged into `qt*ct.conf`; OBS Studio `.ovt` variant + `user.ini` merge under `${XDG_CONFIG_HOME:-~/.config}/obs-studio` only when present (attached to Qt6) | always for Qt5/Qt6 defaults; OBS config dir for OBS |
-| KDE | `${XDG_DATA_HOME:-~/.local/share}/color-schemes/desktop-settings-ashell.colors` + merged `${XDG_CONFIG_HOME:-~/.config}/kdeglobals` (`ColorScheme`, `[WM] ButtonsOnLeft=`, `ButtonsOnRight=IAX/AX`, font) + Konsole scheme/profile under `${XDG_DATA_HOME:-~/.local/share}/konsole` and `DefaultProfile` merged into `${XDG_CONFIG_HOME:-~/.config}/konsolerc` | always |
-| Flatpak | `${XDG_DATA_HOME:-~/.local/share}/flatpak/overrides/global` `[Context] filesystems=` read-only mounts for gtk-3.0/gtk-4.0/qt5ct/qt6ct | always |
-| Environment | `${XDG_CONFIG_HOME:-~/.config}/environment.d/95-desktop-settings-theme.conf` (`QT_QPA_PLATFORMTHEME=qt6ct`/`qt5ct` when that tool is available) | always |
+| GTK3 | `${XDG_CONFIG_HOME:-~/.config}/gtk-3.0/settings.ini` (`gtk-theme-name` with adw-gtk3-dark when installed, `gtk-application-prefer-dark-theme`, `gtk-font-name` from Ashell UI family + scaled point, decoration layout) + generated `gtk.css` (palette, GTK3 legacy aliases, `.titlebutton` restyle); custom `gtk.css` without marker preserved; existing LibreOffice registry untouched by GTK3; LibreOffice has its own target row | always |
+| GTK4 | `${XDG_CONFIG_HOME:-~/.config}/gtk-4.0/settings.ini` (`gtk-application-prefer-dark-theme`, `gtk-font-name` from Ashell UI family + scaled point, decoration layout) + generated `gtk.css` (`windowcontrols` restyle); custom `gtk.css` without marker preserved | always |
+| GTK2 | `~/.gtkrc-2.0` color scheme + `gtk-font-name` from Ashell UI family + scaled point; custom file without marker preserved | always |
+| Qt5/Qt6 | `${XDG_CONFIG_HOME:-~/.config}/qt5ct/colors/desktop-settings-ashell.conf` and `qt6ct` equivalent + `color_scheme` merged into `qt*ct.conf`; `[Fonts] general` (Ashell UI family/point/weight) and `fixed` (Monospace family/point/weight) merged into `qt*ct.conf` when Ashell exposes `font_name`; OBS Studio `.ovt` variant + `user.ini` merge under `${XDG_CONFIG_HOME:-~/.config}/obs-studio` only when present (attached to Qt6) | always for Qt5/Qt6 defaults; OBS config dir for OBS |
+| KDE | `${XDG_DATA_HOME:-~/.local/share}/color-schemes/desktop-settings-ashell.colors` + merged `${XDG_CONFIG_HOME:-~/.config}/kdeglobals` (`ColorScheme`, `[WM] ButtonsOnLeft=`, `ButtonsOnRight=IAX/AX`, `Font`/`MenuFont`/`ToolBarFont`/`SmallestReadableFont` from Ashell UI family/point/weight and `FixedFont` from Monospace) + Konsole scheme/profile under `${XDG_DATA_HOME:-~/.local/share}/konsole` (profile `[Appearance] Font`) and `DefaultProfile` merged into `${XDG_CONFIG_HOME:-~/.config}/konsolerc` | always |
+| Flatpak | `${XDG_DATA_HOME:-~/.local/share}/flatpak/overrides/global` `[Context] filesystems=` read-only mounts for gtk-3.0/gtk-4.0/qt5ct/qt6ct (propagated fonts reach sandboxed apps through those mounted config dirs) | always |
+| Environment | `${XDG_CONFIG_HOME:-~/.config}/environment.d/95-desktop-settings-theme.conf` (`QT_QPA_PLATFORMTHEME=qt6ct`/`qt5ct` when that tool is available; Qt apps receive the qtct fonts) | always |
 | Portal | no direct file; reported skipped because the portal derives color/font from GTK/Qt/KDE | always |
-| Firefox | every Firefox and Thunderbird profile in host/flatpak `profiles.ini`: `chrome/userChrome.css` (marker-owned; custom preserved) + merged `user.js` prefs; escaped/outside profiles rejected | `profiles.ini` present |
-| VSCodium/Code | in-place JSONC merge of `User/settings.json` `workbench.colorCustomizations` + terminal palette, preserving comments, formatting, trailing commas, key order, and unrelated/duplicate members | `${XDG_CONFIG_HOME:-~/.config}/VSCodium` or `Code` |
-| Alacritty | `${XDG_CONFIG_HOME:-~/.config}/alacritty/desktop-settings-ashell.toml` + `general.import` entry in `alacritty.toml` | config dir or binary present |
-| Kitty | `${XDG_CONFIG_HOME:-~/.config}/kitty/desktop-settings-theme.conf` + exact uncommented `include` in `kitty.conf` | config dir or binary present |
-| Ghostty | marker-delimited block in `${XDG_CONFIG_HOME:-~/.config}/ghostty/config` | config dir or binary present |
-| Foot | marker-owned `[colors]` section in `${XDG_CONFIG_HOME:-~/.config}/foot/foot.ini`; custom section without marker preserved | config dir or binary present |
-| Wezterm | marker-owned `${XDG_CONFIG_HOME:-~/.config}/wezterm/wezterm.lua` with the Ashell palette and full ANSI palette (no `color_scheme`), created/updated only when no user config exists; existing `WEZTERM_CONFIG_FILE`, resolved XDG, `~/.config/wezterm`, host, or `~/.wezterm.lua` config preserved | config dir, `~/.wezterm.lua`, or binary present |
-| Cava | marker-owned `[color]` section in `${XDG_CONFIG_HOME:-~/.config}/cava/config`; custom section preserved | config dir present |
-| Electron | `--gtk-version=4` appended once to `${XDG_CONFIG_HOME:-~/.config}/electron-flags.conf`, including Flatpak Logseq `~/.var/app/com.logseq.Logseq/config/electron-flags.conf` | flags file, Logseq dir, or binary present |
-| Galculator | five `display_*_color` keys merged into `[general]` of `${XDG_CONFIG_HOME:-~/.config}/galculator/galculator.conf`, other keys preserved | binary or config present |
-| COSMIC | direct RON writer under `${XDG_CONFIG_HOME:-~/.config}/cosmic/com.system76.CosmicTheme.{Dark,Light}/v2/<field>` and `com.system76.CosmicTheme.Mode/v1/{is_dark,auto_switch}`; hand-written libcosmic RON schema with `ColorRepr` `#rrggbbaa` values, no git dependencies, symlink-escape rejection; does not write the pre-existing `com.system76.CosmicComp/v1/decoration_preference` input | always |
-| Niri | lossless KDL color merge in `${XDG_CONFIG_HOME:-~/.config}/niri/config.kdl` using the Niri model: root `layout` background/border/focus-ring/tab-indicator/insert-hint/shadow colors, `overview` backdrop and workspace-shadow color, `recent-windows` highlight active/urgent colors, and cursor theme/size when the snapshot carries a cursor; preserves comments, includes, unknown nodes, gradients (skipping the corresponding color slot), and per-output overrides; manual Niri color edits are overwritten by theming apply | `niri` executable on `PATH` |
-| LibreOffice | marker-owned XML block in `${XDG_CONFIG_HOME:-~/.config}/libreoffice/4/user/registrymodifications.xcu` and Flatpak `~/.var/app/org.libreoffice.LibreOffice/.config/libreoffice/4/user/registrymodifications.xcu` defining/selecting `desktop-settings-ashell` ColorScheme (real LO XCU items/colors, decimal RGB), preserving foreign XML/comments; skips when no profile dir exists | native or Flatpak LibreOffice profile dir |
-| Raffi | lossless YAML merge in `${XDG_CONFIG_HOME:-~/.config}/raffi/raffi.yaml` via the Raffi model: `general.theme` (`dark`/`light`), `general.theme_colors` (`bg_base`, `bg_input`, `accent`, `accent_hover`, `text_main`, `text_muted`, `selection_bg`, `border`), and `general.preview.colors` (`bg`, `bg_block`, `text_main`, `text_muted`, `accent`, `border`); preserves comments, addons, unknown keys, lists, and unrelated general settings; manual Raffi theme edits are overwritten by theming apply | `raffi` on `PATH` or `${XDG_CONFIG_HOME:-~/.config}/raffi` present |
-| Veila | lossless TOML merge in `${XDG_CONFIG_HOME:-~/.config}/veila/config.toml` via the Veila model: background `color`, `[visuals.palette]` (`foreground`, `muted`, `pending`, `rejected`), input/avatar/status/power/keyboard/battery/grid/weather/now-playing/username/clock/date/reveal/eye/caps-lock widget colors, and text/widget `font_family` when Ashell exposes a UI font; preserves comments, includes, unknown keys, theme selection, lock/idle/battery/weather settings, backdrop/layer rows, and unrelated fields; manual Veila theme edits are overwritten by theming apply | `veila` on `PATH` or `${XDG_CONFIG_HOME:-~/.config}/veila` present |
+| Firefox | every Firefox and Thunderbird profile in host/flatpak `profiles.ini`: `chrome/userChrome.css` (marker-owned; custom preserved) + merged `user.js` prefs including `font.name.sans-serif.x-western` (Ashell UI family), `font.name.monospace.x-western` (Monospace), `font.size.variable.x-western` (scaled 16px), and `font.size.monospace.x-western` (scaled 13px) when `font_name` is set; escaped/outside profiles rejected | `profiles.ini` present |
+| VSCodium/Code | in-place JSONC merge of `User/settings.json` `workbench.colorCustomizations` + terminal palette + `editor.fontFamily`/`editor.fontSize`/`editor.fontWeight` and `terminal.integrated.fontFamily`/`terminal.integrated.fontSize` when `font_name` is set, preserving comments, formatting, trailing commas, key order, and unrelated/duplicate members | `${XDG_CONFIG_HOME:-~/.config}/VSCodium` or `Code` |
+| Alacritty | `${XDG_CONFIG_HOME:-~/.config}/alacritty/desktop-settings-ashell.toml` (`[font] size` + `[font.normal] family` from Ashell when `font_name` is set) + `general.import` entry in `alacritty.toml` | config dir or binary present |
+| Kitty | `${XDG_CONFIG_HOME:-~/.config}/kitty/desktop-settings-theme.conf` (`font_family`/`font_size` from Ashell when `font_name` is set) + exact uncommented `include` in `kitty.conf` | config dir or binary present |
+| Ghostty | marker-delimited block in `${XDG_CONFIG_HOME:-~/.config}/ghostty/config` (`font-family`/`font-size` from Ashell when `font_name` is set) | config dir or binary present |
+| Foot | marker-owned `[colors]` section in `${XDG_CONFIG_HOME:-~/.config}/foot/foot.ini` + `[main] font=Family:size=N` (`Family` from Ashell UI font) when `font_name` is set; custom `[colors]` without marker preserves the file and skips the target | config dir or binary present |
+| Wezterm | marker-owned `${XDG_CONFIG_HOME:-~/.config}/wezterm/wezterm.lua` with the Ashell palette, full ANSI palette (no `color_scheme`), and `font = wezterm.font('Family')`/`font_size` when `font_name` is set, created/updated only when no user config exists; existing `WEZTERM_CONFIG_FILE`, resolved XDG, `~/.config/wezterm`, host, or `~/.wezterm.lua` config preserved | config dir, `~/.wezterm.lua`, or binary present |
+| Cava | marker-owned `[color]` section in `${XDG_CONFIG_HOME:-~/.config}/cava/config`; custom section preserved; Cava exposes no font key and uses the terminal font | config dir present |
+| Electron | `--gtk-version=4` appended once to `${XDG_CONFIG_HOME:-~/.config}/electron-flags.conf`, including Flatpak Logseq `~/.var/app/com.logseq.Logseq/config/electron-flags.conf` (GTK4 exposes the propagated GTK fonts) | flags file, Logseq dir, or binary present |
+| Galculator | five `display_*_color` keys merged into `[general]` of `${XDG_CONFIG_HOME:-~/.config}/galculator/galculator.conf` + `display_result_font`/`display_stack_font`/`display_module_font`/`button_font` from Ashell UI family + scaled point when `font_name` is set, other keys preserved | binary or config present |
+| COSMIC | direct RON writer under `${XDG_CONFIG_HOME:-~/.config}/cosmic/com.system76.CosmicTheme.{Dark,Light}/v2/<field>` and `com.system76.CosmicTheme.Mode/v1/{is_dark,auto_switch}`; hand-written libcosmic RON schema with `ColorRepr` `#rrggbbaa` values plus `font`/`mono_font` (`family` from Ashell UI/Monospace and `weight` variant from `font_weight`) when `font_name` is set, no git dependencies, symlink-escape rejection; does not write the pre-existing `com.system76.CosmicComp/v1/decoration_preference` input | always |
+| Niri | lossless KDL color merge in `${XDG_CONFIG_HOME:-~/.config}/niri/config.kdl` using the Niri model: root `layout` background/border/focus-ring/tab-indicator/insert-hint/shadow colors, `overview` backdrop and workspace-shadow color, `recent-windows` highlight active/urgent colors, and cursor theme/size when the snapshot carries a cursor; Niri has no font configuration key; preserves comments, includes, unknown nodes, gradients (skipping the corresponding color slot), and per-output overrides; manual Niri color edits are overwritten by theming apply | `niri` executable on `PATH` |
+| LibreOffice | marker-owned XML block in `${XDG_CONFIG_HOME:-~/.config}/libreoffice/4/user/registrymodifications.xcu` and Flatpak `~/.var/app/org.libreoffice.LibreOffice/.config/libreoffice/4/user/registrymodifications.xcu` defining/selecting `desktop-settings-ashell` ColorScheme (real LO XCU items/colors, decimal RGB) and Writer `DefaultFont` family/height items (Standard/Heading/List/Caption/Index) from Ashell when `font_name` is set, preserving foreign XML/comments; skips when no profile dir exists | native or Flatpak LibreOffice profile dir |
+| Raffi | lossless YAML merge in `${XDG_CONFIG_HOME:-~/.config}/raffi/raffi.yaml` via the Raffi model: `general.theme` (`dark`/`light`), `general.theme_colors` (`bg_base`, `bg_input`, `accent`, `accent_hover`, `text_main`, `text_muted`, `selection_bg`, `border`), `general.preview.colors` (`bg`, `bg_block`, `text_main`, `text_muted`, `accent`, `border`), and when `font_name` is set `general.font_family`/`general.font_size` plus `general.preview.font_family`/`font_size`/`mono_font_family` from Ashell fonts; preserves comments, addons, unknown keys, lists, and unrelated general settings; manual Raffi theme edits are overwritten by theming apply | `raffi` on `PATH` or `${XDG_CONFIG_HOME:-~/.config}/raffi` present |
+| Veila | lossless TOML merge in `${XDG_CONFIG_HOME:-~/.config}/veila/config.toml` via the Veila model: background `color`, `[visuals.palette]` (`foreground`, `muted`, `pending`, `rejected`), input/avatar/status/power/keyboard/battery/grid/weather/now-playing/username/clock/date/reveal/eye/caps-lock widget colors, and when `font_name` is set text/widget `font_family`/`font_weight`/`font_size` including existing layer rows; preserves comments, includes, unknown keys, theme selection, lock/idle/battery/weather settings, backdrop/layer rows, and unrelated fields; manual Veila theme edits are overwritten by theming apply | `veila` on `PATH` or `${XDG_CONFIG_HOME:-~/.config}/veila` present |
 
 ## Implementation notes
+
+- Font propagation uses Ashell `[appearance]` `font_name` (UI family; absent
+  leaves every target's configured fonts untouched), `font_weight` (100–900,
+  mapped to Qt legacy weights, Qt/COSMIC weight variants, Veila numeric
+  weight, and VSCode numeric weight strings), and `scale_factor` (`11pt *
+  scale_factor`, rounded and clamped to 6–32pt; Firefox sizes use scaled 16px
+  variable / 13px monospace defaults). Fixed-width fields and Firefox/VSCodium
+  monospace settings use the snapshot `mono` family (`Monospace`). Niri, Cava,
+  Flatpak, environment.d, Portal, and Electron have no direct font key;
+  Flatpak/Electron inherit GTK/Qt fonts through their mounted/flag-driven
+  configs, Portal derives font settings, Cava uses the terminal font, and
+  Niri has no font field.
 
 - All targets in the table above are implemented; target availability still
   decides whether a row is offered. GUI and CLI use the typed core API (see
@@ -237,8 +251,10 @@ Niri color writer merging/preserving comments/includes/gradients/outputs and
 failing without clobber on invalid KDL, Raffi theme/theme_colors/preview color
 merging preserving YAML comments/addons/unrelated settings and skipping absent
 Raffi, Veila palette/widget/background color merging preserving TOML comments
-and unrelated settings and skipping absent Veila, read-only Ashell config, and
-serialization shapes.
+and unrelated settings and skipping absent Veila, font propagation across all
+font-capable targets (family, weight, scaled point size, unquoted and quoted
+Ashell labels, absent `font_name` preserving existing target fonts), read-only
+Ashell config, and serialization shapes.
 
 `iced-headerbar` crate tests cover button layout parsing (default/layout parsing,
 unknown-token filtering, cross-side deduplication bounded to three controls,

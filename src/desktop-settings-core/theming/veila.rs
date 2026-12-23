@@ -7,7 +7,7 @@ use desktop_settings_model::veila::{Color, PaletteVisual, VeilaConfig, apply::ap
 
 use super::apply::Applied;
 use super::write::{read_under_home, write_under_home};
-use super::{ThemeRoots, ThemeSnapshot, ThemingError};
+use super::{ThemeRoots, ThemeSnapshot, ThemingError, font_enabled, font_point};
 
 fn color(value: &str) -> Result<Color, ThemingError> {
     Color::parse_string(value)
@@ -31,7 +31,11 @@ pub(super) fn write(roots: &ThemeRoots, snap: &ThemeSnapshot) -> Result<Applied,
     let outline = color(&c.outline)?;
     let warning = color(&c.warning)?;
     let error = color(&c.error)?;
-    let font_family = (!snap.fonts.ui.is_empty()).then(|| snap.fonts.ui.clone());
+    let fonts_enabled = font_enabled(snap);
+    let font_family = fonts_enabled.then(|| snap.fonts.ui.clone());
+    let font_weight = snap.fonts.weight;
+    #[allow(clippy::cast_possible_truncation)] // clamped 6..=32
+    let font_size = font_point(snap.fonts.scale) as u16;
 
     let mut values = config.values().clone();
     values.background.get_or_insert_with(Default::default).color = Some(background.clone());
@@ -48,8 +52,10 @@ pub(super) fn write(roots: &ThemeRoots, snap: &ThemeSnapshot) -> Result<Applied,
     input.background_color = Some(surface.clone());
     input.border_color = Some(outline.clone());
     input.mask_color = Some(foreground.clone());
-    if let Some(font) = &font_family {
-        input.font_family = Some(font.clone());
+    if fonts_enabled {
+        input.font_family = font_family.clone();
+        input.font_weight = Some(font_weight);
+        input.font_size = Some(font_size);
     }
 
     let avatar = visuals.avatar.get_or_insert_with(Default::default);
@@ -59,18 +65,24 @@ pub(super) fn write(roots: &ThemeRoots, snap: &ThemeSnapshot) -> Result<Applied,
 
     let username = visuals.username.get_or_insert_with(Default::default);
     username.color = Some(foreground.clone());
-    if let Some(font) = &font_family {
-        username.font_family = Some(font.clone());
+    if fonts_enabled {
+        username.font_family = font_family.clone();
+        username.font_weight = Some(font_weight);
+        username.font_size = Some(font_size);
     }
     let clock = visuals.clock.get_or_insert_with(Default::default);
     clock.color = Some(foreground.clone());
-    if let Some(font) = &font_family {
-        clock.font_family = Some(font.clone());
+    if fonts_enabled {
+        clock.font_family = font_family.clone();
+        clock.font_weight = Some(font_weight);
+        clock.font_size = Some(font_size);
     }
     let date = visuals.date.get_or_insert_with(Default::default);
     date.color = Some(foreground.clone());
-    if let Some(font) = &font_family {
-        date.font_family = Some(font.clone());
+    if fonts_enabled {
+        date.font_family = font_family.clone();
+        date.font_weight = Some(font_weight);
+        date.font_size = Some(font_size);
     }
     visuals
         .placeholder
@@ -78,8 +90,10 @@ pub(super) fn write(roots: &ThemeRoots, snap: &ThemeSnapshot) -> Result<Applied,
         .color = Some(foreground.clone());
     let reveal = visuals.reveal.get_or_insert_with(Default::default);
     reveal.color = Some(foreground.clone());
-    if let Some(font) = &font_family {
-        reveal.font_family = Some(font.clone());
+    if fonts_enabled {
+        reveal.font_family = font_family.clone();
+        reveal.font_weight = Some(font_weight);
+        reveal.font_size = Some(font_size);
     }
     let status = visuals.status.get_or_insert_with(Default::default);
     status.color = Some(foreground.clone());
@@ -111,13 +125,17 @@ pub(super) fn write(roots: &ThemeRoots, snap: &ThemeSnapshot) -> Result<Applied,
     let weather = visuals.weather.get_or_insert_with(Default::default);
     let temperature = weather.temperature.get_or_insert_with(Default::default);
     temperature.color = Some(foreground.clone());
-    if let Some(font) = &font_family {
-        temperature.font_family = Some(font.clone());
+    if fonts_enabled {
+        temperature.font_family = font_family.clone();
+        temperature.font_weight = Some(font_weight);
+        temperature.font_size = Some(font_size);
     }
     let location = weather.location.get_or_insert_with(Default::default);
     location.color = Some(foreground.clone());
-    if let Some(font) = &font_family {
-        location.font_family = Some(font.clone());
+    if fonts_enabled {
+        location.font_family = font_family.clone();
+        location.font_weight = Some(font_weight);
+        location.font_size = Some(font_size);
     }
 
     let now_playing = visuals.now_playing.get_or_insert_with(Default::default);
@@ -126,8 +144,17 @@ pub(super) fn write(roots: &ThemeRoots, snap: &ThemeSnapshot) -> Result<Applied,
         now_playing.title.get_or_insert_with(Default::default),
     ] {
         text.color = Some(foreground.clone());
-        if let Some(font) = &font_family {
-            text.font_family = Some(font.clone());
+        if fonts_enabled {
+            text.font_family = font_family.clone();
+            text.font_weight = Some(font_weight);
+            text.font_size = Some(font_size);
+        }
+    }
+    if fonts_enabled {
+        for layer in &mut visuals.layer {
+            layer.font_family = font_family.clone();
+            layer.font_weight = Some(font_weight);
+            layer.font_size = Some(font_size);
         }
     }
 
@@ -135,7 +162,7 @@ pub(super) fn write(roots: &ThemeRoots, snap: &ThemeSnapshot) -> Result<Applied,
         .map_err(|error| ThemingError::Invalid(format!("veila theming write rejected: {error}")))?;
     let changed = write_under_home(&roots.config_home, &path, rendered.as_bytes())?;
     let detail = if changed {
-        "veila theme colors + palette + widget colors written".to_string()
+        "veila theme colors + palette + widget colors + fonts written".to_string()
     } else {
         "veila theme colors already up to date".to_string()
     };

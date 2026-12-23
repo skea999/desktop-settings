@@ -11,7 +11,7 @@
 use super::apply::Applied;
 use super::color::{contrast_on, mix, normalize_hex};
 use super::write::{mkdir_under_home, read_under_home, write_under_home};
-use super::{ThemeRoots, ThemeSnapshot, ThemingError};
+use super::{ThemeRoots, ThemeSnapshot, ThemingError, font_enabled, iced_weight_name, mono_font};
 
 const DARK_ID: &str = "com.system76.CosmicTheme.Dark";
 const LIGHT_ID: &str = "com.system76.CosmicTheme.Light";
@@ -312,6 +312,15 @@ fn spacing() -> Ron {
     )
 }
 
+fn font_config(family: &str, weight: u16) -> Ron {
+    Ron::Struct(vec![
+        ("family", Ron::Str(family.to_string())),
+        ("weight", Ron::Symbol(iced_weight_name(weight))),
+        ("stretch", Ron::Symbol("Normal")),
+        ("style", Ron::Symbol("Normal")),
+    ])
+}
+
 fn alpha_map() -> Ron {
     Ron::Struct(
         ALPHA_MAP_FIELDS
@@ -329,7 +338,7 @@ fn theme_fields(snap: &ThemeSnapshot, dark_theme: bool) -> Vec<(&'static str, Ro
     let plain = neutral(background, foreground, primary, "ff");
     let primary_base = mix(background, foreground, 0.10);
     let secondary_base = mix(background, foreground, 0.14);
-    vec![
+    let mut fields: Vec<(&'static str, Ron)> = vec![
         (
             "name",
             Ron::Str(format!("desktop-settings-{}", snap.source.as_str())),
@@ -396,7 +405,12 @@ fn theme_fields(snap: &ThemeSnapshot, dark_theme: bool) -> Vec<(&'static str, Ro
         ("accent_text", Ron::Symbol("None")),
         ("control_tint", Ron::Symbol("None")),
         ("text_tint", Ron::Symbol("None")),
-    ]
+    ];
+    if font_enabled(snap) {
+        fields.push(("font", font_config(&snap.fonts.ui, snap.fonts.weight)));
+        fields.push(("mono_font", font_config(mono_font(snap), snap.fonts.weight)));
+    }
+    fields
 }
 
 /// Write Dark, Light, then Mode (`auto_switch` then `is_dark` last).

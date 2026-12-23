@@ -49,10 +49,12 @@ preserved. CRLF files keep CRLF and mixed/bare-CR files are rejected on edit.
 Theming: the `raffi` target merges the Ashell palette into
 `general.theme`, `general.theme_colors`, and `general.preview.colors` through
 the lossless Raffi model applier when Raffi is present (`raffi` on `PATH` or
-`~/.config/raffi` exists); comments, addons, unknown keys, lists, and unrelated
-general settings are preserved. The GUI Raffi editor and CLI Raffi commands
-display an informational notice that manual Raffi theme edits can be
-overwritten when `theming apply` / Theming Apply runs; the theming target detail
-also carries the overwrite hint.
+`~/.config/raffi` exists); when Ashell `font_name` is set it also writes
+`general.font_family`/`general.font_size` and
+`general.preview.font_family`/`font_size`/`mono_font_family`; comments, addons,
+unknown keys, lists, and unrelated general settings are preserved. The GUI
+Raffi editor and CLI Raffi commands display an informational notice that manual
+Raffi theme edits can be overwritten when `theming apply` / Theming Apply runs;
+the theming target detail also carries the overwrite hint.
 
 Launchers remain deferred.

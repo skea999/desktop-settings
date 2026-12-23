@@ -535,9 +535,20 @@ dsctl theming apply [--config PATH] [--json]
   [--show-minimize true|false] [--no-minimize]
 ```
 
-Applies the palette to every available target with per-target reports,
+Applies the palette and fonts to every available target with per-target reports,
 backups, markers, and atomic writes under validated `HOME`,
-`XDG_CONFIG_HOME`, and `XDG_DATA_HOME` roots. The GUI's own client-side iced
+`XDG_CONFIG_HOME`, and `XDG_DATA_HOME` roots. When Ashell sets
+`appearance.font_name`, its UI family, weight, and scaled point size are
+propagated to every target that exposes font fields: GTK2/3/4 `gtk-font-name`,
+Qt5/6 `[Fonts] general/fixed`, KDE/Konsole fonts, COSMIC `font`/`mono_font`,
+Firefox/Thunderbird `user.js` font prefs, VSCodium/Code editor and terminal
+fonts/size/weight, Alacritty/Kitty/Ghostty/Foot/Wezterm font family/size,
+Galculator display/button fonts, LibreOffice Writer `DefaultFont`
+family/height, Raffi general/preview fonts, and Veila widget fonts. When
+`font_name` is absent, existing target fonts stay unchanged. Niri, Cava,
+Flatpak, environment.d, Portal, and Electron have no direct font key and
+inherit/derive fonts through their existing configs/flags/terminal.
+The GUI's own client-side iced
 header bar and palette read GTK4 appearance only: `gtk-4.0/settings.ini` and
 `gtk-4.0/gtk.css`, refreshing after apply/reload/focus; no separate
 desktop-settings theme file exists, and the header bar is always drawn

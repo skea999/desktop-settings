@@ -62,10 +62,11 @@ Theming: the `veila` target merges the Ashell palette into
 `veila/config.toml` through the lossless Veila model when Veila is present
 (`veila` on `PATH` or `~/.config/veila` exists): background `color`,
 `[visuals.palette]`, input/avatar/status/power/keyboard/battery/grid/weather/
-now-playing/username/clock/date/reveal/eye/caps-lock colors, and text widget
-`font_family` when Ashell supplies a UI font. Comments, includes, unknown keys,
-theme selection, lock/idle/battery/weather settings, backdrop/layer rows, and
-unrelated fields are preserved. The GUI Veila theme section and CLI Veila
-commands show an informational notice that manual Veila theme edits can be
-overwritten by theming apply; the theming target detail carries the overwrite
-hint.
+now-playing/username/clock/date/reveal/eye/caps-lock colors, and when Ashell
+supplies a UI font text/widget `font_family`/`font_weight`/`font_size`
+including existing layer rows; `font_size` uses the scaled 11pt point size
+clamped to 6–32. Comments, includes, unknown keys, theme selection,
+lock/idle/battery/weather settings, backdrop/layer rows, and unrelated fields
+are preserved. The GUI Veila theme section and CLI Veila commands show an
+informational notice that manual Veila theme edits can be overwritten by
+theming apply; the theming target detail carries the overwrite hint.

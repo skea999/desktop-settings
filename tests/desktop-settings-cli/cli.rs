@@ -9214,6 +9214,24 @@ fn theming_apply_writes_targets_under_home_and_reports_results() {
     }
     let gtk3_css = fs::read_to_string(home.join(".config/gtk-3.0/gtk.css")).expect("read gtk3 css");
     assert!(gtk3_css.contains("#112233"), "{gtk3_css}");
+    let gtk3_ini =
+        fs::read_to_string(home.join(".config/gtk-3.0/settings.ini")).expect("read gtk3 ini");
+    assert!(
+        gtk3_ini.contains("gtk-font-name=Noto Sans 14"),
+        "{gtk3_ini}"
+    );
+    let qt5_conf =
+        fs::read_to_string(home.join(".config/qt5ct/qt5ct.conf")).expect("read qt5ct conf");
+    assert!(
+        qt5_conf.contains("general=\"Noto Sans,14,-1,5,63,0,0,0,0,0\""),
+        "{qt5_conf}"
+    );
+    let raffi =
+        fs::read_to_string(home.join(".config/raffi/raffi.yaml")).expect("read raffi config");
+    assert!(raffi.contains("font_family: \"Noto Sans\""), "{raffi}");
+    let veila =
+        fs::read_to_string(home.join(".config/veila/config.toml")).expect("read veila config");
+    assert!(veila.contains("font_weight = 600"), "{veila}");
     assert_eq!(fs::read(&config).expect("read config after"), before);
 
     let human = run_theming(

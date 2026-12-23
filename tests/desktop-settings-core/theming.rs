@@ -657,8 +657,9 @@ addons:
     let text = read_to_string(&raffi_path);
     for needle in [
         "# keep comment",
-        "font_size: 16",
-        "font_size: 12",
+        "font_size: 14",
+        "font_family: \"Noto Sans\"",
+        "mono_font_family: Monospace",
         "theme: dark",
         "bg_base: \"#050607\"",
         "bg_input: \"#131415\"",
@@ -673,6 +674,7 @@ addons:
     ] {
         assert!(text.contains(needle), "missing {needle}:\n{text}");
     }
+    assert_eq!(text.matches("font_size: 14").count(), 2, "{text}");
     let first = collect_files(&home);
     theming::apply_in_with(&home, &config, true, &|_| false).expect("re-apply");
     assert_eq!(
@@ -716,6 +718,8 @@ addons:
     let created = read_to_string(&path_present.join(".config/raffi/raffi.yaml"));
     assert!(created.contains("theme: dark"), "{created}");
     assert!(created.contains("bg_base: \"#050607\""), "{created}");
+    assert!(created.contains("font_family: \"Noto Sans\""), "{created}");
+    assert!(created.contains("font_size: 14"), "{created}");
 }
 
 #[test]
@@ -988,11 +992,17 @@ fn apply_writes_all_available_targets_idempotently() {
     assert!(user_js.contains("toolkit.legacyUserProfileCustomizations.stylesheets"));
     assert!(user_js.contains("ui.systemUsesDarkTheme\", 1"));
     assert!(user_js.contains("browser.theme.content-theme\", 0"));
+    assert!(user_js.contains("user_pref(\"font.name.sans-serif.x-western\", \"Noto Sans\");"));
+    assert!(user_js.contains("user_pref(\"font.name.monospace.x-western\", \"Monospace\");"));
+    assert!(user_js.contains("user_pref(\"font.size.variable.x-western\", 20);"));
+    assert!(user_js.contains("user_pref(\"font.size.monospace.x-western\", 16);"));
 
     let vscodium = read_to_string(&home.join(".config/VSCodium/User/settings.json"));
     assert!(vscodium.contains("workbench.colorCustomizations"));
     assert!(vscodium.contains("files.autoSave"));
     assert!(vscodium.contains("\"terminal.ansiRed\": \"#445566\""));
+    assert!(vscodium.contains("\"editor.fontFamily\": \"'Noto Sans', monospace\""));
+    assert!(vscodium.contains("\"editor.fontSize\": 14"));
     assert!(!vscodium.contains("workbench.colorTheme"));
 
     let alacritty_theme =
@@ -1023,7 +1033,7 @@ fn apply_writes_all_available_targets_idempotently() {
     let foot = read_to_string(&home.join(".config/foot/foot.ini"));
     assert!(foot.contains("[colors]"));
     assert!(foot.contains("background=050607"));
-    assert!(foot.contains("font = monospace"));
+    assert!(foot.contains("font=Noto Sans:size=14"));
     let cava = read_to_string(&home.join(".config/cava/config"));
     assert!(cava.contains("[color]"));
     assert!(cava.contains("foreground='f0f0f0'"));
@@ -1073,6 +1083,237 @@ fn apply_writes_all_available_targets_idempotently() {
                 .to_string_lossy()
                 .contains(".desktop-settings-backup-"))
     );
+}
+
+#[test]
+fn font_propagation_applies_ashell_fonts_to_supported_targets() {
+    let (home, config) = prepare_full_home("font-propagation");
+    let report = theming::apply_in_with(&home, &config, true, &system_probe).expect("apply");
+    assert!(
+        report
+            .results
+            .iter()
+            .all(|item| item.outcome != ApplyOutcome::Failed),
+        "{report:?}"
+    );
+
+    for rel in [
+        ".config/gtk-3.0/settings.ini",
+        ".config/gtk-4.0/settings.ini",
+    ] {
+        let text = read_to_string(&home.join(rel));
+        assert!(text.contains("gtk-font-name=Noto Sans 14"), "{rel}: {text}");
+    }
+    let gtk2 = read_to_string(&home.join(".gtkrc-2.0"));
+    assert!(gtk2.contains("gtk-font-name = \"Noto Sans 14\""), "{gtk2}");
+
+    for rel in [".config/qt5ct/qt5ct.conf", ".config/qt6ct/qt6ct.conf"] {
+        let text = read_to_string(&home.join(rel));
+        assert!(text.contains("[Fonts]"), "{rel}: {text}");
+        assert!(
+            text.contains("general=\"Noto Sans,14,-1,5,63,0,0,0,0,0\""),
+            "{rel}: {text}"
+        );
+        assert!(
+            text.contains("fixed=\"Monospace,14,-1,5,63,0,0,0,0,0\""),
+            "{rel}: {text}"
+        );
+    }
+
+    let kdeglobals = read_to_string(&home.join(".config/kdeglobals"));
+    for line in [
+        "Font=Noto Sans,14,-1,5,63,0,0,0,0,0",
+        "MenuFont=Noto Sans,14,-1,5,63,0,0,0,0,0",
+        "ToolBarFont=Noto Sans,14,-1,5,63,0,0,0,0,0",
+        "SmallestReadableFont=Noto Sans,14,-1,5,63,0,0,0,0,0",
+        "FixedFont=Monospace,14,-1,5,63,0,0,0,0,0",
+    ] {
+        assert!(kdeglobals.contains(line), "missing {line}:\n{kdeglobals}");
+    }
+    let konsole = read_to_string(&home.join(".local/share/konsole/desktop-settings.profile"));
+    assert!(
+        konsole.contains("Font=Noto Sans,14,-1,5,63,0,0,0,0,0"),
+        "{konsole}"
+    );
+
+    for theme in [
+        ".config/cosmic/com.system76.CosmicTheme.Dark/v2",
+        ".config/cosmic/com.system76.CosmicTheme.Light/v2",
+    ] {
+        let font = read_to_string(&home.join(theme).join("font"));
+        assert!(font.contains("family: \"Noto Sans\""), "{font}");
+        assert!(font.contains("weight: Semibold"), "{font}");
+        let mono = read_to_string(&home.join(theme).join("mono_font"));
+        assert!(mono.contains("family: \"Monospace\""), "{mono}");
+    }
+
+    let user_js = read_to_string(&home.join(".mozilla/firefox/abc.default/user.js"));
+    for pref in [
+        "user_pref(\"font.name.sans-serif.x-western\", \"Noto Sans\");",
+        "user_pref(\"font.name.monospace.x-western\", \"Monospace\");",
+        "user_pref(\"font.size.variable.x-western\", 20);",
+        "user_pref(\"font.size.monospace.x-western\", 16);",
+    ] {
+        assert!(user_js.contains(pref), "missing {pref}:\n{user_js}");
+    }
+
+    let vscodium = read_to_string(&home.join(".config/VSCodium/User/settings.json"));
+    for needle in [
+        "\"editor.fontFamily\": \"'Noto Sans', monospace\"",
+        "\"terminal.integrated.fontFamily\": \"'Monospace', monospace\"",
+        "\"editor.fontSize\": 14",
+        "\"terminal.integrated.fontSize\": 14",
+        "\"editor.fontWeight\": \"600\"",
+    ] {
+        assert!(vscodium.contains(needle), "missing {needle}:\n{vscodium}");
+    }
+
+    let alacritty = read_to_string(&home.join(".config/alacritty/desktop-settings-ashell.toml"));
+    for needle in [
+        "[font]",
+        "size = 14.0",
+        "[font.normal]",
+        "family = 'Noto Sans'",
+    ] {
+        assert!(alacritty.contains(needle), "missing {needle}:\n{alacritty}");
+    }
+    let kitty = read_to_string(&home.join(".config/kitty/desktop-settings-theme.conf"));
+    assert!(kitty.contains("font_family Noto Sans"), "{kitty}");
+    assert!(kitty.contains("font_size 14"), "{kitty}");
+    let ghostty = read_to_string(&home.join(".config/ghostty/config"));
+    assert!(ghostty.contains("font-family = \"Noto Sans\""), "{ghostty}");
+    assert!(ghostty.contains("font-size = 14"), "{ghostty}");
+    let foot = read_to_string(&home.join(".config/foot/foot.ini"));
+    assert!(foot.contains("font=Noto Sans:size=14"), "{foot}");
+    let wezterm = read_to_string(&home.join(".config/wezterm/wezterm.lua"));
+    assert!(
+        wezterm.contains("font = wezterm.font('Noto Sans')"),
+        "{wezterm}"
+    );
+    assert!(wezterm.contains("font_size = 14.0"), "{wezterm}");
+
+    let galculator = read_to_string(&home.join(".config/galculator/galculator.conf"));
+    for key in [
+        "display_result_font",
+        "display_stack_font",
+        "display_module_font",
+        "button_font",
+    ] {
+        let line = format!("{key}=\"Noto Sans 14\"");
+        assert!(galculator.contains(&line), "missing {line}:\n{galculator}");
+    }
+
+    let libreoffice =
+        read_to_string(&home.join(".config/libreoffice/4/user/registrymodifications.xcu"));
+    assert!(
+        libreoffice.contains(
+            "<item oor:path=\"/org.openoffice.Office.Writer/DefaultFont\"><prop oor:name=\"Standard\" oor:op=\"fuse\"><value>Noto Sans</value></prop></item>"
+        ),
+        "{libreoffice}"
+    );
+    assert!(
+        libreoffice.contains(
+            "<item oor:path=\"/org.openoffice.Office.Writer/DefaultFont\"><prop oor:name=\"StandardHeight\" oor:op=\"fuse\"><value>14</value></prop></item>"
+        ),
+        "{libreoffice}"
+    );
+
+    let raffi = read_to_string(&home.join(".config/raffi/raffi.yaml"));
+    assert!(raffi.contains("font_family: \"Noto Sans\""), "{raffi}");
+    assert!(raffi.contains("font_size: 14"), "{raffi}");
+    assert!(raffi.contains("mono_font_family: Monospace"), "{raffi}");
+    let veila = read_to_string(&home.join(".config/veila/config.toml"));
+    assert!(veila.contains("font_family = \"Noto Sans\""), "{veila}");
+    assert!(veila.contains("font_weight = 600"), "{veila}");
+    assert!(veila.contains("font_size = 14"), "{veila}");
+}
+
+#[test]
+fn font_propagation_without_font_name_preserves_existing_fonts() {
+    let (home, _) = prepare_full_home("font-absent");
+    let config = config_in(
+        &home,
+        "[appearance]\nbackground_color = \"#050607\"\ntext_color = \"#f0f0f0\"\n",
+    );
+    write(
+        &home.join(".config/kdeglobals"),
+        "[General]\nFont=Existing,10,-1,5,50,0,0,0,0,0\n",
+    );
+    write(
+        &home.join(".config/foot/foot.ini"),
+        "[main]\nfont=existing:size=10\n",
+    );
+    write(
+        &home.join(".config/qt5ct/qt5ct.conf"),
+        "[Fonts]\ngeneral=\"Existing,10,-1,5,50,0,0,0,0,0\"\n",
+    );
+    write(
+        &home.join(".config/VSCodium/User/settings.json"),
+        "{\n  \"editor.fontFamily\": \"Existing\"\n}\n",
+    );
+    write(
+        &home.join(".config/raffi/raffi.yaml"),
+        "general:\n  font_family: Existing\n  font_size: 12\n",
+    );
+    write(
+        &home.join(".config/veila/config.toml"),
+        "[visuals.input]\nfont_family = \"Existing\"\n",
+    );
+
+    let report = theming::apply_in_with(&home, &config, true, &system_probe).expect("apply");
+    assert!(
+        report
+            .results
+            .iter()
+            .all(|item| item.outcome != ApplyOutcome::Failed),
+        "{report:?}"
+    );
+
+    let kde = read_to_string(&home.join(".config/kdeglobals"));
+    assert!(kde.contains("Font=Existing,10,-1,5,50,0,0,0,0,0"), "{kde}");
+    assert!(!kde.contains("MenuFont="), "{kde}");
+    assert!(!kde.contains("FixedFont="), "{kde}");
+    let konsole = read_to_string(&home.join(".local/share/konsole/desktop-settings.profile"));
+    assert!(!konsole.contains("Font="), "{konsole}");
+    let foot = read_to_string(&home.join(".config/foot/foot.ini"));
+    assert!(foot.contains("font=existing:size=10"), "{foot}");
+    let qt5 = read_to_string(&home.join(".config/qt5ct/qt5ct.conf"));
+    assert!(
+        qt5.contains("general=\"Existing,10,-1,5,50,0,0,0,0,0\""),
+        "{qt5}"
+    );
+    let qt6 = read_to_string(&home.join(".config/qt6ct/qt6ct.conf"));
+    assert!(!qt6.contains("[Fonts]"), "{qt6}");
+
+    let alacritty = read_to_string(&home.join(".config/alacritty/desktop-settings-ashell.toml"));
+    assert!(!alacritty.contains("[font]"), "{alacritty}");
+    let kitty = read_to_string(&home.join(".config/kitty/desktop-settings-theme.conf"));
+    assert!(!kitty.contains("font_family"), "{kitty}");
+    let ghostty = read_to_string(&home.join(".config/ghostty/config"));
+    assert!(!ghostty.contains("font-family"), "{ghostty}");
+    let wezterm = read_to_string(&home.join(".config/wezterm/wezterm.lua"));
+    assert!(!wezterm.contains("font ="), "{wezterm}");
+    let galculator = read_to_string(&home.join(".config/galculator/galculator.conf"));
+    assert!(!galculator.contains("display_result_font"), "{galculator}");
+    let libreoffice =
+        read_to_string(&home.join(".config/libreoffice/4/user/registrymodifications.xcu"));
+    assert!(!libreoffice.contains("DefaultFont"), "{libreoffice}");
+    let vscodium = read_to_string(&home.join(".config/VSCodium/User/settings.json"));
+    assert!(
+        vscodium.contains("\"editor.fontFamily\": \"Existing\""),
+        "{vscodium}"
+    );
+    assert!(!vscodium.contains("editor.fontSize"), "{vscodium}");
+    let user_js = read_to_string(&home.join(".mozilla/firefox/abc.default/user.js"));
+    assert!(!user_js.contains("font.name."), "{user_js}");
+    let raffi = read_to_string(&home.join(".config/raffi/raffi.yaml"));
+    assert!(raffi.contains("font_family: Existing"), "{raffi}");
+    let veila = read_to_string(&home.join(".config/veila/config.toml"));
+    assert!(veila.contains("font_family = \"Existing\""), "{veila}");
+    assert!(!veila.contains("font_weight"), "{veila}");
+    let cosmic_dark = home.join(".config/cosmic/com.system76.CosmicTheme.Dark/v2");
+    assert!(!cosmic_dark.join("font").exists());
+    assert!(!cosmic_dark.join("mono_font").exists());
 }
 
 #[test]
@@ -1390,7 +1631,7 @@ fn typed_snapshot_serializes_with_stable_shapes() {
     assert_eq!(seen.len(), 24);
 }
 
-const COSMIC_FIELDS: [&str; 39] = [
+const COSMIC_FIELDS: [&str; 41] = [
     "active_hint",
     "accent",
     "accent_button",
@@ -1402,6 +1643,7 @@ const COSMIC_FIELDS: [&str; 39] = [
     "corner_radii",
     "destructive",
     "destructive_button",
+    "font",
     "frosted",
     "frosted_applets",
     "frosted_maximized_apps",
@@ -1414,6 +1656,7 @@ const COSMIC_FIELDS: [&str; 39] = [
     "is_high_contrast",
     "link_button",
     "list_button",
+    "mono_font",
     "name",
     "palette",
     "primary",
@@ -1601,6 +1844,28 @@ fn cosmic_ron_writer_emits_full_theme_tree_and_mode() {
     assert_eq!(
         read_to_string(&dark.join("name")),
         "\"desktop-settings-ashell\""
+    );
+    assert_eq!(
+        read_to_string(&dark.join("font")),
+        concat!(
+            "(\n",
+            "    family: \"Inter\",\n",
+            "    weight: Bold,\n",
+            "    stretch: Normal,\n",
+            "    style: Normal,\n",
+            ")"
+        )
+    );
+    assert_eq!(
+        read_to_string(&dark.join("mono_font")),
+        concat!(
+            "(\n",
+            "    family: \"Monospace\",\n",
+            "    weight: Bold,\n",
+            "    stretch: Normal,\n",
+            "    style: Normal,\n",
+            ")"
+        )
     );
     assert_eq!(read_to_string(&dark.join("is_high_contrast")), "false");
     assert_eq!(read_to_string(&dark.join("frosted")), "Medium");
@@ -3017,7 +3282,12 @@ fn vscodium_jsonc_merge_preserves_comments_order_and_trailing_commas() {
     assert!(pos("\"workbench.colorCustomizations\"") < pos("\"workbench.colorTheme\""));
     assert!(pos("\"editor.background\"") < pos("\"custom.key\""));
     assert!(pos("\"custom.key\"") < pos("\"terminal.ansiRed\""));
-    assert!(merged.contains("\"workbench.colorTheme\": \"Default Dark+\",\n}"));
+    assert!(merged.contains("\"workbench.colorTheme\": \"Default Dark+\","));
+    assert!(merged.contains("\"editor.fontFamily\": \"'Noto Sans', monospace\""));
+    assert!(merged.contains("\"terminal.integrated.fontFamily\": \"'Monospace', monospace\""));
+    assert!(merged.contains("\"editor.fontSize\": 14"));
+    assert!(merged.contains("\"terminal.integrated.fontSize\": 14"));
+    assert!(merged.contains("\"editor.fontWeight\": \"600\""));
     assert!(merged.contains(",\n  },\n  \"workbench.colorTheme\""));
     let before = fs::read(&path).expect("read merged settings");
     theming::apply_in_with(&home, &config, true, &|_| false).expect("re-apply");

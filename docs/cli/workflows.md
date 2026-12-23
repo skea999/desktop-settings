@@ -247,6 +247,14 @@ dsctl theming apply --show-minimize true
   `cava`, `electron`, `galculator`, `libreoffice`, `raffi`, `veila`, and the OBS
   part of `qt6`)
   remain presence-gated.
+- Fonts from Ashell `[appearance]` (`font_name`, `font_weight`,
+  `scale_factor`) are applied to every target with font fields when
+  `font_name` is present: GTK2/3/4, Qt5/6, KDE/Konsole, COSMIC,
+  Firefox/Thunderbird, VSCodium/Code, Alacritty, Kitty, Ghostty, Foot, Wezterm,
+  Galculator, LibreOffice, Raffi, and Veila. Absent `font_name` leaves existing
+  target fonts unchanged; Niri, Cava, Flatpak, environment.d, Portal, and
+  Electron have no direct font key and inherit/derive fonts through their
+  existing configs/flags/terminal.
 - Omitted `--show-minimize`/`--no-minimize` preserves the existing minimize
   state read from GTK4 `gtk-4.0/settings.ini` `gtk-decoration-layout`.
 - Any target failure prints per-target results and exits `1`.

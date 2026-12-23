@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use super::apply::Applied;
 use super::color::{contrast_on, mix, normalize_hex, without_alpha};
 use super::write::{read_under_home, write_under_home};
-use super::{ThemeRoots, ThemeSnapshot, ThemingError};
+use super::{ThemeRoots, ThemeSnapshot, ThemingError, font_enabled, font_point};
 
 const BEGIN: &str = "<!-- desktop-settings-theme begin -->";
 const END: &str = "<!-- desktop-settings-theme end -->";
@@ -262,16 +262,25 @@ fn render_block(snap: &ThemeSnapshot) -> Result<String, ThemingError> {
     let scheme = color_scheme_name(snap)?;
     let escaped_scheme = escape_xml(&scheme);
     let entries = palette_entries(snap)?;
-    let mut lines = vec![
-        BEGIN.to_string(),
-        WRITTEN_MARKER.to_string(),
-        format!(
-            "<item oor:path=\"/org.openoffice.Office.UI/ColorScheme\"><prop oor:name=\"CurrentColorScheme\" oor:op=\"fuse\"><value>{escaped_scheme}</value></prop></item>"
-        ),
-        format!(
-            "<item oor:path=\"/org.openoffice.Office.UI/ColorScheme/ColorSchemes\"><node oor:name=\"{escaped_scheme}\" oor:op=\"replace\">"
-        ),
-    ];
+    let mut lines = vec![BEGIN.to_string(), WRITTEN_MARKER.to_string()];
+    if font_enabled(snap) {
+        let family = escape_xml(&snap.fonts.ui);
+        let point = font_point(snap.fonts.scale);
+        for prop in ["Standard", "Heading", "List", "Caption", "Index"] {
+            lines.push(format!(
+                "<item oor:path=\"/org.openoffice.Office.Writer/DefaultFont\"><prop oor:name=\"{prop}\" oor:op=\"fuse\"><value>{family}</value></prop></item>"
+            ));
+            lines.push(format!(
+                "<item oor:path=\"/org.openoffice.Office.Writer/DefaultFont\"><prop oor:name=\"{prop}Height\" oor:op=\"fuse\"><value>{point}</value></prop></item>"
+            ));
+        }
+    }
+    lines.push(format!(
+        "<item oor:path=\"/org.openoffice.Office.UI/ColorScheme\"><prop oor:name=\"CurrentColorScheme\" oor:op=\"fuse\"><value>{escaped_scheme}</value></prop></item>"
+    ));
+    lines.push(format!(
+        "<item oor:path=\"/org.openoffice.Office.UI/ColorScheme/ColorSchemes\"><node oor:name=\"{escaped_scheme}\" oor:op=\"replace\">"
+    ));
     for entry in entries {
         let visible = match entry.visible {
             Some(value) => format!(

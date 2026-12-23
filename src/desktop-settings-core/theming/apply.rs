@@ -14,7 +14,8 @@ use super::write::{
 };
 use super::{
     ApplyOutcome, TargetResult, TargetStatus, ThemeApplyReport, ThemeRoots, ThemeSnapshot,
-    ThemingError, ThemingTarget, qtct_tool_installed, target_statuses_with_roots,
+    ThemingError, ThemingTarget, font_enabled, font_point, qt_font_string, qtct_tool_installed,
+    target_statuses_with_roots,
 };
 
 /// Marker line: files we own carry it so a hand-edited file is never stomped.
@@ -197,12 +198,6 @@ fn gtk_settings(
     Ok(Applied::Wrote(note))
 }
 
-/// Point size for propagated fonts: scaled 11pt, clamped to sane bounds.
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // clamped 6..=32
-fn font_point(scale: f64) -> u32 {
-    (11.0 * scale).round().clamp(6.0, 32.0) as u32
-}
-
 /// Generated CSS: palette variables (shared by GTK3/GTK4) plus the uniform
 /// window-control restyle for the toolkit of this directory (`gtk4` selects
 /// the `windowcontrols` element, GTK3 the `.titlebutton` classes).
@@ -323,9 +318,17 @@ fn gtk2(roots: &ThemeRoots, snap: &ThemeSnapshot) -> Result<Applied, ThemingErro
         surface = c.surface,
         primary = c.primary,
     );
+    let font_line = font_enabled(snap).then(|| {
+        format!(
+            "gtk-font-name = \"{} {}\"\n",
+            snap.fonts.ui,
+            font_point(snap.fonts.scale)
+        )
+    });
     let content = format!(
-        "# desktop-settings uniform theme ({})\n{body}",
-        snap.source.as_str()
+        "# desktop-settings uniform theme ({})\n{body}{}",
+        snap.source.as_str(),
+        font_line.unwrap_or_default()
     );
     write_under_home(&roots.home, &path, content.as_bytes())?;
     Ok(Applied::Wrote(".gtkrc-2.0 written".to_string()))
@@ -353,7 +356,23 @@ fn qtct(roots: &ThemeRoots, snap: &ThemeSnapshot, dir_name: &str) -> Result<Appl
         updates.push(("icon", icon));
     }
     let existing = read_under_home(&roots.config_home, &conf_path)?;
-    let merged = merge_ini(&existing, "Appearance", &updates)?;
+    let mut merged = merge_ini(&existing, "Appearance", &updates)?;
+    if font_enabled(snap) {
+        // QSettings INI quotes QFont strings because they contain commas.
+        let general = format!(
+            "\"{}\"",
+            qt_font_string(&snap.fonts.ui, snap.fonts.scale, snap.fonts.weight)
+        );
+        let fixed = format!(
+            "\"{}\"",
+            qt_font_string(super::mono_font(snap), snap.fonts.scale, snap.fonts.weight)
+        );
+        merged = merge_ini(
+            &merged,
+            "Fonts",
+            &[("general", &general), ("fixed", &fixed)],
+        )?;
+    }
     write_under_home(&roots.config_home, &conf_path, merged.as_bytes())?;
     Ok(Applied::Wrote(format!(
         "{dir_name}: colors/{scheme}.conf selected (qtct palette best-effort)"
@@ -449,13 +468,13 @@ fn kde(
         merged = replace_section_value(&merged, "Mouse", "cursorSize", &cursor.size.to_string())?;
     }
     // Empty family = leave the configured font alone.
-    if !snap.fonts.ui.is_empty() {
-        let font = format!(
-            "{},{},-1,50,0,0,0,0,0",
-            snap.fonts.ui,
-            font_point(snap.fonts.scale)
-        );
-        merged = replace_section_value(&merged, "General", "Font", &font)?;
+    if font_enabled(snap) {
+        let font = qt_font_string(&snap.fonts.ui, snap.fonts.scale, snap.fonts.weight);
+        let fixed = qt_font_string(super::mono_font(snap), snap.fonts.scale, snap.fonts.weight);
+        for key in ["Font", "MenuFont", "ToolBarFont", "SmallestReadableFont"] {
+            merged = replace_section_value(&merged, "General", key, &font)?;
+        }
+        merged = replace_section_value(&merged, "General", "FixedFont", &fixed)?;
     }
     write_under_home(&roots.config_home, &globals, merged.as_bytes())?;
     let konsole_note = konsole(roots, snap, konsole_active)?;
@@ -487,11 +506,15 @@ fn konsole(roots: &ThemeRoots, snap: &ThemeSnapshot, active: bool) -> Result<Str
     if std::fs::symlink_metadata(&profile_path).is_ok() && !existing_profile.contains(MARKER) {
         return Ok("; foreign Konsole profile preserved (no marker)".to_string());
     }
-    let profile = format!(
+    let mut profile = format!(
         "{MARKER}\n[General]\nName=desktop-settings-{}\nParent=default\n\n\
         [Appearance]\nColorScheme=desktop-settings\n",
         snap.source.as_str()
     );
+    if font_enabled(snap) {
+        let font = qt_font_string(&snap.fonts.ui, snap.fonts.scale, snap.fonts.weight);
+        profile.push_str(&format!("Font={font}\n"));
+    }
     write_under_home(&roots.data_home, &profile_path, profile.as_bytes())?;
 
     let rc_path = roots.config_home.join("konsolerc");

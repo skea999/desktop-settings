@@ -6,16 +6,30 @@ All notable changes to this project are documented in this file (Keep a Changelo
 
 ### Added
 
+- Font propagation from Ashell `[appearance]` (`font_name`, `font_weight`,
+  `scale_factor`) to every theming target with a font setting: GTK2/3/4
+  `gtk-font-name`, Qt5/6 `[Fonts] general/fixed` QFont entries, KDE
+  `Font`/`MenuFont`/`ToolBarFont`/`SmallestReadableFont`/`FixedFont` and
+  Konsole profile `Font`, COSMIC `font`/`mono_font` RON fields,
+  Firefox/Thunderbird `user.js` font name/size prefs, VSCodium/Code editor and
+  terminal font family/size/weight, Alacritty/Kitty/Ghostty/Foot/Wezterm font
+  family/size, Galculator display/button fonts, LibreOffice Writer
+  `DefaultFont` family/height XCU items, Raffi general/preview fonts, and Veila
+  widget `font_family`/`font_weight`/`font_size` including layer rows.
+  Absent `font_name` leaves existing target fonts unchanged; Niri, Cava,
+  Flatpak, environment.d, Portal, and Electron have no direct font key and
+  inherit/derive fonts through their existing configs/flags/terminal.
 - Veila theming destination (`veila` target): lossless TOML merge in
   `~/.config/veila/config.toml` setting background color, `[visuals.palette]`,
-  widget colors, and UI font family from Ashell when present, preserving
+  widget colors, and UI font family/weight/size from Ashell when present, preserving
   comments, includes, unknown keys, theme selection, backdrop/layer rows, and
   unrelated settings; presence-gated on `veila` in `PATH` or
   `~/.config/veila` existing. GUI Veila theme section and CLI Veila commands
   show the global-theming overwrite notice.
 - Raffi theming destination (`raffi` target): lossless YAML merge in
   `~/.config/raffi/raffi.yaml` setting `general.theme`, `general.theme_colors`,
-  and `general.preview.colors` from the Ashell palette, preserving comments,
+  `general.preview.colors`, and general/preview font fields from Ashell when
+  present, preserving comments,
   addons, unknown keys, lists, and unrelated general settings; presence-gated
   on `raffi` in `PATH` or `~/.config/raffi` existing. GUI Raffi theme section
   and CLI Niri/Raffi commands display an informational notice that manual theme

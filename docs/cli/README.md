@@ -240,7 +240,10 @@ default mimeapps path resolution for `apps show/set/reset`.
   `CosmicComp/v1/decoration_preference`. Toolkit/ecosystem targets (GTK2/3/4,
   Qt5/6, KDE/Konsole, Flatpak, COSMIC, Niri, environment.d, Portal) are always
   generated even without consuming apps (Niri requires `niri` on `PATH`);
-  single-application targets remain presence-gated. Niri commands print a
+  single-application targets remain presence-gated. Fonts from Ashell
+  `[appearance]` (`font_name`, `font_weight`, `scale_factor`) are propagated
+  to every target with font fields when `font_name` is present; absent
+  `font_name` leaves target fonts unchanged. Niri commands print a
   notice that manual Niri color edits can be overwritten by
   `dsctl theming apply`; the Niri GUI editor shows the same notice. Raffi
   commands and the Raffi GUI theme section show an equivalent notice for Raffi
