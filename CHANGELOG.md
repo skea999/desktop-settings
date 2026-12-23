@@ -6,6 +6,11 @@ All notable changes to this project are documented in this file (Keep a Changelo
 
 ### Added
 
+- `dsctl` man page `man/dsctl.1` covering every command, option, argument
+  value, item kind/alias, environment variable, exit status, and the Niri
+  theming notice; installed under `share/man/man1` in the release tarball and
+  Nix package, with man coverage tests and `mandoc` linting in the container
+  gate.
 - Niri theming destination: lossless KDL color merge in `~/.config/niri/config.kdl`
   using the managed Niri model, setting layout/overview/recent-windows colors
   and optional cursor fields while preserving comments, includes, unknown
@@ -41,6 +46,10 @@ All notable changes to this project are documented in this file (Keep a Changelo
 
 ### Changed
 
+- Clarified GUI/CLI/man triple parity in ADR 0007, `AGENTS.md`,
+  `CONTRIBUTING.md`, and DS-077: every GUI option requires a CLI equivalent and
+  every CLI option, value, alias, environment variable, gate, and exit status
+  requires a `man/dsctl.1` entry; `docs/cli/` remains the detailed reference.
 - Uniform theming now always generates defaults for toolkit/ecosystem targets
   (GTK2/3/4, Qt5/6 including qt5ct/qt6ct configs, KDE/Konsole, Flatpak,
   COSMIC, environment.d, Portal) even when the consuming application is absent;

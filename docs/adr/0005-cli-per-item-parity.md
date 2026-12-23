@@ -24,6 +24,10 @@ Every GUI list editor has per-item `dsctl` commands:
 `dsctl apply --data` remains a bulk/recovery path. It is not considered parity
 for list editing.
 
+GUI/CLI/man triple parity is defined in
+[ADR 0007](0007-gui-cli-man-parity.md): every GUI option needs a CLI surface
+and every CLI option needs `man/dsctl.1` coverage.
+
 ## Consequences
 
 - CLI operations key items by stable identity: output/environment/module/button

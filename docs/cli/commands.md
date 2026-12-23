@@ -1,8 +1,11 @@
 # Commands
 
-Every `dsctl` command is listed here. Global options (`--lang`,
-`--settings-config`, `--mimeapps-config`, `--help`, `--version`) also apply to
-every subcommand.
+Every `dsctl` command, option, argument value, item kind/alias, environment
+variable, and exit status is also documented in the installed man page
+`man/dsctl.1` (see [ADR 0007](../adr/0007-gui-cli-man-parity.md)). Global
+options (`--lang`, `--settings-config`, `--mimeapps-config`, `--help`,
+`--version`) also apply to every subcommand. This Markdown reference provides
+the detailed behavior, JSON shapes, and examples.
 
 ## Shared options
 

@@ -357,14 +357,15 @@ predicates, split `scroll-factor` forms, invalid gradient forms) are listed in
   their validated user-owned roots: `HOME`, `config_home` (absolute non-empty
   `XDG_CONFIG_HOME`, else `~/.config`), and `data_home` (absolute non-empty
   `XDG_DATA_HOME`, else `~/.local/share`).
-- **DS-077** GUI, CLI, and CLI documentation always move in lockstep. Every GUI
-  capability has a headless `dsctl` equivalent and a matching entry in
-  `docs/cli/`; every CLI feature, option, item kind, gate, or behavior change is
-  documented there and has a GUI equivalent. List editors expose per-item add,
-  update, delete, and move commands; a whole-document JSON replacement is not
-  sufficient. A feature is not complete until all three surfaces (GUI, CLI,
-  docs) expose it. Never ship a GUI-only action, a CLI-only change, or
-  undocumented CLI behaviour.
+- **DS-077** GUI, CLI, man page, and CLI documentation always move in lockstep
+  (ADR 0007). Every GUI capability has a headless `dsctl` equivalent. Every
+  CLI command, subcommand, option, argument value, item kind/alias,
+  environment variable, gate, error, and behavior change is documented in
+  `man/dsctl.1` and kept consistent with the detailed `docs/cli/` reference.
+  List editors expose per-item add, update, delete, and move commands; a
+  whole-document JSON replacement is not sufficient. A feature is not complete
+  until GUI, CLI, man page, and docs expose it. Never ship a GUI-only action,
+  a CLI option missing from the man page, or undocumented CLI behavior.
 - **DS-078** Every feature, option, and bugfix has at least one automated test.
   A change is not complete until its behavior is covered; tests are never
   skipped.
@@ -544,6 +545,7 @@ src/
 │   │   ├── color.rs
 │   │   ├── cosmic.rs
 │   │   ├── libreoffice.rs
+│   │   ├── niri.rs
 │   │   └── write.rs
 │   └── fs/                      # atomic write, backups, guards, private temp files
 │       ├── mod.rs
@@ -663,6 +665,7 @@ tests/
 │   └── fixtures/           # Ashell appearance fixtures + fake-bin scripts
 ├── desktop-settings-cli/
 │   ├── cli.rs              # dsctl commands (crate: desktop-settings-cli)
+│   ├── man.rs              # dsctl man page coverage test
 │   └── fixtures/fake-bin/  # fake component/validator executables
 ├── desktop-settings-gui/
 │   └── app.rs              # GUI state/refresh/section tests

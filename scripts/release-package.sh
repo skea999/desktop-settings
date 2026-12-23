@@ -32,11 +32,13 @@ rm -rf "$STAGE"
 mkdir -p "$STAGE/bin" "$STAGE/libexec" "$STAGE/etc/desktop-settings" \
   "$STAGE/share/applications" \
   "$STAGE/share/icons/hicolor/scalable/apps" \
+  "$STAGE/share/man/man1" \
   "$STAGE/share/polkit-1/actions"
 chmod 755 "$STAGE" "$STAGE/bin" "$STAGE/libexec" "$STAGE/etc" "$STAGE/etc/desktop-settings" "$STAGE/share" \
   "$STAGE/share/applications" "$STAGE/share/icons" \
   "$STAGE/share/icons/hicolor" "$STAGE/share/icons/hicolor/scalable" \
-  "$STAGE/share/icons/hicolor/scalable/apps" "$STAGE/share/polkit-1" \
+  "$STAGE/share/icons/hicolor/scalable/apps" "$STAGE/share/man" \
+  "$STAGE/share/man/man1" "$STAGE/share/polkit-1" \
   "$STAGE/share/polkit-1/actions"
 install -m755 "$TARGET/desktop-settings" "$STAGE/bin/"
 install -m755 "$TARGET/dsctl" "$STAGE/bin/"
@@ -47,6 +49,7 @@ install -m755 "$TARGET/stasis-validate" "$STAGE/bin/"
 install -m644 assets/desktop-settings.desktop "$STAGE/share/applications/"
 install -m644 assets/desktop-settings.svg \
   "$STAGE/share/icons/hicolor/scalable/apps/desktop-settings.svg"
+install -m644 man/dsctl.1 "$STAGE/share/man/man1/dsctl.1"
 install -m644 assets/org.desktop-settings.policy \
   "$STAGE/share/polkit-1/actions/"
 install -m644 assets/desktop-settings-config.yaml \
@@ -70,6 +73,7 @@ for required in \
   libexec/desktop-settings-privileged \
   share/applications/desktop-settings.desktop \
   share/icons/hicolor/scalable/apps/desktop-settings.svg \
+  share/man/man1/dsctl.1 \
   share/polkit-1/actions/org.desktop-settings.policy \
   etc/desktop-settings/config.yaml \
   README.md LICENSE NOTICE UPSTREAM.toml THIRD-PARTY-NOTICES.md; do
@@ -95,6 +99,7 @@ for entry in \
   "$PACKAGE/NOTICE" "$PACKAGE/UPSTREAM.toml" \
   "$PACKAGE/THIRD-PARTY-NOTICES.md" \
   "$PACKAGE/etc/desktop-settings/config.yaml" \
+  "$PACKAGE/share/man/man1/dsctl.1" \
   "$PACKAGE/bin/desktop-settings" "$PACKAGE/bin/dsctl" \
   "$PACKAGE/bin/ashell-validate" "$PACKAGE/bin/veila-validate" \
   "$PACKAGE/bin/stasis-validate"; do
@@ -123,6 +128,7 @@ awk -v pkg="$PACKAGE" '
     if (path == pkg "/share/polkit-1/actions/org.desktop-settings.policy" ||
         path == pkg "/share/applications/desktop-settings.desktop" ||
         path == pkg "/share/icons/hicolor/scalable/apps/desktop-settings.svg" ||
+        path == pkg "/share/man/man1/dsctl.1" ||
         path == pkg "/README.md" ||
         path == pkg "/LICENSE" ||
         path == pkg "/NOTICE" ||
@@ -143,9 +149,10 @@ awk -v pkg="$PACKAGE" '
     required[9] = pkg "/LICENSE"
     required[10] = pkg "/NOTICE"
     required[11] = pkg "/THIRD-PARTY-NOTICES.md"
-    required[12] = pkg "/UPSTREAM.toml"
-    required[13] = pkg "/etc/desktop-settings/config.yaml"
-    required_count = 13
+    required[12] = pkg "/share/man/man1/dsctl.1"
+    required[13] = pkg "/UPSTREAM.toml"
+    required[14] = pkg "/etc/desktop-settings/config.yaml"
+    required_count = 14
   }
   {
     mode = $1

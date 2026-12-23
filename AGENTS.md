@@ -114,11 +114,14 @@ The gate runs with the project root read-only and only `artifacts/` writable.
 
 ## Rules
 
-- GUI/CLI/docs parity: GUI, `dsctl`, and the `docs/cli/` reference always move
-  together. Every user-visible feature, option, workflow, or behavior change
-  updates the GUI surface, the matching CLI command/option/item, and the CLI
-  documentation in the same change. Never leave a GUI-only action, a CLI-only
-  change, or stale CLI documentation.
+- GUI/CLI/man parity: every GUI feature, option, workflow, gate, error, or
+  behavior change updates the matching `dsctl` command/option/item in the same
+  change. Every CLI command, subcommand, option, argument value, item
+  kind/alias, environment variable, gate, error, and exit behavior updates
+  `man/dsctl.1` in the same change. `docs/cli/` remains the detailed Markdown
+  reference and must also stay accurate. Never leave a GUI-only action, a CLI
+  option missing from the man page, or stale man/CLI documentation. See ADR
+  0007.
 - CLI parity: `dsctl` must expose every GUI capability. Add the CLI command in
   the same change as each new GUI feature; never leave a GUI-only action.
 - CLI list parity is per item: add/update/delete/move commands, not only a
@@ -156,7 +159,8 @@ The gate runs with the project root read-only and only `artifacts/` writable.
 - `docs/system-settings.md` — system feature configuration and fail-closed
   gating.
 - `docs/cli/` — complete `dsctl` command reference, item kinds, and workflows
-  starting at `docs/cli/README.md`.
+  starting at `docs/cli/README.md`; `man/dsctl.1` is the tracked CLI man page
+  (see ADR 0007).
 - `docs/coverage/` — per-integration coverage and deferred items start at
   `docs/coverage/README.md`.
 - `CONTEXT.md` — domain vocabulary.

@@ -1,0 +1,665 @@
+.TH DSCTL 1 "2026-12-23" "dsctl 0.67.0" "User Commands"
+.SH NAME
+dsctl \- headless configuration tool for desktop-settings
+.SH SYNOPSIS
+.B dsctl
+[\fIGLOBAL OPTIONS\fR] <\fICOMMAND\fR> [\fIOPTIONS\fR]
+.br
+.B dsctl
+.BR detect | about | preferences
+[\fIOPTIONS\fR]
+.br
+.B dsctl
+.BR show | validate | set | item | apply | reset
+<\fICOMPONENT\fR> [\fIOPTIONS\fR]
+.br
+.B dsctl
+.BR apps | settings | theming
+<\fISUBCOMMAND\fR> [\fIOPTIONS\fR]
+.br
+.B dsctl
+.BR awww | awww-session
+[\fIOPTIONS\fR]
+.SH DESCRIPTION
+.B dsctl
+inspects and edits ashell, Niri, greetd, ReGreet, Veila, Stasis, and Raffi
+configuration files without a GUI. It detects installed components, validates
+writes with the component validator, creates timestamped backups, and applies
+changes atomically. It also manages XDG default applications, system feature
+flags, uniform desktop theming, wallpaper helpers, and stored preferences.
+.PP
+Global options apply before or after any subcommand. Mutating commands require
+the component feature flag and its binaries or validators. Use
+.B dsctl show
+and
+.B dsctl validate
+to inspect values before writing.
+.SH GLOBAL OPTIONS
+.TP
+.BR \-h ", " \-\-help
+Print help for the current command or subcommand.
+.TP
+.BR \-V ", " \-\-version
+Print the dsctl version.
+.TP
+.BI \-\-lang " LANG"
+Override the interface language for this invocation, for example
+.IR en-US " or " it-IT .
+Equivalent to the
+.B DESKTOP_SETTINGS_LANG
+environment variable. For Niri commands and some JSON outputs, English text is
+used for diagnostics.
+.TP
+.BI \-\-settings\-config " PATH"
+Override the system feature configuration path. Default:
+.IR /etc/desktop-settings/config.yaml .
+.TP
+.BI \-\-mimeapps\-config " PATH"
+Override the mimeapps.list path used by
+.BR "apps show" ", " "apps set" ", and " "apps reset" .
+Equivalent to the
+.B DESKTOP_SETTINGS_MIMEAPPS_CONFIG
+environment variable. Default:
+.IR \fR${XDG_CONFIG_HOME:-$HOME/.config}/mimeapps.list .
+.SH GLOBAL ARGUMENTS
+.TP
+.I COMPONENT
+One of:
+.BR ashell ", " niri ", " greetd ", " regreet ", " veila ", " stasis ", " raffi .
+.TP
+.I FEATURE
+One of:
+.BR ashell ", " niri ", " greetd ", " regreet ", " veila ", " stasis ", " raffi ,
+.BR awww_session ", " legacy_awww ", " theming ", " applications .
+.TP
+.I ROLE
+One of:
+.BR browser ", " mail ", " files ", " image ", " video ", " audio ", " pdf ", " editor .
+.SH COMMANDS
+.SS detect
+.B dsctl detect
+.PP
+Reports detected binaries, validator presence, and component availability.
+Prints each component binary path or
+.IR not\ found ,
+then one availability line per component. Invalid system feature config prints
+a warning to standard error and disables all gated features. Exits 0.
+.SS about
+.B dsctl about
+.PP
+Prints the dsctl version, ashell/Veila/Stasis schema versions, Niri target
+version, detected Niri version when available, validator paths, and component
+paths. A Niri version outside the supported 25.11 range prints a warning to
+standard error. Exits 0.
+.SS preferences
+.B dsctl preferences
+.RB [ \-\-lang
+.IR LANG ]
+.PP
+Without
+.BR \-\-lang ,
+prints the stored language tag, or
+.B en-US
+when unset. With
+.BR \-\-lang ,
+validates and stores the supported locale in
+.IR \fR${XDG_CONFIG_HOME:-$HOME/.config}/desktop-settings/preferences.toml
+and prints the canonical tag. An unsupported tag exits 2 without changing the
+preferences file.
+.SS show
+.B dsctl show
+.I COMPONENT
+.RB [ \-\-config
+.IR PATH ]
+.RB [ \-\-json ]
+.PP
+Reads the component configuration and prints managed values. ashell, greetd,
+ReGreet, and Veila print pretty TOML by default and pretty JSON with
+.BR \-\-json .
+Niri, Stasis, and Raffi always print pretty JSON. Veila and Stasis run their
+standalone validator first; exit 1 prints the invalid report without values,
+and validator runtime errors exit 2.
+.PP
+.B \-\-config
+overrides the component configuration path.
+.B \-\-json
+selects JSON output where supported.
+.SS validate
+.B dsctl validate
+.I COMPONENT
+.RB [ \-\-config
+.IR PATH ]
+.RB [ \-\-data
+.IR TEXT ]
+.PP
+Validates the configuration file, or the draft text passed with
+.BR \-\-data .
+Draft validation writes nothing. With
+.BR \-\-config ,
+the path also supplies the include base directory for Niri and Veila drafts.
+Validation uses
+.IR ashell-validate ,
+.IR veila-validate ,
+.IR stasis-validate ,
+installed
+.BR "niri validate \-c" ,
+or the built-in strict parser for greetd, ReGreet, and Raffi. Exit 0 is valid,
+exit 1 is rejected, and exit 2 is a runtime, usage, or missing-file error.
+.PP
+.B \-\-config
+overrides the component configuration path.
+.B \-\-data
+validates supplied text instead of the file on disk.
+.SS set
+.B dsctl set
+.I COMPONENT
+.B \-\-path
+.I PATH
+.B \-\-value
+.I VALUE
+.RB [ \-\-config
+.IR PATH ]
+.RB [ \-\-overwrite ]
+.PP
+Changes one managed field, validates the result, backs up the previous file,
+and applies atomically. TOML components use dotted table paths and TOML
+literal values. Niri uses dotted KDL field names such as
+.B layout.gaps
+or
+.BR layout.border.active\-color ;
+manual Niri color edits can be overwritten by
+.BR "dsctl theming apply" .
+Veila uses typed-model paths parsed as TOML values. Stasis uses dotted RUNE
+paths and scalar syntax; Stasis profile paths use
+.B profiles.<name>.<field>
+and may be cleared with an empty value, an explicit
+.B none
+token, or a null JSON value where supported. Raffi uses dotted YAML paths.
+.PP
+.B \-\-path
+is the dotted field path.
+.B \-\-value
+is the value; hyphenated values are allowed.
+.B \-\-config
+overrides the component configuration path.
+.B \-\-overwrite
+bypasses the external-change check before writing.
+.SS item
+.B dsctl item
+.I COMPONENT
+.I KIND
+.I ACTION
+.RB [ \-\-key
+.IR NAME ]
+.RB [ \-\-index
+.IR INDEX ]
+.RB [ \-\-rule
+.IR NAME ]
+.RB [ \-\-rule\-index
+.IR INDEX ]
+.RB [ \-\-data
+.IR JSON ]
+.RB [ \-\-clear
+.IR KEY ]...
+.RB [ \-\-to
+.IR INDEX ]
+.RB [ \-\-profile
+.IR NAME ]
+.RB [ \-\-config
+.IR PATH ]
+.RB [ \-\-overwrite ]
+.PP
+Adds, updates, deletes, moves, or renames one list or map item while preserving
+the rest of the configuration, comments, and unrelated nodes. Actions are
+.BR add ", " update ", " delete ", " move ", and " rename .
+Per-item commands satisfy the CLI parity requirement; whole-document
+.B apply \-\-data
+is not a substitute for list editing.
+.PP
+.B \-\-key
+selects or supplies the item identity (output, environment, custom module,
+button, binding, workspace, profile, or rule identity depending on the kind).
+.B \-\-index
+selects an index-based item or disambiguates duplicate keys.
+.B \-\-rule
+selects the parent rule identity for
+.B window\-excludes
+and
+.BR layer\-excludes .
+.B \-\-rule\-index
+selects the parent rule by index when a rule name is ambiguous.
+.B \-\-data
+supplies the JSON payload for add, update, or rename; string-list kinds also
+accept a JSON string.
+.B \-\-clear
+is repeatable with update and removes top-level keys from an updated object.
+.B \-\-to
+sets the destination index for move.
+.B \-\-profile
+targets a Stasis profile-scoped action block or string list.
+.B \-\-config
+overrides the component configuration path.
+.B \-\-overwrite
+bypasses the external-change check before writing.
+.PP
+Selection rules:
+.B spawn
+,
+.BR layered\-blobs ,
+.BR tablet\-calibration\-matrix ,
+and
+.B touch\-calibration\-matrix
+are index-based. Keyed kinds accept
+.B \-\-key
+or
+.BR \-\-index .
+String lists accept the value as identity and
+.B \-\-key
+on add. Window and layer rule excludes require the parent
+.B \-\-rule
+or
+.BR \-\-rule\-index
+plus
+.B \-\-index
+for the exclude entry. Rename is available only for Stasis
+.BR profiles .
+.SS Item kinds
+The \fIKIND\fR argument accepts these values and aliases:
+.TP
+.B Niri
+.BR outputs ", " environment ", " spawn ", " binds ,
+.BR recent\-windows\-binds " (aliases " recent\-windows\-bind ", " recent\-binds ", " mru\-binds ),
+.BR workspaces ", " window\-rules ", " layer\-rules ", " window\-excludes ", " layer\-excludes ,
+.BR layout\-preset\-column\-widths ", " layout\-preset\-window\-heights ,
+.BR switch\-lid\-open ", " switch\-lid\-close ", " switch\-tablet\-mode\-on ", " switch\-tablet\-mode\-off ,
+.BR output\-hot\-corners ", " output\-modeline ,
+.BR tablet\-calibration\-matrix ", " touch\-calibration\-matrix .
+.TP
+.B Ashell
+.BR custom\-modules ", " custom\-buttons ,
+.BR modules\-left " (alias " module\-left ),
+.BR modules\-center " (alias " module\-center ),
+.BR modules\-right " (alias " module\-right ),
+.BR notifications\-blocklist " (alias " notification\-blocklist ),
+.BR tray\-blocklist ,
+.BR system\-info\-disk\-mounts " (aliases " disk\-mounts ", " system\-info\-mounts ),
+.BR settings\-indicators " (alias " indicators ),
+.BR workspaces\-names " (alias " workspace\-names ),
+.BR system\-info\-indicators " (alias " system\-indicators ),
+.BR tempo\-formats " (alias " formats ),
+.BR tempo\-timezones " (alias " timezones ),
+.BR media\-player\-indicator\-fields " (aliases " media\-indicator\-fields ", " indicator\-fields ),
+.BR appearance\-workspace\-colors " (alias " workspace\-colors ),
+.BR appearance\-special\-workspace\-colors " (alias " special\-workspace\-colors ).
+.TP
+.B ReGreet
+.BR env .
+.TP
+.B Raffi
+.BR web\-search .
+.TP
+.B Veila
+.BR background\-outputs ", " slideshow\-files ", " layered\-blobs ,
+.BR now\-playing\-include ", " now\-playing\-exclude ", " visuals\-backdrop ", " visuals\-layer .
+.TP
+.B Stasis
+.BR game\-blacklist ", " extra\-games ", " media\-blacklist ", " inhibit\-apps ,
+.BR suspend\-inhibit\-apps ", " suspend\-inhibit\-media ,
+.BR action\-blocks ", " ac\-action\-blocks ", " battery\-action\-blocks ", " profiles .
+.SS apply
+.B dsctl apply
+.I COMPONENT
+.B \-\-data
+.I JSON
+.RB [ \-\-config
+.IR PATH ]
+.RB [ \-\-overwrite ]
+.PP
+Applies a full JSON values document, validates, backs up, and writes
+atomically. The document must match the shape printed by
+.BR "dsctl show COMPONENT \-\-json" .
+Partial JSON objects deep-merge over current values; an explicit empty object
+clears a map or object and map-valued fields are replaced wholesale. Unknown
+keys for Stasis and Veila are rejected. Whole-document apply is for bulk or
+recovery workflows; use
+.B item
+for list edits.
+.PP
+.B \-\-data
+is the JSON object to apply.
+.B \-\-config
+overrides the component configuration path.
+.B \-\-overwrite
+bypasses the external-change check before writing.
+.PP
+Exit 0 applies, exit 1 is validation rejection with no write, and exit 2 is a
+runtime, availability, or validator runtime error.
+.SS reset
+.B dsctl reset
+.I COMPONENT
+.RB [ \-\-config
+.IR PATH ]
+.RB [ \-\-overwrite ]
+.PP
+Resets configuration to defaults by proposing an empty document, validating,
+backing up, and applying. Available only for ashell; other components exit 2.
+.PP
+.B \-\-config
+overrides the component configuration path.
+.B \-\-overwrite
+bypasses the external-change check before writing.
+.SS apps
+.BR "dsctl apps" " subcommands manage XDG default applications in"
+.IR \fR${XDG_CONFIG_HOME:-$HOME/.config}/mimeapps.list .
+The mimeapps path is overridden by
+.B \-\-mimeapps\-config
+or
+.BR DESKTOP_SETTINGS_MIMEAPPS_CONFIG .
+Requires
+.BR features.applications ,
+.BR features.niri ,
+and
+.B niri
+on
+.BR PATH .
+.SS apps list
+.B dsctl apps list
+.RB [ \-\-search
+.IR TEXT ]
+.PP
+Lists discovered desktop applications as \fIdesktop-id\fR<TAB>\fIdisplay-name\fR.
+.B \-\-search
+filters case-insensitively by name or desktop ID.
+.SS apps show
+.B dsctl apps show
+.RB ( \-\-role
+.IR ROLE " | " \-\-type
+.IR MIME ")"
+.PP
+Prints effective defaults merging user, config, and system sources.
+.B \-\-role
+prints one \fImime=desktop;desktop\fR line per MIME key for that role.
+.B \-\-type
+prints a single semicolon-joined handler line. The two options are mutually
+exclusive and exactly one is required.
+.SS apps set
+.B dsctl apps set
+.RB ( \-\-role
+.IR ROLE " | " \-\-type
+.IR MIME ")"
+.B \-\-desktop
+.I ID
+.PP
+Sets the user default for a role or one MIME type. The desktop ID must be
+installed. A missing declared MIME type prints a notice to standard error
+without preventing the write.
+.SS apps reset
+.B dsctl apps reset
+.RB ( \-\-role
+.IR ROLE " | " \-\-type
+.IR MIME ")"
+.PP
+Removes the user association for the role or MIME type.
+.SS settings
+.BR "dsctl settings" " subcommands manage the system feature configuration."
+The path defaults to
+.IR /etc/desktop-settings/config.yaml
+and is overridden by
+.BR \-\-settings-config .
+Invoking
+.B settings set
+on the fixed path may use the installed pkexec helper when the target directory
+is not writable.
+.SS settings show
+.B dsctl settings show
+.RB [ \-\-json ]
+.PP
+Prints the configuration path and every feature boolean. With
+.BR \-\-json ,
+emits an object with
+.B path
+and
+.BR features .
+Invalid or unreadable configuration exits 2.
+.SS settings set
+.B dsctl settings set
+.I FEATURE
+.I true|false
+.PP
+Validates the feature key and boolean, edits only that key while preserving
+comments, ordering, and unknown YAML, backs up, and applies. Prints
+.B applied <path>
+or
+.B applied <path> (backup: <backup>).
+Unknown feature or invalid value exits 2.
+.SS theming
+.BR "dsctl theming" " subcommands inspect and apply the Ashell"
+.B [appearance]
+palette. Requires
+.B features.theming
+and the Ashell component. The Ashell configuration is never modified.
+System/toolkit targets (GTK2/3/4, Qt5/6, KDE/Konsole, Flatpak, COSMIC,
+environment.d, Portal) always generate defaults; Niri is generated only when
+.B niri
+is present on
+.BR PATH ;
+single-application targets remain presence-gated. The GTK4
+.B system_appearance
+fields are read-only and include
+.BR source ,
+.BR present ,
+.BR dark ,
+.BR button_layout ,
+optional
+.BR colors ,
+.BR theme_name ,
+and
+.BR font_name .
+The man page's companion Markdown reference describes the JSON shapes in
+detail.
+.SS theming status
+.B dsctl theming status
+.RB [ \-\-config
+.IR PATH ]
+.RB [ \-\-json ]
+.PP
+Reports availability, source, show_minimize read from GTK4
+.BR gtk\-4\.0/settings\.ini ,
+target rows, and effective
+.BR system_appearance .
+Missing Ashell configuration reports
+.B available: false
+with exit 0; invalid HOME or XDG roots exit 2.
+.B \-\-config
+overrides the Ashell configuration path.
+.B \-\-json
+emits JSON.
+.SS theming show
+.B dsctl theming show
+.RB [ \-\-config
+.IR PATH ]
+.RB [ \-\-json ]
+.PP
+Prints the normalized Ashell palette, fonts, weight, scale, dark/light mode,
+radius, workspace colors, target availability, minimize toggle, and
+.BR system_appearance .
+.B \-\-config
+overrides the Ashell configuration path.
+.B \-\-json
+emits JSON.
+.SS theming apply
+.B dsctl theming apply
+.RB [ \-\-config
+.IR PATH ]
+.RB [ \-\-json ]
+.RB [ \-\-show\-minimize
+.IR BOOL ]
+.RB [ \-\-no\-minimize ]
+.PP
+Applies the Ashell palette to every available target with per-target reports,
+backups, markers, and atomic writes under validated HOME, XDG_CONFIG_HOME, and
+XDG_DATA_HOME roots. Writes never escape their owning root. Per-target
+failures exit 1; missing or invalid palette, config, or roots exit 2.
+.PP
+.B \-\-config
+overrides the Ashell configuration path.
+.B \-\-json
+emits a JSON report with a
+.B results
+array of objects containing
+.BR target ,
+.BR outcome ,
+and
+.BR detail .
+.B \-\-show\-minimize
+accepts
+.B true
+or
+.B false
+and controls written GTK3/GTK4/KDE decoration layouts; the app readback uses
+GTK4.
+.B \-\-no\-minimize
+is an alias for
+.BR "\-\-show\-minimize false" ;
+the two flags conflict. With neither flag, the existing GTK4 minimize state is
+preserved.
+.SS awww
+.B dsctl awww
+.RB [ \-\-image
+.IR PATH " | " \-\-remove ]
+.RB [ \-\-config
+.IR PATH ]
+.RB [ \-\-overwrite ]
+.PP
+Legacy Niri/awww wallpaper workflow. Requires
+.BR features.legacy_awww ,
+.B awww
+on PATH, and Niri available. Exactly one of
+.B \-\-image
+or
+.B \-\-remove
+is required.
+.B \-\-image
+writes or updates the Niri startup entry, validates and applies Niri
+configuration, then runs
+.BR "awww img" .
+.B \-\-remove
+removes the wallpaper and daemon entries.
+.B \-\-config
+overrides the Niri configuration path.
+.B \-\-overwrite
+bypasses external-change conflict detection. Runtime failure after a
+successful config write exits 2 and states that configuration was saved.
+.SS awww-session
+.B dsctl awww-session
+.B \-\-image
+.I PATH
+.RB [ \-\-json ]
+.PP
+Sets the FeralOS awww-session wallpaper without editing Niri configuration.
+Requires
+.B features.awww_session
+and
+.B awww
+on PATH. Text output is
+.BR "wallpaper set: <image>" ;
+.B \-\-json
+emits an object with
+.B image
+and
+.BR marker .
+Runtime or marker failure exits 2.
+.SS help
+.B dsctl help
+.RB [ COMMAND ]
+.PP
+Prints top-level or subcommand help. Equivalent to
+.BR \-\-help .
+.SS privileged-apply
+.B dsctl privileged-apply
+.B \-\-component
+.I NAME
+.B \-\-target
+.I PATH
+.B \-\-original
+.I PATH
+.B \-\-proposed
+.I PATH
+.RB [ \-\-overwrite ]
+.PP
+Internal hidden helper installed at the fixed root-owned
+.I /usr/libexec/desktop-settings-privileged
+path and run by pkexec policy to write root-owned greeter configuration. Do
+not invoke directly; use dsctl normally. It validates uploaded paths,
+component and target allowlists, ownership, size limits, validation, backups,
+and atomic writes.
+.SH ENVIRONMENT
+.TP
+.B DESKTOP_SETTINGS_LANG
+Default language override when
+.B \-\-lang
+is omitted.
+.TP
+.B DESKTOP_SETTINGS_MIMEAPPS_CONFIG
+Default mimeapps.list override when
+.B \-\-mimeapps-config
+is omitted.
+.TP
+.BR HOME ", " XDG_CONFIG_HOME ", " XDG_DATA_HOME
+Validated user-owned roots for configuration, preferences, theming, and
+wallpaper files. Relative or empty XDG overrides fall back to the defaults
+.B ~/.config
+and
+.BR ~/.local/share ;
+writes are rejected for root or escaping roots.
+.TP
+.B PATH
+Used for component and validator discovery, including Niri presence for
+theming and Niri commands.
+.TP
+.B WEZTERM_CONFIG_FILE
+Explicit WezTerm configuration path; preserved and never overwritten by
+theming.
+.SH FILES
+.TP
+.IR /etc/desktop-settings/config.yaml
+System feature flags.
+.TP
+.IR \fR${XDG_CONFIG_HOME:-$HOME/.config}/ashell/config.toml
+Ashell configuration (read-only palette source for theming).
+.TP
+.IR \fR${XDG_CONFIG_HOME:-$HOME/.config}/niri/config.kdl
+Niri configuration; colors are managed by theming when Niri is present.
+.TP
+.IR \fR${XDG_CONFIG_HOME:-$HOME/.config}/desktop-settings/preferences.toml
+Stored interface language.
+.TP
+.IR \fR${XDG_CONFIG_HOME:-$HOME/.config}/mimeapps.list
+XDG default application associations.
+.SH EXIT STATUS
+.TP
+.B 0
+Success.
+.TP
+.B 1
+Validation rejection or rejected input; for theming apply, one or more target
+writes failed but remaining results are reported.
+.TP
+.B 2
+Usage, availability, parse, I/O, missing-file, invalid-root, or runtime error.
+.SH NOTES
+Component writes validate first, back up the prior file, and replace it
+atomically. Validation errors never modify the target. Hidden Niri color
+fields written by
+.B dsctl theming apply
+can overwrite manual Niri color edits; use
+.B dsctl theming status
+or the GUI Niri notice for the warning.
+.SH SEE ALSO
+The complete Markdown command reference, item-kind tables, and workflows live
+under
+.I docs/cli/
+in the desktop-settings source tree.
+.PP
+The iced GUI is launched with
+.BR desktop\-settings .

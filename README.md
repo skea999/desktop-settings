@@ -129,7 +129,8 @@ still have explicitly deferred coverage documented in `docs/coverage/`.
   prints per-target results and exits `1` on target failures or `2` on
   palette/parse/config errors.
 - Complete `dsctl` reference, item-kind tables, and workflow examples:
-  [`docs/cli/README.md`](docs/cli/README.md).
+  [`docs/cli/README.md`](docs/cli/README.md), plus the installed man page
+  [`man/dsctl.1`](man/dsctl.1) shipped as `share/man/man1/dsctl.1`.
 
 ## Stack
 
@@ -161,6 +162,7 @@ still have explicitly deferred coverage documented in `docs/coverage/`.
 - [Decisions](docs/adr/)
 - [System feature configuration](docs/system-settings.md)
 - [CLI reference](docs/cli/README.md)
+- [CLI man page](man/dsctl.1)
 - [Validators](docs/validators.md)
 - [Domain vocabulary](CONTEXT.md)
 - [Roadmap](ROADMAP.md)

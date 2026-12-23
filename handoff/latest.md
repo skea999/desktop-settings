@@ -10,8 +10,10 @@
 committed and pushed: full container gate (`make check`) passes with zero
 clippy/typos/duplicates findings and passing release binary/package smoke.
 A complete `dsctl` documentation package lives under `docs/cli/` (overview,
-commands, all item kinds, workflows). Development rule: GUI, CLI, and
-`docs/cli/` must always move together in the same change. The GUI draws its
+commands, all item kinds, workflows) alongside the installed `man/dsctl.1`
+manual. Development rule (ADR 0007): GUI, CLI, man page, and `docs/cli/` must
+always move together; every GUI option needs a CLI equivalent and every CLI
+option/value/alias/gate/behavior needs a `man/dsctl.1` entry. The GUI draws its
 own client-side iced header bar via the external `iced-headerbar` crate
 (`github.com/skea999/iced-headerbar`, GPL-3.0-or-later, pinned tag `v0.1.2`)
 and reads GTK4 `gtk-4.0/settings.ini` + `gtk-4.0/gtk.css` as its only app

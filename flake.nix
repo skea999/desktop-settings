@@ -122,6 +122,7 @@
           runHook preInstall
           mkdir -p $out/bin $out/libexec $out/etc/desktop-settings $out/share/applications \
             $out/share/icons/hicolor/scalable/apps \
+            $out/share/man/man1 \
             $out/share/polkit-1/actions \
             $out/share/doc/desktop-settings
           cargo metadata --locked --offline --format-version 1 \
@@ -140,6 +141,8 @@
             $out/share/applications/
           install -m644 assets/desktop-settings.svg \
             $out/share/icons/hicolor/scalable/apps/desktop-settings.svg
+          install -m644 man/dsctl.1 \
+            $out/share/man/man1/dsctl.1
           install -m644 assets/org.desktop-settings.policy \
             $out/share/polkit-1/actions/
           install -m644 assets/desktop-settings-config.yaml \

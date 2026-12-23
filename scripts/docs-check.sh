@@ -33,6 +33,17 @@ grep -qF "**Release:** \`v$VERSION\`" handoff/latest.md ||
 grep -qF "v$VERSION" MILESTONES.md ||
   fail "MILESTONES.md does not mention release v$VERSION"
 
+[ -f man/dsctl.1 ] || fail "man/dsctl.1 is missing"
+grep -q '^\.TH DSCTL 1 ' man/dsctl.1 ||
+  fail "man/dsctl.1 is missing the DSCTL man header"
+grep -qF "dsctl $VERSION" man/dsctl.1 ||
+  fail "man/dsctl.1 version does not match Cargo.toml ($VERSION)"
+if ! command -v mandoc >/dev/null 2>&1; then
+  echo "docs-check: mandoc missing (run in the CI image)" >&2
+  exit 1
+fi
+mandoc -T lint -W warning man/dsctl.1
+
 awk '
   /^## \[/ {
     if ($0 == "## [Unreleased]") {

@@ -4,18 +4,22 @@ Complete reference for `dsctl`, the headless command-line interface of
 `desktop-settings` v0.67.0. `dsctl` exposes every GUI capability for safe,
 lossless configuration editing and validation.
 
-## Development rule: GUI, CLI, and docs move together
+## Development rule: GUI, CLI, man page, and docs move together
 
-GUI, `dsctl`, and this `docs/cli/` package must always stay in lockstep. A
-change to a GUI feature/option/behavior updates the CLI and these docs in the
-same change; a CLI change updates these docs and the GUI equivalent. A feature
-is not complete until GUI, CLI, and documentation all agree. See
-[CONTRIBUTING.md](../../CONTRIBUTING.md) and `DS-077` in
+GUI, `dsctl`, `man/dsctl.1`, and this `docs/cli/` package must always stay in
+lockstep. A change to a GUI feature/option/behavior updates the CLI in the
+same change; a CLI change updates `man/dsctl.1` in the same change and exposes
+the GUI equivalent where applicable. A feature is not complete until GUI, CLI,
+man page, and documentation all agree. See [ADR 0007](../adr/0007-gui-cli-man-parity.md),
+[CONTRIBUTING.md](../../CONTRIBUTING.md), and `DS-077` in
 [docs/PROJECT.md](../PROJECT.md).
 
 ## Documentation map
 
-- [Commands](commands.md) — every subcommand, option, output, and exit code.
+- [Man page](../../man/dsctl.1) — installed `dsctl(1)` manual; every command,
+  option, value, alias, environment variable, and exit status.
+- [Commands](commands.md) — detailed subcommand, option, output, and exit-code
+  reference.
 - [Items](items.md) — every per-item kind, alias, action, identity rule, and
   JSON payload shape.
 - [Workflows](workflows.md) — common tasks, JSON output examples, and safe
@@ -24,10 +28,11 @@ is not complete until GUI, CLI, and documentation all agree. See
 ## Where `dsctl` lives
 
 - Release tarballs ship `dsctl` beside `desktop-settings`, `ashell-validate`,
-  `veila-validate`, and `stasis-validate`.
+  `veila-validate`, and `stasis-validate`, plus `share/man/man1/dsctl.1`.
 - Local container build output: `artifacts/target/release/dsctl` after
-  `make build`.
-- Nix package: `nix build .#default`.
+  `make build`; the man page source is `man/dsctl.1`.
+- Nix package: `nix build .#default` installs `bin/dsctl` and
+  `share/man/man1/dsctl.1`.
 - Release binaries are static-pie musl executables.
 - Built-in help: `dsctl --help` and `dsctl <command> --help`.
 - Version: `dsctl --version` prints `dsctl 0.67.0`.

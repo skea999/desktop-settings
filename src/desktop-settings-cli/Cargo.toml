@@ -22,6 +22,10 @@ path = "main.rs"
 name = "cli"
 path = "../../tests/desktop-settings-cli/cli.rs"
 
+[[test]]
+name = "man"
+path = "../../tests/desktop-settings-cli/man.rs"
+
 [dependencies]
 clap.workspace = true
 desktop-settings-core.workspace = true

@@ -27,7 +27,7 @@ RUN apk add --no-cache \
     niri=25.11-r2 \
     rustup \
     cargo-deny cargo-audit cargo-cyclonedx \
-    typos taplo zizmor actionlint shellcheck shfmt editorconfig-checker \
+    typos taplo zizmor actionlint shellcheck shfmt editorconfig-checker mandoc \
     && rm -rf /var/cache/apk/*
 
 # Edge is used only for tools absent from 3.24 and for the pinned musl 1.2.6-r7

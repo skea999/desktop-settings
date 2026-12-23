@@ -123,6 +123,7 @@ expect_mode "$PKG/bin/stasis-validate" 755
 expect_mode "$PKG/libexec/desktop-settings-privileged" 755
 expect_mode "$PKG/share/applications/desktop-settings.desktop" 644
 expect_mode "$PKG/share/icons/hicolor/scalable/apps/desktop-settings.svg" 644
+expect_mode "$PKG/share/man/man1/dsctl.1" 644
 expect_mode "$PKG/share/polkit-1/actions/org.desktop-settings.policy" 644
 expect_mode "$PKG/README.md" 644
 expect_mode "$PKG/LICENSE" 644
@@ -134,6 +135,10 @@ grep -q "^features:" "$PKG/etc/desktop-settings/config.yaml" ||
   fail "packaged system config missing features map"
 grep -q "legacy_awww: false" "$PKG/etc/desktop-settings/config.yaml" ||
   fail "packaged system config missing legacy_awww default"
+grep -q '^\.TH DSCTL 1 ' "$PKG/share/man/man1/dsctl.1" ||
+  fail "packaged dsctl man page missing TH header"
+grep -qF "dsctl $VERSION" "$PKG/share/man/man1/dsctl.1" ||
+  fail "packaged dsctl man page version does not match $VERSION"
 
 cmp -s "$PKG/bin/dsctl" "$PKG/libexec/desktop-settings-privileged" ||
   fail "privileged helper copy differs from dsctl"

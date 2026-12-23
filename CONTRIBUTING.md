@@ -17,25 +17,30 @@ agreement and no relicensing to a proprietary license.
 - Keep changes small and focused.
 - Run the containerized gate and the information scan.
 - Update `CHANGELOG.md` for notable changes.
-- Keep GUI, CLI, and CLI documentation in lockstep (see below).
+- Keep GUI, CLI, man page, and CLI documentation in lockstep (see below).
 - Do not commit secrets, tokens, private keys, personal data, or machine-specific
   paths.
 
-## CLI, GUI, and documentation parity
+## CLI, GUI, man page, and documentation parity
 
-This is a mandatory development rule: the GUI, `dsctl`, and the CLI reference
-in `docs/cli/` always move together in the same change.
+This is a mandatory development rule: the GUI, `dsctl`, `man/dsctl.1`, and the
+CLI reference in `docs/cli/` always move together in the same change (see
+[ADR 0007](docs/adr/0007-gui-cli-man-parity.md)).
 
-- A new or changed GUI feature, option, workflow, gate, error, or output shape
-  must add or update the matching `dsctl` command/option/item and the matching
-  `docs/cli/` page (`README.md`, `commands.md`, `items.md`, or `workflows.md`).
-- A new or changed CLI feature, option, item kind, alias, selector, output, or
-  exit behavior must update `docs/cli/` and expose the equivalent GUI
-  capability.
-- Per-item list/map editors need item commands, not only a whole-document
-  `apply --data` path.
-- A change is incomplete while the GUI, CLI, and `docs/cli/` differ. Never ship
-  a GUI-only action, a CLI-only behavior change, or undocumented CLI behavior.
+- Every new or changed GUI feature, option, workflow, gate, error, or output
+  shape must add or update the matching `dsctl` command, option, or per-item
+  operation.
+- Every new or changed CLI command, subcommand, option, argument value, item
+  kind/alias, environment variable, selector, gate, error, or exit behavior
+  must update `man/dsctl.1` and expose the equivalent GUI capability where
+  applicable.
+- Update the matching `docs/cli/` page (`README.md`, `commands.md`, `items.md`,
+  or `workflows.md`) as detailed reference; it does not replace the man page.
+- Per-item list/map editors need add/update/delete/move item commands, not only
+  a whole-document `apply --data` path.
+- A change is incomplete while the GUI, CLI, man page, and `docs/cli/` differ.
+  Never ship a GUI-only action, a CLI option missing from the man page, or
+  undocumented CLI behavior.
 
 ## Commit format
 
