@@ -21,6 +21,15 @@ indent_size = unset
 [LICENSE]
 indent_size = unset
 
+// Apache-2.0 license text is kept verbatim with upstream indentation.
+[src/raffi-validate/LICENSE-APACHE]
+indent_size = unset
+trim_trailing_whitespace = unset
+
+# Upstream schema file is embedded byte-for-byte with its pinned sha256.
+[src/raffi-validate/raffi-schema.json]
+insert_final_newline = false
+
 [*.md]
 trim_trailing_whitespace = false
 indent_size = unset

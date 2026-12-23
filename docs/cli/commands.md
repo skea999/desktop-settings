@@ -140,7 +140,8 @@ instead of reading the file.
   - Veila: `veila-validate` subprocess; includes/themes resolved relative to
     config path.
   - Stasis: `stasis-validate` subprocess.
-  - greetd, ReGreet, Raffi: strict built-in parsers.
+  - Raffi: `raffi-validate` subprocess (unknown keys become warnings).
+  - greetd, ReGreet: strict built-in parsers.
 - Prints validator output passthrough. Validator exit `0` is valid (dsctl exit
   `0`), exit `1` is rejection (dsctl exit `1`), and exit `2` or any other
   non-zero/signal status is a runtime/usage/I/O error (dsctl exit `2`, report

@@ -1,0 +1,41 @@
+[package]
+name = "raffi-validate"
+description = "Standalone Raffi YAML configuration validator"
+keywords = [ "raffi", "configuration", "validator" ]
+categories = [ "command-line-utilities" ]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[lib]
+name = "raffi_validate"
+path = "lib.rs"
+
+[[bin]]
+name = "raffi-validate"
+path = "main.rs"
+
+[[test]]
+name = "parser"
+path = "../../tests/raffi-validate/parser.rs"
+
+[[test]]
+name = "fixtures"
+path = "../../tests/raffi-validate/fixtures.rs"
+
+[[test]]
+name = "cli"
+path = "../../tests/raffi-validate/cli.rs"
+
+[dependencies]
+libc.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+yaml-rust2.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,164 @@
+version: 1
+general:
+  theme: dark
+  font_size: 20
+  font_family: "Inter"
+  window_width: 800
+  window_height: 600
+  padding: 20
+  opacity: 0.95
+  show_preview: true
+  close_on_action: true
+  launch: auto
+  raise_running: false
+  max_history: 10
+  sort_mode: hybrid
+  ui_type: native
+  default_script_shell: bash
+  no_icons: false
+  blur: true
+  renderer: gpu
+  main_view_chips: keyword
+  clipboard_history: cliphist
+  show_tips: true
+  vim_mode: false
+  theme_colors:
+    bg_base: "#101010"
+    bg_input: "#202020"
+    accent: "#aa0000"
+    accent_hover: "#bb0000"
+    text_main: "#eeeeee"
+    text_muted: "#888888"
+    selection_bg: "#aa0000"
+    border: "#303030"
+  preview:
+    font_size: 16
+    font_family: "Inter"
+    mono_font_family: "Monospace"
+    width_percent: 50
+    colors:
+      bg: "#101010"
+      bg_block: "#202020"
+      text_main: "#eeeeee"
+      text_muted: "#888888"
+      accent: "#aa0000"
+      border: "#303030"
+  main_view:
+    entries:
+      - launchers
+      - windows
+      - web_searches
+    exclude:
+      - clipboard
+  fallbacks:
+    - addons.terminal
+  terminal_classes:
+    - Alacritty
+addons:
+  keyword_min_chars: 2
+  web_searches:
+    - name: GitHub
+      keyword: gh
+      url: "https://github.com/search?q={query}"
+      icon: github
+  script_filters:
+    - name: Filter
+      keyword: f
+      command: printf
+      args: ["[]"]
+      env:
+        FOO: bar
+      cache_seconds: 30
+  text_snippets:
+    - name: Snippets
+      keyword: sn
+      snippets:
+        - name: Email
+          keyword: em
+          value: "snippet text"
+  clipboard:
+    enabled: true
+    trigger: clip
+    min_chars: 3
+    backend: auto
+    max_items: 100
+    exclude_patterns:
+      - "^secret"
+    temporary_patterns:
+      - "^OTP:"
+    temporary_timeout: 60
+  currency:
+    enabled: true
+    default_currency: USD
+    currencies: ["USD", "EUR"]
+  calculator:
+    enabled: true
+  units:
+    enabled: true
+  color:
+    enabled: true
+  world_clock:
+    enabled: true
+  file_browser:
+    enabled: true
+    show: directories
+    sort: modified
+  emoji:
+    enabled: true
+    trigger: emoji
+  system:
+    enabled: true
+    commands:
+      lock: ["loginctl", "lock-session"]
+  windows:
+    enabled: true
+  media:
+    enabled: true
+  audio:
+    enabled: true
+  kill:
+    enabled: true
+  bluetooth:
+    enabled: true
+  terminal:
+    enabled: true
+    open_in: tab
+  pass:
+    enabled: false
+  bitwarden:
+    enabled: false
+  slack:
+    enabled: false
+    message_order: newest_first
+  apps:
+    enabled: false
+  bookmarks:
+    enabled: true
+    open_with: firefox
+  browser_history:
+    enabled: true
+    sources:
+      - name: Firefox
+        browser: firefox
+  browser_tabs:
+    enabled: true
+    favicon_service: twenty
+  devtools:
+    enabled: true
+    password_length: 20
+launchers:
+  firefox:
+    binary: firefox
+    description: Browser
+    args: ["--new-window"]
+    icon: firefox
+    ifcompositor: [niri, sway]
+    close_on_action: true
+    raise: true
+    window_class: firefox
+    env:
+      MOZ_ENABLE_WAYLAND: "1"
+  alias-example:
+    alias: "mp linus/linux"
+    keyword: linoux
+    description: Search

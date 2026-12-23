@@ -1,0 +1,6 @@
+version: 1
+general:
+  theme: dark
+  unknown_general: 7
+widgets:
+  keep: 1

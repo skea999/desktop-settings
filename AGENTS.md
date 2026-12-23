@@ -7,11 +7,12 @@ FeralOS awww session. No daemon, no IPC, no background service.
 ## Stack
 
 - Rust 2024, MSRV 1.89.
-- Cargo workspace, eight crates, five binaries:
+- Cargo workspace, nine crates, six binaries:
   `desktop-settings-gui` (bin `desktop-settings`), `desktop-settings-cli`
-  (bin `dsctl`), `ashell-validate`, `veila-validate`, and `stasis-validate`
-  (each shipping its own validator binary); libraries: `desktop-settings-core`,
-  `desktop-settings-model`, and `desktop-settings-i18n`. GUI and CLI are thin
+  (bin `dsctl`), `ashell-validate`, `veila-validate`, `stasis-validate`, and
+  `raffi-validate` (each shipping its own validator binary); libraries:
+  `desktop-settings-core`, `desktop-settings-model`, and
+  `desktop-settings-i18n`. GUI and CLI are thin
   adapters over `core`; `core` is framework-agnostic.
 - External git dependency `iced-headerbar` (`v0.1.2` tag, repository
   `https://github.com/skea999/iced-headerbar`, GPL-3.0-or-later) provides the
@@ -23,7 +24,8 @@ FeralOS awww session. No daemon, no IPC, no background service.
 - Alpine 3.24 container build.
 - Nix flake and GitHub release tarball.
 - GPL-3.0-or-later; the separate `stasis-validate` crate/binary is
-  GPL-3.0-only (Stasis derivative, compatible aggregate).
+  GPL-3.0-only (Stasis derivative, compatible aggregate); `raffi-validate`
+  embeds Raffi's Apache-2.0 JSON schema.
 
 ## Architecture
 
@@ -56,6 +58,8 @@ FeralOS awww session. No daemon, no IPC, no background service.
   (schema `0.6.0`, theme/include layers, colors, enums, idle bounds).
 - Stasis: hand-written `StasisValues` model; validation runs
   `stasis-validate` (FeralOS schema `1.6.3`, forward-compatible lid/game keys).
+- Raffi: hand-written `RaffiValues` model; validation runs `raffi-validate`
+  (upstream `0.27.0` JSON schema, unknown keys as warnings).
 - Lossless writes, explicit Apply per component, timestamped backup, atomic
   replace.
 - Component availability requires its binaries and feature flag in
@@ -63,14 +67,15 @@ FeralOS awww session. No daemon, no IPC, no background service.
   except `legacy_awww: false`; invalid/unreadable config fails closed with all
   gated features disabled). Ashell needs `ashell` plus `ashell-validate`;
   Veila needs `veila` plus `veila-validate`; Stasis needs `stasis` plus
-  `stasis-validate`; Niri needs `niri`.
-- `desktop-settings` and `dsctl` never contain ashell, Veila, or Stasis
+  `stasis-validate`; Raffi needs `raffi` plus `raffi-validate`; Niri needs
+  `niri`.
+- `desktop-settings` and `dsctl` never contain ashell, Veila, Stasis, or Raffi
   upstream code.
 - Dependency direction: `gui -> core -> model`; `cli -> core -> model`;
   `gui, cli -> i18n`; `gui -> iced-headerbar` (default `widget` feature);
   `core, cli -> iced-headerbar` (default features off: pure GTK4 reader,
-  no iced); `ashell-validate`, `veila-validate`, and `stasis-validate` stand
-  alone. `iced-headerbar` is an external git dependency pinned to tag
+  no iced); `ashell-validate`, `veila-validate`, `stasis-validate`, and
+  `raffi-validate` stand alone. `iced-headerbar` is an external git dependency pinned to tag
   `v0.1.2` in the root manifest and `deny.toml`; it depends on no workspace
   crate and adds iced only with the default `widget` feature. No cycles.
 - Crate roots live under `src/<crate>/` and hold `Cargo.toml` plus compiled
@@ -84,7 +89,9 @@ FeralOS awww session. No daemon, no IPC, no background service.
 - Ashell-derived code lives only in `src/ashell-validate`. Keep its parser
   module close to upstream `config.rs` so the PR stays a minimal diff.
 - Veila-derived code lives only in `src/veila-validate`; Stasis-derived code
-  lives only in `src/stasis-validate` (GPL-3.0-only). Record pins and source
+  lives only in `src/stasis-validate` (GPL-3.0-only); Raffi's embedded schema
+  and validator live only in `src/raffi-validate` (Apache-2.0 schema).
+  Record pins and source
   file hashes in `UPSTREAM.toml`; see `docs/validators.md`.
 - `desktop-settings-model` is hand-written typed code, not upstream code. Keep
   it in sync with the validator through fixture tests.

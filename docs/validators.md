@@ -1,10 +1,10 @@
 # Validators
 
-`desktop-settings` validates proposed files before every write. Three validators
+`desktop-settings` validates proposed files before every write. Four validators
 are extracted as standalone binaries (`ashell-validate`, `veila-validate`,
-`stasis-validate`), one is the upstream binary (`niri validate -c`), and the
-remaining components keep local model validation unless an upstream validator
-is provided.
+`stasis-validate`, `raffi-validate`), one is the upstream binary
+(`niri validate -c`), and the remaining components keep local model validation
+unless an upstream validator is provided.
 
 ## Extracted and external validators
 
@@ -13,6 +13,7 @@ is provided.
 | ashell | `src/config.rs`, tag `0.12.1` (`b5302b1f`) | GPL-3.0-or-later | `serde`, `toml`, `serde_ignored`, `regex`, `hex_color`, `serde_json` | Complete | Extracted as `ashell-validate`; PR candidate for `ashell config validate` |
 | Veila | `crates/common/src/config/validation/{mod.rs,schema.rs,schema/visuals.rs}`, `config/{mod.rs,color.rs,idle.rs,include.rs,background.rs,lock.rs,fingerprint.rs,battery.rs,now_playing.rs,weather.rs}`, reference `0.6.0` (`bce390b5`) | GPL-3.0-or-later | `libc`, `toml`, `serde`, `serde_json` | Complete | Extracted as `veila-validate`; schema, confined theme/include layering, colors, enums, idle range, bounded non-blocking file opens |
 | Stasis | `src/config/mod.rs` and `src/core/config.rs`, FeralOS pin `1.6.3` (`v1.6.3`, `aa1dde4d`), plus `1.7.0` (`859cad74`) lid/game keys | GPL-3.0-only (validator crate and binary) | `libc`, `regex`, `serde`, `serde_json` | Complete | Extracted as `stasis-validate`; strict RUNE subset, nesting/variable depth limits, bounded non-blocking opens; no `rune-cfg` dependency |
+| Raffi | `examples/raffi-schema.json`, tag `v0.27.0` (`4664c521`) | Apache-2.0 schema; GPL-3.0-or-later validator crate | `libc`, `regex`, `serde`, `serde_json`, `yaml-rust2` | Complete | Extracted as `raffi-validate`; embedded upstream JSON schema, local schema interpreter, v0 flat migration in memory, unknown keys as warnings, clipboard regex/timeout checks; no `jsonschema` crate dependency |
 | Niri | `niri-config/src`, target `25.11-r2` | GPL-3.0-or-later | Upstream `niri` binary | Complete | External `niri validate -c`; avoids smithay/libinput/udev and `niri-config` drift |
 
 ### Version pins and compatibility notes
@@ -35,6 +36,19 @@ is provided.
   files open non-blocking (`O_NONBLOCK|O_CLOEXEC`, layer reads add
   `O_NOFOLLOW`) before `fstat` regular/size checks. Included values are not
   echoed in diagnostics.
+- **Raffi** follows upstream tag `v0.27.0`
+  (`4664c521fe1b165c6a23f52916f76e2231970972`). The embedded
+  `examples/raffi-schema.json` is unchanged (sha256
+  `67c337883653785aa896d7416b0afb44d4ca19609309e786316893993f2b42ab`,
+  Apache-2.0; `LICENSE-APACHE` included in `src/raffi-validate/`). The
+  standalone validator validates the YAML value against the schema with a
+  local interpreter for the schema keywords used (`$ref`, `type`, `properties`,
+  `additionalProperties`, `required`, `anyOf`, `oneOf`, `enum`, `const`,
+  `items`, bounds, and formats) instead of adding the `jsonschema` crate.
+  Unknown keys are warnings per the lossless policy; versionless flat configs
+  are migrated in memory like upstream `--check-config` without rewriting the
+  file; clipboard pattern regexes and `temporary_timeout` follow upstream
+  `clipboard_problems`.
 - **Stasis** follows the FeralOS package pin `1.6.3` (`v1.6.3`, `aa1dde4d`).
   The reference checkout HEAD is `1.6.3`'s immediate successor `1.7.0`
   (`859cad74`); its only schema additions are the lid-pause and game-detection
@@ -69,14 +83,13 @@ is provided.
 |---|---|---|---|---|
 | greetd `0.10.3` | greetd `config.toml` loader in `greetd/` (GPL-3.0-only) | `toml`/`serde` parser already in model; upstream parser tied to daemon binary | Medium to extract faithfully; low drift | Not extracted. Local strict model validation covers types, enums, and required fields; no upstream validate command exists. Revisit if greetd adds one. |
 | ReGreet `0.5.0` | ReGreet config loader (GPL-3.0-or-later) | `toml`/`serde`; GTK/iced GUI tied config types | Medium | Not extracted. Model keeps strict typed TOML validation; upstream has no validator command. |
-| Raffi `0.27.0` | Raffi YAML config (Apache-2.0) | Upstream config structs are inside the app; YAML parser already in model | Medium; YAML deserialization/schema drift | Not extracted. Local strict model validation covers managed keys; no upstream validate command. Apache-2.0 is GPL-3.0-or-later compatible if extracted later. |
 | Wayle | Out of scope (no reference checkout; Wayle integration not implemented) | None | Not applicable | Out of scope; no validator, no section, no config writer. |
 | awww | awww `0.12.1` (GPL-3.0) | No config file; action-only (`awww img -- <path>`) | Not applicable | No config validator needed. FeralOS `awww-session` validates image path and runs the binary after `--`; legacy Niri entries use Niri validation. |
 | Niri | `niri` `25.11-r2` (GPL-3.0-or-later) | `niri-config` pulls Smithay/libinput/udev graph | High | External `niri validate -c`; never vendor the crate. |
 
 ## Validator CLI contract
 
-All three standalone validators share the same contract:
+All four standalone validators share the same contract:
 
 - `<path> [--json]`; `veila-validate` also accepts `--base-dir DIR` so draft
   validation can resolve config-relative themes/includes from the original
@@ -85,7 +98,7 @@ All three standalone validators share the same contract:
   without panicking.
 - Exit `0` valid, `1` validation/config error, `2` CLI usage or I/O error.
 - `--version` prints the crate version plus the pinned upstream schema version
-  (`ashell 0.12.1`, `veila 0.6.0`, `stasis 1.6.3`).
+  (`ashell 0.12.1`, `veila 0.6.0`, `stasis 1.6.3`, `raffi 0.27.0`).
 - JSON reports are `{"valid":bool,"errors":[{"message":...}],"warnings":[...]}`;
   issues may include an optional dotted `path`. Each `errors` and `warnings`
   list keeps at most 200 findings and appends the
@@ -99,11 +112,11 @@ All three standalone validators share the same contract:
 - CLI gates fail closed: every component command (`show`, `validate`, `set`,
   `item`, `apply`, `reset`) requires the component's feature flag in
   `/etc/desktop-settings/config.yaml` plus component availability (and the
-  mandatory validator for Ashell, Veila, and Stasis). This applies to all
-  components, including greetd, ReGreet, and Raffi. Disabled or unavailable
+  mandatory validator for Ashell, Veila, Stasis, and Raffi). This applies to all
+  components, including greetd and ReGreet. Disabled or unavailable
   components exit `2` without touching the target file; invalid or unreadable
   system config fails closed with all gated features disabled. Missing
-  validators fail closed: the Ashell/Veila/Stasis sections stay hidden and
-  validation/apply refuses. `dsctl theming status|show|apply` also requires
+  validators fail closed: the Ashell/Veila/Stasis/Raffi sections stay hidden
+  and validation/apply refuses. `dsctl theming status|show|apply` also requires
   `features.theming` plus the Ashell component (`ashell` plus
   `ashell-validate`). See `docs/system-settings.md`.

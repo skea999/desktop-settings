@@ -344,6 +344,7 @@ The release also ships the validators used by `dsctl`:
 ashell-validate path/to/config.toml [--json]
 veila-validate path/to/config.toml [--json]
 stasis-validate path/to/stasis.rune [--json]
+raffi-validate path/to/raffi.yaml [--json]
 ```
 
 Their exit codes are `0` valid, `1` invalid, `2` usage/read error. Each report

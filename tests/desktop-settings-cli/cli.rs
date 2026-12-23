@@ -219,6 +219,8 @@ fn detect_reports_available_binaries() {
     assert!(text.contains("veila available: available"));
     assert!(text.contains("stasis-validate:"));
     assert!(text.contains("stasis available: available"));
+    assert!(text.contains("raffi-validate:"));
+    assert!(text.contains("raffi available: available"));
 }
 
 #[test]
@@ -507,6 +509,7 @@ fn about_reports_schema_and_target() {
     assert!(text.contains("ashell schema: 0.12.1"));
     assert!(text.contains("veila schema: 0.6.0"));
     assert!(text.contains("stasis schema: 1.6.3"));
+    assert!(text.contains("raffi schema: 0.27.0"));
     assert!(text.contains("niri target: 25.11-r2"));
 }
 #[test]
@@ -10205,6 +10208,111 @@ fn mutating_and_validation_commands_fail_closed_without_component_or_validator()
     assert_eq!(fs::read(&raffi).expect("read raffi after"), raffi_before);
 }
 
+#[cfg(unix)]
+#[test]
+fn raffi_requires_validator_in_addition_to_binary() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("cli-raffi-validator-gate")
+        .join(std::process::id().to_string());
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).expect("create raffi gate root");
+    let home = root.join("home");
+    fs::create_dir_all(&home).expect("create home");
+    let make_bin = |name: &str, files: &[&str]| -> PathBuf {
+        let directory = root.join(name);
+        fs::create_dir_all(&directory).expect("create partial bin");
+        for file in files {
+            let destination = directory.join(file);
+            fs::copy(fake_bin().join(file), &destination).expect("copy fake binary");
+            fs::set_permissions(&destination, fs::Permissions::from_mode(0o755))
+                .expect("chmod fake binary");
+        }
+        directory
+    };
+    let run_path = |args: &[&str], path: &Path| -> Output {
+        dsctl_command()
+            .args(args)
+            .env("PATH", path)
+            .env("HOME", &home)
+            .env("XDG_CONFIG_HOME", home.join(".config"))
+            .env("LC_MESSAGES", "en-US")
+            .env("LANG", "en-US")
+            .output()
+            .expect("run dsctl with partial raffi PATH")
+    };
+    let raffi = temp_config("raffi-validator-gate", b"general:\n  theme: dark\n");
+    let raffi_arg = raffi.to_str().unwrap();
+    let before = fs::read(&raffi).expect("read raffi");
+
+    let only_raffi = make_bin("only-raffi", &["raffi"]);
+    for args in [
+        vec!["show", "raffi", "--config", raffi_arg],
+        vec!["validate", "raffi", "--config", raffi_arg],
+        vec![
+            "set",
+            "raffi",
+            "--path",
+            "general.theme",
+            "--value",
+            "\"light\"",
+            "--config",
+            raffi_arg,
+        ],
+        vec![
+            "apply",
+            "raffi",
+            "--data",
+            "{\"general\":{\"theme\":\"light\"}}",
+            "--config",
+            raffi_arg,
+        ],
+    ] {
+        let output = run_path(&args, &only_raffi);
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert!(
+            stderr(&output).contains("raffi-validate not found on PATH"),
+            "{args:?}: {}",
+            stderr(&output)
+        );
+    }
+    assert_eq!(fs::read(&raffi).expect("read raffi after"), before);
+
+    let only_validator = make_bin("only-raffi-validate", &["raffi-validate"]);
+    for args in [
+        vec!["show", "raffi", "--config", raffi_arg],
+        vec!["validate", "raffi", "--config", raffi_arg],
+        vec![
+            "set",
+            "raffi",
+            "--path",
+            "general.theme",
+            "--value",
+            "\"light\"",
+            "--config",
+            raffi_arg,
+        ],
+        vec![
+            "apply",
+            "raffi",
+            "--data",
+            "{\"general\":{\"theme\":\"light\"}}",
+            "--config",
+            raffi_arg,
+        ],
+    ] {
+        let output = run_path(&args, &only_validator);
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert!(
+            stderr(&output).contains("raffi not found on PATH"),
+            "{args:?}: {}",
+            stderr(&output)
+        );
+    }
+    assert_eq!(fs::read(&raffi).expect("read raffi after"), before);
+}
+
 #[test]
 fn theming_commands_expose_cli_gui_parity_and_reject_root_home() {
     let help = run(&["theming", "--help"]);
@@ -10423,11 +10531,12 @@ fn validate_stasis_uses_the_fake_validator() {
 }
 
 #[test]
-fn validate_veila_and_stasis_without_validators_exit_two() {
+fn validate_veila_stasis_and_raffi_without_validators_exit_two() {
     let veila = fixture("veila-validate/fixtures/valid-minimal.toml");
     let stasis = fixture("stasis-validate/fixtures/valid-minimal.rune");
+    let raffi = fixture("raffi-validate/fixtures/valid-minimal.yaml");
     let home = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-home");
-    for (component, path) in [("veila", veila), ("stasis", stasis)] {
+    for (component, path) in [("veila", veila), ("stasis", stasis), ("raffi", raffi)] {
         let output = dsctl_command()
             .args(["validate", component, "--config", path.to_str().unwrap()])
             .env("PATH", empty_bin())
@@ -10535,6 +10644,48 @@ fn real_stasis_validator_drives_validate_and_apply() {
         fs::read_to_string(&path)
             .expect("read applied stasis")
             .contains("debounce_seconds 10")
+    );
+}
+
+#[test]
+fn real_raffi_validator_drives_validate_and_apply() {
+    let validator = built_validator("raffi-validate");
+    let target = validator.parent().expect("validator directory");
+    let path_env = format!("{}:{}", target.display(), fake_bin().display());
+
+    let valid = fixture("raffi-validate/fixtures/valid-full.yaml");
+    let output = run_with_path(
+        &["validate", "raffi", "--config", valid.to_str().unwrap()],
+        &path_env,
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(stdout(&output).contains("\"valid\": true"));
+
+    let invalid = fixture("raffi-validate/fixtures/invalid-enum.yaml");
+    let output = run_with_path(
+        &["validate", "raffi", "--config", invalid.to_str().unwrap()],
+        &path_env,
+    );
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stdout(&output).contains("\"valid\": false"));
+
+    let path = temp_config("real-raffi-apply", b"version: 1\ngeneral:\n  theme: dark\n");
+    let output = run_with_path(
+        &[
+            "apply",
+            "raffi",
+            "--data",
+            "{\"general\":{\"theme\":\"light\"}}",
+            "--config",
+            path.to_str().unwrap(),
+        ],
+        &path_env,
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(
+        fs::read_to_string(&path)
+            .expect("read applied raffi")
+            .contains("theme: light")
     );
 }
 

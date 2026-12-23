@@ -1,0 +1,8 @@
+version: 1
+general:
+  opacity: 1.5
+addons:
+  clipboard:
+    exclude_patterns:
+      - "("
+    temporary_timeout: 0

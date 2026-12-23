@@ -59,6 +59,23 @@ source_files = [
 repository = "https://github.com/FeralOS/feralos-aports"
 path = "src/stasis/stasis.rune"
 sha256 = "a598c50f30bbb71ae89df3781a57d90b99573b3fd40043b2cd32af96b17706a7"
+[raffi]
+repository = "https://github.com/chmouel/raffi"
+version = "0.27.0"
+tag = "v0.27.0"
+commit = "4664c521fe1b165c6a23f52916f76e2231970972"
+license = "Apache-2.0"
+source = "examples/raffi-schema.json"
+sha256 = "67c337883653785aa896d7416b0afb44d4ca19609309e786316893993f2b42ab"
+validator = "src/raffi-validate"
+embedded_schema = "src/raffi-validate/raffi-schema.json"
+license_file = "src/raffi-validate/LICENSE-APACHE"
+policy = "upstream JSON schema embedded unchanged with a local schema validator; no upstream Rust source or jsonschema dependency; unknown keys are warnings, versionless v0 flat configs migrate in memory, and clipboard regex/timeout semantics mirror --check-config"
+source_files = [
+  { path = "examples/raffi-schema.json", sha256 = "67c337883653785aa896d7416b0afb44d4ca19609309e786316893993f2b42ab" },
+  { path = "LICENSE", sha256 = "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4" },
+]
+
 [ursine]
 repository = "https://github.com/skea999/ursine"
 version = "0.51.0-dev"

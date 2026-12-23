@@ -1,4 +1,5 @@
-//! Subprocess validation orchestration for ashell, Niri, Veila, and Stasis.
+//! Subprocess validation orchestration for ashell, Niri, Veila, Stasis, and
+//! Raffi.
 //!
 //! Validators run without a shell, with a private temporary config file, a
 //! fixed timeout, and capped output. A non-zero exit is a validation result,
@@ -26,6 +27,9 @@ pub const VEILA_SCHEMA_VERSION: &str = "0.6.0";
 
 /// Pinned Stasis schema version (FeralOS package pin `1.6.3`).
 pub const STASIS_SCHEMA_VERSION: &str = "1.6.3";
+
+/// Pinned Raffi schema version (upstream tag `v0.27.0`).
+pub const RAFFI_SCHEMA_VERSION: &str = "0.27.0";
 
 /// Niri version shipped by Alpine 3.24.
 pub const NIRI_TARGET_VERSION: &str = "25.11-r2";
@@ -198,6 +202,41 @@ pub fn validate_stasis_with(
 ) -> Result<ValidationReport, ValidationError> {
     let temp = TempConfig::new(content)?;
     validate_stasis_file_with(validator, &temp.path, limits)
+}
+
+/// Validate a Raffi config file with `raffi-validate <path> --json`.
+pub fn validate_raffi_file(
+    validator: &Path,
+    config: &Path,
+) -> Result<ValidationReport, ValidationError> {
+    validate_raffi_file_with(validator, config, ValidationLimits::default())
+}
+
+/// Validate a Raffi config file with explicit limits.
+pub fn validate_raffi_file_with(
+    validator: &Path,
+    config: &Path,
+    limits: ValidationLimits,
+) -> Result<ValidationReport, ValidationError> {
+    validate_named_file_with(validator, config, &[OsStr::new("--json")], limits)
+}
+
+/// Write `content` to a private temp file and validate it with Raffi.
+pub fn validate_raffi(
+    validator: &Path,
+    content: &[u8],
+) -> Result<ValidationReport, ValidationError> {
+    validate_raffi_with(validator, content, ValidationLimits::default())
+}
+
+/// Write `content` to a private temp file and validate it with explicit limits.
+pub fn validate_raffi_with(
+    validator: &Path,
+    content: &[u8],
+    limits: ValidationLimits,
+) -> Result<ValidationReport, ValidationError> {
+    let temp = TempConfig::new(content)?;
+    validate_raffi_file_with(validator, &temp.path, limits)
 }
 
 fn validate_named_file_with(

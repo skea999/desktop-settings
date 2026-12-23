@@ -4,6 +4,16 @@ All notable changes to this project are documented in this file (Keep a Changelo
 
 ## [Unreleased]
 
+### Added
+
+- Standalone `raffi-validate` crate/binary extracted from Raffi `v0.27.0`
+  (embedded `examples/raffi-schema.json`, Apache-2.0, local schema validator
+  without `jsonschema`): validates types, enums, required fields, bounds,
+  versionless v0 flat migration, and clipboard regex/timeout semantics; unknown
+  keys are warnings. Mandatory alongside `raffi` for detection, CLI/GUI
+  validation, packaging, and Nix; tests, fixtures, `UPSTREAM.toml`, `NOTICE`,
+  and docs updated.
+
 ## [0.68.0] — 2026-12-23
 
 ### Added

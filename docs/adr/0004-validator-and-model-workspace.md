@@ -5,7 +5,13 @@
 **Supersedes:** [ADR 0001](0001-upstream-config-integration.md)
 **Decision owners:** skea999
 
-> **Amendment 2026-12-17:** The workspace now has eight crates and five shipped
+> **Amendment 2026-12-23:** The workspace now has nine crates and six shipped
+> binaries. `raffi-validate` follows the same standalone validator pattern for
+> Raffi `0.27.0` (embedded upstream Apache-2.0 JSON schema + local schema
+> interpreter; mandatory alongside `raffi`). See `docs/validators.md` and
+> `UPSTREAM.toml`.
+>
+> **Amendment 2026-12-17:** The workspace then had eight crates and five shipped
 > binaries. `veila-validate` and `stasis-validate` follow the same standalone
 > validator pattern for Veila `0.6.0` and FeralOS Stasis `1.6.3` (the Stasis
 > crate/binary is GPL-3.0-only as a separate derivative aggregate). The
@@ -20,9 +26,9 @@
 > **Historical body note:** The decision text below records the original
 > 2026-12-04 six-crate, three-binary split and the then-current
 > `detect`/`show`/`validate` CLI scope. The amendment above supersedes those
-> counts and the CLI list: the workspace now has eight crates and five shipped
+> counts and the CLI list: the workspace now has nine crates and six shipped
 > binaries (`desktop-settings`, `dsctl`, `ashell-validate`, `veila-validate`,
-> `stasis-validate`), and `dsctl` exposes the full command surface documented
+> `stasis-validate`, `raffi-validate`), and `dsctl` exposes the full command surface documented
 > in `docs/PROJECT.md`. Upstream pin checks verify recorded hashes and report
 > latest tags; managed-field review remains manual.
 

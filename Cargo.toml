@@ -4,6 +4,7 @@ members = [
   "src/ashell-validate",
   "src/veila-validate",
   "src/stasis-validate",
+  "src/raffi-validate",
   "src/desktop-settings-model",
   "src/desktop-settings-core",
   "src/desktop-settings-i18n",

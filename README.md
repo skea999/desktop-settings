@@ -30,6 +30,9 @@ still have explicitly deferred coverage documented in `docs/coverage/`.
 - Editor for the Stasis `~/.config/stasis/stasis.rune` managed subset,
   validated by the standalone `stasis-validate` binary (FeralOS schema
   `1.6.3`, forward-compatible with reference `1.7.0` lid/game keys).
+- Editor for the Raffi `~/.config/raffi/raffi.yaml` managed subset, validated
+  by the standalone `raffi-validate` binary (Raffi `0.27.0` JSON schema,
+  unknown keys as warnings).
 - FeralOS awww wallpaper session, shown when `awww` is on `PATH` and
   `features.awww_session` is enabled (default true), without requiring Niri:
   image path input/picker, confirmation, and worker execution of only
@@ -110,8 +113,8 @@ still have explicitly deferred coverage documented in `docs/coverage/`.
   `docs/coverage/theming.md`.
 - Sections are hidden when their required binaries are absent: `ashell` plus
   `ashell-validate`, `veila` plus `veila-validate`, `stasis` plus
-  `stasis-validate`, `niri`, `greetd`, `regreet`, `raffi`, or `awww` (FeralOS
-  session, no Niri requirement). Feature flags also hide disabled sections and
+  `stasis-validate`, `raffi` plus `raffi-validate`, `niri`, `greetd`, `regreet`,
+  or `awww` (FeralOS session, no Niri requirement). Feature flags also hide disabled sections and
   make CLI operations refuse; every `dsctl` component command (`show`,
   `validate`, `set`, `item`, `apply`, `reset`) requires its feature flag plus
   component/validator availability. Applications requires `niri` plus the
@@ -143,16 +146,18 @@ still have explicitly deferred coverage documented in `docs/coverage/`.
 ## Stack
 
 - Rust 2024, MSRV 1.89
-- Cargo workspace: eight crates, five release binaries (`desktop-settings`,
-  `dsctl`, `ashell-validate`, `veila-validate`, `stasis-validate`)
+- Cargo workspace: nine crates, six release binaries (`desktop-settings`,
+  `dsctl`, `ashell-validate`, `veila-validate`, `stasis-validate`,
+  `raffi-validate`)
 - iced 0.14 with wgpu and a tiny-skia fallback
 - External `iced-headerbar` git dependency (`v0.1.2`) for the reusable
   client-side header bar widget (`widget` feature, default; optional iced
   dependency) and pure GTK4 appearance reader usable without iced
 - Alpine 3.24 build container (musl 1.2.6-r7 from edge/main)
 - Nix flake and GitHub release tarball
-- GPL-3.0-or-later (the separate `stasis-validate` binary is GPL-3.0-only;
-  see `NOTICE` and `docs/validators.md`)
+- GPL-3.0-or-later (`raffi-validate` embeds Raffi's Apache-2.0 JSON schema;
+  the separate `stasis-validate` binary is GPL-3.0-only; see `NOTICE` and
+  `docs/validators.md`)
 
 ## Target environment
 
@@ -160,6 +165,7 @@ still have explicitly deferred coverage documented in `docs/coverage/`.
 - ashell tag `0.12.1`
 - Veila reference `0.6.0`
 - Stasis FeralOS pin `1.6.3` (reference `1.7.0` lid/game keys accepted)
+- Raffi `0.27.0`
 - Wayland
 
 ## Documents
@@ -198,7 +204,8 @@ nix develop
 ```
 
 The release workflow publishes a binary tarball with `desktop-settings`,
-`dsctl`, `ashell-validate`, `veila-validate`, `stasis-validate`, the privileged
+`dsctl`, `ashell-validate`, `veila-validate`, `stasis-validate`,
+`raffi-validate`, the privileged
 helper copy, the polkit policy, `/etc/desktop-settings/config.yaml` (default
 feature YAML), the desktop entry, the icon, README, LICENSE, NOTICE,
 UPSTREAM.toml, and THIRD-PARTY-NOTICES.md, plus its sha256 file. Tarball
@@ -247,6 +254,7 @@ sudo install -o root -g root -m 0755 bin/dsctl /usr/bin/dsctl
 sudo install -o root -g root -m 0755 bin/ashell-validate /usr/bin/ashell-validate
 sudo install -o root -g root -m 0755 bin/veila-validate /usr/bin/veila-validate
 sudo install -o root -g root -m 0755 bin/stasis-validate /usr/bin/stasis-validate
+sudo install -o root -g root -m 0755 bin/raffi-validate /usr/bin/raffi-validate
 sudo install -o root -g root -m 0755 libexec/desktop-settings-privileged /usr/libexec/desktop-settings-privileged
 sudo install -o root -g root -m 0644 share/polkit-1/actions/org.desktop-settings.policy /usr/share/polkit-1/actions/
 sudo install -d -o root -g root -m 0755 /etc/desktop-settings
@@ -266,8 +274,9 @@ by normal users and writable only by root.
 
 GPL-3.0-or-later. See [LICENSE](LICENSE).
 
-Ashell, Veila, and Stasis validator sources retain their upstream copyright
-and license attribution (`stasis-validate` stays GPL-3.0-only). Niri uses the
+Ashell, Veila, Stasis, and Raffi validator sources retain their upstream
+copyright and license attribution (`stasis-validate` stays GPL-3.0-only;
+`raffi-validate` embeds Raffi's Apache-2.0 schema). Niri uses the
 external `niri validate`. The uniform theming backend in
 `desktop-settings-core` and its palette/theme integration are adapted from
 Ursine's theming module (ISC); see [NOTICE](NOTICE), [UPSTREAM.toml](UPSTREAM.toml),

@@ -136,7 +136,19 @@ fn stasis_without_validator_is_hidden() {
 }
 
 #[test]
-fn veila_and_stasis_validation_uses_external_validators() {
+fn raffi_without_validator_is_hidden() {
+    let mut app = app_with(Detection {
+        raffi: Some(PathBuf::from("/bin/raffi")),
+        ..Detection::default()
+    });
+
+    let _ = app.update(Message::SelectComponent(Component::Raffi));
+
+    assert_eq!(app.section(), Section::Overview);
+}
+
+#[test]
+fn veila_and_stasis_and_raffi_validation_uses_external_validators() {
     let (mut veila, _veila_path) = veila_app("veila-external-validator", b"");
     veila.set_draft(Component::Veila, b"# INVALID\n".to_vec());
     let _ = veila.update(Message::ValidateCurrent);
@@ -156,6 +168,24 @@ fn veila_and_stasis_validation_uses_external_validators() {
     let _ = stasis.update(Message::ValidateCurrent);
     let state = stasis.validation().expect("stasis validation state");
     assert_eq!(state.component, Component::Stasis);
+    assert!(
+        state
+            .result
+            .as_ref()
+            .is_ok_and(|report| report.exit_code == Some(1)),
+        "{:?}",
+        state.result
+    );
+
+    let (mut raffi, _raffi_path) =
+        raffi_app("raffi-external-validator", b"general:\n  theme: dark\n");
+    raffi.set_draft(
+        Component::Raffi,
+        b"general:\n  # INVALID\n  theme: dark\n".to_vec(),
+    );
+    let _ = raffi.update(Message::ValidateCurrent);
+    let state = raffi.validation().expect("raffi validation state");
+    assert_eq!(state.component, Component::Raffi);
     assert!(
         state
             .result
@@ -635,6 +665,12 @@ fn stasis_validator() -> PathBuf {
         .join("tests/desktop-settings-cli/fixtures/fake-bin/stasis-validate")
 }
 
+fn raffi_validator() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join("tests/desktop-settings-cli/fixtures/fake-bin/raffi-validate")
+}
+
 fn ashell_app(path: PathBuf) -> App {
     let mut args = args();
     args.ashell_config = Some(path);
@@ -711,6 +747,20 @@ fn niri_app(path: PathBuf) -> App {
             ..Detection::default()
         },
     )
+}
+
+fn raffi_app(name: &str, source: &[u8]) -> (App, PathBuf) {
+    let path = temp_config(name, source);
+    let mut args = args();
+    args.raffi_config = Some(path.clone());
+    let detection = Detection {
+        raffi: Some(PathBuf::from("/bin/raffi")),
+        raffi_validate: Some(raffi_validator()),
+        ..Detection::default()
+    };
+    let mut app = App::for_test(args, detection);
+    let _ = app.update(Message::SelectComponent(Component::Raffi));
+    (app, path)
 }
 
 fn stasis_app(name: &str, source: &[u8]) -> (App, PathBuf) {
@@ -2998,6 +3048,7 @@ fn raffi_fields_reach_the_file() {
             stasis: None,
             stasis_validate: None,
             raffi: Some(PathBuf::from("/bin/raffi")),
+            raffi_validate: Some(raffi_validator()),
             awww: None,
             awww_session: None,
             ..Detection::default()
@@ -3740,6 +3791,7 @@ fn raffi_addon_toggle_reaches_the_file() {
         },
         Detection {
             raffi: Some(PathBuf::from("/bin/raffi")),
+            raffi_validate: Some(raffi_validator()),
             ..Detection::default()
         },
     );
@@ -3769,6 +3821,7 @@ fn raffi_new_general_fields_reach_the_file() {
         },
         Detection {
             raffi: Some(PathBuf::from("/bin/raffi")),
+            raffi_validate: Some(raffi_validator()),
             ..Detection::default()
         },
     );
@@ -3806,6 +3859,7 @@ fn raffi_nested_general_fields_reach_the_file() {
         },
         Detection {
             raffi: Some(PathBuf::from("/bin/raffi")),
+            raffi_validate: Some(raffi_validator()),
             ..Detection::default()
         },
     );
@@ -3843,6 +3897,7 @@ fn raffi_list_fields_reach_the_file() {
         },
         Detection {
             raffi: Some(PathBuf::from("/bin/raffi")),
+            raffi_validate: Some(raffi_validator()),
             ..Detection::default()
         },
     );
@@ -3889,6 +3944,7 @@ fn raffi_web_search_edits_reach_the_file() {
         },
         Detection {
             raffi: Some(PathBuf::from("/bin/raffi")),
+            raffi_validate: Some(raffi_validator()),
             ..Detection::default()
         },
     );
@@ -5715,6 +5771,7 @@ fn raffi_invalid_numbers_keep_old_values_and_block_apply() {
         },
         Detection {
             raffi: Some(PathBuf::from("/bin/raffi")),
+            raffi_validate: Some(raffi_validator()),
             ..Detection::default()
         },
     );
@@ -6002,6 +6059,7 @@ fn raffi_section_comments_and_empty_addons_mapping_are_editable() {
         },
         Detection {
             raffi: Some(PathBuf::from("/bin/raffi")),
+            raffi_validate: Some(raffi_validator()),
             ..Detection::default()
         },
     );
@@ -6042,6 +6100,7 @@ fn raffi_flow_mapping_is_rejected_in_gui() {
         },
         Detection {
             raffi: Some(PathBuf::from("/bin/raffi")),
+            raffi_validate: Some(raffi_validator()),
             ..Detection::default()
         },
     );
@@ -7732,6 +7791,7 @@ fn raffi_addon_failure_restores_old_draft_only_without_newer_edits() {
     args.raffi_config = Some(path.clone());
     let detection = Detection {
         raffi: Some(PathBuf::from("/bin/raffi")),
+        raffi_validate: Some(raffi_validator()),
         ..Detection::default()
     };
     let mut app = App::for_test_deferred(args, detection);
@@ -7760,6 +7820,7 @@ fn raffi_addon_failure_preserves_newer_edits_during_apply() {
     args.raffi_config = Some(path.clone());
     let detection = Detection {
         raffi: Some(PathBuf::from("/bin/raffi")),
+        raffi_validate: Some(raffi_validator()),
         ..Detection::default()
     };
     let mut app = App::for_test_deferred(args, detection);

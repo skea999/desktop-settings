@@ -1,3 +1,10 @@
+## 2026-12-23 — Unreleased — Raffi validator
+
+- Added standalone `raffi-validate` (Raffi `0.27.0` embedded JSON schema,
+  local schema interpreter, v0 flat migration, clipboard pattern checks) and
+  made it mandatory for the Raffi component in detection, CLI/GUI validation,
+  packaging, and Nix; unknown keys remain warnings.
+
 ## 2026-12-23 — v0.68.0 — Raffi and Veila theming, Ashell font propagation
 
 - Added Raffi and Veila theming destinations with overwrite notices in the GUI

@@ -12018,6 +12018,7 @@ impl App {
             ("ashell-validate", self.detection.ashell_validate.as_deref()),
             ("veila-validate", self.detection.veila_validate.as_deref()),
             ("stasis-validate", self.detection.stasis_validate.as_deref()),
+            ("raffi-validate", self.detection.raffi_validate.as_deref()),
         ] {
             items = items.push(text(self.tr(
                 "overview-component",
@@ -21506,6 +21507,7 @@ impl App {
             ("ashell-validate", self.detection.ashell_validate.as_deref()),
             ("veila-validate", self.detection.veila_validate.as_deref()),
             ("stasis-validate", self.detection.stasis_validate.as_deref()),
+            ("raffi-validate", self.detection.raffi_validate.as_deref()),
         ] {
             items = items.push(text(self.tr(
                 "overview-component",
@@ -22207,12 +22209,20 @@ fn run_validation_job(
             .map_err(|error| ValidationFailure::Message(error.to_string()))
         }
         Component::Raffi => {
-            let text = String::from_utf8_lossy(content);
-            Ok(parse_validation_report(
-                RaffiConfig::parse(text.as_ref())
-                    .map(|_| ())
-                    .map_err(|error| error.to_string()),
-            ))
+            let validator = detection
+                .raffi_validate
+                .as_deref()
+                .ok_or(ValidationFailure::MissingBinary("raffi-validate"))?;
+            let report = validate::validate_raffi(validator, content)
+                .map_err(|error| ValidationFailure::Message(error.to_string()))?;
+            if report.exit_code == Some(0) {
+                let text = String::from_utf8_lossy(content);
+                return match RaffiConfig::parse(text.as_ref()) {
+                    Ok(_) => Ok(report),
+                    Err(error) => Ok(parse_validation_report(Err(error.to_string()))),
+                };
+            }
+            Ok(report)
         }
         Component::Stasis => {
             let validator = detection

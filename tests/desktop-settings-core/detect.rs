@@ -68,6 +68,7 @@ fn executable_binaries_are_detected() {
     write_executable(&dir.join("stasis"));
     write_executable(&dir.join("stasis-validate"));
     write_executable(&dir.join("raffi"));
+    write_executable(&dir.join("raffi-validate"));
     write_executable(&dir.join("awww"));
 
     let detection = detect_with_legacy(dir.as_os_str(), false);
@@ -118,6 +119,10 @@ fn executable_binaries_are_detected() {
         detection.binary(Component::Raffi),
         Some(dir.join("raffi").as_path())
     );
+    assert_eq!(
+        detection.validator(Component::Raffi),
+        Some(dir.join("raffi-validate").as_path())
+    );
     assert!(detection.is_available(Component::Raffi));
     assert_eq!(
         detection.binary(Component::Awww),
@@ -162,10 +167,11 @@ fn ashell_requires_both_binaries() {
 }
 
 #[test]
-fn veila_and_stasis_require_their_validators() {
+fn veila_stasis_and_raffi_require_their_validators() {
     for (component, binary, validator) in [
         (Component::Veila, "veila", "veila-validate"),
         (Component::Stasis, "stasis", "stasis-validate"),
+        (Component::Raffi, "raffi", "raffi-validate"),
     ] {
         let dir = fixture_dir(&format!("{binary}-only"));
         write_executable(&dir.join(binary));
@@ -267,6 +273,10 @@ fn path_resolution_preserves_precedence_and_per_binary_matches() {
         find_executable("stasis-validate", &path)
     );
     assert_eq!(detection.raffi, find_executable("raffi", &path));
+    assert_eq!(
+        detection.raffi_validate,
+        find_executable("raffi-validate", &path)
+    );
     assert_eq!(detection.awww, find_executable("awww", &path));
     assert_eq!(detection.awww_session, find_executable("awww", &path));
     assert_eq!(opted_in.awww, find_executable("awww", &path));

@@ -1,0 +1,5 @@
+version: 1
+general:
+  theme: dark
+  main_view:
+    entries: [launchers

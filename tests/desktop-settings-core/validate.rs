@@ -5,9 +5,10 @@ use std::time::{Duration, Instant};
 
 use desktop_settings_core::fs::guard::MAX_CONFIG_BYTES;
 use desktop_settings_core::validate::{
-    ValidationError, ValidationLimits, validate_ashell, validate_ashell_with, validate_niri,
-    validate_niri_draft, validate_niri_draft_with, validate_stasis, validate_stasis_with,
-    validate_veila, validate_veila_draft, validate_veila_with,
+    RAFFI_SCHEMA_VERSION, ValidationError, ValidationLimits, validate_ashell, validate_ashell_with,
+    validate_niri, validate_niri_draft, validate_niri_draft_with, validate_raffi,
+    validate_raffi_with, validate_stasis, validate_stasis_with, validate_veila,
+    validate_veila_draft, validate_veila_with,
 };
 
 fn fake(name: &str) -> PathBuf {
@@ -312,6 +313,32 @@ fn missing_validator_is_a_spawn_error() {
     let error = validate_ashell(&fake("does-not-exist"), b"").expect_err("spawn must fail");
 
     assert!(matches!(error, ValidationError::Spawn { .. }));
+}
+
+#[test]
+fn raffi_schema_version_and_validator_round_trip() {
+    assert_eq!(RAFFI_SCHEMA_VERSION, "0.27.0");
+    let valid = validate_raffi(
+        &fake("validator-ok.sh"),
+        b"version: 1\ngeneral:\n  theme: dark\n",
+    )
+    .expect("raffi ok");
+    assert!(valid.is_valid());
+    assert_eq!(valid.exit_code, Some(0));
+    assert!(valid.stdout.contains("\"valid\":true"));
+
+    let rejected = validate_raffi(&fake("validator-invalid.sh"), b"").expect("raffi reject");
+    assert!(!rejected.is_valid());
+    assert_eq!(rejected.exit_code, Some(1));
+    assert!(rejected.stdout.contains("boom"));
+
+    let limits = ValidationLimits {
+        timeout: Duration::from_millis(100),
+        output_limit: 64 * 1024,
+    };
+    let timeout = validate_raffi_with(&fake("ashell-slow.sh"), b"", limits)
+        .expect_err("raffi slow validator must time out");
+    assert!(matches!(timeout, ValidationError::Timeout { .. }));
 }
 
 #[test]

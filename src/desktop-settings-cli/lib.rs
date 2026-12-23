@@ -19,8 +19,8 @@ use desktop_settings_core::subprocess::{self, Limits};
 use desktop_settings_core::system_config::{self, Feature, SYSTEM_CONFIG_PATH};
 use desktop_settings_core::theming::{self, ApplyOutcome, ThemeApplyReport, ThemingStatus};
 use desktop_settings_core::validate::{
-    self, ASHELL_SCHEMA_VERSION, NIRI_TARGET_VERSION, STASIS_SCHEMA_VERSION, VEILA_SCHEMA_VERSION,
-    ValidationReport,
+    self, ASHELL_SCHEMA_VERSION, NIRI_TARGET_VERSION, RAFFI_SCHEMA_VERSION, STASIS_SCHEMA_VERSION,
+    VEILA_SCHEMA_VERSION, ValidationReport,
 };
 use desktop_settings_core::wallpaper;
 use desktop_settings_i18n::{Locale, Translator};
@@ -750,6 +750,10 @@ fn print_detection(detection: &Detection, translator: &Translator) {
     );
     println!("stasis available: {}", availability(Component::Stasis));
     println!("raffi: {}", path_or_missing(detection.raffi.as_deref()));
+    println!(
+        "raffi-validate: {}",
+        path_or_missing(detection.raffi_validate.as_deref())
+    );
     println!("raffi available: {}", availability(Component::Raffi));
     println!("awww: {}", path_or_missing(detection.awww.as_deref()));
     println!("awww available: {}", availability(Component::Awww));
@@ -803,6 +807,8 @@ fn require_component_available(
         Component::Veila => "veila-validate not found on PATH".to_owned(),
         Component::Stasis if detection.stasis.is_none() => "stasis not found on PATH".to_owned(),
         Component::Stasis => "stasis-validate not found on PATH".to_owned(),
+        Component::Raffi if detection.raffi.is_none() => "raffi not found on PATH".to_owned(),
+        Component::Raffi => "raffi-validate not found on PATH".to_owned(),
         other => format!("{} not found on PATH", other.binary()),
     };
     Err(failure(message))
@@ -842,6 +848,24 @@ fn print_values(
                 .stasis_validate
                 .ok_or_else(|| failure("stasis-validate not found on PATH"))?;
             let report = validate::validate_stasis_file(&validator, &path)
+                .map_err(|error| failure(error.to_string()))?;
+            match validation_outcome(&report) {
+                ValidationOutcome::Valid => {}
+                ValidationOutcome::Rejected => {
+                    print_report(&report);
+                    return Ok(ExitCode::from(1));
+                }
+                ValidationOutcome::Runtime => {
+                    print_report(&report);
+                    return Err(validator_runtime_error(&report));
+                }
+            }
+        }
+        ComponentArg::Raffi => {
+            let validator = detection
+                .raffi_validate
+                .ok_or_else(|| failure("raffi-validate not found on PATH"))?;
+            let report = validate::validate_raffi_file(&validator, &path)
                 .map_err(|error| failure(error.to_string()))?;
             match validation_outcome(&report) {
                 ValidationOutcome::Valid => {}
@@ -4679,22 +4703,24 @@ fn validate_bytes(
             .map_err(|error| error.to_string())
         }
         ComponentArg::Raffi => {
-            let text = std::str::from_utf8(content)
-                .map_err(|error| format!("Raffi config is not UTF-8: {error}"))?;
-            match RaffiConfig::parse(text) {
-                Ok(_) => Ok(ValidationReport {
-                    exit_code: Some(0),
-                    stdout: String::new(),
-                    stderr: String::new(),
-                    truncated: false,
-                }),
-                Err(error) => Ok(ValidationReport {
+            let validator = detection
+                .raffi_validate
+                .as_deref()
+                .ok_or_else(|| "raffi-validate not found on PATH".to_owned())?;
+            let report =
+                validate::validate_raffi(validator, content).map_err(|error| error.to_string())?;
+            if validation_outcome(&report) == ValidationOutcome::Valid
+                && let Ok(text) = std::str::from_utf8(content)
+                && let Err(error) = RaffiConfig::parse(text)
+            {
+                return Ok(ValidationReport {
                     exit_code: Some(1),
                     stdout: String::new(),
                     stderr: error.to_string(),
                     truncated: false,
-                }),
+                });
             }
+            Ok(report)
         }
         ComponentArg::Stasis => {
             let validator = detection
@@ -5118,6 +5144,7 @@ fn print_about(settings_path: &Path) {
     println!("ashell schema: {ASHELL_SCHEMA_VERSION}");
     println!("veila schema: {VEILA_SCHEMA_VERSION}");
     println!("stasis schema: {STASIS_SCHEMA_VERSION}");
+    println!("raffi schema: {RAFFI_SCHEMA_VERSION}");
     println!("niri target: {NIRI_TARGET_VERSION}");
     let detection = Detection::detect_with_settings(settings_path);
     if detection.is_available(Component::Niri)
@@ -5132,6 +5159,7 @@ fn print_about(settings_path: &Path) {
         ("ashell-validate", detection.ashell_validate.as_deref()),
         ("veila-validate", detection.veila_validate.as_deref()),
         ("stasis-validate", detection.stasis_validate.as_deref()),
+        ("raffi-validate", detection.raffi_validate.as_deref()),
     ] {
         if let Some(path) = path {
             println!("{label}: {}", path.display());

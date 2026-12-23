@@ -55,9 +55,10 @@ mount with only `artifacts/` writable.
 ## Phase 2 — Validator, models, and configuration core
 
 Architecture: [ADR 0004](adr/0004-validator-and-model-workspace.md). Nine
-crates, five binaries. Ashell-derived code lives only in `ashell-validate`,
-Veila-derived code only in `veila-validate`, and Stasis-derived code only in
-`stasis-validate` (GPL-3.0-only).
+crates, six binaries. Ashell-derived code lives only in `ashell-validate`,
+Veila-derived code only in `veila-validate`, Stasis-derived code only in
+`stasis-validate` (GPL-3.0-only), and Raffi's embedded schema/validator only
+in `raffi-validate` (Apache-2.0 schema).
 
 - [x] **T2.0** Convert to a six-crate Cargo workspace:
   `src/ashell-validate`, `src/desktop-settings-model`,
@@ -119,8 +120,13 @@ Veila-derived code only in `veila-validate`, and Stasis-derived code only in
   core subprocess validation, CLI `validate|set|item|apply`, GUI
   Validate/Apply/section visibility, packaging, Nix flake, and tests; document
   extracted vs not-extracted validators in `docs/validators.md`.
+- [x] **T2.18** Add standalone `raffi-validate` (embedded Raffi `0.27.0` JSON
+  schema, local schema validator, v0 migration, clipboard pattern checks) and
+  make it mandatory for the Raffi component across detection, CLI/GUI
+  validation, packaging, and Nix; add fixtures/CLI tests and upstream/schema
+  pins.
 
-**Verification:** `sh scripts/verify.sh` passes with eight crates; validators
+**Verification:** `sh scripts/verify.sh` passes with nine crates; validators
 accept their full/FeralOS/upstream fixtures and reject every invalid fixture;
 lossless round-trips are byte-identical outside touched values; `dsctl detect`,
 `dsctl show`, and `dsctl validate` work headless with mandatory validators.
@@ -256,7 +262,7 @@ desktop entry, icon, README, LICENSE, and sha256.
   validator for older ashell releases.
 - [ ] **T9.3** Keep upstream pin verification current: `scripts/upstream-check.sh`
   verifies ashell and Niri hashes and reports latest tags; review managed fields
-  manually. Veila and Stasis pins in `UPSTREAM.toml` are not fetched by the
+  manually. Veila, Stasis, and Raffi pins in `UPSTREAM.toml` are not fetched by the
   script and are verified manually.
 
 **Verification:** validation still blocks invalid files; delegation is covered

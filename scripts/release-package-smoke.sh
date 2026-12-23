@@ -120,6 +120,7 @@ expect_mode "$PKG/bin/dsctl" 755
 expect_mode "$PKG/bin/ashell-validate" 755
 expect_mode "$PKG/bin/veila-validate" 755
 expect_mode "$PKG/bin/stasis-validate" 755
+expect_mode "$PKG/bin/raffi-validate" 755
 expect_mode "$PKG/libexec/desktop-settings-privileged" 755
 expect_mode "$PKG/share/applications/desktop-settings.desktop" 644
 expect_mode "$PKG/share/icons/hicolor/scalable/apps/desktop-settings.svg" 644
@@ -157,7 +158,7 @@ expect_static_pie() {
   fi
 }
 
-for binary in desktop-settings dsctl ashell-validate veila-validate stasis-validate; do
+for binary in desktop-settings dsctl ashell-validate veila-validate stasis-validate raffi-validate; do
   output=$("$PKG/bin/$binary" --version)
   case "$output" in
   *"$VERSION"*) ;;
@@ -188,6 +189,14 @@ printf 'default:\n  debounce_seconds 5\nend\n' >"$STASIS_VALID"
 printf 'default:\n  unknown_key true\nend\n' >"$WORK/stasis-invalid.rune"
 if "$PKG/bin/stasis-validate" "$WORK/stasis-invalid.rune" >/dev/null 2>&1; then
   fail "packaged stasis-validate accepted invalid fixture"
+fi
+RAFFI_VALID="$WORK/raffi-valid.yaml"
+printf 'version: 1\ngeneral:\n  theme: dark\n' >"$RAFFI_VALID"
+"$PKG/bin/raffi-validate" "$RAFFI_VALID" --json >/dev/null ||
+  fail "packaged raffi-validate rejected valid fixture"
+printf 'version: 1\ngeneral:\n  launch: sideways\n' >"$WORK/raffi-invalid.yaml"
+if "$PKG/bin/raffi-validate" "$WORK/raffi-invalid.yaml" >/dev/null 2>&1; then
+  fail "packaged raffi-validate accepted invalid fixture"
 fi
 
 if tar -tzf "$SOURCE_TARBALL" |

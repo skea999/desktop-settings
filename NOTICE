@@ -74,6 +74,16 @@ The Stasis configuration schema and validation logic in
   validator implements the needed RUNE subset locally instead of adding the
   crate dependency graph.
 
+The Raffi configuration schema and validator in `src/raffi-validate/` are
+adapted from Raffi:
+- Project: https://github.com/chmouel/raffi
+- Copyright: Chmouel Boudjnah and contributors
+- License: Apache-2.0 (schema and validator crate include `LICENSE-APACHE`
+  from the upstream tag)
+- Upstream pin: tag `v0.27.0`, commit
+  `4664c521fe1b165c6a23f52916f76e2231970972`; embedded schema
+  `examples/raffi-schema.json` (sha256 `67c337883653785aa896d7416b0afb44d4ca19609309e786316893993f2b42ab`)
+
 The `stasis-validate` crate and binary are licensed GPL-3.0-only so the Stasis
 derivative retains its upstream terms. It is shipped as a separate validator
 binary, not linked into `desktop-settings` or `dsctl`; this is compatible with

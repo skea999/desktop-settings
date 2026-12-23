@@ -8,7 +8,8 @@
 
 `v0.68.0` is the release tag for the work below. It adds Raffi and Veila
 theming targets with overwrite notices and Ashell font propagation across
-font-capable targets. Post-release review rounds 5 and 6 are
+font-capable targets. Post-release work adds the mandatory standalone
+`raffi-validate` validator (Raffi `0.27.0` embedded schema). Post-release review rounds 5 and 6 are
 committed and pushed: full container gate (`make check`) passes with zero
 clippy/typos/duplicates findings and passing release binary/package smoke.
 A complete `dsctl` documentation package lives under `docs/cli/` (overview,
@@ -73,7 +74,7 @@ Round 5-6 hardening shipped:
 - CI/release: checkout `fetch-depth: 0`, exact workspace SBOM set, aggregate
   `SHA256SUMS` generation/verification and idempotent publish, upstream failure
   condition fix, pinned `niri=25.11-r2` and `musl`/`musl-dev`/`musl-utils`
-  `1.2.6-r7`, verify all five static-pie release binaries, docs-check in gate,
+  `1.2.6-r7`, verify all six static-pie release binaries, docs-check in gate,
   `cargo-audit`/`cargo-deny` missing-tool failures, Makefile chmod errors
   enforced.
 

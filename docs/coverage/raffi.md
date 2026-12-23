@@ -19,8 +19,13 @@ Addon toggles are enable-only per ADR 0006. Launchers need a list editor with
 add/update/delete/move and CLI parity.
 
 Validation: reads and writes parse the full document with `yaml-rust2`.
-Malformed YAML, multiple documents, non-mapping roots, and invalid managed
-field types are rejected. Every apply reparses the generated YAML and checks
+Runtime validation runs the standalone `raffi-validate` binary (Raffi `0.27.0`
+embedded JSON schema) on a private temporary copy; `dsctl`/GUI also retain the
+local strict model checks. Unknown keys are warnings; malformed YAML, multiple
+documents, non-mapping roots, schema type/enum/range/required errors, and
+invalid clipboard regex/timeout settings are errors. Versionless v0 flat configs
+migrate in memory like upstream `--check-config`. The GUI Raffi section and CLI
+Raffi commands fail closed when `raffi-validate` is missing. Every apply reparses the generated YAML and checks
 that the managed values round-trip before returning it. Top-level `version`,
 `general`, `addons`, and unmanaged keys such as `launchers` are accepted and
 preserved.

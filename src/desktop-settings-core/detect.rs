@@ -94,6 +94,7 @@ pub struct Detection {
     pub stasis: Option<PathBuf>,
     pub stasis_validate: Option<PathBuf>,
     pub raffi: Option<PathBuf>,
+    pub raffi_validate: Option<PathBuf>,
     /// Legacy awww binary, reported when found on `PATH`; availability is
     /// gated separately by `features.legacy_awww`.
     pub awww: Option<PathBuf>,
@@ -121,6 +122,7 @@ impl Default for Detection {
             stasis: None,
             stasis_validate: None,
             raffi: None,
+            raffi_validate: None,
             awww: None,
             awww_session: None,
             system_config: SystemConfig::defaults(),
@@ -190,6 +192,7 @@ impl Detection {
             stasis,
             stasis_validate,
             raffi,
+            raffi_validate,
             awww,
         ] = find_executables(
             [
@@ -203,6 +206,7 @@ impl Detection {
                 Component::Stasis.binary(),
                 "stasis-validate",
                 Component::Raffi.binary(),
+                "raffi-validate",
                 "awww",
             ],
             path,
@@ -219,6 +223,7 @@ impl Detection {
             stasis,
             stasis_validate,
             raffi,
+            raffi_validate,
             awww,
             awww_session,
             system_config: config,
@@ -299,7 +304,7 @@ impl Detection {
             Component::Regreet => self.regreet.is_some(),
             Component::Veila => self.veila.is_some() && self.veila_validate.is_some(),
             Component::Stasis => self.stasis.is_some() && self.stasis_validate.is_some(),
-            Component::Raffi => self.raffi.is_some(),
+            Component::Raffi => self.raffi.is_some() && self.raffi_validate.is_some(),
             Component::Awww => self.awww.is_some(),
             Component::AwwwSession => self.awww_session.is_some(),
         }
@@ -326,6 +331,7 @@ impl Detection {
             Component::Ashell => self.ashell_validate.as_deref(),
             Component::Veila => self.veila_validate.as_deref(),
             Component::Stasis => self.stasis_validate.as_deref(),
+            Component::Raffi => self.raffi_validate.as_deref(),
             _ => self.binary(component),
         }
     }

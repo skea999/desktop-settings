@@ -1,0 +1,5 @@
+version: 1
+addons:
+  web_searches:
+    - keyword: gh
+      url: "https://github.com/search?q={query}"
