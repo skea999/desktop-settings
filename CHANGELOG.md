@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file (Keep a Changelo
 
 ### Added
 
+- Niri theming destination: lossless KDL color merge in `~/.config/niri/config.kdl`
+  using the managed Niri model, setting layout/overview/recent-windows colors
+  and optional cursor fields while preserving comments, includes, unknown
+  nodes, gradients, and per-output overrides. The GUI Niri editor and CLI Niri
+  commands display an informational notice that manual Niri color edits can be
+  overwritten by theming apply.
 - External `iced-headerbar` crate (`v0.1.2` git tag in
   `https://github.com/skea999/iced-headerbar`): client-side iced header bar
   widget behind the default `widget` feature (optional iced dependency) and a

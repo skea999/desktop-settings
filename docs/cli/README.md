@@ -233,9 +233,11 @@ default mimeapps path resolution for `apps show/set/reset`.
   files and GTK/KDE decoration layouts; COSMIC is a writer destination only,
   not an app appearance source. `theming apply` never generates or modifies
   `CosmicComp/v1/decoration_preference`. Toolkit/ecosystem targets (GTK2/3/4,
-  Qt5/6, KDE/Konsole, Flatpak, COSMIC, environment.d, Portal) are always
+  Qt5/6, KDE/Konsole, Flatpak, COSMIC, Niri, environment.d, Portal) are always
   generated even without consuming apps; single-application targets remain
-  presence-gated.
+  presence-gated. Niri commands print a notice that manual Niri color edits can
+  be overwritten by `dsctl theming apply`; the Niri GUI editor shows the same
+  notice.
 - `awww-session --json` emits `{"image":"...","marker":"..."}`.
 
 ## Components and validators

@@ -17784,6 +17784,7 @@ impl App {
                 self.tr("niri-version-warning", &[("version", version)]),
             ));
         }
+        items = items.push(text(self.tr("niri-theming-overwrite-notice", &[])));
         for (label, value, field) in [
             (
                 "niri-gaps",
@@ -22325,6 +22326,7 @@ fn theming_target_key(target: ThemingTarget) -> &'static str {
         ThemingTarget::Kde => "theming-target-kde",
         ThemingTarget::Flatpak => "theming-target-flatpak",
         ThemingTarget::Cosmic => "theming-target-cosmic",
+        ThemingTarget::Niri => "theming-target-niri",
         ThemingTarget::Environment => "theming-target-environment",
         ThemingTarget::Portal => "theming-target-portal",
         ThemingTarget::Firefox => "theming-target-firefox",

@@ -60,14 +60,15 @@ still have explicitly deferred coverage documented in `docs/coverage/`.
   `--role`, `--type`, and `--desktop` where applicable).
 - Uniform theming adapted from Ursine (ISC): reads the read-only Ashell
   `[appearance]` palette and applies it to GTK3/4/2, Qt5/6, KDE/Konsole,
-  Flatpak, COSMIC (direct RON config), environment.d, Portal (reported only),
+  Flatpak, COSMIC (direct RON config), Niri (lossless KDL color fields),
+  environment.d, Portal (reported only),
   Firefox/Thunderbird, VSCodium/Code, Alacritty, Kitty, Ghostty, Foot, Wezterm
   (safe generated config only), Cava, Electron (including Flatpak Logseq), OBS
   Studio, and galculator with marker-protected atomic writes, backups, and
   containment under validated user-owned roots (`HOME` plus absolute
   `XDG_CONFIG_HOME`/`XDG_DATA_HOME` overrides; defaults `~/.config` and
   `~/.local/share`), a three-button minimize toggle, and per-target reports.
-  System/toolkit targets (GTK2/3/4, Qt5/6, KDE/Konsole, Flatpak, COSMIC,
+  System/toolkit targets (GTK2/3/4, Qt5/6, KDE/Konsole, Flatpak, COSMIC, Niri,
   environment.d, Portal) always generate defaults even when no consuming
   application is installed; single-application targets remain presence-gated.
   LibreOffice color schemes are written into a marker-owned XML block in native

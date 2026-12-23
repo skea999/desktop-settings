@@ -247,6 +247,11 @@ fn show_niri_prints_json_values() {
 
     assert!(output.status.success(), "{}", stderr(&output));
     assert!(stdout(&output).contains("\"layout_gaps\": 8.0"));
+    assert!(
+        stderr(&output).contains("Niri color fields are managed by uniform theming"),
+        "{}",
+        stderr(&output)
+    );
 }
 
 #[test]
@@ -8831,6 +8836,7 @@ fn theming_bare_home_generates_system_targets_and_skips_apps() {
         ".config/kdeglobals",
         ".config/konsolerc",
         ".config/environment.d/95-desktop-settings-theme.conf",
+        ".config/niri/config.kdl",
         ".local/share/flatpak/overrides/global",
     ] {
         assert!(home.join(rel).is_file(), "missing generated default {rel}");
@@ -8859,7 +8865,7 @@ fn theming_status_json_reports_availability_targets_and_toggle() {
     assert_eq!(value["source"], "ashell");
     assert_eq!(value["show_minimize"], true);
     let targets = value["targets"].as_array().expect("targets array");
-    assert_eq!(targets.len(), 21);
+    assert_eq!(targets.len(), 22);
     let gtk3 = targets
         .iter()
         .find(|target| target["target"] == "gtk3")
@@ -8875,6 +8881,18 @@ fn theming_status_json_reports_availability_targets_and_toggle() {
         .find(|target| target["target"] == "wezterm")
         .expect("wezterm target");
     assert_eq!(wezterm["available"], true);
+    let niri = targets
+        .iter()
+        .find(|target| target["target"] == "niri")
+        .expect("niri target");
+    assert_eq!(niri["available"], true);
+    assert!(
+        niri["detail"]
+            .as_str()
+            .unwrap_or("")
+            .contains("overwritten by theming apply"),
+        "{niri}"
+    );
 
     let default_output = run_theming(&["theming", "status", "--json"], &home);
     assert!(
@@ -8951,7 +8969,7 @@ fn theming_apply_writes_targets_under_home_and_reports_results() {
     assert!(output.status.success(), "{}", stderr(&output));
     let value = json_output(&output);
     let results = value["results"].as_array().expect("results array");
-    assert_eq!(results.len(), 21);
+    assert_eq!(results.len(), 22);
     let outcome = |name: &str| {
         results
             .iter()
@@ -8973,7 +8991,7 @@ fn theming_apply_writes_targets_under_home_and_reports_results() {
         .iter()
         .filter(|result| result["outcome"] == "written")
         .count();
-    assert_eq!(written, 19, "{value}");
+    assert_eq!(written, 20, "{value}");
 
     for file in [
         ".config/gtk-3.0/settings.ini",
@@ -9005,6 +9023,10 @@ fn theming_apply_writes_targets_under_home_and_reports_results() {
     assert!(text.contains("gtk3: written"), "{text}");
     assert!(text.contains("cosmic: written"), "{text}");
     assert!(text.contains("wezterm: written"), "{text}");
+    assert!(
+        text.contains("Niri color fields are managed by uniform theming"),
+        "{text}"
+    );
 }
 
 #[test]

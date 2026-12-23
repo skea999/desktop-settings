@@ -274,6 +274,7 @@ fn target_availability_in_temp_home() {
             "kde",
             "flatpak",
             "cosmic",
+            "niri",
             "environment",
             "portal"
         ]
@@ -347,6 +348,7 @@ fn system_targets_apply_without_apps_while_app_targets_stay_presence_gated() {
         "kde",
         "flatpak",
         "cosmic",
+        "niri",
         "environment",
         "portal",
     ] {
@@ -386,6 +388,7 @@ fn system_targets_apply_without_apps_while_app_targets_stay_presence_gated() {
         ThemingTarget::Kde,
         ThemingTarget::Flatpak,
         ThemingTarget::Cosmic,
+        ThemingTarget::Niri,
         ThemingTarget::Environment,
     ] {
         assert_eq!(
@@ -428,6 +431,7 @@ fn system_targets_apply_without_apps_while_app_targets_stay_presence_gated() {
         ".config/konsolerc",
         ".config/environment.d/95-desktop-settings-theme.conf",
         ".config/cosmic/com.system76.CosmicTheme.Mode/v1/is_dark",
+        ".config/niri/config.kdl",
         ".local/share/color-schemes/desktop-settings-ashell.colors",
         ".local/share/konsole/desktop-settings.colorscheme",
         ".local/share/flatpak/overrides/global",
@@ -453,6 +457,105 @@ fn system_targets_apply_without_apps_while_app_targets_stay_presence_gated() {
             "app target generated files without presence: {app_dir}"
         );
     }
+}
+
+#[test]
+fn niri_color_writer_merges_palette_preserves_structure_and_is_idempotent() {
+    let home = case("niri-theme");
+    let config = config_in(&home, SIMPLE);
+    let niri_path = home.join(".config/niri/config.kdl");
+    let original = r##"// keep comment
+include "/usr/share/feralos/wayle/niri/base.kdl"
+input {
+    keyboard {
+        xkb {
+            layout "us"
+        }
+    }
+}
+binds {
+    Mod+T { spawn "foot"; }
+}
+layout {
+    gaps 16
+    border {
+        width 2
+        active-gradient from="#ff0000" to="#00ff00" angle=90
+    }
+}
+output "DP-1" {
+    background-color "#abcdef"
+}
+"##;
+    write(&niri_path, original);
+
+    let status = theming::status_in_with(&home, &config, &|_| false);
+    let niri = status
+        .targets
+        .iter()
+        .find(|row| row.target == ThemingTarget::Niri)
+        .expect("niri status row");
+    assert!(niri.available);
+    assert!(
+        niri.detail
+            .as_deref()
+            .unwrap_or("")
+            .contains(".config/niri/config.kdl")
+    );
+
+    let report = theming::apply_in_with(&home, &config, true, &|_| false).expect("apply");
+    assert_eq!(
+        result(&report, ThemingTarget::Niri).outcome,
+        ApplyOutcome::Written
+    );
+    let text = read_to_string(&niri_path);
+    for needle in [
+        "// keep comment",
+        "include \"/usr/share/feralos/wayle/niri/base.kdl\"",
+        "layout \"us\"",
+        "spawn \"foot\"",
+        "gaps 16",
+        "active-gradient from=\"#ff0000\" to=\"#00ff00\" angle=90",
+        "inactive-color \"#4c4c4d\"",
+        "urgent-color \"#445566\"",
+        "active-color \"#112233\"",
+        "color \"#030304\"",
+        "color \"#020202\"",
+    ] {
+        assert!(text.contains(needle), "missing {needle}:\n{text}");
+    }
+    assert!(!text.contains("border {\n        active-color"));
+    assert!(text.contains("background-color \"#050607\""));
+    assert!(text.contains("backdrop-color \"#131415\""));
+    assert!(text.contains("background-color \"#abcdef\""));
+    assert!(!text.contains("output \"DP-1\" {\n    background-color \"#050607\""));
+    assert!(text.contains("insert-hint"));
+    assert!(text.contains("recent-windows"));
+    assert!(text.contains("highlight"));
+    assert!(text.contains("active-color \"#112233\""));
+    assert!(text.contains("urgent-color \"#445566\""));
+
+    let first = collect_files(&home);
+    theming::apply_in_with(&home, &config, true, &|_| false).expect("re-apply");
+    assert_eq!(
+        collect_files(&home),
+        first,
+        "second niri apply changed files"
+    );
+
+    let invalid = case("niri-invalid");
+    let invalid_config = config_in(&invalid, SIMPLE);
+    let invalid_path = invalid.join(".config/niri/config.kdl");
+    write(&invalid_path, "layout {\n");
+    let report = theming::apply_in_with(&invalid, &invalid_config, true, &|_| false)
+        .expect("apply with invalid niri");
+    let niri = result(&report, ThemingTarget::Niri);
+    assert_eq!(niri.outcome, ApplyOutcome::Failed, "{niri:?}");
+    assert!(
+        niri.detail.as_deref().unwrap_or("").contains("niri"),
+        "{niri:?}"
+    );
+    assert_eq!(read_to_string(&invalid_path), "layout {\n");
 }
 
 #[test]
@@ -495,7 +598,7 @@ fn apply_writes_all_available_targets_idempotently() {
         .filter(|item| item.outcome == ApplyOutcome::Written)
         .map(|item| item.target.as_str())
         .collect();
-    assert_eq!(written.len(), 20, "{report:?}");
+    assert_eq!(written.len(), 21, "{report:?}");
     for target in [
         ThemingTarget::Gtk3,
         ThemingTarget::Gtk4,
@@ -505,6 +608,7 @@ fn apply_writes_all_available_targets_idempotently() {
         ThemingTarget::Kde,
         ThemingTarget::Flatpak,
         ThemingTarget::Cosmic,
+        ThemingTarget::Niri,
         ThemingTarget::Environment,
         ThemingTarget::Firefox,
         ThemingTarget::Vscodium,
@@ -1007,7 +1111,7 @@ fn typed_snapshot_serializes_with_stable_shapes() {
             format!("\"{}\"", target.as_str())
         );
     }
-    assert_eq!(seen.len(), 21);
+    assert_eq!(seen.len(), 22);
 }
 
 const COSMIC_FIELDS: [&str; 39] = [

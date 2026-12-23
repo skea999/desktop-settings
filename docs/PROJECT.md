@@ -239,13 +239,14 @@ predicates, split `scroll-factor` forms, invalid gradient forms) are listed in
   weights, scales, or radius tokens fail snapshot creation.
 - **DS-086** Propagation writes target GTK3/4/2, Qt5/6 (including OBS Studio
   themes when configured), KDE/Konsole, Flatpak, COSMIC (direct RON config),
-  environment.d, Portal, Firefox/Thunderbird, VSCodium/Code, Alacritty, Kitty,
-  Ghostty, Foot, Wezterm (safe generated config only when no user config
-  exists), Cava, Electron (including Flatpak Logseq), and galculator with
-  marker-protected atomic writes, backup rotation, `0600` new files, per-target
-  reports, and a three-button minimize toggle. System/toolkit targets (GTK2/3/4,
-  Qt5/6, KDE/Konsole, Flatpak, COSMIC, environment.d, Portal) always generate
-  defaults even without consuming applications; single-application targets
+  Niri (lossless KDL color fields), environment.d, Portal, Firefox/Thunderbird,
+  VSCodium/Code, Alacritty, Kitty, Ghostty, Foot, Wezterm (safe generated
+  config only when no user config exists), Cava, Electron (including Flatpak
+  Logseq), and galculator with marker-protected atomic writes, backup rotation,
+  `0600` new files, per-target reports, and a three-button minimize toggle.
+  System/toolkit targets (GTK2/3/4, Qt5/6, KDE/Konsole, Flatpak, COSMIC, Niri,
+  environment.d, Portal) always generate defaults even without consuming
+  applications; single-application targets
   (Firefox/Thunderbird, VSCodium/Code, terminals, Cava, Electron/Logseq,
   Galculator, LibreOffice, and the OBS Studio part of Qt6) stay
   presence-gated. VSCodium/Code merges `settings.json` in place as JSONC,

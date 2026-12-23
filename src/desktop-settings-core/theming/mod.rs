@@ -24,6 +24,7 @@ mod ashell;
 mod color;
 mod cosmic;
 mod libreoffice;
+mod niri;
 mod write;
 
 /// Stable source name for the Ashell palette.
@@ -58,6 +59,7 @@ pub enum ThemingTarget {
     Kde,
     Flatpak,
     Cosmic,
+    Niri,
     Environment,
     Portal,
     Firefox,
@@ -75,7 +77,7 @@ pub enum ThemingTarget {
 
 impl ThemingTarget {
     /// Every target, in display order.
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 22] = [
         Self::Gtk3,
         Self::Gtk4,
         Self::Gtk2,
@@ -84,6 +86,7 @@ impl ThemingTarget {
         Self::Kde,
         Self::Flatpak,
         Self::Cosmic,
+        Self::Niri,
         Self::Environment,
         Self::Portal,
         Self::Firefox,
@@ -110,6 +113,7 @@ impl ThemingTarget {
             Self::Kde => "kde",
             Self::Flatpak => "flatpak",
             Self::Cosmic => "cosmic",
+            Self::Niri => "niri",
             Self::Environment => "environment",
             Self::Portal => "portal",
             Self::Firefox => "firefox",
@@ -493,6 +497,10 @@ pub fn target_statuses_with_roots(
         TargetStatus::available(
             ThemingTarget::Cosmic,
             "~/.config/cosmic (RON themes + mode)",
+        ),
+        TargetStatus::available(
+            ThemingTarget::Niri,
+            "~/.config/niri/config.kdl (Niri color edits are overwritten by theming apply)",
         ),
         TargetStatus::available(ThemingTarget::Environment, "~/.config/environment.d"),
         TargetStatus::available(ThemingTarget::Portal, "settings portal reads GTK/Qt config"),

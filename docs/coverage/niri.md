@@ -111,6 +111,15 @@ not by the lightweight model parser. Layer rules have no gradient slots.
 Window-rule gradient overrides are editable through typed JSON and GUI fields;
 typed JSON uses canonical `in` and `mode_custom` keys only.
 
+Semicolon clearing: `theming apply` writes the color fields listed above into
+`niri/config.kdl` via `desktop_settings_model::niri` partial apply; it leaves
+includes, comments, unknown nodes, custom gradients, and per-output overrides
+untouched. The external `niri validate -c` check remains the Niri component
+validator; theming applies only normalized custom colors. The GUI Niri editor
+and CLI Niri commands display an informational notice that manual Niri color
+edits can be overwritten when `theming apply` / Theming Apply runs; the
+Theming status/report rows also carry the overwrite hint.
+
 KDL rendering escapes U+2028/U+2029 and Unicode bidi/format controls
 (`\u{...}`) and applies reparse rendered output; raw unsafe separators in
 untouched string entries are normalized to escapes before writing.

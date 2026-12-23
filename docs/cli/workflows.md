@@ -239,8 +239,9 @@ dsctl theming apply --show-minimize true
   and `CosmicTheme.Mode/v1/is_dark`), but `theming apply` never generates or
   modifies `cosmic/com.system76.CosmicComp/v1/decoration_preference`.
 - System/toolkit targets (`gtk2`, `gtk3`, `gtk4`, `qt5`, `qt6`, `kde`,
-  `flatpak`, `cosmic`, `environment`, `portal`) always generate defaults even
-  when no consuming application is installed. Single-application targets
+  `flatpak`, `cosmic`, `niri`, `environment`, `portal`) always generate
+  defaults even when no consuming application is installed. Single-application
+  targets
   (`firefox`, `vscodium`, `alacritty`, `kitty`, `ghostty`, `foot`, `wezterm`,
   `cava`, `electron`, `galculator`, `libreoffice`, and the OBS part of `qt6`)
   remain presence-gated.

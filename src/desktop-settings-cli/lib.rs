@@ -47,6 +47,13 @@ use toml_edit::{DocumentMut, InlineTable, Item, Table, TableLike, Value};
 
 const NIRI_VERSION_TIMEOUT: Duration = Duration::from_secs(2);
 const NIRI_VERSION_OUTPUT_LIMIT: usize = 8 * 1024;
+const NIRI_THEMING_NOTICE: &str = "note: Niri color fields are managed by uniform theming; edits can be overwritten by `dsctl theming apply`";
+
+fn print_niri_theming_notice(component: ComponentArg) {
+    if component == ComponentArg::Niri {
+        eprintln!("{NIRI_THEMING_NOTICE}");
+    }
+}
 
 /// Headless operations for desktop-settings.
 #[derive(Debug, Parser)]
@@ -860,6 +867,7 @@ fn print_values(
             let config = NiriConfig::parse(source).map_err(invalid)?;
             let rendered = serde_json::to_string_pretty(config.values()).map_err(invalid)?;
             println!("{rendered}");
+            print_niri_theming_notice(component);
         }
         ComponentArg::Regreet => {
             let config = RegreetConfig::parse(source).map_err(invalid)?;
@@ -1075,6 +1083,13 @@ fn theming_command(command: ThemingCommand, settings_path: &Path) -> Result<Exit
                 println!("{rendered}");
             } else {
                 print_theming_report(&report);
+                if report
+                    .results
+                    .iter()
+                    .any(|result| result.target == theming::ThemingTarget::Niri)
+                {
+                    println!("{NIRI_THEMING_NOTICE}");
+                }
             }
             let failed = report
                 .results
@@ -1202,6 +1217,7 @@ fn set_component(
 ) -> Result<ExitCode, CliError> {
     let detection = Detection::detect_with_settings(settings_path);
     require_component_available(component, &detection)?;
+    print_niri_theming_notice(component);
     let (config_path, original, source) = load_source(component, config)?;
     let proposed = match component {
         ComponentArg::Ashell | ComponentArg::Greetd | ComponentArg::Regreet => {
@@ -2620,6 +2636,7 @@ fn item_command(
 ) -> Result<ExitCode, CliError> {
     let detection = Detection::detect_with_settings(settings_path);
     require_component_available(component, &detection)?;
+    print_niri_theming_notice(component);
     if !clear.is_empty() && action != ItemAction::Update {
         return Err(failure("--clear is only available for item update"));
     }
@@ -4431,6 +4448,7 @@ fn apply_values(
 ) -> Result<ExitCode, CliError> {
     let detection = Detection::detect_with_settings(settings_path);
     require_component_available(component, &detection)?;
+    print_niri_theming_notice(component);
     let (target_path, before, text) = load_source(component, config)?;
     let next = match component {
         ComponentArg::Ashell => {

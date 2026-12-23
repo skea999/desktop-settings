@@ -302,6 +302,7 @@ fn niri_layout_override_keys_exist_in_both_locales() {
         "niri-workspace-layout",
         "niri-workspace-layout-hint",
         "niri-layout-override-clear",
+        "niri-theming-overwrite-notice",
     ];
     assert_keys_in_both_locales(&keys);
 }
@@ -317,6 +318,7 @@ fn theming_keys_exist_in_both_locales() {
         "kde",
         "flatpak",
         "cosmic",
+        "niri",
         "environment",
         "portal",
         "firefox",

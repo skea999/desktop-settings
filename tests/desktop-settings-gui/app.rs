@@ -8020,7 +8020,7 @@ fn theming_snapshot_palette_and_global_theme() {
     assert_eq!(snapshot.fonts.ui, "Noto Sans");
     let status = app.theming_status().expect("theming status");
     assert!(status.available);
-    assert_eq!(status.targets.len(), 21);
+    assert_eq!(status.targets.len(), 22);
     for system_target in [
         "gtk3", "gtk4", "gtk2", "qt5", "qt6", "kde", "flatpak", "portal",
     ] {
@@ -8085,6 +8085,13 @@ fn theming_apply_requires_confirmation_and_writes_after_confirm() {
         .find(|result| result.target == ThemingTarget::Gtk4)
         .expect("gtk4 result");
     assert_eq!(gtk4.outcome, ApplyOutcome::Written);
+    let niri = report
+        .results
+        .iter()
+        .find(|result| result.target == ThemingTarget::Niri)
+        .expect("niri result");
+    assert_eq!(niri.outcome, ApplyOutcome::Written);
+    assert!(home.join(".config/niri/config.kdl").is_file());
     assert!(app.theming_notice().is_some());
     assert!(app.theming_error().is_none());
     assert_eq!(std::fs::read(&config).expect("read config after"), before);

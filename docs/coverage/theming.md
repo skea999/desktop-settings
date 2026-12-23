@@ -82,6 +82,7 @@ validated `HOME`.
 | Electron | `--gtk-version=4` appended once to `${XDG_CONFIG_HOME:-~/.config}/electron-flags.conf`, including Flatpak Logseq `~/.var/app/com.logseq.Logseq/config/electron-flags.conf` | flags file, Logseq dir, or binary present |
 | Galculator | five `display_*_color` keys merged into `[general]` of `${XDG_CONFIG_HOME:-~/.config}/galculator/galculator.conf`, other keys preserved | binary or config present |
 | COSMIC | direct RON writer under `${XDG_CONFIG_HOME:-~/.config}/cosmic/com.system76.CosmicTheme.{Dark,Light}/v2/<field>` and `com.system76.CosmicTheme.Mode/v1/{is_dark,auto_switch}`; hand-written libcosmic RON schema with `ColorRepr` `#rrggbbaa` values, no git dependencies, symlink-escape rejection; does not write the pre-existing `com.system76.CosmicComp/v1/decoration_preference` input | always |
+| Niri | lossless KDL color merge in `${XDG_CONFIG_HOME:-~/.config}/niri/config.kdl` using the Niri model: root `layout` background/border/focus-ring/tab-indicator/insert-hint/shadow colors, `overview` backdrop and workspace-shadow color, `recent-windows` highlight active/urgent colors, and cursor theme/size when the snapshot carries a cursor; preserves comments, includes, unknown nodes, gradients (skipping the corresponding color slot), and per-output overrides; manual Niri color edits are overwritten by theming apply | always |
 | LibreOffice | marker-owned XML block in `${XDG_CONFIG_HOME:-~/.config}/libreoffice/4/user/registrymodifications.xcu` and Flatpak `~/.var/app/org.libreoffice.LibreOffice/.config/libreoffice/4/user/registrymodifications.xcu` defining/selecting `desktop-settings-ashell` ColorScheme (real LO XCU items/colors, decimal RGB), preserving foreign XML/comments; skips when no profile dir exists | native or Flatpak LibreOffice profile dir |
 
 ## Implementation notes
@@ -229,6 +230,8 @@ XCU injection/idempotency/escaping), idempotency, backup rotation, mode preserva
 symlink/`..` escape rejection, malicious-snapshot boundary rejection and
 normalization, Lua/RON escaping helpers, comment-preserving `user.js` merge,
 per-target written/skipped/failed reports, GTK4-only minimize toggle read-back,
+Niri color writer merging/preserving comments/includes/gradients/outputs and
+failing without clobber on invalid KDL,
 read-only Ashell config, and serialization shapes.
 
 `iced-headerbar` crate tests cover button layout parsing (default/layout parsing,

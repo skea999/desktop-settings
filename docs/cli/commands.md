@@ -170,6 +170,8 @@ Path/value behavior by component:
   literal (`150`, `"Bottom"`, `true`, `[ "a", "b" ]`). Unknown paths are
   rejected; existing unknown keys remain preserved and cannot be edited.
 - `niri`: dotted path using Niri KDL field names (for example `layout.gaps`,
+  `layout.border.active-color`). Note: Niri color fields are managed by uniform
+  theming; manual color edits can be overwritten by `dsctl theming apply`.
   `debug.preview-render`, and nested override paths). JSON names such as
   `layout_gaps` are only for `apply --data`/`show --json`. Values are parsed
   as the target field type: booleans use `true`/`false`, numbers are finite
@@ -422,7 +424,7 @@ Feature keys: `ashell`, `niri`, `greetd`, `regreet`, `veila`, `stasis`,
 
 Uniform theming reads the Ashell config `[appearance]` palette and applies it
 to available desktop targets. System/toolkit targets (GTK2/3/4, Qt5/6,
-KDE/Konsole, Flatpak, COSMIC, environment.d, Portal) are always generated even
+KDE/Konsole, Flatpak, COSMIC, Niri, environment.d, Portal) are always generated even
 when no consuming application is installed; single-application targets stay
 presence-gated (requiring the application/profile to exist). Requires
 `features.theming: true` and Ashell
@@ -543,9 +545,10 @@ for its own appearance. `theming apply` never generates or modifies
   Missing/invalid palette, config, or roots exits `2`.
 - `--json` emits `{"results":[{"target":"gtk3","outcome":"written|skipped|failed","detail":"..."}]}`.
 
-Targets (21): `gtk3`, `gtk4`, `gtk2`, `qt5`, `qt6`, `kde`, `flatpak`,
-`cosmic`, `environment`, `portal`, `firefox`, `vscodium`, `alacritty`, `kitty`,
-`ghostty`, `foot`, `wezterm`, `cava`, `electron`, `galculator`, `libreoffice`.
+Targets (22): `gtk3`, `gtk4`, `gtk2`, `qt5`, `qt6`, `kde`, `flatpak`,
+`cosmic`, `niri`, `environment`, `portal`, `firefox`, `vscodium`, `alacritty`,
+`kitty`, `ghostty`, `foot`, `wezterm`, `cava`, `electron`, `galculator`,
+`libreoffice`.
 See [theming coverage](../coverage/theming.md) for paths and behavior.
 
 ## awww
