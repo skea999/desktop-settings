@@ -48,6 +48,8 @@ All notable changes to this project are documented in this file (Keep a Changelo
 
 ### Fixed
 
+- Nix flake `cargoLock.outputHashes` now pins the external `iced-headerbar`
+  0.1.2 git dependency so `nix flake check` and Nix builds resolve it.
 - `dsctl apps` and GUI application discovery now follow final-component
   `.desktop` symlinks (including Flatpak export entries) while still skipping
   directory symlinks, cycles, dangling links, and non-regular targets; the CLI

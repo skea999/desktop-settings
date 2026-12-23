@@ -100,7 +100,12 @@
         version = "0.67.1";
         inherit src;
 
-        cargoLock.lockFile = ./Cargo.lock;
+        cargoLock = {
+          lockFile = ./Cargo.lock;
+          outputHashes = {
+            "iced-headerbar-0.1.2" = "sha256-sR4b2LdDKz7KYQGh86Z5lFMx5sDIuMhYOolNA5DL2FI=";
+          };
+        };
         cargoBuildFlags = ["--workspace" "--locked"];
         cargoTestFlags = ["--workspace" "--all-targets" "--locked"];
 
