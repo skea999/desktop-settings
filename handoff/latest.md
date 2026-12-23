@@ -1,12 +1,12 @@
 # Handoff
 
 **Active state:** `state/session-state.json`
-**Release:** `v0.67.1` (final release commit; post-release hardening on `main`)
+**Release:** `v0.67.2` (final release commit; post-release hardening on `main`)
 **Changelog:** `CHANGELOG.md`
 
 ## Current position
 
-`v0.67.1` is the release tag for the work below. Post-release review rounds 5 and 6 are
+`v0.67.2` is the release tag for the work below. Post-release review rounds 5 and 6 are
 committed and pushed: full container gate (`make check`) passes with zero
 clippy/typos/duplicates findings and passing release binary/package smoke.
 A complete `dsctl` documentation package lives under `docs/cli/` (overview,

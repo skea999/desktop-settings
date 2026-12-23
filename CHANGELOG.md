@@ -4,6 +4,13 @@ All notable changes to this project are documented in this file (Keep a Changelo
 
 ## [Unreleased]
 
+## [0.67.2] — 2026-12-23
+
+### Fixed
+
+- GUI theming confirmation test no longer assumes `niri` is on `PATH`, keeping
+  Nix sandbox test checks independent of host-installed tools.
+
 ## [0.67.1] — 2026-12-23
 
 ### Added

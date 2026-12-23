@@ -1,9 +1,9 @@
 {
   "goal": "desktop-settings: a daemon-free Rust/iced GUI that edits ashell, Niri, Veila, Stasis, and FeralOS desktop configuration with lossless writes, blocking validation, and explicit Apply.",
-  "status": "release-0.67.1",
+  "status": "release-0.67.2",
   "repository": "https://github.com/skea999/desktop-settings",
   "active_goals": [
-    "Release v0.67.1 includes dsctl man page + GUI/CLI/man parity, Niri theming with overwrite notice, always-generated toolkit defaults, Flatpak symlink discovery fix (issue #2), and post-release review hardening.",
+    "Release v0.67.2 includes dsctl man page + GUI/CLI/man parity, Niri theming with overwrite notice, always-generated toolkit defaults, Flatpak symlink discovery fix (issue #2), Nix flake outputHashes, and Nix sandbox test portability.",
     "Phases 1-12 complete; Phase 9 upstream follow-up backlogged.",
     "v0.67.0: YAML system feature configuration + Settings page, LibreOffice theming, full third-party license texts.",
     "All planned FeralOS alignment work complete."

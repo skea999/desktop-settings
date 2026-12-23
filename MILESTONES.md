@@ -1,3 +1,8 @@
+## 2026-12-23 — v0.67.2 — Nix sandbox test portability
+
+- Removed host-PATH `niri` assumption from GUI theming confirmation test so
+  `nix flake check` passes in the isolated Nix sandbox.
+
 ## 2026-12-23 — v0.67.1 — dsctl man page, Niri theming, Flatpak discovery fix
 
 - Added installed `man/dsctl.1` and ADR 0007 GUI/CLI/man triple parity with

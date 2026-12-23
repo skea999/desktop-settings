@@ -1,7 +1,7 @@
 # dsctl CLI reference
 
 Complete reference for `dsctl`, the headless command-line interface of
-`desktop-settings` v0.67.1. `dsctl` exposes every GUI capability for safe,
+`desktop-settings` v0.67.2. `dsctl` exposes every GUI capability for safe,
 lossless configuration editing and validation.
 
 ## Development rule: GUI, CLI, man page, and docs move together
@@ -35,7 +35,7 @@ man page, and documentation all agree. See [ADR 0007](../adr/0007-gui-cli-man-pa
   `share/man/man1/dsctl.1`.
 - Release binaries are static-pie musl executables.
 - Built-in help: `dsctl --help` and `dsctl <command> --help`.
-- Version: `dsctl --version` prints `dsctl 0.67.1`.
+- Version: `dsctl --version` prints `dsctl 0.67.2`.
 
 ## Quick start
 
