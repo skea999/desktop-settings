@@ -240,7 +240,8 @@ predicates, split `scroll-factor` forms, invalid gradient forms) are listed in
 - **DS-086** Propagation writes target GTK3/4/2, Qt5/6 (including OBS Studio
   themes when configured), KDE/Konsole, Flatpak, COSMIC (direct RON config),
   Niri (lossless KDL color fields), Raffi (lossless YAML theme, theme_colors,
-  and preview colors), environment.d, Portal, Firefox/Thunderbird,
+  and preview colors), Veila (lossless TOML palette, background, and widget
+  colors), environment.d, Portal, Firefox/Thunderbird,
   VSCodium/Code, Alacritty, Kitty, Ghostty, Foot, Wezterm (safe generated
   config only when no user config exists), Cava, Electron (including Flatpak
   Logseq), and galculator with marker-protected atomic writes, backup rotation,
@@ -250,7 +251,7 @@ predicates, split `scroll-factor` forms, invalid gradient forms) are listed in
   applications (Niri requires the `niri` executable on `PATH`);
   single-application targets
   (Firefox/Thunderbird, VSCodium/Code, terminals, Cava, Electron/Logseq,
-  Galculator, LibreOffice, Raffi, and the OBS Studio part of Qt6) stay
+  Galculator, LibreOffice, Raffi, Veila, and the OBS Studio part of Qt6) stay
   presence-gated. VSCodium/Code merges `settings.json` in place as JSONC,
   preserving comments, formatting, trailing commas, key order, and unrelated or
   duplicate members. LibreOffice color schemes are written into a marker-owned

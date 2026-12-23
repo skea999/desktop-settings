@@ -268,6 +268,19 @@ fn show_raffi_reports_theming_overwrite_notice() {
 }
 
 #[test]
+fn show_veila_reports_theming_overwrite_notice() {
+    let config = temp_config("show-veila-notice", b"theme = \"normandy\"\n");
+    let output = run(&["show", "veila", "--config", config.to_str().unwrap()]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(stdout(&output).contains("theme = \"normandy\""));
+    assert!(
+        stderr(&output).contains("Veila theme fields are managed by uniform theming"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[test]
 fn validate_ashell_exits_zero_for_a_valid_config() {
     let config = fixture("ashell-validate/fixtures/ashell-full.toml");
     let output = run(&["validate", "ashell", "--config", config.to_str().unwrap()]);
@@ -8889,6 +8902,7 @@ fn theming_bare_home_generates_system_targets_and_skips_apps() {
         assert_eq!(outcome(target), "written", "{target}");
     }
     assert_eq!(outcome("raffi"), "written");
+    assert_eq!(outcome("veila"), "written");
     assert_eq!(outcome("portal"), "skipped");
     for target in [
         "firefox",
@@ -8909,6 +8923,7 @@ fn theming_bare_home_generates_system_targets_and_skips_apps() {
         ".config/environment.d/95-desktop-settings-theme.conf",
         ".config/niri/config.kdl",
         ".config/raffi/raffi.yaml",
+        ".config/veila/config.toml",
         ".local/share/flatpak/overrides/global",
     ] {
         assert!(home.join(rel).is_file(), "missing generated default {rel}");
@@ -9026,7 +9041,7 @@ fn theming_status_json_reports_availability_targets_and_toggle() {
     assert_eq!(value["source"], "ashell");
     assert_eq!(value["show_minimize"], true);
     let targets = value["targets"].as_array().expect("targets array");
-    assert_eq!(targets.len(), 23);
+    assert_eq!(targets.len(), 24);
     let gtk3 = targets
         .iter()
         .find(|target| target["target"] == "gtk3")
@@ -9065,6 +9080,18 @@ fn theming_status_json_reports_availability_targets_and_toggle() {
             .unwrap_or("")
             .contains("overwritten by theming apply"),
         "{raffi}"
+    );
+    let veila = targets
+        .iter()
+        .find(|target| target["target"] == "veila")
+        .expect("veila target");
+    assert_eq!(veila["available"], true);
+    assert!(
+        veila["detail"]
+            .as_str()
+            .unwrap_or("")
+            .contains("overwritten by theming apply"),
+        "{veila}"
     );
 
     let default_output = run_theming(&["theming", "status", "--json"], &home);
@@ -9142,7 +9169,7 @@ fn theming_apply_writes_targets_under_home_and_reports_results() {
     assert!(output.status.success(), "{}", stderr(&output));
     let value = json_output(&output);
     let results = value["results"].as_array().expect("results array");
-    assert_eq!(results.len(), 23);
+    assert_eq!(results.len(), 24);
     let outcome = |name: &str| {
         results
             .iter()
@@ -9164,7 +9191,7 @@ fn theming_apply_writes_targets_under_home_and_reports_results() {
         .iter()
         .filter(|result| result["outcome"] == "written")
         .count();
-    assert_eq!(written, 21, "{value}");
+    assert_eq!(written, 22, "{value}");
 
     for file in [
         ".config/gtk-3.0/settings.ini",
@@ -9180,6 +9207,7 @@ fn theming_apply_writes_targets_under_home_and_reports_results() {
         ".config/cosmic/com.system76.CosmicTheme.Dark/v2/background",
         ".config/cosmic/com.system76.CosmicTheme.Mode/v1/is_dark",
         ".config/raffi/raffi.yaml",
+        ".config/veila/config.toml",
         ".config/wezterm/wezterm.lua",
     ] {
         assert!(home.join(file).is_file(), "missing {file}");
@@ -9203,6 +9231,10 @@ fn theming_apply_writes_targets_under_home_and_reports_results() {
     );
     assert!(
         text.contains("Raffi theme fields are managed by uniform theming"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Veila theme fields are managed by uniform theming"),
         "{text}"
     );
 }

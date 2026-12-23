@@ -244,8 +244,8 @@ dsctl theming apply --show-minimize true
   only when the `niri` executable is present on `PATH`. Single-application
   targets
   (`firefox`, `vscodium`, `alacritty`, `kitty`, `ghostty`, `foot`, `wezterm`,
-  `cava`, `electron`, `galculator`, `libreoffice`, `raffi`, and the OBS part of
-  `qt6`)
+  `cava`, `electron`, `galculator`, `libreoffice`, `raffi`, `veila`, and the OBS
+  part of `qt6`)
   remain presence-gated.
 - Omitted `--show-minimize`/`--no-minimize` preserves the existing minimize
   state read from GTK4 `gtk-4.0/settings.ini` `gtk-decoration-layout`.

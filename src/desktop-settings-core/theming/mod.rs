@@ -26,6 +26,7 @@ mod cosmic;
 mod libreoffice;
 mod niri;
 mod raffi;
+mod veila;
 mod write;
 
 /// Stable source name for the Ashell palette.
@@ -75,11 +76,12 @@ pub enum ThemingTarget {
     Galculator,
     Libreoffice,
     Raffi,
+    Veila,
 }
 
 impl ThemingTarget {
     /// Every target, in display order.
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 24] = [
         Self::Gtk3,
         Self::Gtk4,
         Self::Gtk2,
@@ -103,6 +105,7 @@ impl ThemingTarget {
         Self::Galculator,
         Self::Libreoffice,
         Self::Raffi,
+        Self::Veila,
     ];
 
     /// Stable wire/audit name.
@@ -131,6 +134,7 @@ impl ThemingTarget {
             Self::Galculator => "galculator",
             Self::Libreoffice => "libreoffice",
             Self::Raffi => "raffi",
+            Self::Veila => "veila",
         }
     }
 }
@@ -619,6 +623,14 @@ pub fn target_statuses_with_roots(
         } else {
             TargetStatus::unavailable(ThemingTarget::Raffi, "Raffi not detected")
         },
+        if exists("veila") || has_config("veila") {
+            TargetStatus::available(
+                ThemingTarget::Veila,
+                "~/.config/veila/config.toml (background + palette + widget colors; Veila theme edits are overwritten by theming apply)",
+            )
+        } else {
+            TargetStatus::unavailable(ThemingTarget::Veila, "Veila not detected")
+        },
     ];
     statuses.sort_by_key(|status| {
         ThemingTarget::ALL
@@ -947,11 +959,11 @@ fn baseline_show_minimize(roots: &ThemeRoots) -> bool {
 
 /// Real filesystem/PATH probe used by the public theming wrappers.
 ///
-/// Niri/Raffi presence uses `"niri"`/`"raffi"` and resolves executables through
-/// `PATH`; all other probes are absolute paths.
+/// Niri/Raffi/Veila presence uses `"niri"`/`"raffi"`/`"veila"` and resolves
+/// executables through `PATH`; all other probes are absolute paths.
 #[doc(hidden)]
 pub fn system_exists(path: &str) -> bool {
-    if matches!(path, "niri" | "raffi") {
+    if matches!(path, "niri" | "raffi" | "veila") {
         return env::var_os("PATH")
             .is_some_and(|paths| crate::detect::find_executable(path, &paths).is_some());
     }

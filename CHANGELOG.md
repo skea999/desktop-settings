@@ -6,6 +6,13 @@ All notable changes to this project are documented in this file (Keep a Changelo
 
 ### Added
 
+- Veila theming destination (`veila` target): lossless TOML merge in
+  `~/.config/veila/config.toml` setting background color, `[visuals.palette]`,
+  widget colors, and UI font family from Ashell when present, preserving
+  comments, includes, unknown keys, theme selection, backdrop/layer rows, and
+  unrelated settings; presence-gated on `veila` in `PATH` or
+  `~/.config/veila` existing. GUI Veila theme section and CLI Veila commands
+  show the global-theming overwrite notice.
 - Raffi theming destination (`raffi` target): lossless YAML merge in
   `~/.config/raffi/raffi.yaml` setting `general.theme`, `general.theme_colors`,
   and `general.preview.colors` from the Ashell palette, preserving comments,

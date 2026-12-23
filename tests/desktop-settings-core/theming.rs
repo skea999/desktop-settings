@@ -134,7 +134,7 @@ fn prepare_full_home(name: &str) -> (PathBuf, PathBuf) {
 fn system_probe(path: &str) -> bool {
     matches!(
         path,
-        "/usr/bin/flatpak" | "/usr/bin/qt6ct" | "niri" | "raffi"
+        "/usr/bin/flatpak" | "/usr/bin/qt6ct" | "niri" | "raffi" | "veila"
     )
 }
 
@@ -373,6 +373,7 @@ fn system_targets_apply_without_apps_while_app_targets_stay_presence_gated() {
         "galculator",
         "libreoffice",
         "raffi",
+        "veila",
     ] {
         let row = status
             .targets
@@ -418,6 +419,7 @@ fn system_targets_apply_without_apps_while_app_targets_stay_presence_gated() {
         ThemingTarget::Galculator,
         ThemingTarget::Libreoffice,
         ThemingTarget::Raffi,
+        ThemingTarget::Veila,
     ] {
         assert_eq!(
             result(&report, app_target).outcome,
@@ -456,6 +458,7 @@ fn system_targets_apply_without_apps_while_app_targets_stay_presence_gated() {
         ".config/libreoffice",
         ".config/obs-studio",
         ".config/raffi",
+        ".config/veila",
         ".mozilla",
     ] {
         assert!(
@@ -716,6 +719,120 @@ addons:
 }
 
 #[test]
+fn veila_theme_writer_merges_palette_preserves_toml_and_is_idempotent() {
+    let home = case("veila-theme");
+    let config = config_in(&home, SIMPLE);
+    let veila_path = home.join(".config/veila/config.toml");
+    let original = r##"# keep comment
+theme = "normandy"
+
+[lock]
+auto_reload_config = true
+acquire_timeout_seconds = 5
+
+[visuals.input]
+placeholder = "Password"
+border_width = 1
+
+[visuals.grid]
+enabled = false
+cell_size = 32
+unknown_grid_key = "keep"
+"##;
+    write(&veila_path, original);
+
+    let status = theming::status_in_with(&home, &config, &|_| false);
+    let veila = status
+        .targets
+        .iter()
+        .find(|row| row.target == ThemingTarget::Veila)
+        .expect("veila status row");
+    assert!(veila.available);
+    assert!(
+        veila
+            .detail
+            .as_deref()
+            .unwrap_or("")
+            .contains("overwritten by theming apply")
+    );
+
+    let report = theming::apply_in_with(&home, &config, true, &|_| false).expect("apply");
+    assert_eq!(
+        result(&report, ThemingTarget::Veila).outcome,
+        ApplyOutcome::Written
+    );
+    let text = read_to_string(&veila_path);
+    for needle in [
+        "# keep comment",
+        "theme = \"normandy\"",
+        "auto_reload_config = true",
+        "acquire_timeout_seconds = 5",
+        "placeholder = \"Password\"",
+        "border_width = 1",
+        "enabled = false",
+        "cell_size = 32",
+        "unknown_grid_key = \"keep\"",
+        "color = \"#050607\"",
+        "foreground = \"#f0f0f0\"",
+        "muted = \"#868787\"",
+        "pending = \"#334455\"",
+        "rejected = \"#445566\"",
+        "background_color = \"#131415\"",
+        "border_color = \"#4c4c4d\"",
+        "mask_color = \"#f0f0f0\"",
+        "font_family = \"Noto Sans\"",
+        "pending_color = \"#334455\"",
+        "rejected_color = \"#445566\"",
+        "major_color = \"#112233\"",
+    ] {
+        assert!(text.contains(needle), "missing {needle}:\n{text}");
+    }
+    let first = collect_files(&home);
+    theming::apply_in_with(&home, &config, true, &|_| false).expect("re-apply");
+    assert_eq!(
+        collect_files(&home),
+        first,
+        "second veila apply changed files"
+    );
+
+    let absent = case("veila-absent");
+    let absent_config = config_in(&absent, SIMPLE);
+    let status = theming::status_in_with(&absent, &absent_config, &|_| false);
+    let veila = status
+        .targets
+        .iter()
+        .find(|row| row.target == ThemingTarget::Veila)
+        .expect("veila status row");
+    assert!(!veila.available);
+    assert!(
+        veila
+            .detail
+            .as_deref()
+            .unwrap_or("")
+            .contains("Veila not detected"),
+        "{veila:?}"
+    );
+    let report = theming::apply_in_with(&absent, &absent_config, true, &|_| false).expect("apply");
+    assert_eq!(
+        result(&report, ThemingTarget::Veila).outcome,
+        ApplyOutcome::Skipped
+    );
+    assert!(!absent.join(".config/veila/config.toml").exists());
+
+    let path_present = case("veila-path-present");
+    let path_config = config_in(&path_present, SIMPLE);
+    let report = theming::apply_in_with(&path_present, &path_config, true, &|path| path == "veila")
+        .expect("apply with veila on PATH");
+    assert_eq!(
+        result(&report, ThemingTarget::Veila).outcome,
+        ApplyOutcome::Written
+    );
+    let created = read_to_string(&path_present.join(".config/veila/config.toml"));
+    assert!(created.contains("foreground = \"#f0f0f0\""), "{created}");
+    assert!(created.contains("color = \"#050607\""), "{created}");
+}
+
+#[test]
 fn minimize_state_reads_back_from_settings_ini() {
     let home = case("minimize-read");
     let config = home.join(".config/ashell/config.toml");
@@ -755,7 +872,7 @@ fn apply_writes_all_available_targets_idempotently() {
         .filter(|item| item.outcome == ApplyOutcome::Written)
         .map(|item| item.target.as_str())
         .collect();
-    assert_eq!(written.len(), 22, "{report:?}");
+    assert_eq!(written.len(), 23, "{report:?}");
     for target in [
         ThemingTarget::Gtk3,
         ThemingTarget::Gtk4,
@@ -779,6 +896,7 @@ fn apply_writes_all_available_targets_idempotently() {
         ThemingTarget::Galculator,
         ThemingTarget::Libreoffice,
         ThemingTarget::Raffi,
+        ThemingTarget::Veila,
     ] {
         assert_eq!(
             result(&report, target).outcome,
@@ -1269,7 +1387,7 @@ fn typed_snapshot_serializes_with_stable_shapes() {
             format!("\"{}\"", target.as_str())
         );
     }
-    assert_eq!(seen.len(), 23);
+    assert_eq!(seen.len(), 24);
 }
 
 const COSMIC_FIELDS: [&str; 39] = [

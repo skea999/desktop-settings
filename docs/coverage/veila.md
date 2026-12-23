@@ -57,3 +57,15 @@ Deferred / limitations:
 - The validator tracks reference `0.6.0`; the FeralOS `veila` APKBUILD in the
   reference checkout still pins `0.4.4`, so schema drift must be rechecked when
   that package is bumped.
+
+Theming: the `veila` target merges the Ashell palette into
+`veila/config.toml` through the lossless Veila model when Veila is present
+(`veila` on `PATH` or `~/.config/veila` exists): background `color`,
+`[visuals.palette]`, input/avatar/status/power/keyboard/battery/grid/weather/
+now-playing/username/clock/date/reveal/eye/caps-lock colors, and text widget
+`font_family` when Ashell supplies a UI font. Comments, includes, unknown keys,
+theme selection, lock/idle/battery/weather settings, backdrop/layer rows, and
+unrelated fields are preserved. The GUI Veila theme section and CLI Veila
+commands show an informational notice that manual Veila theme edits can be
+overwritten by theming apply; the theming target detail carries the overwrite
+hint.

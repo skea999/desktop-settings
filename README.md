@@ -61,7 +61,8 @@ still have explicitly deferred coverage documented in `docs/coverage/`.
 - Uniform theming adapted from Ursine (ISC): reads the read-only Ashell
   `[appearance]` palette and applies it to GTK3/4/2, Qt5/6, KDE/Konsole,
   Flatpak, COSMIC (direct RON config), Niri (lossless KDL color fields),
-  Raffi (lossless YAML theme/colors), environment.d, Portal (reported only),
+  Raffi (lossless YAML theme/colors), Veila (lossless TOML palette/widget
+  colors), environment.d, Portal (reported only),
   Firefox/Thunderbird, VSCodium/Code, Alacritty, Kitty, Ghostty, Foot, Wezterm
   (safe generated config only), Cava, Electron (including Flatpak Logseq), OBS
   Studio, and galculator with marker-protected atomic writes, backups, and

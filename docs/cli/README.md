@@ -244,7 +244,8 @@ default mimeapps path resolution for `apps show/set/reset`.
   notice that manual Niri color edits can be overwritten by
   `dsctl theming apply`; the Niri GUI editor shows the same notice. Raffi
   commands and the Raffi GUI theme section show an equivalent notice for Raffi
-  theme fields.
+  theme fields. Veila commands and the Veila GUI theme section show the same
+  notice for Veila theme fields.
 - `awww-session --json` emits `{"image":"...","marker":"..."}`.
 
 ## Components and validators

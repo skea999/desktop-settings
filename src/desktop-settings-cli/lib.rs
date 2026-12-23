@@ -49,11 +49,13 @@ const NIRI_VERSION_TIMEOUT: Duration = Duration::from_secs(2);
 const NIRI_VERSION_OUTPUT_LIMIT: usize = 8 * 1024;
 const NIRI_THEMING_NOTICE: &str = "note: Niri color fields are managed by uniform theming; edits can be overwritten by `dsctl theming apply`";
 const RAFFI_THEMING_NOTICE: &str = "note: Raffi theme fields are managed by uniform theming; edits can be overwritten by `dsctl theming apply`";
+const VEILA_THEMING_NOTICE: &str = "note: Veila theme fields are managed by uniform theming; edits can be overwritten by `dsctl theming apply`";
 
 fn print_app_theming_notice(component: ComponentArg) {
     match component {
         ComponentArg::Niri => eprintln!("{NIRI_THEMING_NOTICE}"),
         ComponentArg::Raffi => eprintln!("{RAFFI_THEMING_NOTICE}"),
+        ComponentArg::Veila => eprintln!("{VEILA_THEMING_NOTICE}"),
         _ => {}
     }
 }
@@ -891,6 +893,7 @@ fn print_values(
                 let rendered = toml::to_string_pretty(config.values()).map_err(invalid)?;
                 print!("{rendered}");
             }
+            print_app_theming_notice(component);
         }
         ComponentArg::Stasis => {
             let config = StasisConfig::parse(source).map_err(invalid)?;
@@ -1100,6 +1103,13 @@ fn theming_command(command: ThemingCommand, settings_path: &Path) -> Result<Exit
                     .any(|result| result.target == theming::ThemingTarget::Raffi)
                 {
                     println!("{RAFFI_THEMING_NOTICE}");
+                }
+                if report
+                    .results
+                    .iter()
+                    .any(|result| result.target == theming::ThemingTarget::Veila)
+                {
+                    println!("{VEILA_THEMING_NOTICE}");
                 }
             }
             let failed = report

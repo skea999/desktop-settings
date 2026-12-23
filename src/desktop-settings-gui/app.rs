@@ -15019,6 +15019,7 @@ impl App {
         {
             items = items.push(text(self.tr("read-error", &[("error", error)])));
         }
+        items = items.push(text(self.tr("veila-theming-overwrite-notice", &[])));
         items = items.push(self.veila_text_field(
             "veila-theme-name",
             values.theme.as_deref().unwrap_or_default(),
@@ -22342,6 +22343,7 @@ fn theming_target_key(target: ThemingTarget) -> &'static str {
         ThemingTarget::Galculator => "theming-target-galculator",
         ThemingTarget::Libreoffice => "theming-target-libreoffice",
         ThemingTarget::Raffi => "theming-target-raffi",
+        ThemingTarget::Veila => "theming-target-veila",
     }
 }
 

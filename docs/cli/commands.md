@@ -182,7 +182,9 @@ Path/value behavior by component:
   `debug.preview-render` takes a string such as `"screencast"`), and list
   fields accept comma-separated values where modeled.
 - `veila`: dotted path into the Veila typed model. `--value` is parsed as a
-  TOML value; patches are schema-validated.
+  TOML value; patches are schema-validated. Veila theme fields are managed by
+  uniform theming; manual theme edits can be overwritten by
+  `dsctl theming apply`.
 - `stasis`: dotted RUNE path. Scalar paths like `default.enable_dbus_inhibit`,
   action paths like `default.startup.command` / `default.ac.sleep.timeout`, and
   profile paths like `profiles.work.mode` are supported. Strings are taken
@@ -554,10 +556,10 @@ for its own appearance. `theming apply` never generates or modifies
   Missing/invalid palette, config, or roots exits `2`.
 - `--json` emits `{"results":[{"target":"gtk3","outcome":"written|skipped|failed","detail":"..."}]}`.
 
-Targets (23): `gtk3`, `gtk4`, `gtk2`, `qt5`, `qt6`, `kde`, `flatpak`,
+Targets (24): `gtk3`, `gtk4`, `gtk2`, `qt5`, `qt6`, `kde`, `flatpak`,
 `cosmic`, `niri`, `environment`, `portal`, `firefox`, `vscodium`, `alacritty`,
 `kitty`, `ghostty`, `foot`, `wezterm`, `cava`, `electron`, `galculator`,
-`libreoffice`, `raffi`.
+`libreoffice`, `raffi`, `veila`.
 See [theming coverage](../coverage/theming.md) for paths and behavior.
 
 ## awww
