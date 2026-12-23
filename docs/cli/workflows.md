@@ -240,7 +240,8 @@ dsctl theming apply --show-minimize true
   modifies `cosmic/com.system76.CosmicComp/v1/decoration_preference`.
 - System/toolkit targets (`gtk2`, `gtk3`, `gtk4`, `qt5`, `qt6`, `kde`,
   `flatpak`, `cosmic`, `niri`, `environment`, `portal`) always generate
-  defaults even when no consuming application is installed. Single-application
+  defaults even when no consuming application is installed; Niri is applied
+  only when the `niri` executable is present on `PATH`. Single-application
   targets
   (`firefox`, `vscodium`, `alacritty`, `kitty`, `ghostty`, `foot`, `wezterm`,
   `cava`, `electron`, `galculator`, `libreoffice`, and the OBS part of `qt6`)

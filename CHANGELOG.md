@@ -11,7 +11,8 @@ All notable changes to this project are documented in this file (Keep a Changelo
   and optional cursor fields while preserving comments, includes, unknown
   nodes, gradients, and per-output overrides. The GUI Niri editor and CLI Niri
   commands display an informational notice that manual Niri color edits can be
-  overwritten by theming apply.
+  overwritten by theming apply. The target is generated only while `niri` is
+  present on `PATH`; otherwise it is unavailable/skipped.
 - External `iced-headerbar` crate (`v0.1.2` git tag in
   `https://github.com/skea999/iced-headerbar`): client-side iced header bar
   widget behind the default `widget` feature (optional iced dependency) and a

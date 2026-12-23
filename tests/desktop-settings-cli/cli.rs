@@ -8846,6 +8846,95 @@ fn theming_bare_home_generates_system_targets_and_skips_apps() {
     assert!(!home.join(".config/libreoffice").exists());
 }
 
+#[cfg(unix)]
+#[test]
+fn theming_niri_requires_niri_on_path_in_cli() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("theming-cli-no-niri")
+        .join(std::process::id().to_string());
+    let _ = fs::remove_dir_all(&root);
+    let home = root.join("home");
+    let bin = root.join("bin");
+    fs::create_dir_all(&bin).expect("create bin dir");
+    for name in ["ashell", "ashell-validate"] {
+        let source = fixture(&format!("desktop-settings-cli/fixtures/fake-bin/{name}"));
+        let target = bin.join(name);
+        fs::copy(source, &target).expect("copy fake tool");
+        let mut permissions = fs::metadata(&target).expect("metadata").permissions();
+        permissions.set_mode(0o755);
+        fs::set_permissions(&target, permissions).expect("chmod fake tool");
+    }
+    let config = home.join(".config/ashell/config.toml");
+    fs::create_dir_all(config.parent().unwrap()).expect("create ashell config dir");
+    fs::copy(
+        fixture("desktop-settings-core/fixtures/ashell-appearance-simple.toml"),
+        &config,
+    )
+    .expect("copy theming fixture");
+    let niri_path = home.join(".config/niri/config.kdl");
+    let original_niri = "layout {\n    gaps 8\n}\n";
+    fs::create_dir_all(niri_path.parent().unwrap()).expect("create niri config dir");
+    fs::write(&niri_path, original_niri).expect("write niri config");
+
+    let run_no_niri = |args: &[&str]| {
+        dsctl_command()
+            .args(args)
+            .env("PATH", &bin)
+            .env("HOME", &home)
+            .env("XDG_CONFIG_HOME", home.join(".config"))
+            .env("LC_MESSAGES", "en-US")
+            .env("LANG", "en-US")
+            .output()
+            .expect("run dsctl without niri")
+    };
+    let status = run_no_niri(&[
+        "theming",
+        "status",
+        "--json",
+        "--config",
+        config.to_str().unwrap(),
+    ]);
+    assert!(status.status.success(), "{}", stderr(&status));
+    let status = json_output(&status);
+    let niri = status["targets"]
+        .as_array()
+        .expect("targets")
+        .iter()
+        .find(|row| row["target"] == "niri")
+        .expect("niri target row");
+    assert_eq!(niri["available"], false, "{niri}");
+    assert!(
+        niri["detail"]
+            .as_str()
+            .unwrap_or("")
+            .contains("niri not found on PATH"),
+        "{niri}"
+    );
+
+    let apply = run_no_niri(&[
+        "theming",
+        "apply",
+        "--json",
+        "--config",
+        config.to_str().unwrap(),
+    ]);
+    assert!(apply.status.success(), "{}", stderr(&apply));
+    let report = json_output(&apply);
+    let niri = report["results"]
+        .as_array()
+        .expect("results")
+        .iter()
+        .find(|row| row["target"] == "niri")
+        .expect("niri result row");
+    assert_eq!(niri["outcome"], "skipped", "{niri}");
+    assert_eq!(
+        fs::read_to_string(&niri_path).expect("read niri config"),
+        original_niri
+    );
+}
+
 #[test]
 fn theming_status_json_reports_availability_targets_and_toggle() {
     let (home, config) = theming_case("status-json");

@@ -3047,9 +3047,7 @@ fn apply_theming_with_config_home(
         return theming::apply_in(home, config, show_minimize);
     };
     let roots = theming::ThemeRoots::resolve(home, Some(config_home), None, None)?;
-    theming::apply_in_with_roots(&roots, config, show_minimize, &|path| {
-        Path::new(path).exists()
-    })
+    theming::apply_in_with_roots(&roots, config, show_minimize, &theming::system_exists)
 }
 
 fn compute_theming_data(

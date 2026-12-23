@@ -70,7 +70,8 @@ still have explicitly deferred coverage documented in `docs/coverage/`.
   `~/.local/share`), a three-button minimize toggle, and per-target reports.
   System/toolkit targets (GTK2/3/4, Qt5/6, KDE/Konsole, Flatpak, COSMIC, Niri,
   environment.d, Portal) always generate defaults even when no consuming
-  application is installed; single-application targets remain presence-gated.
+  application is installed (Niri runs only when the `niri` executable is on
+  `PATH`); single-application targets remain presence-gated.
   LibreOffice color schemes are written into a marker-owned XML block in native
   and Flatpak `registrymodifications.xcu` files, preserving foreign XML and
   comments. The GUI Theming section (gated by `features.theming`, default true)

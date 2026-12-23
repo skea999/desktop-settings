@@ -132,7 +132,7 @@ fn prepare_full_home(name: &str) -> (PathBuf, PathBuf) {
 }
 
 fn system_probe(path: &str) -> bool {
-    matches!(path, "/usr/bin/flatpak" | "/usr/bin/qt6ct")
+    matches!(path, "/usr/bin/flatpak" | "/usr/bin/qt6ct" | "niri")
 }
 
 #[test]
@@ -274,7 +274,6 @@ fn target_availability_in_temp_home() {
             "kde",
             "flatpak",
             "cosmic",
-            "niri",
             "environment",
             "portal"
         ]
@@ -337,7 +336,8 @@ fn target_availability_in_temp_home() {
 fn system_targets_apply_without_apps_while_app_targets_stay_presence_gated() {
     let home = case("system-defaults");
     let config = config_in(&home, SIMPLE);
-    let status = theming::status_in_with(&home, &config, &|_| false);
+    let niri_probe = |path: &str| path == "niri";
+    let status = theming::status_in_with(&home, &config, &niri_probe);
     let names = available_names(&status);
     for target in [
         "gtk3",
@@ -378,7 +378,7 @@ fn system_targets_apply_without_apps_while_app_targets_stay_presence_gated() {
         assert!(!row.available, "{app_target} should stay presence-gated");
     }
 
-    let report = theming::apply_in_with(&home, &config, true, &|_| false).expect("apply");
+    let report = theming::apply_in_with(&home, &config, true, &niri_probe).expect("apply");
     for target in [
         ThemingTarget::Gtk3,
         ThemingTarget::Gtk4,
@@ -489,7 +489,8 @@ output "DP-1" {
 "##;
     write(&niri_path, original);
 
-    let status = theming::status_in_with(&home, &config, &|_| false);
+    let niri_probe = |path: &str| path == "niri";
+    let status = theming::status_in_with(&home, &config, &niri_probe);
     let niri = status
         .targets
         .iter()
@@ -503,7 +504,7 @@ output "DP-1" {
             .contains(".config/niri/config.kdl")
     );
 
-    let report = theming::apply_in_with(&home, &config, true, &|_| false).expect("apply");
+    let report = theming::apply_in_with(&home, &config, true, &niri_probe).expect("apply");
     assert_eq!(
         result(&report, ThemingTarget::Niri).outcome,
         ApplyOutcome::Written
@@ -536,7 +537,7 @@ output "DP-1" {
     assert!(text.contains("urgent-color \"#445566\""));
 
     let first = collect_files(&home);
-    theming::apply_in_with(&home, &config, true, &|_| false).expect("re-apply");
+    theming::apply_in_with(&home, &config, true, &niri_probe).expect("re-apply");
     assert_eq!(
         collect_files(&home),
         first,
@@ -547,7 +548,7 @@ output "DP-1" {
     let invalid_config = config_in(&invalid, SIMPLE);
     let invalid_path = invalid.join(".config/niri/config.kdl");
     write(&invalid_path, "layout {\n");
-    let report = theming::apply_in_with(&invalid, &invalid_config, true, &|_| false)
+    let report = theming::apply_in_with(&invalid, &invalid_config, true, &niri_probe)
         .expect("apply with invalid niri");
     let niri = result(&report, ThemingTarget::Niri);
     assert_eq!(niri.outcome, ApplyOutcome::Failed, "{niri:?}");
@@ -556,6 +557,52 @@ output "DP-1" {
         "{niri:?}"
     );
     assert_eq!(read_to_string(&invalid_path), "layout {\n");
+}
+
+#[test]
+fn niri_target_is_skipped_when_niri_is_not_present() {
+    let home = case("niri-absent");
+    let config = config_in(&home, SIMPLE);
+    let niri_path = home.join(".config/niri/config.kdl");
+    let original = "layout {\n    gaps 8\n}\n";
+    write(&niri_path, original);
+
+    let status = theming::status_in_with(&home, &config, &|_| false);
+    let niri = status
+        .targets
+        .iter()
+        .find(|row| row.target == ThemingTarget::Niri)
+        .expect("niri status row");
+    assert!(!niri.available);
+    assert!(
+        niri.detail
+            .as_deref()
+            .unwrap_or("")
+            .contains("niri not found on PATH"),
+        "{niri:?}"
+    );
+
+    let report = theming::apply_in_with(&home, &config, true, &|_| false).expect("apply");
+    let niri = result(&report, ThemingTarget::Niri);
+    assert_eq!(niri.outcome, ApplyOutcome::Skipped, "{niri:?}");
+    assert!(
+        niri.detail
+            .as_deref()
+            .unwrap_or("")
+            .contains("niri not found on PATH"),
+        "{niri:?}"
+    );
+    assert_eq!(read_to_string(&niri_path), original);
+
+    let missing = case("niri-absent-missing-config");
+    let missing_config = config_in(&missing, SIMPLE);
+    let report =
+        theming::apply_in_with(&missing, &missing_config, true, &|_| false).expect("apply");
+    assert_eq!(
+        result(&report, ThemingTarget::Niri).outcome,
+        ApplyOutcome::Skipped
+    );
+    assert!(!missing.join(".config/niri/config.kdl").exists());
 }
 
 #[test]

@@ -118,7 +118,9 @@ untouched. The external `niri validate -c` check remains the Niri component
 validator; theming applies only normalized custom colors. The GUI Niri editor
 and CLI Niri commands display an informational notice that manual Niri color
 edits can be overwritten when `theming apply` / Theming Apply runs; the
-Theming status/report rows also carry the overwrite hint.
+Theming status/report rows also carry the overwrite hint. The Niri target is
+available and written only when the `niri` executable is present on `PATH`;
+otherwise it is reported unavailable/skipped.
 
 KDL rendering escapes U+2028/U+2029 and Unicode bidi/format controls
 (`\u{...}`) and applies reparse rendered output; raw unsafe separators in

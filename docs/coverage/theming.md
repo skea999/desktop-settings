@@ -82,7 +82,7 @@ validated `HOME`.
 | Electron | `--gtk-version=4` appended once to `${XDG_CONFIG_HOME:-~/.config}/electron-flags.conf`, including Flatpak Logseq `~/.var/app/com.logseq.Logseq/config/electron-flags.conf` | flags file, Logseq dir, or binary present |
 | Galculator | five `display_*_color` keys merged into `[general]` of `${XDG_CONFIG_HOME:-~/.config}/galculator/galculator.conf`, other keys preserved | binary or config present |
 | COSMIC | direct RON writer under `${XDG_CONFIG_HOME:-~/.config}/cosmic/com.system76.CosmicTheme.{Dark,Light}/v2/<field>` and `com.system76.CosmicTheme.Mode/v1/{is_dark,auto_switch}`; hand-written libcosmic RON schema with `ColorRepr` `#rrggbbaa` values, no git dependencies, symlink-escape rejection; does not write the pre-existing `com.system76.CosmicComp/v1/decoration_preference` input | always |
-| Niri | lossless KDL color merge in `${XDG_CONFIG_HOME:-~/.config}/niri/config.kdl` using the Niri model: root `layout` background/border/focus-ring/tab-indicator/insert-hint/shadow colors, `overview` backdrop and workspace-shadow color, `recent-windows` highlight active/urgent colors, and cursor theme/size when the snapshot carries a cursor; preserves comments, includes, unknown nodes, gradients (skipping the corresponding color slot), and per-output overrides; manual Niri color edits are overwritten by theming apply | always |
+| Niri | lossless KDL color merge in `${XDG_CONFIG_HOME:-~/.config}/niri/config.kdl` using the Niri model: root `layout` background/border/focus-ring/tab-indicator/insert-hint/shadow colors, `overview` backdrop and workspace-shadow color, `recent-windows` highlight active/urgent colors, and cursor theme/size when the snapshot carries a cursor; preserves comments, includes, unknown nodes, gradients (skipping the corresponding color slot), and per-output overrides; manual Niri color edits are overwritten by theming apply | `niri` executable on `PATH` |
 | LibreOffice | marker-owned XML block in `${XDG_CONFIG_HOME:-~/.config}/libreoffice/4/user/registrymodifications.xcu` and Flatpak `~/.var/app/org.libreoffice.LibreOffice/.config/libreoffice/4/user/registrymodifications.xcu` defining/selecting `desktop-settings-ashell` ColorScheme (real LO XCU items/colors, decimal RGB), preserving foreign XML/comments; skips when no profile dir exists | native or Flatpak LibreOffice profile dir |
 
 ## Implementation notes
@@ -91,7 +91,8 @@ validated `HOME`.
   decides whether a row is offered. GUI and CLI use the typed core API (see
   below). System/toolkit ecosystem targets (GTK2/3/4, Qt5/6, KDE/Konsole,
   Flatpak, COSMIC, environment.d, Portal) are always available and generated
-  even when no consuming application is installed; single-application targets
+  even when no consuming application is installed; Niri is generated only when
+  the `niri` executable is present on `PATH`; single-application targets
   (Firefox/Thunderbird, VSCodium/Code, Alacritty, Kitty, Ghostty, Foot,
   Wezterm, Cava, Electron/Logseq, Galculator, LibreOffice, and the optional OBS
   Studio part of Qt6) remain presence-gated.

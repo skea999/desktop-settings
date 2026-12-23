@@ -18,10 +18,10 @@ and reads GTK4 `gtk-4.0/settings.ini` + `gtk-4.0/gtk.css` as its only app
 appearance source, refreshing on startup, theming apply/reload, and window
 focus. COSMIC/KDE remain theming writer destinations only. Theming always
 generates defaults for microsystem targets (GTK2/3/4, Qt5/6, KDE/Konsole,
-Flatpak, COSMIC, Niri, environment.d, Portal) even without apps; single-app
-targets stay presence-gated. Niri colors are written losslessly via the Niri
-model and GUI/CLI warn that manual Niri color edits can be overwritten by
-theming apply. Review rounds 3-4 hardening fixed
+Flatpak, COSMIC, environment.d, Portal) even without apps; Niri requires the
+niri executable on PATH; single-app targets stay presence-gated. Niri colors
+are written losslessly via the Niri model and GUI/CLI warn that manual Niri
+color edits can be overwritten by theming apply. Review rounds 3-4 hardening fixed
 concurrency, parser-budget, dependency-cache, discovery, YAML-edit, security
 mode, validator/RUNE/Niri parity, CLI parity/docs, CI artifact isolation, and
 code/test findings; `/etc/desktop-settings/config.yaml` is now readable

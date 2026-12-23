@@ -404,6 +404,7 @@ fn unavailable_target_statuses(error: &ThemingError) -> Vec<TargetStatus> {
 
 /// Test seam for [`status_in`]: `exists` decides system tool/file probes.
 ///
+/// Niri presence uses `exists("niri")`; all other probes are absolute paths.
 /// Deterministic: roots are always `home/.config` and `home/.local/share`;
 /// process environment is only read by [`ThemeRoots::from_env`] wrappers.
 #[doc(hidden)]
@@ -498,10 +499,14 @@ pub fn target_statuses_with_roots(
             ThemingTarget::Cosmic,
             "~/.config/cosmic (RON themes + mode)",
         ),
-        TargetStatus::available(
-            ThemingTarget::Niri,
-            "~/.config/niri/config.kdl (Niri color edits are overwritten by theming apply)",
-        ),
+        if exists("niri") {
+            TargetStatus::available(
+                ThemingTarget::Niri,
+                "~/.config/niri/config.kdl (Niri color edits are overwritten by theming apply)",
+            )
+        } else {
+            TargetStatus::unavailable(ThemingTarget::Niri, "niri not found on PATH")
+        },
         TargetStatus::available(ThemingTarget::Environment, "~/.config/environment.d"),
         TargetStatus::available(ThemingTarget::Portal, "settings portal reads GTK/Qt config"),
         if firefox {
@@ -928,6 +933,14 @@ fn baseline_show_minimize(roots: &ThemeRoots) -> bool {
         .contains(iced_headerbar::WindowButton::Minimize)
 }
 
-fn system_exists(path: &str) -> bool {
+/// Real filesystem/PATH probe used by the public theming wrappers.
+///
+/// Niri presence uses `"niri"` and resolves the executable through `PATH`.
+#[doc(hidden)]
+pub fn system_exists(path: &str) -> bool {
+    if path == "niri" {
+        return env::var_os("PATH")
+            .is_some_and(|paths| crate::detect::find_executable("niri", &paths).is_some());
+    }
     Path::new(path).exists()
 }
