@@ -1,12 +1,14 @@
 # Handoff
 
 **Active state:** `state/session-state.json`
-**Release:** `v0.67.2` (final release commit; post-release hardening on `main`)
+**Release:** `v0.68.0` (final release commit)
 **Changelog:** `CHANGELOG.md`
 
 ## Current position
 
-`v0.67.2` is the release tag for the work below. Post-release review rounds 5 and 6 are
+`v0.68.0` is the release tag for the work below. It adds Raffi and Veila
+theming targets with overwrite notices and Ashell font propagation across
+font-capable targets. Post-release review rounds 5 and 6 are
 committed and pushed: full container gate (`make check`) passes with zero
 clippy/typos/duplicates findings and passing release binary/package smoke.
 A complete `dsctl` documentation package lives under `docs/cli/` (overview,

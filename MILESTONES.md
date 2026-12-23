@@ -1,3 +1,12 @@
+## 2026-12-23 — v0.68.0 — Raffi and Veila theming, Ashell font propagation
+
+- Added Raffi and Veila theming destinations with overwrite notices in the GUI
+  editors and CLI commands; total targets now 24.
+- Propagated Ashell `font_name`, `font_weight`, and `scale_factor` fonts to
+  every font-capable target (GTK2/3/4, Qt5/6, KDE/Konsole, COSMIC,
+  Firefox/Thunderbird, VSCodium/Code, terminals, Galculator, LibreOffice,
+  Raffi, Veila); absent `font_name` preserves existing target fonts.
+
 ## 2026-12-23 — v0.67.2 — Nix sandbox test portability
 
 - Removed host-PATH `niri` assumption from GUI theming confirmation test so

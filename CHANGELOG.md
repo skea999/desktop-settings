@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file (Keep a Changelo
 
 ## [Unreleased]
 
+## [0.68.0] — 2026-12-23
+
 ### Added
 
 - Font propagation from Ashell `[appearance]` (`font_name`, `font_weight`,

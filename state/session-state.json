@@ -1,10 +1,10 @@
 {
   "goal": "desktop-settings: a daemon-free Rust/iced GUI that edits ashell, Niri, Veila, Stasis, and FeralOS desktop configuration with lossless writes, blocking validation, and explicit Apply.",
-  "status": "release-0.67.2",
+  "status": "release-0.68.0",
   "repository": "https://github.com/skea999/desktop-settings",
   "active_goals": [
+    "Release v0.68.0 includes Raffi and Veila theming targets with overwrite notices and Ashell font family/weight/scale propagation to every font-capable theming target (absent font_name preserves existing target fonts); full container gate verified.",
     "Release v0.67.2 includes dsctl man page + GUI/CLI/man parity, Niri theming with overwrite notice, always-generated toolkit defaults, Flatpak symlink discovery fix (issue #2), Nix flake outputHashes, and Nix sandbox test portability.",
-    "Post-v0.67.2 on main: Raffi and Veila theming targets with overwrite notices, and Ashell font family/weight/scale propagation to every font-capable theming target (absent font_name preserves existing target fonts); all verified by the full container gate.",
     "Phases 1-12 complete; Phase 9 upstream follow-up backlogged.",
     "v0.67.0: YAML system feature configuration + Settings page, LibreOffice theming, full third-party license texts.",
     "All planned FeralOS alignment work complete."

@@ -97,7 +97,7 @@
       };
       desktop-settings = pkgs.rustPlatform.buildRustPackage {
         pname = "desktop-settings";
-        version = "0.67.2";
+        version = "0.68.0";
         inherit src;
 
         cargoLock = {
