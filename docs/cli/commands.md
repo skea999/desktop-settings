@@ -192,7 +192,8 @@ Path/value behavior by component:
   `addons.<name>.enabled` (for example `addons.clipboard.enabled`; the
   `web_searches` addon is a list edited with `dsctl item raffi web-search`
   instead) and `general.theme_colors.<key>` paths. YAML syntax is validated
-  before write.
+  before write. Raffi theme fields are managed by uniform theming; manual theme
+  edits can be overwritten by `dsctl theming apply`.
 
 Examples:
 
@@ -553,10 +554,10 @@ for its own appearance. `theming apply` never generates or modifies
   Missing/invalid palette, config, or roots exits `2`.
 - `--json` emits `{"results":[{"target":"gtk3","outcome":"written|skipped|failed","detail":"..."}]}`.
 
-Targets (22): `gtk3`, `gtk4`, `gtk2`, `qt5`, `qt6`, `kde`, `flatpak`,
+Targets (23): `gtk3`, `gtk4`, `gtk2`, `qt5`, `qt6`, `kde`, `flatpak`,
 `cosmic`, `niri`, `environment`, `portal`, `firefox`, `vscodium`, `alacritty`,
 `kitty`, `ghostty`, `foot`, `wezterm`, `cava`, `electron`, `galculator`,
-`libreoffice`.
+`libreoffice`, `raffi`.
 See [theming coverage](../coverage/theming.md) for paths and behavior.
 
 ## awww

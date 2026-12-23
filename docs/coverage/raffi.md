@@ -46,4 +46,13 @@ to block mappings with comments intact when children are inserted; non-empty
 flow mappings are rejected clearly at parse and edit instead of producing
 invalid YAML. Comments and unknown keys outside rewritten blocks are
 preserved. CRLF files keep CRLF and mixed/bare-CR files are rejected on edit.
+Theming: the `raffi` target merges the Ashell palette into
+`general.theme`, `general.theme_colors`, and `general.preview.colors` through
+the lossless Raffi model applier when Raffi is present (`raffi` on `PATH` or
+`~/.config/raffi` exists); comments, addons, unknown keys, lists, and unrelated
+general settings are preserved. The GUI Raffi editor and CLI Raffi commands
+display an informational notice that manual Raffi theme edits can be
+overwritten when `theming apply` / Theming Apply runs; the theming target detail
+also carries the overwrite hint.
+
 Launchers remain deferred.

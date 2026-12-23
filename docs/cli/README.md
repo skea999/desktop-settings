@@ -242,7 +242,9 @@ default mimeapps path resolution for `apps show/set/reset`.
   generated even without consuming apps (Niri requires `niri` on `PATH`);
   single-application targets remain presence-gated. Niri commands print a
   notice that manual Niri color edits can be overwritten by
-  `dsctl theming apply`; the Niri GUI editor shows the same notice.
+  `dsctl theming apply`; the Niri GUI editor shows the same notice. Raffi
+  commands and the Raffi GUI theme section show an equivalent notice for Raffi
+  theme fields.
 - `awww-session --json` emits `{"image":"...","marker":"..."}`.
 
 ## Components and validators

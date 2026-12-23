@@ -132,7 +132,10 @@ fn prepare_full_home(name: &str) -> (PathBuf, PathBuf) {
 }
 
 fn system_probe(path: &str) -> bool {
-    matches!(path, "/usr/bin/flatpak" | "/usr/bin/qt6ct" | "niri")
+    matches!(
+        path,
+        "/usr/bin/flatpak" | "/usr/bin/qt6ct" | "niri" | "raffi"
+    )
 }
 
 #[test]
@@ -369,6 +372,7 @@ fn system_targets_apply_without_apps_while_app_targets_stay_presence_gated() {
         "electron",
         "galculator",
         "libreoffice",
+        "raffi",
     ] {
         let row = status
             .targets
@@ -413,6 +417,7 @@ fn system_targets_apply_without_apps_while_app_targets_stay_presence_gated() {
         ThemingTarget::Electron,
         ThemingTarget::Galculator,
         ThemingTarget::Libreoffice,
+        ThemingTarget::Raffi,
     ] {
         assert_eq!(
             result(&report, app_target).outcome,
@@ -450,6 +455,7 @@ fn system_targets_apply_without_apps_while_app_targets_stay_presence_gated() {
         ".config/galculator",
         ".config/libreoffice",
         ".config/obs-studio",
+        ".config/raffi",
         ".mozilla",
     ] {
         assert!(
@@ -606,6 +612,110 @@ fn niri_target_is_skipped_when_niri_is_not_present() {
 }
 
 #[test]
+fn raffi_theme_writer_merges_palette_preserves_yaml_and_is_idempotent() {
+    let home = case("raffi-theme");
+    let config = config_in(&home, SIMPLE);
+    let raffi_path = home.join(".config/raffi/raffi.yaml");
+    let original = r##"# keep comment
+general:
+    font_size: 16
+    theme: light
+    theme_colors:
+        bg_base: "#000000"
+    preview:
+        font_size: 12
+addons:
+    color:
+        enabled: true
+"##;
+    write(&raffi_path, original);
+
+    // Existing raffi config is presence even without a PATH probe.
+    let status = theming::status_in_with(&home, &config, &|_| false);
+    let raffi = status
+        .targets
+        .iter()
+        .find(|row| row.target == ThemingTarget::Raffi)
+        .expect("raffi status row");
+    assert!(raffi.available);
+    assert!(
+        raffi
+            .detail
+            .as_deref()
+            .unwrap_or("")
+            .contains(".config/raffi/raffi.yaml")
+    );
+
+    let report = theming::apply_in_with(&home, &config, true, &|_| false).expect("apply");
+    assert_eq!(
+        result(&report, ThemingTarget::Raffi).outcome,
+        ApplyOutcome::Written
+    );
+    let text = read_to_string(&raffi_path);
+    for needle in [
+        "# keep comment",
+        "font_size: 16",
+        "font_size: 12",
+        "theme: dark",
+        "bg_base: \"#050607\"",
+        "bg_input: \"#131415\"",
+        "accent: \"#112233\"",
+        "accent_hover:",
+        "text_main: \"#f0f0f0\"",
+        "text_muted: \"#868787\"",
+        "selection_bg: \"#112233\"",
+        "border: \"#4c4c4d\"",
+        "bg_block: \"#131415\"",
+        "enabled: true",
+    ] {
+        assert!(text.contains(needle), "missing {needle}:\n{text}");
+    }
+    let first = collect_files(&home);
+    theming::apply_in_with(&home, &config, true, &|_| false).expect("re-apply");
+    assert_eq!(
+        collect_files(&home),
+        first,
+        "second raffi apply changed files"
+    );
+
+    let absent = case("raffi-absent");
+    let absent_config = config_in(&absent, SIMPLE);
+    let status = theming::status_in_with(&absent, &absent_config, &|_| false);
+    let raffi = status
+        .targets
+        .iter()
+        .find(|row| row.target == ThemingTarget::Raffi)
+        .expect("raffi status row");
+    assert!(!raffi.available);
+    assert!(
+        raffi
+            .detail
+            .as_deref()
+            .unwrap_or("")
+            .contains("Raffi not detected"),
+        "{raffi:?}"
+    );
+    let report = theming::apply_in_with(&absent, &absent_config, true, &|_| false).expect("apply");
+    assert_eq!(
+        result(&report, ThemingTarget::Raffi).outcome,
+        ApplyOutcome::Skipped
+    );
+    assert!(!absent.join(".config/raffi/raffi.yaml").exists());
+
+    let path_present = case("raffi-path-present");
+    let path_config = config_in(&path_present, SIMPLE);
+    let report = theming::apply_in_with(&path_present, &path_config, true, &|path| path == "raffi")
+        .expect("apply with raffi on PATH");
+    assert_eq!(
+        result(&report, ThemingTarget::Raffi).outcome,
+        ApplyOutcome::Written
+    );
+    let created = read_to_string(&path_present.join(".config/raffi/raffi.yaml"));
+    assert!(created.contains("theme: dark"), "{created}");
+    assert!(created.contains("bg_base: \"#050607\""), "{created}");
+}
+
+#[test]
 fn minimize_state_reads_back_from_settings_ini() {
     let home = case("minimize-read");
     let config = home.join(".config/ashell/config.toml");
@@ -645,7 +755,7 @@ fn apply_writes_all_available_targets_idempotently() {
         .filter(|item| item.outcome == ApplyOutcome::Written)
         .map(|item| item.target.as_str())
         .collect();
-    assert_eq!(written.len(), 21, "{report:?}");
+    assert_eq!(written.len(), 22, "{report:?}");
     for target in [
         ThemingTarget::Gtk3,
         ThemingTarget::Gtk4,
@@ -668,6 +778,7 @@ fn apply_writes_all_available_targets_idempotently() {
         ThemingTarget::Electron,
         ThemingTarget::Galculator,
         ThemingTarget::Libreoffice,
+        ThemingTarget::Raffi,
     ] {
         assert_eq!(
             result(&report, target).outcome,
@@ -1158,7 +1269,7 @@ fn typed_snapshot_serializes_with_stable_shapes() {
             format!("\"{}\"", target.as_str())
         );
     }
-    assert_eq!(seen.len(), 22);
+    assert_eq!(seen.len(), 23);
 }
 
 const COSMIC_FIELDS: [&str; 39] = [

@@ -4,6 +4,16 @@ All notable changes to this project are documented in this file (Keep a Changelo
 
 ## [Unreleased]
 
+### Added
+
+- Raffi theming destination (`raffi` target): lossless YAML merge in
+  `~/.config/raffi/raffi.yaml` setting `general.theme`, `general.theme_colors`,
+  and `general.preview.colors` from the Ashell palette, preserving comments,
+  addons, unknown keys, lists, and unrelated general settings; presence-gated
+  on `raffi` in `PATH` or `~/.config/raffi` existing. GUI Raffi theme section
+  and CLI Niri/Raffi commands display an informational notice that manual theme
+  edits can be overwritten by theming apply.
+
 ## [0.67.2] — 2026-12-23
 
 ### Fixed

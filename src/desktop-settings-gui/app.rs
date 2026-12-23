@@ -14196,7 +14196,10 @@ impl App {
                     .on_toggle(move |value| Message::RaffiBool(field, value)),
             );
         }
-        items = items.push(text(self.tr("raffi-theme-colors", &[])).size(20));
+        {
+            items = items.push(text(self.tr("raffi-theming-overwrite-notice", &[])));
+            items = items.push(text(self.tr("raffi-theme-colors", &[])).size(20));
+        }
         for (index, key) in THEME_COLOR_KEYS.iter().enumerate() {
             let value = general
                 .theme_colors
@@ -22338,6 +22341,7 @@ fn theming_target_key(target: ThemingTarget) -> &'static str {
         ThemingTarget::Electron => "theming-target-electron",
         ThemingTarget::Galculator => "theming-target-galculator",
         ThemingTarget::Libreoffice => "theming-target-libreoffice",
+        ThemingTarget::Raffi => "theming-target-raffi",
     }
 }
 

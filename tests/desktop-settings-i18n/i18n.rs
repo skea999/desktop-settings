@@ -331,6 +331,8 @@ fn theming_keys_exist_in_both_locales() {
         "cava",
         "electron",
         "galculator",
+        "libreoffice",
+        "raffi",
     ];
     let keys = vec![
         "nav-theming",
@@ -371,6 +373,7 @@ fn theming_keys_exist_in_both_locales() {
         "theming-targets",
         "theming-target-available",
         "theming-target-unavailable",
+        "raffi-theming-overwrite-notice",
         "theming-report",
         "theming-report-written",
         "theming-report-skipped",

@@ -255,6 +255,19 @@ fn show_niri_prints_json_values() {
 }
 
 #[test]
+fn show_raffi_reports_theming_overwrite_notice() {
+    let config = temp_config("show-raffi-notice", b"general:\n  theme: dark\n");
+    let output = run(&["show", "raffi", "--config", config.to_str().unwrap()]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(stdout(&output).contains("\"theme\": \"dark\""));
+    assert!(
+        stderr(&output).contains("Raffi theme fields are managed by uniform theming"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[test]
 fn validate_ashell_exits_zero_for_a_valid_config() {
     let config = fixture("ashell-validate/fixtures/ashell-full.toml");
     let output = run(&["validate", "ashell", "--config", config.to_str().unwrap()]);
@@ -8875,6 +8888,7 @@ fn theming_bare_home_generates_system_targets_and_skips_apps() {
     ] {
         assert_eq!(outcome(target), "written", "{target}");
     }
+    assert_eq!(outcome("raffi"), "written");
     assert_eq!(outcome("portal"), "skipped");
     for target in [
         "firefox",
@@ -8894,6 +8908,7 @@ fn theming_bare_home_generates_system_targets_and_skips_apps() {
         ".config/konsolerc",
         ".config/environment.d/95-desktop-settings-theme.conf",
         ".config/niri/config.kdl",
+        ".config/raffi/raffi.yaml",
         ".local/share/flatpak/overrides/global",
     ] {
         assert!(home.join(rel).is_file(), "missing generated default {rel}");
@@ -9011,7 +9026,7 @@ fn theming_status_json_reports_availability_targets_and_toggle() {
     assert_eq!(value["source"], "ashell");
     assert_eq!(value["show_minimize"], true);
     let targets = value["targets"].as_array().expect("targets array");
-    assert_eq!(targets.len(), 22);
+    assert_eq!(targets.len(), 23);
     let gtk3 = targets
         .iter()
         .find(|target| target["target"] == "gtk3")
@@ -9038,6 +9053,18 @@ fn theming_status_json_reports_availability_targets_and_toggle() {
             .unwrap_or("")
             .contains("overwritten by theming apply"),
         "{niri}"
+    );
+    let raffi = targets
+        .iter()
+        .find(|target| target["target"] == "raffi")
+        .expect("raffi target");
+    assert_eq!(raffi["available"], true);
+    assert!(
+        raffi["detail"]
+            .as_str()
+            .unwrap_or("")
+            .contains("overwritten by theming apply"),
+        "{raffi}"
     );
 
     let default_output = run_theming(&["theming", "status", "--json"], &home);
@@ -9115,7 +9142,7 @@ fn theming_apply_writes_targets_under_home_and_reports_results() {
     assert!(output.status.success(), "{}", stderr(&output));
     let value = json_output(&output);
     let results = value["results"].as_array().expect("results array");
-    assert_eq!(results.len(), 22);
+    assert_eq!(results.len(), 23);
     let outcome = |name: &str| {
         results
             .iter()
@@ -9137,7 +9164,7 @@ fn theming_apply_writes_targets_under_home_and_reports_results() {
         .iter()
         .filter(|result| result["outcome"] == "written")
         .count();
-    assert_eq!(written, 20, "{value}");
+    assert_eq!(written, 21, "{value}");
 
     for file in [
         ".config/gtk-3.0/settings.ini",
@@ -9152,6 +9179,7 @@ fn theming_apply_writes_targets_under_home_and_reports_results() {
         ".config/VSCodium/User/settings.json",
         ".config/cosmic/com.system76.CosmicTheme.Dark/v2/background",
         ".config/cosmic/com.system76.CosmicTheme.Mode/v1/is_dark",
+        ".config/raffi/raffi.yaml",
         ".config/wezterm/wezterm.lua",
     ] {
         assert!(home.join(file).is_file(), "missing {file}");
@@ -9171,6 +9199,10 @@ fn theming_apply_writes_targets_under_home_and_reports_results() {
     assert!(text.contains("wezterm: written"), "{text}");
     assert!(
         text.contains("Niri color fields are managed by uniform theming"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Raffi theme fields are managed by uniform theming"),
         "{text}"
     );
 }

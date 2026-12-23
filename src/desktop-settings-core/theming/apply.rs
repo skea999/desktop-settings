@@ -7,6 +7,7 @@ use super::color::{contrast_on, mix, rgb_decimal, without_alpha};
 use super::cosmic;
 use super::libreoffice;
 use super::niri;
+use super::raffi;
 use super::write::{
     merge_filesystems, merge_ini, mkdir_under_home, read_under_home, write_under_home,
 };
@@ -84,6 +85,7 @@ fn write_target(
         ThemingTarget::Cosmic => cosmic::write(roots, snap),
         ThemingTarget::Niri => niri::write(roots, snap),
         ThemingTarget::Libreoffice => libreoffice::write(roots, snap),
+        ThemingTarget::Raffi => raffi::write(roots, snap),
         ThemingTarget::Environment => environment(roots, snap, qt5_ready, qt6_ready),
         ThemingTarget::Portal => Ok(Applied::Kept(
             "settings portal derives color/font from the GTK/Qt/KDE layers".to_string(),
