@@ -33,7 +33,7 @@ cargo clean --release
 cargo build --release --locked
 
 RELEASE_DIR=$ROOT/artifacts/target/release
-for binary in desktop-settings dsctl ashell-validate veila-validate stasis-validate raffi-validate; do
+for binary in desktop-settings dsctl ashell-validate veila-validate stasis-validate raffi-validate greetd-validate; do
   if [ ! -x "$RELEASE_DIR/$binary" ]; then
     echo "verify: release binary missing: $binary" >&2
     exit 1
@@ -51,7 +51,7 @@ if ! strings "$SELF_CONTAINED/libc.a" | grep -q 'musl/src/musl-1\.2\.6' ||
   echo "verify: rust musl sysroot does not contain system musl 1.2.6" >&2
   exit 1
 fi
-for binary in desktop-settings dsctl ashell-validate veila-validate stasis-validate raffi-validate; do
+for binary in desktop-settings dsctl ashell-validate veila-validate stasis-validate raffi-validate greetd-validate; do
   path="$RELEASE_DIR/$binary"
   "$path" --version
   printf '%s: ' "$binary"

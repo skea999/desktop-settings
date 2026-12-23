@@ -107,7 +107,7 @@ Reads the config and prints managed values:
 | `stasis` | Always pretty JSON | Same JSON |
 | `raffi` | Always pretty JSON | Same JSON |
 
-- `veila` and `stasis` run their standalone validator first; validator exit `0`
+- greetd, `veila`, and `stasis` run their standalone validator first; validator exit `0`
   proceeds, exit `1` prints the invalid report and exits `1` without printing
   values, and exit `2` or any other non-zero/signal status prints the report
   followed by a runtime error and exits `2`.
@@ -139,9 +139,11 @@ instead of reading the file.
     includes resolved relative to the provided config path).
   - Veila: `veila-validate` subprocess; includes/themes resolved relative to
     config path.
+  - greetd: `greetd-validate` subprocess (extracted upstream config parser,
+    strict VT/text checks, unknown keys become warnings).
   - Stasis: `stasis-validate` subprocess.
   - Raffi: `raffi-validate` subprocess (unknown keys become warnings).
-  - greetd, ReGreet: strict built-in parsers.
+  - ReGreet: strict built-in parser.
 - Prints validator output passthrough. Validator exit `0` is valid (dsctl exit
   `0`), exit `1` is rejection (dsctl exit `1`), and exit `2` or any other
   non-zero/signal status is a runtime/usage/I/O error (dsctl exit `2`, report

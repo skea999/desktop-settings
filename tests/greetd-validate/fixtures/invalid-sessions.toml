@@ -1,0 +1,8 @@
+[terminal]
+vt = 1
+
+[default_session]
+command = ""
+
+[initial_session]
+command = "sway"

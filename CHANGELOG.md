@@ -6,6 +6,14 @@ All notable changes to this project are documented in this file (Keep a Changelo
 
 ### Added
 
+- Standalone `greetd-validate` crate/binary extracted from greetd `0.10.3`
+  (`greetd/src/config/mod.rs` + `inish/src/lib.rs`, GPL-3.0-only): parses
+  upstream greetd config format via extracted `parse_config`/`inish`, with a
+  thin adapter for the `vt` 1..=63 range, required terminal/default_session,
+  session fields, control/format characters, and unknown-key warnings; quoted
+  strings use upstream `enquote` 1.1; mandatory alongside `greetd` for
+  detection, CLI/GUI validation, packaging, and Nix; tests, fixtures,
+  `UPSTREAM.toml`, `NOTICE`, and docs updated.
 - Standalone `raffi-validate` crate/binary extracted from Raffi `v0.27.0`
   (embedded `examples/raffi-schema.json`, Apache-2.0, local schema validator
   without `jsonschema`): validates types, enums, required fields, bounds,

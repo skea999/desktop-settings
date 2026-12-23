@@ -132,7 +132,7 @@
             $out/share/doc/desktop-settings
           cargo metadata --locked --offline --format-version 1 \
             | node scripts/render-third-party-notices.js "$TMPDIR/THIRD-PARTY-NOTICES.md"
-          for bin in desktop-settings dsctl ashell-validate veila-validate stasis-validate raffi-validate; do
+          for bin in desktop-settings dsctl ashell-validate veila-validate stasis-validate raffi-validate greetd-validate; do
             path=$(find target -type f -path "*/release/$bin" | head -1)
             if [ -z "$path" ]; then
               echo "missing release binary: $bin" >&2
@@ -168,6 +168,7 @@
           "$out/bin/veila-validate" --version
           "$out/bin/stasis-validate" --version
           "$out/bin/raffi-validate" --version
+          "$out/bin/greetd-validate" --version
           runHook postInstallCheck
         '';
 

@@ -1,0 +1,5 @@
+[terminal]
+vt = 64
+
+[default_session]
+command = "agreety"

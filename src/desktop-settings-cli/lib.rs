@@ -19,8 +19,8 @@ use desktop_settings_core::subprocess::{self, Limits};
 use desktop_settings_core::system_config::{self, Feature, SYSTEM_CONFIG_PATH};
 use desktop_settings_core::theming::{self, ApplyOutcome, ThemeApplyReport, ThemingStatus};
 use desktop_settings_core::validate::{
-    self, ASHELL_SCHEMA_VERSION, NIRI_TARGET_VERSION, RAFFI_SCHEMA_VERSION, STASIS_SCHEMA_VERSION,
-    VEILA_SCHEMA_VERSION, ValidationReport,
+    self, ASHELL_SCHEMA_VERSION, GREETD_SCHEMA_VERSION, NIRI_TARGET_VERSION, RAFFI_SCHEMA_VERSION,
+    STASIS_SCHEMA_VERSION, VEILA_SCHEMA_VERSION, ValidationReport,
 };
 use desktop_settings_core::wallpaper;
 use desktop_settings_i18n::{Locale, Translator};
@@ -734,6 +734,10 @@ fn print_detection(detection: &Detection, translator: &Translator) {
     println!("niri: {}", path_or_missing(detection.niri.as_deref()));
     println!("niri available: {}", availability(Component::Niri));
     println!("greetd: {}", path_or_missing(detection.greetd.as_deref()));
+    println!(
+        "greetd-validate: {}",
+        path_or_missing(detection.greetd_validate.as_deref())
+    );
     println!("greetd available: {}", availability(Component::Greetd));
     println!("regreet: {}", path_or_missing(detection.regreet.as_deref()));
     println!("regreet available: {}", availability(Component::Regreet));
@@ -803,6 +807,8 @@ fn require_component_available(
     let message = match target {
         Component::Ashell if detection.ashell.is_none() => "ashell not found on PATH".to_owned(),
         Component::Ashell => "ashell-validate not found on PATH".to_owned(),
+        Component::Greetd if detection.greetd.is_none() => "greetd not found on PATH".to_owned(),
+        Component::Greetd => "greetd-validate not found on PATH".to_owned(),
         Component::Veila if detection.veila.is_none() => "veila not found on PATH".to_owned(),
         Component::Veila => "veila-validate not found on PATH".to_owned(),
         Component::Stasis if detection.stasis.is_none() => "stasis not found on PATH".to_owned(),
@@ -825,6 +831,24 @@ fn print_values(
     let path = config_path(component, config)?;
     let source = read_text(&path)?;
     match component {
+        ComponentArg::Greetd => {
+            let validator = detection
+                .greetd_validate
+                .ok_or_else(|| failure("greetd-validate not found on PATH"))?;
+            let report = validate::validate_greetd_file(&validator, &path)
+                .map_err(|error| failure(error.to_string()))?;
+            match validation_outcome(&report) {
+                ValidationOutcome::Valid => {}
+                ValidationOutcome::Rejected => {
+                    print_report(&report);
+                    return Ok(ExitCode::from(1));
+                }
+                ValidationOutcome::Runtime => {
+                    print_report(&report);
+                    return Err(validator_runtime_error(&report));
+                }
+            }
+        }
         ComponentArg::Veila => {
             let validator = detection
                 .veila_validate
@@ -4759,22 +4783,24 @@ fn validate_bytes(
             }
         }
         ComponentArg::Greetd => {
-            let text = std::str::from_utf8(content)
-                .map_err(|error| format!("greetd config is not UTF-8: {error}"))?;
-            match GreetdConfig::parse(text) {
-                Ok(_) => Ok(ValidationReport {
-                    exit_code: Some(0),
-                    stdout: String::new(),
-                    stderr: String::new(),
-                    truncated: false,
-                }),
-                Err(error) => Ok(ValidationReport {
+            let validator = detection
+                .greetd_validate
+                .as_deref()
+                .ok_or_else(|| "greetd-validate not found on PATH".to_owned())?;
+            let report =
+                validate::validate_greetd(validator, content).map_err(|error| error.to_string())?;
+            if validation_outcome(&report) == ValidationOutcome::Valid
+                && let Ok(text) = std::str::from_utf8(content)
+                && let Err(error) = GreetdConfig::parse(text)
+            {
+                return Ok(ValidationReport {
                     exit_code: Some(1),
                     stdout: String::new(),
                     stderr: error.to_string(),
                     truncated: false,
-                }),
+                });
             }
+            Ok(report)
         }
     }
 }
@@ -5142,6 +5168,7 @@ fn preferences(lang: Option<&str>) -> Result<ExitCode, CliError> {
 fn print_about(settings_path: &Path) {
     println!("dsctl {}", env!("CARGO_PKG_VERSION"));
     println!("ashell schema: {ASHELL_SCHEMA_VERSION}");
+    println!("greetd schema: {GREETD_SCHEMA_VERSION}");
     println!("veila schema: {VEILA_SCHEMA_VERSION}");
     println!("stasis schema: {STASIS_SCHEMA_VERSION}");
     println!("raffi schema: {RAFFI_SCHEMA_VERSION}");
@@ -5157,6 +5184,7 @@ fn print_about(settings_path: &Path) {
     }
     for (label, path) in [
         ("ashell-validate", detection.ashell_validate.as_deref()),
+        ("greetd-validate", detection.greetd_validate.as_deref()),
         ("veila-validate", detection.veila_validate.as_deref()),
         ("stasis-validate", detection.stasis_validate.as_deref()),
         ("raffi-validate", detection.raffi_validate.as_deref()),

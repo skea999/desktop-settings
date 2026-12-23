@@ -1,0 +1,45 @@
+[package]
+name = "greetd-validate"
+description = "Standalone greetd configuration validator"
+keywords = [ "greetd", "configuration", "validator" ]
+categories = [ "command-line-utilities" ]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "GPL-3.0-only"
+authors.workspace = true
+repository.workspace = true
+
+[lib]
+name = "greetd_validate"
+path = "lib.rs"
+
+[[bin]]
+name = "greetd-validate"
+path = "main.rs"
+
+[[test]]
+name = "parser"
+path = "../../tests/greetd-validate/parser.rs"
+
+[[test]]
+name = "fixtures"
+path = "../../tests/greetd-validate/fixtures.rs"
+
+[[test]]
+name = "cli"
+path = "../../tests/greetd-validate/cli.rs"
+
+[[test]]
+name = "upstream"
+path = "../../tests/greetd-validate/upstream.rs"
+
+[dependencies]
+enquote.workspace = true
+libc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

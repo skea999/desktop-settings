@@ -342,6 +342,7 @@ The release also ships the validators used by `dsctl`:
 
 ```bash
 ashell-validate path/to/config.toml [--json]
+greetd-validate path/to/config.toml [--json]
 veila-validate path/to/config.toml [--json]
 stasis-validate path/to/stasis.rune [--json]
 raffi-validate path/to/raffi.yaml [--json]

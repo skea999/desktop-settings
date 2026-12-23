@@ -219,6 +219,8 @@ fn detect_reports_available_binaries() {
     assert!(text.contains("veila available: available"));
     assert!(text.contains("stasis-validate:"));
     assert!(text.contains("stasis available: available"));
+    assert!(text.contains("greetd-validate:"));
+    assert!(text.contains("greetd available: available"));
     assert!(text.contains("raffi-validate:"));
     assert!(text.contains("raffi available: available"));
 }
@@ -507,6 +509,7 @@ fn about_reports_schema_and_target() {
     assert!(output.status.success());
     let text = stdout(&output);
     assert!(text.contains("ashell schema: 0.12.1"));
+    assert!(text.contains("greetd schema: 0.10.3"));
     assert!(text.contains("veila schema: 0.6.0"));
     assert!(text.contains("stasis schema: 1.6.3"));
     assert!(text.contains("raffi schema: 0.27.0"));
@@ -10210,6 +10213,92 @@ fn mutating_and_validation_commands_fail_closed_without_component_or_validator()
 
 #[cfg(unix)]
 #[test]
+fn greetd_requires_validator_in_addition_to_binary() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("cli-greetd-validator-gate")
+        .join(std::process::id().to_string());
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).expect("create greetd gate root");
+    let home = root.join("home");
+    fs::create_dir_all(&home).expect("create home");
+    let make_bin = |name: &str, files: &[&str]| -> PathBuf {
+        let directory = root.join(name);
+        fs::create_dir_all(&directory).expect("create partial bin");
+        for file in files {
+            let destination = directory.join(file);
+            fs::copy(fake_bin().join(file), &destination).expect("copy fake binary");
+            fs::set_permissions(&destination, fs::Permissions::from_mode(0o755))
+                .expect("chmod fake binary");
+        }
+        directory
+    };
+    let run_path = |args: &[&str], path: &Path| -> Output {
+        dsctl_command()
+            .args(args)
+            .env("PATH", path)
+            .env("HOME", &home)
+            .env("XDG_CONFIG_HOME", home.join(".config"))
+            .env("LC_MESSAGES", "en-US")
+            .env("LANG", "en-US")
+            .output()
+            .expect("run dsctl with partial greetd PATH")
+    };
+    let greetd = fixture("greetd-validate/fixtures/valid-minimal.toml");
+    let greetd_arg = greetd.to_str().expect("utf8");
+    let before = fs::read(&greetd).expect("read greetd");
+
+    let only_greetd = make_bin("only-greetd", &["greetd"]);
+    for args in [
+        vec!["show", "greetd", "--config", greetd_arg],
+        vec!["validate", "greetd", "--config", greetd_arg],
+        vec![
+            "set",
+            "greetd",
+            "--path",
+            "terminal.vt",
+            "--value",
+            "2",
+            "--config",
+            greetd_arg,
+        ],
+        vec![
+            "apply",
+            "greetd",
+            "--data",
+            "{\"default_session\":{\"command\":\"other\"}}",
+            "--config",
+            greetd_arg,
+        ],
+    ] {
+        let output = run_path(&args, &only_greetd);
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert!(
+            stderr(&output).contains("greetd-validate not found on PATH"),
+            "{args:?}: {}",
+            stderr(&output)
+        );
+    }
+    assert_eq!(fs::read(&greetd).expect("read greetd after"), before);
+
+    let only_validator = make_bin("only-greetd-validate", &["greetd-validate"]);
+    for args in [
+        vec!["show", "greetd", "--config", greetd_arg],
+        vec!["validate", "greetd", "--config", greetd_arg],
+    ] {
+        let output = run_path(&args, &only_validator);
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert!(
+            stderr(&output).contains("greetd not found on PATH"),
+            "{args:?}: {}",
+            stderr(&output)
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn raffi_requires_validator_in_addition_to_binary() {
     use std::os::unix::fs::PermissionsExt;
 
@@ -10531,12 +10620,18 @@ fn validate_stasis_uses_the_fake_validator() {
 }
 
 #[test]
-fn validate_veila_stasis_and_raffi_without_validators_exit_two() {
+fn validate_greetd_veila_stasis_and_raffi_without_validators_exit_two() {
+    let greetd = fixture("greetd-validate/fixtures/valid-minimal.toml");
     let veila = fixture("veila-validate/fixtures/valid-minimal.toml");
     let stasis = fixture("stasis-validate/fixtures/valid-minimal.rune");
     let raffi = fixture("raffi-validate/fixtures/valid-minimal.yaml");
     let home = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-home");
-    for (component, path) in [("veila", veila), ("stasis", stasis), ("raffi", raffi)] {
+    for (component, path) in [
+        ("greetd", greetd),
+        ("veila", veila),
+        ("stasis", stasis),
+        ("raffi", raffi),
+    ] {
         let output = dsctl_command()
             .args(["validate", component, "--config", path.to_str().unwrap()])
             .env("PATH", empty_bin())
@@ -10644,6 +10739,51 @@ fn real_stasis_validator_drives_validate_and_apply() {
         fs::read_to_string(&path)
             .expect("read applied stasis")
             .contains("debounce_seconds 10")
+    );
+}
+
+#[test]
+fn real_greetd_validator_drives_validate_and_apply() {
+    let validator = built_validator("greetd-validate");
+    let target = validator.parent().expect("validator directory");
+    let path_env = format!("{}:{}", target.display(), fake_bin().display());
+
+    let valid = fixture("greetd-validate/fixtures/valid-full.toml");
+    let output = run_with_path(
+        &["validate", "greetd", "--config", valid.to_str().unwrap()],
+        &path_env,
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(stdout(&output).contains("\"valid\": true"));
+
+    let invalid = fixture("greetd-validate/fixtures/invalid-vt-keyword.toml");
+    let output = run_with_path(
+        &["validate", "greetd", "--config", invalid.to_str().unwrap()],
+        &path_env,
+    );
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stdout(&output).contains("\"valid\": false"));
+
+    let path = temp_config(
+        "real-greetd-apply",
+        b"[terminal]\nvt = 1\n[default_session]\ncommand = \"agreety\"\n",
+    );
+    let output = run_with_path(
+        &[
+            "apply",
+            "greetd",
+            "--data",
+            "{\"default_session\":{\"command\":\"sway\"}}",
+            "--config",
+            path.to_str().unwrap(),
+        ],
+        &path_env,
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(
+        fs::read_to_string(&path)
+            .expect("read applied greetd")
+            .contains("command = \"sway\"")
     );
 }
 

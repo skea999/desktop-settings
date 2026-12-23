@@ -5,11 +5,13 @@
 **Supersedes:** [ADR 0001](0001-upstream-config-integration.md)
 **Decision owners:** skea999
 
-> **Amendment 2026-12-23:** The workspace now has nine crates and six shipped
+> **Amendment 2026-12-23:** The workspace now has ten crates and seven shipped
 > binaries. `raffi-validate` follows the same standalone validator pattern for
 > Raffi `0.27.0` (embedded upstream Apache-2.0 JSON schema + local schema
-> interpreter; mandatory alongside `raffi`). See `docs/validators.md` and
-> `UPSTREAM.toml`.
+> interpreter; mandatory alongside `raffi`), and `greetd-validate` extracts the
+> greetd `0.10.3` `config`/`inish` parser with strict VT/text adapter checks as
+> a GPL-3.0-only standalone binary mandatory alongside `greetd`. See
+> `docs/validators.md` and `UPSTREAM.toml`.
 >
 > **Amendment 2026-12-17:** The workspace then had eight crates and five shipped
 > binaries. `veila-validate` and `stasis-validate` follow the same standalone
@@ -26,9 +28,9 @@
 > **Historical body note:** The decision text below records the original
 > 2026-12-04 six-crate, three-binary split and the then-current
 > `detect`/`show`/`validate` CLI scope. The amendment above supersedes those
-> counts and the CLI list: the workspace now has nine crates and six shipped
-> binaries (`desktop-settings`, `dsctl`, `ashell-validate`, `veila-validate`,
-> `stasis-validate`, `raffi-validate`), and `dsctl` exposes the full command surface documented
+> counts and the CLI list: the workspace now has ten crates and seven shipped
+> binaries (`desktop-settings`, `dsctl`, `ashell-validate`, `greetd-validate`,
+> `veila-validate`, `stasis-validate`, `raffi-validate`), and `dsctl` exposes the full command surface documented
 > in `docs/PROJECT.md`. Upstream pin checks verify recorded hashes and report
 > latest tags; managed-field review remains manual.
 

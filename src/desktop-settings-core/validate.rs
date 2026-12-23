@@ -25,6 +25,9 @@ pub const ASHELL_SCHEMA_VERSION: &str = "0.12.1";
 /// Pinned Veila schema version (upstream reference `0.6.0`).
 pub const VEILA_SCHEMA_VERSION: &str = "0.6.0";
 
+/// Pinned greetd schema version (upstream tag `0.10.3`).
+pub const GREETD_SCHEMA_VERSION: &str = "0.10.3";
+
 /// Pinned Stasis schema version (FeralOS package pin `1.6.3`).
 pub const STASIS_SCHEMA_VERSION: &str = "1.6.3";
 
@@ -101,6 +104,41 @@ pub fn validate_ashell_with(
 ) -> Result<ValidationReport, ValidationError> {
     let temp = TempConfig::new(content)?;
     validate_ashell_file_with(validator, &temp.path, limits)
+}
+
+/// Validate a greetd config file with `greetd-validate <path> --json`.
+pub fn validate_greetd_file(
+    validator: &Path,
+    config: &Path,
+) -> Result<ValidationReport, ValidationError> {
+    validate_greetd_file_with(validator, config, ValidationLimits::default())
+}
+
+/// Validate a greetd config file with explicit limits.
+pub fn validate_greetd_file_with(
+    validator: &Path,
+    config: &Path,
+    limits: ValidationLimits,
+) -> Result<ValidationReport, ValidationError> {
+    validate_named_file_with(validator, config, &[OsStr::new("--json")], limits)
+}
+
+/// Write `content` to a private temp file and validate it with greetd.
+pub fn validate_greetd(
+    validator: &Path,
+    content: &[u8],
+) -> Result<ValidationReport, ValidationError> {
+    validate_greetd_with(validator, content, ValidationLimits::default())
+}
+
+/// Write `content` to a private temp file and validate it with explicit limits.
+pub fn validate_greetd_with(
+    validator: &Path,
+    content: &[u8],
+    limits: ValidationLimits,
+) -> Result<ValidationReport, ValidationError> {
+    let temp = TempConfig::new(content)?;
+    validate_greetd_file_with(validator, &temp.path, limits)
 }
 
 /// Validate a Veila config file with `veila-validate <path> --json`.

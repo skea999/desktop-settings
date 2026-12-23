@@ -19,7 +19,9 @@ still have explicitly deferred coverage documented in `docs/coverage/`.
   manifest version `0.12.1`).
 - Ursine-parity editor for the managed subset of Niri
   `~/.config/niri/config.kdl`.
-- Editor for the greetd greeter `config.toml` and the ReGreet `regreet.toml`.
+- Editor for the greetd greeter `config.toml`, validated by the standalone
+  `greetd-validate` binary (greetd `0.10.3` schema, mandatory), and the
+  ReGreet `regreet.toml`.
   Root-owned greeter configs are written through a fixed root-owned
   `/usr/libexec/desktop-settings-privileged` helper and a polkit action with a
   fixed target, validation, backup, and atomic replace. Missing or unsafe
@@ -112,8 +114,9 @@ still have explicitly deferred coverage documented in `docs/coverage/`.
   no GTK/C bindings or unsafe code, and the widget crate is reusable. See
   `docs/coverage/theming.md`.
 - Sections are hidden when their required binaries are absent: `ashell` plus
-  `ashell-validate`, `veila` plus `veila-validate`, `stasis` plus
-  `stasis-validate`, `raffi` plus `raffi-validate`, `niri`, `greetd`, `regreet`,
+  `ashell-validate`, `greetd` plus `greetd-validate`, `veila` plus
+  `veila-validate`, `stasis` plus `stasis-validate`, `raffi` plus
+  `raffi-validate`, `niri`, `regreet`,
   or `awww` (FeralOS session, no Niri requirement). Feature flags also hide disabled sections and
   make CLI operations refuse; every `dsctl` component command (`show`,
   `validate`, `set`, `item`, `apply`, `reset`) requires its feature flag plus
@@ -146,8 +149,8 @@ still have explicitly deferred coverage documented in `docs/coverage/`.
 ## Stack
 
 - Rust 2024, MSRV 1.89
-- Cargo workspace: nine crates, six release binaries (`desktop-settings`,
-  `dsctl`, `ashell-validate`, `veila-validate`, `stasis-validate`,
+- Cargo workspace: ten crates, seven release binaries (`desktop-settings`,
+  `dsctl`, `ashell-validate`, `greetd-validate`, `veila-validate`, `stasis-validate`,
   `raffi-validate`)
 - iced 0.14 with wgpu and a tiny-skia fallback
 - External `iced-headerbar` git dependency (`v0.1.2`) for the reusable
@@ -156,8 +159,7 @@ still have explicitly deferred coverage documented in `docs/coverage/`.
 - Alpine 3.24 build container (musl 1.2.6-r7 from edge/main)
 - Nix flake and GitHub release tarball
 - GPL-3.0-or-later (`raffi-validate` embeds Raffi's Apache-2.0 JSON schema;
-  the separate `stasis-validate` binary is GPL-3.0-only; see `NOTICE` and
-  `docs/validators.md`)
+  the separate `stasis-validate` and `greetd-validate` binaries are GPL-3.0-only; see `NOTICE` and `docs/validators.md`)
 
 ## Target environment
 
@@ -204,7 +206,7 @@ nix develop
 ```
 
 The release workflow publishes a binary tarball with `desktop-settings`,
-`dsctl`, `ashell-validate`, `veila-validate`, `stasis-validate`,
+`dsctl`, `ashell-validate`, `greetd-validate`, `veila-validate`, `stasis-validate`,
 `raffi-validate`, the privileged
 helper copy, the polkit policy, `/etc/desktop-settings/config.yaml` (default
 feature YAML), the desktop entry, the icon, README, LICENSE, NOTICE,
@@ -252,6 +254,7 @@ verify the helper and policy:
 sudo install -o root -g root -m 0755 bin/desktop-settings /usr/bin/desktop-settings
 sudo install -o root -g root -m 0755 bin/dsctl /usr/bin/dsctl
 sudo install -o root -g root -m 0755 bin/ashell-validate /usr/bin/ashell-validate
+sudo install -o root -g root -m 0755 bin/greetd-validate /usr/bin/greetd-validate
 sudo install -o root -g root -m 0755 bin/veila-validate /usr/bin/veila-validate
 sudo install -o root -g root -m 0755 bin/stasis-validate /usr/bin/stasis-validate
 sudo install -o root -g root -m 0755 bin/raffi-validate /usr/bin/raffi-validate
@@ -274,8 +277,8 @@ by normal users and writable only by root.
 
 GPL-3.0-or-later. See [LICENSE](LICENSE).
 
-Ashell, Veila, Stasis, and Raffi validator sources retain their upstream
-copyright and license attribution (`stasis-validate` stays GPL-3.0-only;
+Ashell, greetd, Veila, Stasis, and Raffi validator sources retain their upstream
+copyright and license attribution (`stasis-validate` and `greetd-validate` stay GPL-3.0-only;
 `raffi-validate` embeds Raffi's Apache-2.0 schema). Niri uses the
 external `niri validate`. The uniform theming backend in
 `desktop-settings-core` and its palette/theme integration are adapted from

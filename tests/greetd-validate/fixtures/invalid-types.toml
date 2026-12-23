@@ -1,0 +1,8 @@
+[terminal]
+vt = true
+
+[general]
+source_profile = "yes"
+
+[default_session]
+command = 12

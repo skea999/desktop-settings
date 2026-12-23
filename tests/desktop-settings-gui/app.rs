@@ -148,7 +148,39 @@ fn raffi_without_validator_is_hidden() {
 }
 
 #[test]
+fn greetd_without_validator_is_hidden() {
+    let mut app = app_with(Detection {
+        greetd: Some(PathBuf::from("/bin/greetd")),
+        ..Detection::default()
+    });
+
+    let _ = app.update(Message::SelectComponent(Component::Greetd));
+
+    assert_eq!(app.section(), Section::Overview);
+}
+
+#[test]
 fn veila_and_stasis_and_raffi_validation_uses_external_validators() {
+    let (mut greetd, _greetd_path) = greetd_app(
+        "greetd-external-validator",
+        b"[terminal]\nvt = 1\n[default_session]\ncommand = \"agreety\"\n",
+    );
+    greetd.set_draft(
+        Component::Greetd,
+        b"[terminal]\nvt = 1\n# INVALID\n[default_session]\ncommand = \"agreety\"\n".to_vec(),
+    );
+    let _ = greetd.update(Message::ValidateCurrent);
+    let state = greetd.validation().expect("greetd validation state");
+    assert_eq!(state.component, Component::Greetd);
+    assert!(
+        state
+            .result
+            .as_ref()
+            .is_ok_and(|report| report.exit_code == Some(1)),
+        "{:?}",
+        state.result
+    );
+
     let (mut veila, _veila_path) = veila_app("veila-external-validator", b"");
     veila.set_draft(Component::Veila, b"# INVALID\n".to_vec());
     let _ = veila.update(Message::ValidateCurrent);
@@ -671,6 +703,12 @@ fn raffi_validator() -> PathBuf {
         .join("tests/desktop-settings-cli/fixtures/fake-bin/raffi-validate")
 }
 
+fn greetd_validator() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join("tests/desktop-settings-cli/fixtures/fake-bin/greetd-validate")
+}
+
 fn ashell_app(path: PathBuf) -> App {
     let mut args = args();
     args.ashell_config = Some(path);
@@ -747,6 +785,20 @@ fn niri_app(path: PathBuf) -> App {
             ..Detection::default()
         },
     )
+}
+
+fn greetd_app(name: &str, source: &[u8]) -> (App, PathBuf) {
+    let path = temp_config(name, source);
+    let mut args = args();
+    args.greetd_config = Some(path.clone());
+    let detection = Detection {
+        greetd: Some(PathBuf::from("/bin/greetd")),
+        greetd_validate: Some(greetd_validator()),
+        ..Detection::default()
+    };
+    let mut app = App::for_test(args, detection);
+    let _ = app.update(Message::SelectComponent(Component::Greetd));
+    (app, path)
 }
 
 fn raffi_app(name: &str, source: &[u8]) -> (App, PathBuf) {
@@ -1241,6 +1293,7 @@ fn greetd_fields_reach_the_file() {
             ashell_validate: None,
             niri: None,
             greetd: Some(PathBuf::from("/bin/greetd")),
+            greetd_validate: Some(greetd_validator()),
             regreet: None,
             veila: None,
             veila_validate: None,
@@ -6392,6 +6445,7 @@ fn greetd_invalid_semantics_block_apply() {
             },
             Detection {
                 greetd: Some(PathBuf::from("/bin/greetd")),
+                greetd_validate: Some(greetd_validator()),
                 ..Detection::default()
             },
         );
@@ -7145,6 +7199,7 @@ fn toml_form_cache_greetd_reuses_cache_and_retains_invalid_draft() {
     args.greetd_config = Some(path.clone());
     let detection = Detection {
         greetd: Some(PathBuf::from("/bin/greetd")),
+        greetd_validate: Some(greetd_validator()),
         ..Detection::default()
     };
     let mut app = App::for_test(args, detection);
@@ -8959,6 +9014,7 @@ fn greetd_general_and_initial_fields_reach_file_and_block_incomplete() {
         test_args,
         Detection {
             greetd: Some(PathBuf::from("/bin/greetd")),
+            greetd_validate: Some(greetd_validator()),
             ..Detection::default()
         },
     );
@@ -10134,6 +10190,7 @@ fn greetd_raw_error_survives_unrelated_flush_and_blocks_apply_until_fixed() {
         test_args,
         Detection {
             greetd: Some(PathBuf::from("/bin/greetd")),
+            greetd_validate: Some(greetd_validator()),
             ..Detection::default()
         },
     );

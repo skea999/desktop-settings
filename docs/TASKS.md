@@ -54,10 +54,10 @@ mount with only `artifacts/` writable.
 
 ## Phase 2 — Validator, models, and configuration core
 
-Architecture: [ADR 0004](adr/0004-validator-and-model-workspace.md). Nine
-crates, six binaries. Ashell-derived code lives only in `ashell-validate`,
+Architecture: [ADR 0004](adr/0004-validator-and-model-workspace.md). Ten
+crates, seven binaries. Ashell-derived code lives only in `ashell-validate`,
 Veila-derived code only in `veila-validate`, Stasis-derived code only in
-`stasis-validate` (GPL-3.0-only), and Raffi's embedded schema/validator only
+`stasis-validate` and `greetd-validate` (GPL-3.0-only), and Raffi's embedded schema/validator only
 in `raffi-validate` (Apache-2.0 schema).
 
 - [x] **T2.0** Convert to a six-crate Cargo workspace:
@@ -116,7 +116,7 @@ in `raffi-validate` (Apache-2.0 schema).
   forward-compatible `1.7.0` lid/game keys, strict RUNE parser without adding
   `rune-cfg` dependency graph) with CLI `--json`, FeralOS/upstream/lid-grace
   fixtures, attribution, and GPL-3.0-only license handling.
-- [x] **T2.17** Make Veila and Stasis validators mandatory in detection,
+- [x] **T2.17** Make greetd, Veila, and Stasis validators mandatory in detection,
   core subprocess validation, CLI `validate|set|item|apply`, GUI
   Validate/Apply/section visibility, packaging, Nix flake, and tests; document
   extracted vs not-extracted validators in `docs/validators.md`.
@@ -125,8 +125,13 @@ in `raffi-validate` (Apache-2.0 schema).
   make it mandatory for the Raffi component across detection, CLI/GUI
   validation, packaging, and Nix; add fixtures/CLI tests and upstream/schema
   pins.
+- [x] **T2.19** Add standalone `greetd-validate` (greetd `0.10.3` extracted
+  `config`/`inish` parser with strict VT/text adapter checks, unknown-key
+  warnings) and make it mandatory alongside `greetd` in detection, CLI/GUI
+  validation, packaging, Nix, and docs; add upstream parser tests, fixtures,
+  and core/CLI/GUI tests.
 
-**Verification:** `sh scripts/verify.sh` passes with nine crates; validators
+**Verification:** `sh scripts/verify.sh` passes with ten crates; validators
 accept their full/FeralOS/upstream fixtures and reject every invalid fixture;
 lossless round-trips are byte-identical outside touched values; `dsctl detect`,
 `dsctl show`, and `dsctl validate` work headless with mandatory validators.
@@ -262,7 +267,7 @@ desktop entry, icon, README, LICENSE, and sha256.
   validator for older ashell releases.
 - [ ] **T9.3** Keep upstream pin verification current: `scripts/upstream-check.sh`
   verifies ashell and Niri hashes and reports latest tags; review managed fields
-  manually. Veila, Stasis, and Raffi pins in `UPSTREAM.toml` are not fetched by the
+  manually. greetd, Veila, Stasis, and Raffi pins in `UPSTREAM.toml` are not fetched by the
   script and are verified manually.
 
 **Verification:** validation still blocks invalid files; delegation is covered
@@ -586,15 +591,15 @@ Deferred: no new review deferrals; existing open gaps remain listed below.
   authoritative schema pin remains FeralOS `1.6.3` while reference `1.7.0`
   lid/game keys are accepted forward-compatibly. Raffi launchers remain
   explicitly deferred.
-- **Runtime validation for greetd, ReGreet, and Raffi.** Upstream exposes no
-  validation commands. greetd and ReGreet enforce strict local semantic
-  validation (required greetd sections/fields, terminal vt, commands/strings,
-  ReGreet enums/durations/ranges) while preserving unknown keys; Raffi keeps
-  local strict model validation. Veila, Stasis, and Ashell use their extracted
-  standalone validators; Niri uses the external `niri validate -c`. Do not add
-  more runtime validators until upstream provides one or a safe contract exists;
-  see `docs/validators.md`. Reset to defaults stays disabled for every component
-  except Ashell.
+- **Runtime validation for ReGreet.** Upstream exposes no
+  validation commands. Ashell, greetd, Veila, Stasis, and Raffi use their
+  extracted standalone validators (with the strict local model parse retained
+  as defense in depth); ReGreet enforces strict local semantic validation
+  (enums/durations/ranges) while preserving unknown keys; Niri uses the external
+  `niri validate -c`. Missing validator/component availability fails closed
+  across CLI and GUI. Do not add more runtime validators until upstream provides
+  a safe contract; see `docs/validators.md`. Reset to defaults stays disabled
+  for every component except Ashell.
 - **Performance review backlog (remaining).** Draft rendering is
   coalesced/debounced with per-form TOML baseline document caching, and
   validation/apply work runs off the UI thread (completed above). Remaining:

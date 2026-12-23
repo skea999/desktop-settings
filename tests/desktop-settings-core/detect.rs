@@ -62,6 +62,7 @@ fn executable_binaries_are_detected() {
     write_executable(&dir.join("ashell-validate"));
     write_executable(&dir.join("niri"));
     write_executable(&dir.join("greetd"));
+    write_executable(&dir.join("greetd-validate"));
     write_executable(&dir.join("regreet"));
     write_executable(&dir.join("veila"));
     write_executable(&dir.join("veila-validate"));
@@ -90,6 +91,10 @@ fn executable_binaries_are_detected() {
     assert_eq!(
         detection.binary(Component::Greetd),
         Some(dir.join("greetd").as_path())
+    );
+    assert_eq!(
+        detection.validator(Component::Greetd),
+        Some(dir.join("greetd-validate").as_path())
     );
     assert!(detection.is_available(Component::Greetd));
     assert_eq!(
@@ -167,8 +172,9 @@ fn ashell_requires_both_binaries() {
 }
 
 #[test]
-fn veila_stasis_and_raffi_require_their_validators() {
+fn components_require_their_validators() {
     for (component, binary, validator) in [
+        (Component::Greetd, "greetd", "greetd-validate"),
         (Component::Veila, "veila", "veila-validate"),
         (Component::Stasis, "stasis", "stasis-validate"),
         (Component::Raffi, "raffi", "raffi-validate"),
@@ -261,6 +267,10 @@ fn path_resolution_preserves_precedence_and_per_binary_matches() {
     );
     assert_eq!(detection.niri, find_executable("niri", &path));
     assert_eq!(detection.greetd, find_executable("greetd", &path));
+    assert_eq!(
+        detection.greetd_validate,
+        find_executable("greetd-validate", &path)
+    );
     assert_eq!(detection.regreet, find_executable("regreet", &path));
     assert_eq!(detection.veila, find_executable("veila", &path));
     assert_eq!(

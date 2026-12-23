@@ -171,7 +171,7 @@ feature flag.
 | --- | --- | --- |
 | `ashell` | `true` | Ashell commands; requires `ashell` and `ashell-validate` |
 | `niri` | `true` | Niri commands; requires `niri` |
-| `greetd` | `true` | greetd commands; requires `greetd` |
+| `greetd` | `true` | greetd commands; requires `greetd` and `greetd-validate` |
 | `regreet` | `true` | ReGreet commands; requires `regreet` |
 | `veila` | `true` | Veila commands; requires `veila` and `veila-validate` |
 | `stasis` | `true` | Stasis commands; requires `stasis` and `stasis-validate` |
@@ -258,17 +258,16 @@ default mimeapps path resolution for `apps show/set/reset`.
 | --- | --- | --- | --- | --- |
 | `ashell` | Ashell tag `0.12.1` TOML | `ashell-validate` subprocess | `ashell`, `ashell-validate` | [ashell.md](../coverage/ashell.md) |
 | `niri` | Niri `25.11` KDL managed subset | installed `niri validate -c` | `niri` | [niri.md](../coverage/niri.md) |
-| `greetd` | `/etc/greetd/config.toml` | strict built-in parser | `greetd` | [greetd.md](../coverage/greetd.md) |
+| `greetd` | `/etc/greetd/config.toml` | `greetd-validate` subprocess | `greetd`, `greetd-validate` | [greetd.md](../coverage/greetd.md) |
 | `regreet` | `/etc/greetd/regreet.toml` | strict built-in parser | `regreet` | [regreet.md](../coverage/regreet.md) |
 | `veila` | Veila schema `0.6.0` TOML | `veila-validate` subprocess | `veila`, `veila-validate` | [veila.md](../coverage/veila.md) |
 | `stasis` | FeralOS Stasis `1.6.3` RUNE | `stasis-validate` subprocess | `stasis`, `stasis-validate` | [stasis.md](../coverage/stasis.md) |
 | `raffi` | Raffi YAML named subset | `raffi-validate` subprocess | `raffi`, `raffi-validate` | [raffi.md](../coverage/raffi.md) |
 
-Standalone validator CLIs (`ashell-validate`, `veila-validate`,
-`stasis-validate`, `raffi-validate`) accept `<path>` and `--json`, cap each
-error/warning list at
-200 entries plus a truncation marker, and use exit `0` valid, `1` invalid,
-`2` usage/read error. See [validators.md](../validators.md).
+Standalone validator CLIs (`ashell-validate`, `greetd-validate`,
+`veila-validate`, `stasis-validate`, `raffi-validate`) accept `<path>` and
+`--json`, cap each error/warning list at 200 entries plus a truncation marker,
+and use exit `0` valid, `1` invalid, `2` usage/read error. See [validators.md](../validators.md).
 
 ## Related documentation
 

@@ -54,13 +54,14 @@ validation, press Apply. Files remain human-editable TOML, KDL, RUNE, and YAML.
 
 - **DS-001** The app opens one main window titled `Desktop Settings`.
 - **DS-002** On startup, detect `ashell`, `ashell-validate`, `niri`,
-  `greetd`, `regreet`, `veila`, `veila-validate`, `stasis`,
+  `greetd`, `greetd-validate`, `regreet`, `veila`, `veila-validate`, `stasis`,
   `stasis-validate`, `raffi`, `raffi-validate`, and `awww` by looking for
   executable files on `PATH`. The detection can be refreshed manually.
 - **DS-003** The Ashell section is absent unless **both** `ashell` and
-  `ashell-validate` are found. Veila requires `veila` plus `veila-validate`;
-  Stasis requires `stasis` plus `stasis-validate`; Raffi requires `raffi` plus
-  `raffi-validate`. A missing validator hides
+  `ashell-validate` are found. greetd requires `greetd` plus `greetd-validate`;
+  Veila requires `veila` plus `veila-validate`; Stasis requires `stasis` plus
+  `stasis-validate`; Raffi requires `raffi` plus `raffi-validate`. A missing
+  validator hides
   the section exactly like a missing component and fails validation/apply
   closed.
 - **DS-004** If `niri` is not found, the Niri section is absent from the
@@ -70,8 +71,8 @@ validation, press Apply. Files remain human-editable TOML, KDL, RUNE, and YAML.
 - **DS-006** Config-file existence never enables a section. A binary with no
   config file enables the section and offers to create the config.
 - **DS-007** The About window shows the detected binary and validator paths,
-  the pinned ashell, Veila, Stasis, and Raffi schema versions, and the supported Niri
-  range.
+  the pinned ashell, greetd, Veila, Stasis, and Raffi schema versions, and the
+  supported Niri range.
 
 ### 5.2 Ashell editor
 
@@ -401,6 +402,16 @@ predicates, split `scroll-factor` forms, invalid gradient forms) are listed in
   legacy availability is false, the GUI section is hidden, and `dsctl awww`
   refuses with a clear message naming the config path while raw binary detection
   still reports the executable.
+- **DS-097** greetd validation runs the standalone `greetd-validate` binary
+  on a private temporary copy. Its parser is extracted from greetd `0.10.3`
+  (`greetd/src/config/mod.rs` and `inish/src/lib.rs`), with a thin adapter that
+  enforces missing `[terminal]`/`[default_session]`, missing or invalid
+  `terminal.vt` (`"next"`, `"current"`, `"none"`, integer `1..=63`), upstream
+  type errors, empty or control/format-character strings, and incomplete
+  `[initial_session]` blocking Apply; unknown keys are warnings. `dsctl
+  show|validate|set|item|apply` and GUI Validate/Apply use the subprocess
+  validator; missing validators/components fail closed, while the privileged
+  helper keeps its embedded strict parse as root-side defense in depth.
 - **DS-094** Veila validation runs the standalone `veila-validate` binary
   (schema `0.6.0`) on a private temporary copy with the original config
   directory passed as the base for relative includes and user themes. Unknown
@@ -505,7 +516,7 @@ predicates, split `scroll-factor` forms, invalid gradient forms) are listed in
 
 ### 7.1 Shape
 
-Cargo workspace with nine crates and six shipped binaries. Split by
+Cargo workspace with ten crates and seven shipped binaries. Split by
 responsibility: `core` is framework-agnostic, GUI and CLI are thin adapters,
 and the external `iced-headerbar` crate is a reusable header bar/appearance
 library pinned to tag `v0.1.2`. See
@@ -522,6 +533,7 @@ library pinned to tag `v0.1.2`. See
 | `veila-validate` | lib + thin bin `veila-validate` | validator CLI | Veila-derived schema, layering, color/enum/idle validation |
 | `stasis-validate` | lib + thin bin `stasis-validate` | validator CLI | Stasis-derived RUNE schema/parser (GPL-3.0-only crate) |
 | `raffi-validate` | lib + thin bin `raffi-validate` | validator CLI | Raffi `0.27.0` embedded JSON schema + local schema validator (Apache-2.0 schema) |
+| `greetd-validate` | lib + thin bin `greetd-validate` | validator CLI | greetd `0.10.3` extracted config/`inish` parser + adapter (GPL-3.0-only crate) |
 
 Dependency direction (one-way, no cycles):
 
@@ -532,7 +544,7 @@ gui, cli -> i18n
 gui -> iced-headerbar (default `widget` feature)
 core, cli -> iced-headerbar (default features off: pure GTK4 reader, no iced)
 iced-headerbar: external git dependency (`v0.1.2`); optional iced only under the `widget` feature
-ashell-validate, veila-validate, stasis-validate, raffi-validate: standalone, depend on nothing of ours
+ashell-validate, greetd-validate, veila-validate, stasis-validate, raffi-validate: standalone, depend on nothing of ours
 ```
 
 Crate roots live under `src/<crate>/`: each crate holds `Cargo.toml` and its
@@ -616,6 +628,15 @@ src/
 │   ├── color.rs                 # upstream color syntax
 │   ├── io.rs                    # bounded non-blocking file reads
 │   └── report.rs
+├── greetd-validate/             # greetd-derived validator crate (GPL-3.0-only)
+│   ├── Cargo.toml
+│   ├── config.rs                # upstream config/mod.rs parser
+│   ├── error.rs                 # upstream parser error variants
+│   ├── inish.rs                 # upstream inish parser
+│   ├── lib.rs
+│   ├── main.rs                  # <path> [--json]
+│   ├── validator.rs             # adapter: reports, VT bounds, text checks
+│   └── files.rs                 # bounded non-blocking reads
 ├── stasis-validate/             # Stasis-derived validator crate (GPL-3.0-only)
 │   ├── Cargo.toml
 │   ├── lib.rs
@@ -690,6 +711,12 @@ tests/
 │   ├── fixtures.rs         # fixture checks
 │   ├── cli.rs              # exit codes, JSON report, bounds
 │   └── fixtures/           # valid/invalid Raffi YAML
+├── greetd-validate/
+│   ├── parser.rs           # schema/semantic tests (crate: greetd-validate)
+│   ├── upstream.rs         # ported greetd config/inish parser tests
+│   ├── fixtures.rs         # fixture checks
+│   ├── cli.rs              # exit codes, JSON report, bounds
+│   └── fixtures/           # valid/invalid greetd config fixtures
 ├── desktop-settings-core/
 │   ├── applications.rs     # app discovery + mimeapps tests
 │   ├── apply.rs            # apply/conflict tests
@@ -748,9 +775,10 @@ Each crate declares its tests with `[[test]] name = "..." path =
   fixture tests.
 - There is no in-process ashell validation in the GUI.
 
-### 7.3.1 Veila, Stasis, and Raffi integration
+### 7.3.1 greetd, Veila, Stasis, and Raffi integration
 
-- `src/veila-validate` owns the Veila `0.6.0` schema/validation extraction;
+- `src/greetd-validate` owns the greetd `0.10.3` extracted config/`inish`
+  parser and validation adapter (GPL-3.0-only crate); `src/veila-validate` owns the Veila `0.6.0` schema/validation extraction;
   `src/stasis-validate` owns the Stasis `1.6.3`-aligned strict RUNE parser and
   schema (GPL-3.0-only crate); `src/raffi-validate` embeds Raffi's `0.27.0`
   JSON schema (Apache-2.0) with a local schema interpreter. All run as
@@ -798,6 +826,8 @@ Each crate declares its tests with `[[test]] name = "..." path =
   dependency).
 - `raffi-validate`: `libc`, `regex`, `serde`, `serde_json`, `yaml-rust2` (no
   `jsonschema` dependency).
+- `greetd-validate`: `libc`, `serde`, `serde_json`, `toml` (GPL-3.0-only
+  crate; no daemon/inish/PAM dependencies).
 - Shared dependency versions live in `[workspace.dependencies]`; `Cargo.lock`
   pins the exact resolved versions.
 - No dependency may add a daemon, network listener, or background service.
@@ -836,7 +866,7 @@ container. `scripts/verify.sh` is the definitive CI sequence:
 20. `cargo cyclonedx` SBOM (normalized refs/timestamp/serial for determinism)
 21. `scripts/docs-check.sh` (version/status consistency and `markdownlint-cli2`)
 22. release build (`cargo clean --release`, `cargo build --release --locked`) and
-    binary smoke (all six release binaries `--version`, static-pie and musl
+    binary smoke (all seven release binaries `--version`, static-pie and musl
     checks)
 23. `scripts/release-package-smoke.sh <version>` (deterministic tarballs,
     checksums, modes, notices, and source-archive exclusions)
@@ -879,7 +909,7 @@ Additional application tests:
   other edge tools (gitleaks, cargo-geiger, cargo-machete) are unversioned.
   The image copies the system musl `libc.a`/CRT objects into
   rustup's self-contained musl sysroot so the static-pie release binaries link
-  system musl 1.2.6-r7; `scripts/verify.sh` verifies all six release binaries
+  system musl 1.2.6-r7; `scripts/verify.sh` verifies all seven release binaries
   are static-pie and rejects legacy musl 1.2.3 strings in the sysroot.
 - `ci/Containerfile` is the single build, test, static-analysis, and packaging
   image. It installs the Rust toolchain under `/opt/rustup` and `/opt/cargo`
@@ -889,7 +919,7 @@ Additional application tests:
 - Nix flake exposes `packages.<system>.default` and `checks` for
   `x86_64-linux` and `aarch64-linux`.
 - Tagged releases publish a binary tarball containing `desktop-settings`,
-  `dsctl`, `ashell-validate`, `veila-validate`, `stasis-validate`,
+  `dsctl`, `ashell-validate`, `greetd-validate`, `veila-validate`, `stasis-validate`,
   `raffi-validate`, the
   `libexec/desktop-settings-privileged` helper copy, the polkit action policy,
   `/etc/desktop-settings/config.yaml` (default feature YAML), the desktop entry,
@@ -934,14 +964,14 @@ Additional application tests:
 
 - [x] App starts on Niri 25.11-r2 and shows enabled component sections.
 - [x] Ashell section is absent when `ashell` or `ashell-validate` is not on
-      `PATH`; Veila, Stasis, and Raffi sections are absent when their validator
-      is missing; Niri section is absent when `niri` is not on `PATH`.
+      `PATH`; greetd, Veila, Stasis, and Raffi sections are absent when their
+      validator is missing; Niri section is absent when `niri` is not on `PATH`.
 - [x] Every pinned ashell tag field is reachable in the UI and round-trips.
 - [x] Every managed Niri group in `docs/coverage/niri.md` is reachable and
       round-trips.
 - [x] Comments, includes, ordering, and unknown nodes survive both editors.
 - [x] Invalid TOML, invalid enum values, and invalid KDL never reach disk.
-- [x] `niri validate` failure blocks Niri Apply; Veila, Stasis, and Raffi
+- [x] `niri validate` failure blocks Niri Apply; greetd, Veila, Stasis, and Raffi
       validator failures block their Apply paths.
 - [x] Apply writes a backup and atomically replaces the target.
 - [x] Child windows open for confirmations and long lists.
@@ -969,7 +999,8 @@ Additional application tests:
 | Build time grows | Slow CI | No niri-config/smithay; single container; Cargo cache |
 | External edits race with Apply | User loses changes | Conflict detection, Reload/Overwrite confirmation |
 | `raffi-validate` schema misses upstream Raffi | False acceptance or rejection | Pin `0.27.0` schema sha256 in UPSTREAM.toml, embedded schema unchanged, upstream example tests and fixtures reviewed |
+| `greetd-validate` schema misses upstream greetd | False acceptance or rejection | Pin `0.10.3` source/config/man hashes in UPSTREAM.toml, fixture tests + upstream sample/man rule review |
 | `ashell-validate` missing on user systems | Ashell section unusable | Section hidden without the binary; packaging ships both binaries |
-| `veila-validate`/`stasis-validate`/`raffi-validate` missing on user systems | Veila/Stasis/Raffi sections unusable | Sections hidden without their validators; packaging and Nix install all four validator binaries |
-| `raffi-validate` missing on user systems | Raffi section unusable | Section hidden without its validator; packaging and Nix install all four validator binaries |
+| `greetd-validate`/`veila-validate`/`stasis-validate`/`raffi-validate` missing on user systems | greetd/Veila/Stasis/Raffi sections unusable | Sections hidden without their validators; packaging and Nix install all five validator binaries |
+| `raffi-validate` missing on user systems | Raffi section unusable | Section hidden without its validator; packaging and Nix install all five validator binaries |
 | Stasis validator schema misses FeralOS pin | False acceptance or rejection | Pin `1.6.3` in UPSTREAM.toml, test FeralOS fixture + upstream examples, document 1.7 forward keys |

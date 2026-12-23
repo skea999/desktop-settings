@@ -7,6 +7,26 @@ source = "src/config.rs"
 sha256 = "2409b7935b55858f1f3eea009ee229ef365080c36ca567c64575e8e1d125d773"
 parser = "src/ashell-validate/config.rs"
 
+[greetd]
+repository = "https://git.sr.ht/~kennylevinsen/greetd"
+version = "0.10.3"
+tag = "0.10.3"
+tag_object = "9afd7b1c7650d7b2a9934a0a4fdea0e2d1909f00"
+commit = "08efe60feceea8c81f9571c666880ff1e1c2e3ff"
+license = "GPL-3.0-only"
+source = "greetd/src/config/mod.rs + greetd/src/error.rs + inish/src/lib.rs + man/greetd-5.scd"
+validator = "src/greetd-validate"
+validator_license = "GPL-3.0-only"
+policy = "extracted upstream greetd config parser (src/config/mod.rs), parser error variant (src/error.rs), and inish parser (inish/src/lib.rs) in src/greetd-validate/{config,error,inish}.rs; only daemon CLI/env/filesystem coupling and unrelated daemon error variants removed. Thin adapter keeps project VT 1..=63 bound, control/format text rejection, unknown-key warnings, dotted report paths, and bounded reads. Uses enquote 1.1.0 (Unlicense) as upstream does; no daemon/PAM/getopts dependencies"
+source_files = [
+  { path = "greetd/src/config/mod.rs", sha256 = "348a2bf0ace2726c64db7f581185c7f20ca8dc5ef43c1de03a06b4d8acf1c834" },
+  { path = "greetd/src/error.rs", sha256 = "f3bf134ab04fa03852d8c2e99f71ace1c26b84c1ea95d1e914e9ea3c66ecce29" },
+  { path = "inish/src/lib.rs", sha256 = "1b3650e40d6111e3bf583a40b25bf9d13cdff6921e199998b8657702efdde8ce" },
+  { path = "man/greetd-5.scd", sha256 = "80ff067f86f9aa089981fced50b85771760deb4e33ee77aa636a33f5c1db297c" },
+  { path = "config.toml", sha256 = "640e56c68c25fbd4da79f0e949ede6f395b1a947d50e8209a870b17456cc7891" },
+  { path = "LICENSE", sha256 = "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986" },
+]
+
 [veila]
 repository = "https://github.com/naurissteins/Veila"
 version = "0.6.0"

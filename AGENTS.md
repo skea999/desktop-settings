@@ -7,9 +7,9 @@ FeralOS awww session. No daemon, no IPC, no background service.
 ## Stack
 
 - Rust 2024, MSRV 1.89.
-- Cargo workspace, nine crates, six binaries:
+- Cargo workspace, ten crates, seven binaries:
   `desktop-settings-gui` (bin `desktop-settings`), `desktop-settings-cli`
-  (bin `dsctl`), `ashell-validate`, `veila-validate`, `stasis-validate`, and
+  (bin `dsctl`), `ashell-validate`, `greetd-validate`, `veila-validate`, `stasis-validate`, and
   `raffi-validate` (each shipping its own validator binary); libraries:
   `desktop-settings-core`, `desktop-settings-model`, and
   `desktop-settings-i18n`. GUI and CLI are thin
@@ -23,7 +23,7 @@ FeralOS awww session. No daemon, no IPC, no background service.
 - iced 0.14, multi-window, wgpu renderer with tiny-skia fallback.
 - Alpine 3.24 container build.
 - Nix flake and GitHub release tarball.
-- GPL-3.0-or-later; the separate `stasis-validate` crate/binary is
+- GPL-3.0-or-later; the separate `stasis-validate` and `greetd-validate` crate/binaries are
   GPL-3.0-only (Stasis derivative, compatible aggregate); `raffi-validate`
   embeds Raffi's Apache-2.0 JSON schema.
 
@@ -56,6 +56,9 @@ FeralOS awww session. No daemon, no IPC, no background service.
   `niri validate -c`.
 - Veila: hand-written `VeilaValues` model; validation runs `veila-validate`
   (schema `0.6.0`, theme/include layers, colors, enums, idle bounds).
+- greetd: hand-written `GreetdValues` model; validation runs
+  `greetd-validate` (extracted upstream `0.10.3` config parser, strict VT/text
+  checks).
 - Stasis: hand-written `StasisValues` model; validation runs
   `stasis-validate` (FeralOS schema `1.6.3`, forward-compatible lid/game keys).
 - Raffi: hand-written `RaffiValues` model; validation runs `raffi-validate`
@@ -66,15 +69,15 @@ FeralOS awww session. No daemon, no IPC, no background service.
   `/etc/desktop-settings/config.yaml` (`features:` booleans; default true
   except `legacy_awww: false`; invalid/unreadable config fails closed with all
   gated features disabled). Ashell needs `ashell` plus `ashell-validate`;
-  Veila needs `veila` plus `veila-validate`; Stasis needs `stasis` plus
-  `stasis-validate`; Raffi needs `raffi` plus `raffi-validate`; Niri needs
-  `niri`.
-- `desktop-settings` and `dsctl` never contain ashell, Veila, Stasis, or Raffi
-  upstream code.
+  greetd needs `greetd` plus `greetd-validate`; Veila needs `veila` plus
+  `veila-validate`; Stasis needs `stasis` plus `stasis-validate`; Raffi needs
+  `raffi` plus `raffi-validate`; Niri needs `niri`.
+- `desktop-settings` and `dsctl` never contain ashell, greetd, Veila, Stasis,
+  or Raffi upstream code.
 - Dependency direction: `gui -> core -> model`; `cli -> core -> model`;
   `gui, cli -> i18n`; `gui -> iced-headerbar` (default `widget` feature);
   `core, cli -> iced-headerbar` (default features off: pure GTK4 reader,
-  no iced); `ashell-validate`, `veila-validate`, `stasis-validate`, and
+  no iced); `ashell-validate`, `greetd-validate`, `veila-validate`, `stasis-validate`, and
   `raffi-validate` stand alone. `iced-headerbar` is an external git dependency pinned to tag
   `v0.1.2` in the root manifest and `deny.toml`; it depends on no workspace
   crate and adds iced only with the default `widget` feature. No cycles.
@@ -88,8 +91,8 @@ FeralOS awww session. No daemon, no IPC, no background service.
 - Record repository, tag, commit, source path, and sha256 in `UPSTREAM.toml`.
 - Ashell-derived code lives only in `src/ashell-validate`. Keep its parser
   module close to upstream `config.rs` so the PR stays a minimal diff.
-- Veila-derived code lives only in `src/veila-validate`; Stasis-derived code
-  lives only in `src/stasis-validate` (GPL-3.0-only); Raffi's embedded schema
+- greetd-derived code lives only in `src/greetd-validate` and Stasis-derived
+  code only in `src/stasis-validate` (both GPL-3.0-only crates/binaries); Veila-derived code lives only in `src/veila-validate`; Raffi's embedded schema
   and validator live only in `src/raffi-validate` (Apache-2.0 schema).
   Record pins and source
   file hashes in `UPSTREAM.toml`; see `docs/validators.md`.

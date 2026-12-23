@@ -1,9 +1,13 @@
-## 2026-12-23 — Unreleased — Raffi validator
+## 2026-12-23 — Unreleased — Raffi and greetd validators
 
 - Added standalone `raffi-validate` (Raffi `0.27.0` embedded JSON schema,
   local schema interpreter, v0 flat migration, clipboard pattern checks) and
   made it mandatory for the Raffi component in detection, CLI/GUI validation,
   packaging, and Nix; unknown keys remain warnings.
+- Added standalone `greetd-validate` (greetd `0.10.3` extracted
+  `config`/`inish` parser with strict VT/text adapter checks, GPL-3.0-only) and
+  made it mandatory for greetd across detection, CLI/GUI validation, packaging,
+  and Nix; unknown keys remain warnings.
 
 ## 2026-12-23 — v0.68.0 — Raffi and Veila theming, Ashell font propagation
 

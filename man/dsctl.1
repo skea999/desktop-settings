@@ -87,7 +87,7 @@ a warning to standard error and disables all gated features. Exits 0.
 .SS about
 .B dsctl about
 .PP
-Prints the dsctl version, ashell/Veila/Stasis/Raffi schema versions, Niri target
+Prints the dsctl version, ashell/greetd/Veila/Stasis/Raffi schema versions, Niri target
 version, detected Niri version when available, validator paths, and component
 paths. A Niri version outside the supported 25.11 range prints a warning to
 standard error. Exits 0.
@@ -116,8 +116,8 @@ preferences file.
 Reads the component configuration and prints managed values. ashell, greetd,
 ReGreet, and Veila print pretty TOML by default and pretty JSON with
 .BR \-\-json .
-Niri, Stasis, and Raffi always print pretty JSON. Veila, Stasis, and Raffi run their
-standalone validator first; exit 1 prints the invalid report without values,
+Niri, Stasis, and Raffi always print pretty JSON. greetd, Veila, Stasis, and
+Raffi run their standalone validator first; exit 1 prints the invalid report without values,
 and validator runtime errors exit 2.
 .PP
 .B \-\-config
@@ -139,12 +139,13 @@ Draft validation writes nothing. With
 the path also supplies the include base directory for Niri and Veila drafts.
 Validation uses
 .IR ashell-validate ,
+.IR greetd-validate ,
 .IR veila-validate ,
 .IR stasis-validate ,
 .IR raffi-validate ,
 installed
 .BR "niri validate \-c" ,
-or the built-in strict parser for greetd and ReGreet. Exit 0 is valid,
+or the built-in strict parser for ReGreet. Exit 0 is valid,
 exit 1 is rejected, and exit 2 is a runtime, usage, or missing-file error.
 .PP
 .B \-\-config

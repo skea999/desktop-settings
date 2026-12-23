@@ -1,0 +1,18 @@
+[terminal]
+vt = 1
+switch = true
+
+[general]
+source_profile = true
+runfile = "/run/greetd.run"
+service = "greetd"
+
+[default_session]
+command = "agreety --cmd /bin/sh"
+user = "greeter"
+service = "greetd-greeter"
+
+[initial_session]
+command = "sway"
+user = "alice"
+service = "greetd"

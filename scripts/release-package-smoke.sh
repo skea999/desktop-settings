@@ -121,6 +121,7 @@ expect_mode "$PKG/bin/ashell-validate" 755
 expect_mode "$PKG/bin/veila-validate" 755
 expect_mode "$PKG/bin/stasis-validate" 755
 expect_mode "$PKG/bin/raffi-validate" 755
+expect_mode "$PKG/bin/greetd-validate" 755
 expect_mode "$PKG/libexec/desktop-settings-privileged" 755
 expect_mode "$PKG/share/applications/desktop-settings.desktop" 644
 expect_mode "$PKG/share/icons/hicolor/scalable/apps/desktop-settings.svg" 644
@@ -158,7 +159,7 @@ expect_static_pie() {
   fi
 }
 
-for binary in desktop-settings dsctl ashell-validate veila-validate stasis-validate raffi-validate; do
+for binary in desktop-settings dsctl ashell-validate veila-validate stasis-validate raffi-validate greetd-validate; do
   output=$("$PKG/bin/$binary" --version)
   case "$output" in
   *"$VERSION"*) ;;
@@ -197,6 +198,14 @@ printf 'version: 1\ngeneral:\n  theme: dark\n' >"$RAFFI_VALID"
 printf 'version: 1\ngeneral:\n  launch: sideways\n' >"$WORK/raffi-invalid.yaml"
 if "$PKG/bin/raffi-validate" "$WORK/raffi-invalid.yaml" >/dev/null 2>&1; then
   fail "packaged raffi-validate accepted invalid fixture"
+fi
+GREETD_VALID="$WORK/greetd-valid.toml"
+printf '[terminal]\nvt = 1\n[default_session]\ncommand = "agreety"\n' >"$GREETD_VALID"
+"$PKG/bin/greetd-validate" "$GREETD_VALID" --json >/dev/null ||
+  fail "packaged greetd-validate rejected valid fixture"
+printf '[terminal]\nvt = "bogus"\n[default_session]\ncommand = "agreety"\n' >"$WORK/greetd-invalid.toml"
+if "$PKG/bin/greetd-validate" "$WORK/greetd-invalid.toml" >/dev/null 2>&1; then
+  fail "packaged greetd-validate accepted invalid fixture"
 fi
 
 if tar -tzf "$SOURCE_TARBALL" |

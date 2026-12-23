@@ -5,6 +5,7 @@ members = [
   "src/veila-validate",
   "src/stasis-validate",
   "src/raffi-validate",
+  "src/greetd-validate",
   "src/desktop-settings-model",
   "src/desktop-settings-core",
   "src/desktop-settings-i18n",
@@ -28,6 +29,7 @@ iced-headerbar = { version = "0.1.2", git = "https://github.com/skea999/iced-hea
 
 anyhow = "1"
 clap = { version = "4.5", features = [ "derive", "env" ] }
+enquote = "1.1"
 env_logger = "0.11"
 fluent-bundle = "0.16"
 hex_color = { version = "3", features = [ "serde" ] }

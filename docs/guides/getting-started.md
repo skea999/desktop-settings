@@ -31,7 +31,7 @@ make build
 make check
 ```
 
-The nine-crate workspace, section editors, validation/apply pipeline, CLI,
+The ten-crate workspace, section editors, validation/apply pipeline, CLI,
 and i18n are implemented; extracted validators are documented in
 `docs/validators.md`, the complete CLI reference starts at `docs/cli/README.md`,
 and remaining Niri/Raffi items are tracked in `docs/coverage/`.

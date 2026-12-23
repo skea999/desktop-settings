@@ -84,6 +84,23 @@ adapted from Raffi:
   `4664c521fe1b165c6a23f52916f76e2231970972`; embedded schema
   `examples/raffi-schema.json` (sha256 `67c337883653785aa896d7416b0afb44d4ca19609309e786316893993f2b42ab`)
 
+The greetd configuration parser (`src/greetd-validate/config.rs`) and `inish`
+parser (`src/greetd-validate/inish.rs`) are adapted from greetd:
+- Project: https://git.sr.ht/~kennylevinsen/greetd
+- Copyright: Kenny Levinsen and contributors
+- License: GPL-3.0-only
+- Upstream pin: tag `0.10.3`, commit
+  `08efe60feceea8c81f9571c666880ff1e1c2e3ff`
+
+Quoted scalar values use the upstream `enquote` 1.1.0 dependency (Unlicense;
+https://github.com/reujab/enquote).
+
+The `greetd-validate` crate and binary are licensed GPL-3.0-only. It ships as a
+separate validator binary, not linked into `desktop-settings` or `dsctl`; this
+is compatible with the GPL-3.0-or-later workspace as a combined distribution
+because GPLv3-only and GPLv3-or-later components may be conveyed together under
+GPLv3 terms. See `UPSTREAM.toml` and `docs/validators.md`.
+
 The `stasis-validate` crate and binary are licensed GPL-3.0-only so the Stasis
 derivative retains its upstream terms. It is shipped as a separate validator
 binary, not linked into `desktop-settings` or `dsctl`; this is compatible with

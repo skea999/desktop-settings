@@ -1,0 +1,12 @@
+[terminal]
+vt = "next"
+custom_terminal = true
+
+[general]
+source_profile = false
+custom_general = 1
+
+[default_session]
+command = "agreety"
+user = "greeter"
+custom_session = "keep"

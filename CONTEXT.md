@@ -47,8 +47,9 @@ _Avoid_: version, dependency.
 
 **Validator**
 The binary that decides whether a proposed config is acceptable. Ashell,
-Veila, Stasis, and Raffi use the standalone `ashell-validate`,
-`veila-validate`, `stasis-validate`, and `raffi-validate` binaries. Niri uses
+greetd, Veila, Stasis, and Raffi use the standalone `ashell-validate`,
+`greetd-validate`, `veila-validate`, `stasis-validate`, and `raffi-validate`
+binaries. Niri uses
 `niri validate -c`.
 _Avoid_: checker, linter.
 
@@ -59,10 +60,10 @@ code and no iced code.
 _Avoid_: schema, vendor.
 
 **Validator crate**
-`ashell-validate`, `veila-validate`, `stasis-validate`, `raffi-validate`:
-standalone binaries. They are the only crates allowed to contain ashell-,
-Veila-, Stasis-, or Raffi-derived code. `ashell-validate` is the upstream PR
-candidate.
+`ashell-validate`, `greetd-validate`, `veila-validate`, `stasis-validate`,
+`raffi-validate`: standalone binaries. They are the only crates allowed to
+contain ashell-, greetd-, Veila-, Stasis-, or Raffi-derived code.
+`ashell-validate` is the upstream PR candidate.
 _Avoid_: library, helper.
 
 **Apply**
@@ -85,7 +86,7 @@ The output of `scripts/upstream-check.sh`: blocking sha256 checks of the
 recorded ashell source and Niri manifest pins, confirmation that the derived
 ashell parser exists, and advisory reports of the latest ashell and Niri
 release tags. It does not diff schema fields; managed fields are reviewed
-manually when a pin changes. Veila, Stasis, and Raffi pins in `UPSTREAM.toml`
+manually when a pin changes. greetd, Veila, Stasis, and Raffi pins in `UPSTREAM.toml`
 are not fetched or hash-checked by the script; verify them manually.
 _Avoid_: drift report, schema diff, update.
 

@@ -12016,6 +12016,7 @@ impl App {
         let mut found = false;
         for (name, path) in [
             ("ashell-validate", self.detection.ashell_validate.as_deref()),
+            ("greetd-validate", self.detection.greetd_validate.as_deref()),
             ("veila-validate", self.detection.veila_validate.as_deref()),
             ("stasis-validate", self.detection.stasis_validate.as_deref()),
             ("raffi-validate", self.detection.raffi_validate.as_deref()),
@@ -21505,6 +21506,7 @@ impl App {
 
         for (name, path) in [
             ("ashell-validate", self.detection.ashell_validate.as_deref()),
+            ("greetd-validate", self.detection.greetd_validate.as_deref()),
             ("veila-validate", self.detection.veila_validate.as_deref()),
             ("stasis-validate", self.detection.stasis_validate.as_deref()),
             ("raffi-validate", self.detection.raffi_validate.as_deref()),
@@ -22252,12 +22254,20 @@ fn run_validation_job(
             ))
         }
         Component::Greetd => {
-            let text = String::from_utf8_lossy(content);
-            Ok(parse_validation_report(
-                GreetdConfig::parse(text.as_ref())
-                    .map(|_| ())
-                    .map_err(|error| error.to_string()),
-            ))
+            let validator = detection
+                .greetd_validate
+                .as_deref()
+                .ok_or(ValidationFailure::MissingBinary("greetd-validate"))?;
+            let report = validate::validate_greetd(validator, content)
+                .map_err(|error| ValidationFailure::Message(error.to_string()))?;
+            if report.exit_code == Some(0) {
+                let text = String::from_utf8_lossy(content);
+                return match GreetdConfig::parse(text.as_ref()) {
+                    Ok(_) => Ok(report),
+                    Err(error) => Ok(parse_validation_report(Err(error.to_string()))),
+                };
+            }
+            Ok(report)
         }
         Component::Awww | Component::AwwwSession => Ok(parse_validation_report(Ok(()))),
     }

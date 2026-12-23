@@ -24,7 +24,7 @@ ashell.
   through a hand-written typed model.
 - Each component section is hidden unless that component's binary exists on
   `PATH` and its `/etc/desktop-settings/config.yaml` feature flag is enabled.
-  The Ashell, Veila, Stasis, and Raffi sections additionally require their standalone
+  The Ashell, greetd, Veila, Stasis, and Raffi sections additionally require their standalone
   validator binaries. Config-file existence does not enable a section.
 - Niri validation uses the official `niri validate -c` parser from the installed
   binary. Ashell validation uses the standalone `ashell-validate` binary, the
@@ -62,11 +62,11 @@ daemon-free GUI that edits both configurations while preserving the files.
 
 - Rust 2024, MSRV 1.89.
 - iced 0.14, wgpu renderer with tiny-skia fallback.
-- Cargo workspace: nine crates and six binaries — `desktop-settings-gui`
+- Cargo workspace: ten crates and seven binaries — `desktop-settings-gui`
   (GUI), `desktop-settings-cli` (`dsctl`), `desktop-settings-core`,
   `desktop-settings-model` (hand-written typed models), `desktop-settings-i18n`,
-  and standalone validators `ashell-validate`, `veila-validate`, and
-  `stasis-validate`. The external GPL-3.0-or-later `iced-headerbar` crate
+  and standalone validators `ashell-validate`, `greetd-validate`,
+  `veila-validate`, `stasis-validate`, and `raffi-validate`. The external GPL-3.0-or-later `iced-headerbar` crate
   (`skea999/iced-headerbar`, pinned tag `v0.1.2`) supplies the reusable header
   bar widget and pure GTK4 appearance reader. All application code lives under
   `src/<crate>/`; initial intent was three crates, expanded by ADR 0004 and its
@@ -76,7 +76,7 @@ daemon-free GUI that edits both configurations while preserving the files.
   CVE-2026-107891 overlay from `@edge-main`; remaining `@edge` tools are
   unversioned.
 - English and Italian Fluent catalogs, ready for more translations.
-- GPL-3.0-or-later (the separate `stasis-validate` binary is GPL-3.0-only).
+- GPL-3.0-or-later (the separate `stasis-validate` and `greetd-validate` binaries are GPL-3.0-only).
   Ashell-, Veila-, and Stasis-derived validator code keeps upstream attribution.
 - Full Ursine blocking gate plus a Nix flake and Nix package job.
 - Niri target version: 25.11-r2 from Alpine 3.24.
@@ -96,8 +96,8 @@ daemon-free GUI that edits both configurations while preserving the files.
 
 | Decision | Choice |
 |----------|--------|
-| Workspace | Nine crates / six binaries: GUI, CLI, core, model, i18n, four standalone validators (ADR 0004); external `iced-headerbar` crate pinned to tag `v0.1.2` |
-| Component detection | Feature flag enabled plus component binaries; Ashell, Veila, Stasis, and Raffi also need their validators; Niri needs `niri` |
+| Workspace | Ten crates / seven binaries: GUI, CLI, core, model, i18n, five standalone validators (ADR 0004); external `iced-headerbar` crate pinned to tag `v0.1.2` |
+| Component detection | Feature flag enabled plus component binaries; Ashell, greetd, Veila, Stasis, and Raffi also need their validators; Niri needs `niri` |
 | Ashell schema | Hand-written typed `AshellValues` in the model crate; no ashell upstream code in the GUI |
 | Ashell validation | Standalone `ashell-validate` binary, exit `1` blocks Apply |
 | Niri schema | Hand-written typed `NiriValues`; managed set in `docs/coverage/niri.md` |

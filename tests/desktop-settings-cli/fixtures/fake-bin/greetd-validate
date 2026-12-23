@@ -1,0 +1,3 @@
+#!/bin/sh
+# fake greetd-validate shim
+exec "${0%/*}/fake-validator" "$@"

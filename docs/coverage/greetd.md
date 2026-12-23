@@ -12,12 +12,15 @@ existing unknown keys.
 
 Missing: none in the upstream `config.toml` sample.
 
-Open: no upstream validation command. Strict local semantic validation in
-`GreetdConfig::parse` / `apply`, CLI, GUI, and the privileged helper rejects
-empty files, missing `[terminal]`/`[default_session]` sections or required
+Validation: runtime validation runs the standalone `greetd-validate` binary
+(greetd `0.10.3` schema) on a private temporary copy, mandatory alongside
+`greetd` in detection, CLI and GUI validation, and packaging. It rejects empty
+files, missing `[terminal]`/`[default_session]` sections or required
 `vt`/`command` fields, invalid `terminal.vt` keywords/types/ranges, empty
-session strings, and control/line-separator characters, while preserving
-unknown keys for lossless edits. Empty config is rejected by greetd, so
+session strings, and control/line-separator characters, while unknown keys
+are warnings. Strict local semantic validation in `GreetdConfig::parse` /
+`apply` remains layered in CLI/GUI and the privileged helper for defense in
+depth. Empty config is rejected by greetd, so
 reset-to-defaults is disabled for this component. Writes to `/etc/greetd` use
 the fixed root-owned `/usr/libexec/desktop-settings-privileged` helper and the
 `org.desktop-settings.policy` polkit action. The package manager or an

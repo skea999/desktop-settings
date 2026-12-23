@@ -1,16 +1,17 @@
 # Validators
 
-`desktop-settings` validates proposed files before every write. Four validators
-are extracted as standalone binaries (`ashell-validate`, `veila-validate`,
-`stasis-validate`, `raffi-validate`), one is the upstream binary
-(`niri validate -c`), and the remaining components keep local model validation
-unless an upstream validator is provided.
+`desktop-settings` validates proposed files before every write. Five validators
+are extracted as standalone binaries (`ashell-validate`, `greetd-validate`,
+`veila-validate`, `stasis-validate`, `raffi-validate`), one is the upstream
+binary (`niri validate -c`), and the remaining component keeps local model
+validation unless an upstream validator is provided.
 
 ## Extracted and external validators
 
 | Component | Upstream source / version | License | Dependencies | Effort | Decision |
 |---|---|---|---|---|---|
 | ashell | `src/config.rs`, tag `0.12.1` (`b5302b1f`) | GPL-3.0-or-later | `serde`, `toml`, `serde_ignored`, `regex`, `hex_color`, `serde_json` | Complete | Extracted as `ashell-validate`; PR candidate for `ashell config validate` |
+| greetd | `greetd/src/config/mod.rs`, `greetd/src/error.rs`, `inish/src/lib.rs`, `config.toml`, `man/greetd-5.scd`, tag `0.10.3` (`08efe60f`) | GPL-3.0-only (validator crate and binary) | `enquote`, `libc`, `serde`, `serde_json`, `thiserror` | Complete | Extracted as `greetd-validate`; upstream `parse_config` + `inish` parser with thin adapter for VT 1..=63 range, text safety, unknown-key warnings, bounded non-blocking file reads; no daemon/PAM/getopts dependencies |
 | Veila | `crates/common/src/config/validation/{mod.rs,schema.rs,schema/visuals.rs}`, `config/{mod.rs,color.rs,idle.rs,include.rs,background.rs,lock.rs,fingerprint.rs,battery.rs,now_playing.rs,weather.rs}`, reference `0.6.0` (`bce390b5`) | GPL-3.0-or-later | `libc`, `toml`, `serde`, `serde_json` | Complete | Extracted as `veila-validate`; schema, confined theme/include layering, colors, enums, idle range, bounded non-blocking file opens |
 | Stasis | `src/config/mod.rs` and `src/core/config.rs`, FeralOS pin `1.6.3` (`v1.6.3`, `aa1dde4d`), plus `1.7.0` (`859cad74`) lid/game keys | GPL-3.0-only (validator crate and binary) | `libc`, `regex`, `serde`, `serde_json` | Complete | Extracted as `stasis-validate`; strict RUNE subset, nesting/variable depth limits, bounded non-blocking opens; no `rune-cfg` dependency |
 | Raffi | `examples/raffi-schema.json`, tag `v0.27.0` (`4664c521`) | Apache-2.0 schema; GPL-3.0-or-later validator crate | `libc`, `regex`, `serde`, `serde_json`, `yaml-rust2` | Complete | Extracted as `raffi-validate`; embedded upstream JSON schema, local schema interpreter, v0 flat migration in memory, unknown keys as warnings, clipboard regex/timeout checks; no `jsonschema` crate dependency |
@@ -36,6 +37,21 @@ unless an upstream validator is provided.
   files open non-blocking (`O_NONBLOCK|O_CLOEXEC`, layer reads add
   `O_NOFOLLOW`) before `fstat` regular/size checks. Included values are not
   echoed in diagnostics.
+- **greetd** follows tag `0.10.3`
+  (`08efe60feceea8c81f9571c666880ff1e1c2e3ff`). The standalone validator
+  extracts `parse_config` from `greetd/src/config/mod.rs` and the `inish`
+  parser from `inish/src/lib.rs` into `src/greetd-validate/{config,inish}.rs`;
+  only daemon CLI/environment/filesystem glue is omitted, so future greetd
+  updates can be ported directly. A thin adapter preserves the project
+  contract: `[terminal]` with `vt` (`"next"`, `"current"`, `"none"`, or
+  integer `1..=63`) and boolean `switch`, `[default_session]` with non-empty
+  `command` (optional non-empty `user` and `service`), optional `[general]`
+  (`source_profile` boolean, non-empty `runfile`/`service`), optional
+  `[initial_session]` (required non-empty `command` and `user`),
+  control/format/line-separator rejection, unknown-key warnings, dotted error
+  paths, and bounded non-blocking file reads. Quoted strings use upstream
+  `enquote` 1.1 (`Unlicense`). The crate/binary stay GPL-3.0-only as a
+  separate derivative aggregate; no daemon, PAM, or getopts code is linked.
 - **Raffi** follows upstream tag `v0.27.0`
   (`4664c521fe1b165c6a23f52916f76e2231970972`). The embedded
   `examples/raffi-schema.json` is unchanged (sha256
@@ -67,11 +83,9 @@ unless an upstream validator is provided.
   `fstat` before reading.
 - **License compatibility:** Veila and `rune-cfg` are GPL-3.0-or-later and
   fit the workspace directly. Stasis is GPL-3.0-only; the adapted
-  `stasis-validate` crate and binary therefore retain `GPL-3.0-only`. It ships
-  as a separate validator binary, not linked into `desktop-settings` or
-  `dsctl`, so the aggregate is compatible with the GPL-3.0-or-later workspace
-  (GPLv3-only and GPLv3-or-later components can be conveyed together under
-  GPLv3 terms). `deny.toml` allows `GPL-3.0-only` for this reason.
+  Bins ship as separate validators: ashell, greetd, Veila, and Stasis retain
+  upstream attribution (`stasis-validate` and `greetd-validate` stay
+  GPL-3.0-only; `raffi-validate` embeds Raffi's Apache-2.0 schema). `deny.toml` allows `GPL-3.0-only` for this reason.
 - **Stasis third-party notice:** Stasis's optional game detection links
   `lib_game_detector` (AGPL-3.0-only). The validator extracts only the config
   parser/schema and does not copy or link `lib_game_detector` or any AGPL-only
@@ -81,7 +95,6 @@ unless an upstream validator is provided.
 
 | Component | Upstream source / license | Dependencies | Effort | Decision |
 |---|---|---|---|---|
-| greetd `0.10.3` | greetd `config.toml` loader in `greetd/` (GPL-3.0-only) | `toml`/`serde` parser already in model; upstream parser tied to daemon binary | Medium to extract faithfully; low drift | Not extracted. Local strict model validation covers types, enums, and required fields; no upstream validate command exists. Revisit if greetd adds one. |
 | ReGreet `0.5.0` | ReGreet config loader (GPL-3.0-or-later) | `toml`/`serde`; GTK/iced GUI tied config types | Medium | Not extracted. Model keeps strict typed TOML validation; upstream has no validator command. |
 | Wayle | Out of scope (no reference checkout; Wayle integration not implemented) | None | Not applicable | Out of scope; no validator, no section, no config writer. |
 | awww | awww `0.12.1` (GPL-3.0) | No config file; action-only (`awww img -- <path>`) | Not applicable | No config validator needed. FeralOS `awww-session` validates image path and runs the binary after `--`; legacy Niri entries use Niri validation. |
@@ -89,7 +102,7 @@ unless an upstream validator is provided.
 
 ## Validator CLI contract
 
-All four standalone validators share the same contract:
+All five standalone validators share the same contract:
 
 - `<path> [--json]`; `veila-validate` also accepts `--base-dir DIR` so draft
   validation can resolve config-relative themes/includes from the original
@@ -98,7 +111,8 @@ All four standalone validators share the same contract:
   without panicking.
 - Exit `0` valid, `1` validation/config error, `2` CLI usage or I/O error.
 - `--version` prints the crate version plus the pinned upstream schema version
-  (`ashell 0.12.1`, `veila 0.6.0`, `stasis 1.6.3`, `raffi 0.27.0`).
+  (`ashell 0.12.1`, `greetd 0.10.3`, `veila 0.6.0`, `stasis 1.6.3`,
+  `raffi 0.27.0`).
 - JSON reports are `{"valid":bool,"errors":[{"message":...}],"warnings":[...]}`;
   issues may include an optional dotted `path`. Each `errors` and `warnings`
   list keeps at most 200 findings and appends the
@@ -112,11 +126,11 @@ All four standalone validators share the same contract:
 - CLI gates fail closed: every component command (`show`, `validate`, `set`,
   `item`, `apply`, `reset`) requires the component's feature flag in
   `/etc/desktop-settings/config.yaml` plus component availability (and the
-  mandatory validator for Ashell, Veila, Stasis, and Raffi). This applies to all
-  components, including greetd and ReGreet. Disabled or unavailable
+  mandatory validator for Ashell, greetd, Veila, Stasis, and Raffi). This
+  applies to all components, including ReGreet. Disabled or unavailable
   components exit `2` without touching the target file; invalid or unreadable
   system config fails closed with all gated features disabled. Missing
-  validators fail closed: the Ashell/Veila/Stasis/Raffi sections stay hidden
-  and validation/apply refuses. `dsctl theming status|show|apply` also requires
-  `features.theming` plus the Ashell component (`ashell` plus
+  validators fail closed: the Ashell/greetd/Veila/Stasis/Raffi sections stay
+  hidden and validation/apply refuses. `dsctl theming status|show|apply` also
+  requires `features.theming` plus the Ashell component (`ashell` plus
   `ashell-validate`). See `docs/system-settings.md`.

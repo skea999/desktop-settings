@@ -21,7 +21,7 @@
 |---------|------|--------|-------|
 | Documentation and intent | P0 | Done | First push |
 | Build skeleton | P0 | Done | Cargo, container, scripts |
-| Nine-crate workspace | P0 | Done | core, model, i18n, CLI, four validators |
+| Ten-crate workspace | P0 | Done | core, model, i18n, CLI, five validators |
 | `ashell-validate` binary | P0 | Done | Parser plus JSON report |
 | `veila-validate` binary | P0 | Done | Veila 0.6.0 schema/layering/color/enum/idle validator |
 | `stasis-validate` binary | P0 | Done | FeralOS Stasis 1.6.3 RUNE schema validator |

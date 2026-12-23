@@ -25,12 +25,12 @@ The goal is to move every `partial` row to `complete`, one release at a time.
 
 Dependency duplicate audit: [dependency-duplicates.md](dependency-duplicates.md).
 
-Runtime validation is mandatory for ashell, Veila, Stasis, and Raffi through
-their standalone validator binaries (`ashell-validate`, `veila-validate`,
-`stasis-validate`, `raffi-validate`); Niri uses the external
-`niri validate -c`. greetd and ReGreet keep local strict semantic validation
-in model parse/apply, CLI, GUI,
-and helper paths until upstream provides validators. Standalone validator
+Runtime validation is mandatory for ashell, greetd, Veila, Stasis, and Raffi
+through their standalone validator binaries (`ashell-validate`,
+`greetd-validate`, `veila-validate`, `stasis-validate`, `raffi-validate`); Niri
+uses the external `niri validate -c`. ReGreet keeps local strict semantic
+validation in model parse/apply, CLI, GUI, and helper paths until upstream
+provides a validator. Standalone validator
 reports cap each `errors`/`warnings` list at 200 issues plus the
 `additional issues omitted; report truncated` marker, and capped subprocess
 output reports truncation. Every component CLI command (`show`, `validate`,
