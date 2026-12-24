@@ -34,6 +34,11 @@ All notable changes to this project are documented in this file (Keep a Changelo
   selection background instead of using the raw accent, blends the preview
   backdrop over the base color, and scales preview fonts to 80% of the UI point
   size; tests assert every Raffi theme color and font field.
+- Removed the invalid top-level `color-scheme: dark|light;` declaration from
+  generated GTK `gtk.css`; GTK parsed it as a pseudo-class selector and
+  reported `invalid name of pseudo class`. GTK dark preference remains in
+  `settings.ini` (`gtk-application-prefer-dark-theme`), which the appearance
+  reader already uses.
 - Niri global theming now maps every modeled color surface: root layout
   background/border/focus-ring/tab-indicator/insert-hint/shadow colors and
   gradients, translucent insert-hint/shadow alpha, derived darker overview

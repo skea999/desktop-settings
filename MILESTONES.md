@@ -12,6 +12,8 @@
 - Expanded Niri global theme mapping: border/focus-ring/tab-indicator/insert-hint
   colors and gradient endpoints, translucent shadows/insert hint, derived
   overview backdrop, existing output/workspace and rule color overrides.
+- Fixed generated GTK `gtk.css` by removing the top-level `color-scheme`
+  declaration that GTK rejected as an invalid pseudo class.
 
 ## 2026-12-23 — Unreleased — Raffi and greetd validators
 

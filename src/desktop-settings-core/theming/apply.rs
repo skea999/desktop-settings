@@ -206,7 +206,6 @@ fn gtk_css(snap: &ThemeSnapshot, gtk4: bool) -> String {
     let on_primary = contrast_on(&c.primary);
     let on_error = contrast_on(&c.error);
     let muted = c.muted.as_str();
-    let dark_word = if snap.dark { "dark" } else { "light" };
     let mut lines = vec![
         CSS_MARKER.to_string(),
         format!("/* Palette source: {} */", snap.source.as_str()),
@@ -252,7 +251,6 @@ fn gtk_css(snap: &ThemeSnapshot, gtk4: bool) -> String {
         format!("@define-color destructive_fg_color {on_error};"),
         format!("@define-color error_bg_color {};", c.error),
         format!("@define-color error_fg_color {on_error};"),
-        format!("color-scheme: {dark_word};"),
     ];
     lines.extend(control_rules(gtk4));
     format!("{}\n", lines.join("\n"))
