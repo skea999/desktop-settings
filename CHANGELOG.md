@@ -6,6 +6,19 @@ All notable changes to this project are documented in this file (Keep a Changelo
 
 ### Added
 
+- Firefox theming now recognizes Firefox-family profiles beyond Firefox:
+  Waterfox (native `~/.waterfox`, `$XDG_CONFIG_HOME/waterfox`, and Flatpak
+  `net.waterfox.waterfox` roots), LibreWolf, Floorp, and Zen in native/XDG/
+  Flatpak layouts; availability and `userChrome.css`/`user.js` generation use
+  the same shared profile roots.
+- Wayle theming target: lossless TOML merge in `~/.config/wayle/config.toml`
+  writing `theme-provider = "wayle"` and the full `[styling.palette]` from the
+  Ashell palette while preserving bar/modules/comments.
+- DankMaterialShell theming target: writes a custom Material 3 theme JSON
+  (dark/light variants) and points `settings.json` at it with lossless JSONC
+  merge, covering the FeralOS niri desktop shell.
+- Documented FeralOS `internal_rules.yaml` desktop application coverage in
+  `docs/coverage/theming.md`.
 - Standalone `greetd-validate` crate/binary extracted from greetd `0.10.3`
   (`greetd/src/config/mod.rs` + `inish/src/lib.rs`, GPL-3.0-only): parses
   upstream greetd config format via extracted `parse_config`/`inish`, with a

@@ -91,6 +91,8 @@ fn prepare_full_home(name: &str) -> (PathBuf, PathBuf) {
         ".config/galculator",
         ".config/xdg-desktop-portal",
         ".config/libreoffice/4/user",
+        ".config/wayle",
+        ".config/DankMaterialShell",
         ".mozilla/firefox/abc.default",
     ] {
         fs::create_dir_all(home.join(dir)).expect("create target dir");
@@ -121,6 +123,14 @@ fn prepare_full_home(name: &str) -> (PathBuf, PathBuf) {
     );
     write(&home.join(".config/electron-flags.conf"), "--disable-gpu\n");
     write(
+        &home.join(".config/wayle/config.toml"),
+        "[bar]\nlocation = \"bottom\"\n\n[styling]\ntheme-provider = \"matugen\"\nrounding = \"lg\"\n",
+    );
+    write(
+        &home.join(".config/DankMaterialShell/settings.json"),
+        "{\n  // keep settings comment\n  \"configVersion\": 1,\n  \"currentThemeName\": \"green\",\n}\n",
+    );
+    write(
         &home.join(".mozilla/firefox/profiles.ini"),
         "[Profile0]\nName=default\nPath=abc.default\nIsRelative=1\n",
     );
@@ -134,7 +144,7 @@ fn prepare_full_home(name: &str) -> (PathBuf, PathBuf) {
 fn system_probe(path: &str) -> bool {
     matches!(
         path,
-        "/usr/bin/flatpak" | "/usr/bin/qt6ct" | "niri" | "raffi" | "veila"
+        "/usr/bin/flatpak" | "/usr/bin/qt6ct" | "niri" | "raffi" | "veila" | "wayle" | "dms"
     )
 }
 
@@ -309,6 +319,8 @@ fn target_availability_in_temp_home() {
         ".config/galculator",
         ".config/xdg-desktop-portal",
         ".config/libreoffice/4/user",
+        ".config/wayle",
+        ".config/DankMaterialShell",
     ] {
         fs::create_dir_all(home.join(dir)).expect("enable target dir");
     }
@@ -374,6 +386,8 @@ fn system_targets_apply_without_apps_while_app_targets_stay_presence_gated() {
         "libreoffice",
         "raffi",
         "veila",
+        "wayle",
+        "dms",
     ] {
         let row = status
             .targets
@@ -420,6 +434,8 @@ fn system_targets_apply_without_apps_while_app_targets_stay_presence_gated() {
         ThemingTarget::Libreoffice,
         ThemingTarget::Raffi,
         ThemingTarget::Veila,
+        ThemingTarget::Wayle,
+        ThemingTarget::Dms,
     ] {
         assert_eq!(
             result(&report, app_target).outcome,
@@ -1172,7 +1188,7 @@ fn apply_writes_all_available_targets_idempotently() {
         .filter(|item| item.outcome == ApplyOutcome::Written)
         .map(|item| item.target.as_str())
         .collect();
-    assert_eq!(written.len(), 23, "{report:?}");
+    assert_eq!(written.len(), 25, "{report:?}");
     for target in [
         ThemingTarget::Gtk3,
         ThemingTarget::Gtk4,
@@ -1197,6 +1213,8 @@ fn apply_writes_all_available_targets_idempotently() {
         ThemingTarget::Libreoffice,
         ThemingTarget::Raffi,
         ThemingTarget::Veila,
+        ThemingTarget::Wayle,
+        ThemingTarget::Dms,
     ] {
         assert_eq!(
             result(&report, target).outcome,
@@ -1927,7 +1945,7 @@ fn typed_snapshot_serializes_with_stable_shapes() {
             format!("\"{}\"", target.as_str())
         );
     }
-    assert_eq!(seen.len(), 24);
+    assert_eq!(seen.len(), 26);
 }
 
 const COSMIC_FIELDS: [&str; 41] = [
@@ -2440,6 +2458,174 @@ fn thunderbird_profiles_relative_absolute_escape_and_clobber_protection() {
             "escaped profile prefs written"
         );
     }
+}
+
+#[test]
+fn waterfox_and_other_firefox_family_profiles_are_themed() {
+    let root = case("firefox-family");
+    let home = root.join("home");
+    fs::create_dir_all(&home).expect("create home");
+    let config = config_in(&home, SIMPLE);
+    let roots = [
+        (".waterfox", "waterfox-native"),
+        (".config/waterfox", "waterfox-xdg"),
+        (
+            ".var/app/net.waterfox.waterfox/.waterfox",
+            "waterfox-flatpak",
+        ),
+        (
+            ".var/app/net.waterfox.waterfox/.config/waterfox",
+            "waterfox-flatpak-xdg",
+        ),
+        (".librewolf", "librewolf-native"),
+        (
+            ".var/app/io.gitlab.librewolf-community/.librewolf",
+            "librewolf-flatpak",
+        ),
+        (".floorp", "floorp-native"),
+        (".var/app/one.ablaze.floorp/.floorp", "floorp-flatpak"),
+        (".zen", "zen-native"),
+        (".var/app/app.zen_browser.zen/.zen", "zen-flatpak"),
+    ];
+    for (rel, profile) in roots {
+        let base = home.join(rel);
+        fs::create_dir_all(base.join(profile)).expect("create browser profile");
+        write(
+            &base.join("profiles.ini"),
+            &format!("[Profile0]\nName=default\nPath={profile}\nIsRelative=1\n"),
+        );
+    }
+
+    let status = theming::status_in_with(&home, &config, &|_| false);
+    assert!(available_names(&status).contains(&"firefox"));
+    let report = theming::apply_in_with(&home, &config, true, &|_| false).expect("apply");
+    let firefox = result(&report, ThemingTarget::Firefox);
+    assert_eq!(firefox.outcome, ApplyOutcome::Written, "{firefox:?}");
+    assert!(
+        firefox
+            .detail
+            .as_deref()
+            .unwrap_or("")
+            .contains("10 Firefox-family profile(s)"),
+        "{firefox:?}"
+    );
+    for (rel, profile) in roots {
+        let profile = home.join(rel).join(profile);
+        let chrome = read_to_string(&profile.join("chrome/userChrome.css"));
+        assert!(
+            chrome.contains("/* Written by desktop-settings"),
+            "{chrome}"
+        );
+        assert!(chrome.contains("color-scheme: dark"), "{chrome}");
+        let prefs = read_to_string(&profile.join("user.js"));
+        assert!(
+            prefs.contains("toolkit.legacyUserProfileCustomizations.stylesheets\", true"),
+            "{prefs}"
+        );
+        assert!(prefs.contains("ui.systemUsesDarkTheme\", 1"), "{prefs}");
+    }
+}
+
+#[test]
+fn wayle_theme_writer_merges_palette_preserves_config_and_is_idempotent() {
+    let home = case("wayle-theme");
+    let config = config_in(&home, SIMPLE);
+    let path = home.join(".config/wayle/config.toml");
+    write(
+        &path,
+        "# keep wayle comment\n[bar]\nlocation = \"bottom\"\n\n[styling]\ntheme-provider = \"matugen\"\nrounding = \"lg\"\n",
+    );
+    let report =
+        theming::apply_in_with(&home, &config, true, &|path| path == "wayle").expect("apply wayle");
+    assert_eq!(
+        result(&report, ThemingTarget::Wayle).outcome,
+        ApplyOutcome::Written
+    );
+    let text = read_to_string(&path);
+    assert!(text.contains("# keep wayle comment"), "{text}");
+    assert!(text.contains("location = \"bottom\""), "{text}");
+    assert!(text.contains("theme-provider = \"wayle\""), "{text}");
+    assert!(text.contains("rounding = \"lg\""), "{text}");
+    for needle in [
+        "bg = \"#050607\"",
+        "surface = \"#131415\"",
+        "elevated = \"#252627\"",
+        "fg = \"#f0f0f0\"",
+        "fg-muted = \"#868787\"",
+        "primary = \"#112233\"",
+        "red = \"#445566\"",
+        "yellow = \"#334455\"",
+        "green = \"#223344\"",
+        "blue = \"#091016\"",
+    ] {
+        assert!(text.contains(needle), "missing {needle}:\n{text}");
+    }
+    let first = collect_files(&home);
+    theming::apply_in_with(&home, &config, true, &|path| path == "wayle").expect("re-apply wayle");
+    assert_eq!(
+        collect_files(&home),
+        first,
+        "second wayle apply changed files"
+    );
+}
+
+#[test]
+fn dms_theme_writer_writes_custom_theme_updates_settings_and_is_idempotent() {
+    let home = case("dms-theme");
+    let config = config_in(&home, SIMPLE);
+    let settings = home.join(".config/DankMaterialShell/settings.json");
+    write(
+        &settings,
+        "{\n  // keep dms comment\n  \"configVersion\": 1,\n  \"currentThemeName\": \"green\",\n  \"keep\": \"yes\",\n}\n",
+    );
+    let report =
+        theming::apply_in_with(&home, &config, true, &|path| path == "dms").expect("apply dms");
+    assert_eq!(
+        result(&report, ThemingTarget::Dms).outcome,
+        ApplyOutcome::Written
+    );
+    let theme_path = home.join(".config/DankMaterialShell/desktop-settings-ashell.json");
+    let theme: serde_json::Value =
+        serde_json::from_str(&read_to_string(&theme_path)).expect("parse DMS theme");
+    for variant in ["dark", "light"] {
+        let colors = &theme[variant];
+        assert_eq!(colors["primary"], "#112233", "{colors}");
+        assert_eq!(colors["primaryText"], "#ffffff", "{colors}");
+        assert_eq!(colors["background"], "#050607", "{colors}");
+        assert_eq!(colors["backgroundText"], "#f0f0f0", "{colors}");
+        assert_eq!(colors["surface"], "#131415", "{colors}");
+        assert_eq!(colors["surfaceText"], "#f0f0f0", "{colors}");
+        assert_eq!(colors["outline"], "#4c4c4d", "{colors}");
+        assert_eq!(colors["error"], "#445566", "{colors}");
+        assert_eq!(colors["warning"], "#334455", "{colors}");
+        assert_eq!(colors["info"], "#091016", "{colors}");
+        assert_eq!(colors["matugen_type"], "scheme-tonal-spot", "{colors}");
+    }
+    let settings_text = read_to_string(&settings);
+    assert!(
+        settings_text.contains("// keep dms comment"),
+        "{settings_text}"
+    );
+    assert!(
+        settings_text.contains("\"keep\": \"yes\""),
+        "{settings_text}"
+    );
+    assert!(
+        settings_text.contains("\"currentThemeName\": \"custom\""),
+        "{settings_text}"
+    );
+    let expected_path = theme_path.display().to_string();
+    assert!(
+        settings_text.contains(&format!("\"customThemeFile\": \"{expected_path}\"")),
+        "{settings_text}"
+    );
+    let first = collect_files(&home);
+    theming::apply_in_with(&home, &config, true, &|path| path == "dms").expect("re-apply dms");
+    assert_eq!(
+        collect_files(&home),
+        first,
+        "second dms apply changed files"
+    );
 }
 
 #[test]

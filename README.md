@@ -67,24 +67,27 @@ still have explicitly deferred coverage documented in `docs/coverage/`.
   `[appearance]` palette and applies it to GTK3/4/2, Qt5/6, KDE/Konsole,
   Flatpak, COSMIC (direct RON config), Niri (lossless KDL color fields),
   Raffi (lossless YAML theme/colors/fonts), Veila (lossless TOML palette/widget
-  colors/fonts), environment.d, Portal (reported only),
-  Firefox/Thunderbird, VSCodium/Code, Alacritty, Kitty, Ghostty, Foot, Wezterm
-  (safe generated config only), Cava, Electron (including Flatpak Logseq), OBS
-  Studio, and galculator with marker-protected atomic writes, backups, and
-  containment under validated user-owned roots (`HOME` plus absolute
-  `XDG_CONFIG_HOME`/`XDG_DATA_HOME` overrides; defaults `~/.config` and
-  `~/.local/share`), a three-button minimize toggle, and per-target reports.
+  colors/fonts), Wayle (lossless TOML palette/theme-provider),
+  DankMaterialShell (custom Material theme + settings pointer), environment.d,
+  Portal (reported only), Firefox-family (Firefox, Waterfox, LibreWolf, Floorp,
+  Zen; native/XDG/Flatpak profiles) and Thunderbird, VSCodium/Code, Alacritty,
+  Kitty, Ghostty, Foot, Wezterm (safe generated config only), Cava, Electron
+  (including Flatpak Logseq), OBS Studio, and galculator with marker-protected
+  atomic writes, backups, and containment under validated user-owned roots
+  (`HOME` plus absolute `XDG_CONFIG_HOME`/`XDG_DATA_HOME` overrides; defaults
+  `~/.config` and `~/.local/share`), a three-button minimize toggle, and
+  per-target reports.
   System/toolkit targets (GTK2/3/4, Qt5/6, KDE/Konsole, Flatpak, COSMIC, Niri,
   environment.d, Portal) always generate defaults even when no consuming
   application is installed (Niri runs only when the `niri` executable is on
   `PATH`); single-application targets remain presence-gated. Fonts from Ashell
   `[appearance]` (`font_name`, `font_weight`, `scale_factor`) are propagated
   to every target with a font setting: GTK2/3/4, Qt5/6, KDE/Konsole, COSMIC,
-  Firefox/Thunderbird, VSCodium/Code, Alacritty, Kitty, Ghostty, Foot, Wezterm,
-  Galculator, LibreOffice, Raffi, and Veila; absent `font_name` leaves target
-  fonts untouched. Niri, Cava, Flatpak, environment.d, Portal, and Electron
-  have no direct font key and inherit/derive fonts through their existing
-  mounts/flags/terminal.
+  Firefox-family/Thunderbird, VSCodium/Code, Alacritty, Kitty, Ghostty, Foot,
+  Wezterm, Galculator, LibreOffice, Raffi, and Veila; absent `font_name` leaves
+  target fonts untouched. Niri, Cava, Flatpak, environment.d, Portal, Wayle,
+  DankMaterialShell, and Electron have no direct font key and inherit/derive
+  fonts through their existing mounts/flags/terminal.
   LibreOffice color schemes are written into a marker-owned XML block in native
   and Flatpak `registrymodifications.xcu` files, preserving foreign XML and
   comments. The GUI Theming section (gated by `features.theming`, default true)

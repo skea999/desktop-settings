@@ -77,11 +77,13 @@ pub enum ThemingTarget {
     Libreoffice,
     Raffi,
     Veila,
+    Wayle,
+    Dms,
 }
 
 impl ThemingTarget {
     /// Every target, in display order.
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 26] = [
         Self::Gtk3,
         Self::Gtk4,
         Self::Gtk2,
@@ -106,6 +108,8 @@ impl ThemingTarget {
         Self::Libreoffice,
         Self::Raffi,
         Self::Veila,
+        Self::Wayle,
+        Self::Dms,
     ];
 
     /// Stable wire/audit name.
@@ -135,6 +139,8 @@ impl ThemingTarget {
             Self::Libreoffice => "libreoffice",
             Self::Raffi => "raffi",
             Self::Veila => "veila",
+            Self::Wayle => "wayle",
+            Self::Dms => "dms",
         }
     }
 }
@@ -557,10 +563,7 @@ pub fn target_statuses_with_roots(
     }
     let has_config = |rel: &str| roots.config_home.join(rel).exists();
     let has_home = |rel: &str| roots.home.join(rel).exists();
-    let firefox = has_home(".mozilla/firefox/profiles.ini")
-        || has_home(".var/app/org.mozilla.firefox/.mozilla/firefox/profiles.ini")
-        || has_home(".thunderbird/profiles.ini")
-        || has_home(".var/app/org.mozilla.Thunderbird/.thunderbird/profiles.ini");
+    let firefox = apps::mozilla_profiles_exist(roots);
     let mut statuses = vec![
         TargetStatus::available(ThemingTarget::Gtk3, "settings.ini + gtk.css"),
         TargetStatus::available(ThemingTarget::Gtk4, "settings.ini + gtk.css"),
@@ -586,7 +589,7 @@ pub fn target_statuses_with_roots(
         if firefox {
             TargetStatus::available(
                 ThemingTarget::Firefox,
-                "Firefox/Thunderbird chrome/userChrome.css + user.js",
+                "Firefox-family/Thunderbird chrome/userChrome.css + user.js",
             )
         } else {
             TargetStatus::unavailable(
@@ -696,6 +699,22 @@ pub fn target_statuses_with_roots(
             )
         } else {
             TargetStatus::unavailable(ThemingTarget::Veila, "Veila not detected")
+        },
+        if exists("wayle") || has_config("wayle") {
+            TargetStatus::available(
+                ThemingTarget::Wayle,
+                "~/.config/wayle/config.toml (palette + theme-provider; Wayle theme edits are overwritten by theming apply)",
+            )
+        } else {
+            TargetStatus::unavailable(ThemingTarget::Wayle, "Wayle not detected")
+        },
+        if exists("dms") || has_config("DankMaterialShell") {
+            TargetStatus::available(
+                ThemingTarget::Dms,
+                "~/.config/DankMaterialShell/desktop-settings-ashell.json + settings.json (DankMaterialShell theme edits are overwritten by theming apply)",
+            )
+        } else {
+            TargetStatus::unavailable(ThemingTarget::Dms, "DankMaterialShell not detected")
         },
     ];
     statuses.sort_by_key(|status| {
@@ -1025,11 +1044,12 @@ fn baseline_show_minimize(roots: &ThemeRoots) -> bool {
 
 /// Real filesystem/PATH probe used by the public theming wrappers.
 ///
-/// Niri/Raffi/Veila presence uses `"niri"`/`"raffi"`/`"veila"` and resolves
-/// executables through `PATH`; all other probes are absolute paths.
+/// Niri/Raffi/Veila/Wayle/DMS presence uses `"niri"`/`"raffi"`/`"veila"`/
+/// `"wayle"`/`"dms"` and resolves executables through `PATH`; all other probes
+/// are absolute paths.
 #[doc(hidden)]
 pub fn system_exists(path: &str) -> bool {
-    if matches!(path, "niri" | "raffi" | "veila") {
+    if matches!(path, "niri" | "raffi" | "veila" | "wayle" | "dms") {
         return env::var_os("PATH")
             .is_some_and(|paths| crate::detect::find_executable(path, &paths).is_some());
     }

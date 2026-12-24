@@ -239,34 +239,37 @@ predicates, split `scroll-factor` forms, invalid gradient forms) are listed in
   colors incl. derived secondary/surface/outline/muted, fonts, weight, scale,
   dark/light, corner radius, workspace colors). Invalid colors, labels,
   weights, scales, or radius tokens fail snapshot creation.
-- **DS-086** Propagation writes target GTK3/4/2, Qt5/6 (including OBS Studio
-  themes when configured), KDE/Konsole, Flatpak, COSMIC (direct RON config),
-  Niri (lossless KDL color fields), Raffi (lossless YAML theme, theme_colors,
-  and preview colors), Veila (lossless TOML palette, background, and widget
-  colors), environment.d, Portal, Firefox/Thunderbird,
-  VSCodium/Code, Alacritty, Kitty, Ghostty, Foot, Wezterm (safe generated
-  config only when no user config exists), Cava, Electron (including Flatpak
-  Logseq), and galculator with marker-protected atomic writes, backup rotation,
-  `0600` new files, per-target reports, and a three-button minimize toggle.
+- **DS-086** Propagation writes 26 target outputs: GTK3/4/2, Qt5/6 (including
+  OBS Studio themes when configured), KDE/Konsole, Flatpak, COSMIC (direct RON
+  config), Niri (lossless KDL colors), Raffi (lossless YAML theme/colors/fonts),
+  Veila (lossless TOML palette/widget colors/fonts), Wayle (lossless TOML
+  palette + theme-provider), DankMaterialShell (custom Material theme JSON +
+  settings pointer), environment.d, Portal, Firefox-family
+  (Firefox, Waterfox, LibreWolf, Floorp, Zen) and Thunderbird profiles in
+  native, XDG, and Flatpak locations, VSCodium/Code, Alacritty, Kitty, Ghostty,
+  Foot, Wezterm (safe generated config only when no user config exists), Cava,
+  Electron (including Flatpak Logseq), and galculator with marker-protected
+  atomic writes, backup rotation, `0600` new files, per-target reports, and a
+  three-button minimize toggle.
   Fonts from Ashell `[appearance]` (`font_name`, `font_weight`, `scale_factor`)
   are propagated to target font settings when `font_name` is present (GTK2/3/4
   `gtk-font-name`, Qt5/6 `[Fonts] general/fixed`, KDE `kdeglobals` UI/fixed
   fonts + Konsole profile `Font`, COSMIC `font`/`mono_font` RON fields,
-  Firefox/Thunderbird `user.js` font name/size prefs, VSCodium/Code editor and
-  terminal fonts/size/weight, Alacritty/Kitty/Ghostty/Foot/Wezterm font
-  family/size, Galculator display/button fonts, LibreOffice Writer
+  Firefox-family/Thunderbird `user.js` font name/size prefs, VSCodium/Code
+  editor and terminal fonts/size/weight, Alacritty/Kitty/Ghostty/Foot/Wezterm
+  font family/size, Galculator display/button fonts, LibreOffice Writer
   `DefaultFont` family/height, Raffi general/preview fonts, and Veila widget
   `font_family`/`font_weight`/`font_size`); absent `font_name` leaves existing
-  target fonts unchanged. Niri, Cava, Flatpak, environment.d, Portal, and
-  Electron have no direct font key and inherit/derive fonts through their
-  existing config mounts/flags/terminal.
+  target fonts unchanged. Niri, Cava, Flatpak, environment.d, Portal, Wayle,
+  DankMaterialShell, and Electron have no direct font key and inherit/derive
+  fonts through their existing config mounts/flags/terminal.
   System/toolkit targets (GTK2/3/4, Qt5/6, KDE/Konsole, Flatpak, COSMIC, Niri,
   environment.d, Portal) always generate defaults even without consuming
   applications (Niri requires the `niri` executable on `PATH`);
   single-application targets
-  (Firefox/Thunderbird, VSCodium/Code, terminals, Cava, Electron/Logseq,
-  Galculator, LibreOffice, Raffi, Veila, and the OBS Studio part of Qt6) stay
-  presence-gated. VSCodium/Code merges `settings.json` in place as JSONC,
+  (Firefox-family/Thunderbird, VSCodium/Code, terminals, Cava, Electron/Logseq,
+  Galculator, LibreOffice, Raffi, Veila, Wayle, DankMaterialShell, and the OBS
+  Studio part of Qt6) stay presence-gated. VSCodium/Code merges `settings.json` in place as JSONC,
   preserving comments, formatting, trailing commas, key order, and unrelated or
   duplicate members. LibreOffice color schemes are written into a marker-owned
   XML block in native and Flatpak `registrymodifications.xcu`, preserving

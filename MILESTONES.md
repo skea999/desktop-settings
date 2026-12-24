@@ -14,6 +14,9 @@
   overview backdrop, existing output/workspace and rule color overrides.
 - Fixed generated GTK `gtk.css` by removing the top-level `color-scheme`
   declaration that GTK rejected as an invalid pseudo class.
+- Added Firefox-family profile theming for Waterfox (native/XDG/Flatpak),
+  LibreWolf, Floorp, and Zen; added Wayle and DankMaterialShell theming
+  targets and documented FeralOS internal_rules app coverage.
 
 ## 2026-12-23 — Unreleased — Raffi and greetd validators
 

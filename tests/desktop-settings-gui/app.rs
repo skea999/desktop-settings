@@ -8136,7 +8136,7 @@ fn theming_snapshot_palette_and_global_theme() {
     assert_eq!(snapshot.fonts.ui, "Noto Sans");
     let status = app.theming_status().expect("theming status");
     assert!(status.available);
-    assert_eq!(status.targets.len(), 24);
+    assert_eq!(status.targets.len(), 26);
     for system_target in [
         "gtk3", "gtk4", "gtk2", "qt5", "qt6", "kde", "flatpak", "portal",
     ] {

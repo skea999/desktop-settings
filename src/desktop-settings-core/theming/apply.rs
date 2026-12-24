@@ -102,7 +102,9 @@ fn write_target(
         | ThemingTarget::Foot
         | ThemingTarget::Wezterm
         | ThemingTarget::Cava
-        | ThemingTarget::Galculator => apps::write_target(target, roots, snap),
+        | ThemingTarget::Galculator
+        | ThemingTarget::Wayle
+        | ThemingTarget::Dms => apps::write_target(target, roots, snap),
     };
     match outcome {
         Ok(Applied::Wrote(detail)) => TargetResult {

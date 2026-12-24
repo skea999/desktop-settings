@@ -35,6 +35,8 @@ pub(super) fn write_target(
         ThemingTarget::Wezterm => wezterm(roots, snap),
         ThemingTarget::Cava => cava(roots, snap),
         ThemingTarget::Galculator => galculator(roots, snap),
+        ThemingTarget::Wayle => wayle(roots, snap),
+        ThemingTarget::Dms => dms(roots, snap),
         ThemingTarget::Electron => electron(roots),
         _ => Err(ThemingError::Invalid(
             "not an application target".to_string(),
@@ -127,26 +129,59 @@ fn profiles_from_root(
     Ok(())
 }
 
-fn firefox_profiles(home: &Path) -> Result<Vec<PathBuf>, ThemingError> {
-    let mut profiles = Vec::new();
-    for root in [
+fn firefox_family_profile_roots(roots: &ThemeRoots) -> Vec<PathBuf> {
+    let home = &roots.home;
+    let config = &roots.config_home;
+    vec![
         home.join(".mozilla/firefox"),
         home.join(".var/app/org.mozilla.firefox/.mozilla/firefox"),
-    ] {
-        profiles_from_root(home, &root, &mut profiles)?;
+        home.join(".waterfox"),
+        config.join("waterfox"),
+        home.join(".var/app/net.waterfox.waterfox/.waterfox"),
+        home.join(".var/app/net.waterfox.waterfox/.config/waterfox"),
+        home.join(".librewolf"),
+        config.join("librewolf"),
+        home.join(".var/app/io.gitlab.librewolf-community/.librewolf"),
+        home.join(".floorp"),
+        config.join("floorp"),
+        home.join(".var/app/one.ablaze.floorp/.floorp"),
+        home.join(".zen"),
+        config.join("zen"),
+        home.join(".var/app/app.zen_browser.zen/.zen"),
+    ]
+}
+
+fn thunderbird_profile_roots(roots: &ThemeRoots) -> Vec<PathBuf> {
+    let home = &roots.home;
+    vec![
+        home.join(".thunderbird"),
+        roots.config_home.join("thunderbird"),
+        home.join(".var/app/org.mozilla.Thunderbird/.thunderbird"),
+    ]
+}
+
+fn firefox_profiles(roots: &ThemeRoots) -> Result<Vec<PathBuf>, ThemingError> {
+    let mut profiles = Vec::new();
+    for root in firefox_family_profile_roots(roots) {
+        profiles_from_root(&roots.home, &root, &mut profiles)?;
     }
     Ok(profiles)
 }
 
-fn thunderbird_profiles(home: &Path) -> Result<Vec<PathBuf>, ThemingError> {
+fn thunderbird_profiles(roots: &ThemeRoots) -> Result<Vec<PathBuf>, ThemingError> {
     let mut profiles = Vec::new();
-    for root in [
-        home.join(".thunderbird"),
-        home.join(".var/app/org.mozilla.Thunderbird/.thunderbird"),
-    ] {
-        profiles_from_root(home, &root, &mut profiles)?;
+    for root in thunderbird_profile_roots(roots) {
+        profiles_from_root(&roots.home, &root, &mut profiles)?;
     }
     Ok(profiles)
+}
+
+/// Whether any supported Firefox-family or Thunderbird profile root exists.
+pub(super) fn mozilla_profiles_exist(roots: &ThemeRoots) -> bool {
+    firefox_family_profile_roots(roots)
+        .into_iter()
+        .chain(thunderbird_profile_roots(roots))
+        .any(|root| root.join("profiles.ini").is_file())
 }
 
 fn mozilla_css(snap: &ThemeSnapshot) -> String {
@@ -204,7 +239,7 @@ fn mozilla_prefs(snap: &ThemeSnapshot) -> Vec<(&'static str, String)> {
 }
 
 fn apply_mozilla_profiles(
-    home: &Path,
+    roots: &ThemeRoots,
     profiles: &[PathBuf],
     css: &str,
     prefs: &[(&str, String)],
@@ -212,28 +247,32 @@ fn apply_mozilla_profiles(
     let mut touched = 0;
     let mut preserved = 0;
     for profile in profiles {
+        let root = if profile.starts_with(&roots.home) {
+            &roots.home
+        } else {
+            &roots.config_home
+        };
         let chrome = profile.join("chrome");
-        mkdir_under_home(home, &chrome)?;
+        mkdir_under_home(root, &chrome)?;
         let user_chrome = chrome.join("userChrome.css");
-        let existing = read_under_home(home, &user_chrome)?;
+        let existing = read_under_home(root, &user_chrome)?;
         if existing.is_empty() || existing.contains(CSS_MARKER) {
-            write_under_home(home, &user_chrome, css.as_bytes())?;
+            write_under_home(root, &user_chrome, css.as_bytes())?;
             touched += 1;
         } else {
             preserved += 1;
         }
         let user_js = profile.join("user.js");
-        let existing_js = read_under_home(home, &user_js)?;
+        let existing_js = read_under_home(root, &user_js)?;
         let merged = merge_user_prefs(&existing_js, prefs);
-        write_under_home(home, &user_js, merged.as_bytes())?;
+        write_under_home(root, &user_js, merged.as_bytes())?;
     }
     Ok((touched, preserved))
 }
 
 fn firefox(roots: &ThemeRoots, snap: &ThemeSnapshot) -> Result<Applied, ThemingError> {
-    let home = &roots.home;
-    let firefox = firefox_profiles(home)?;
-    let thunderbird = thunderbird_profiles(home)?;
+    let firefox = firefox_profiles(roots)?;
+    let thunderbird = thunderbird_profiles(roots)?;
     if firefox.is_empty() && thunderbird.is_empty() {
         return Ok(Applied::Kept(
             "no Firefox profile (or Thunderbird profile) yet; skipped".to_string(),
@@ -242,9 +281,9 @@ fn firefox(roots: &ThemeRoots, snap: &ThemeSnapshot) -> Result<Applied, ThemingE
     let css = mozilla_css(snap);
     let prefs = mozilla_prefs(snap);
     let (firefox_touched, firefox_preserved) =
-        apply_mozilla_profiles(home, &firefox, &css, &prefs)?;
+        apply_mozilla_profiles(roots, &firefox, &css, &prefs)?;
     let (thunderbird_touched, thunderbird_preserved) =
-        apply_mozilla_profiles(home, &thunderbird, &css, &prefs)?;
+        apply_mozilla_profiles(roots, &thunderbird, &css, &prefs)?;
     let preserved = firefox_preserved + thunderbird_preserved;
     let note = if preserved > 0 {
         format!(", {preserved} custom userChrome.css preserved")
@@ -252,7 +291,7 @@ fn firefox(roots: &ThemeRoots, snap: &ThemeSnapshot) -> Result<Applied, ThemingE
         String::new()
     };
     Ok(Applied::Wrote(format!(
-        "{firefox_touched} Firefox profile(s), {thunderbird_touched} Thunderbird profile(s): \
+        "{firefox_touched} Firefox-family profile(s), {thunderbird_touched} Thunderbird profile(s): \
         chrome/userChrome.css + user.js prefs{note}"
     )))
 }
@@ -978,6 +1017,134 @@ fn galculator(roots: &ThemeRoots, snap: &ThemeSnapshot) -> Result<Applied, Themi
     ))
 }
 
+/// Wayle shell: merge the uniform palette into `config.toml` and switch the
+/// active theme provider from matugen to Wayle's own palette table.
+fn wayle(roots: &ThemeRoots, snap: &ThemeSnapshot) -> Result<Applied, ThemingError> {
+    let dir = roots.config_home.join("wayle");
+    mkdir_under_home(&roots.config_home, &dir)?;
+    let path = dir.join("config.toml");
+    let existing = read_under_home(&roots.config_home, &path)?;
+    let mut document: toml_edit::DocumentMut = if existing.trim().is_empty() {
+        toml_edit::DocumentMut::new()
+    } else {
+        existing
+            .parse()
+            .map_err(|error| ThemingError::Invalid(format!("parse wayle config.toml: {error}")))?
+    };
+    let styling = document.entry("styling").or_insert_with(toml_edit::table);
+    let styling = styling
+        .as_table_mut()
+        .ok_or_else(|| ThemingError::Invalid("wayle [styling] is not a table".to_string()))?;
+    styling["theme-provider"] = toml_edit::Item::Value(toml_edit::Value::from("wayle"));
+    let palette = styling.entry("palette").or_insert_with(toml_edit::table);
+    let palette = palette.as_table_mut().ok_or_else(|| {
+        ThemingError::Invalid("wayle [styling.palette] is not a table".to_string())
+    })?;
+    let c = &snap.colors;
+    let entries = [
+        ("bg", c.background.clone()),
+        ("surface", c.surface.clone()),
+        ("elevated", mix(&c.surface, &c.foreground, 0.08)),
+        ("fg", c.foreground.clone()),
+        ("fg-muted", c.muted.clone()),
+        ("primary", c.primary.clone()),
+        ("red", c.error.clone()),
+        ("yellow", c.warning.clone()),
+        ("green", c.success.clone()),
+        ("blue", c.secondary.clone()),
+    ];
+    for (key, value) in entries {
+        palette[key] = toml_edit::Item::Value(toml_edit::Value::from(value));
+    }
+    let rendered = document.to_string();
+    let changed = write_under_home(&roots.config_home, &path, rendered.as_bytes())?;
+    let detail = if changed {
+        "wayle config.toml palette + theme-provider written".to_string()
+    } else {
+        "wayle palette already up to date".to_string()
+    };
+    if changed {
+        Ok(Applied::Wrote(detail))
+    } else {
+        Ok(Applied::Kept(detail))
+    }
+}
+
+/// DankMaterialShell: write a custom theme JSON and point settings.json at it.
+fn dms(roots: &ThemeRoots, snap: &ThemeSnapshot) -> Result<Applied, ThemingError> {
+    let dir = roots.config_home.join("DankMaterialShell");
+    mkdir_under_home(&roots.config_home, &dir)?;
+    let theme_path = dir.join("desktop-settings-ashell.json");
+    let theme = dms_theme(snap);
+    let theme_text = serde_json::to_string_pretty(&theme)
+        .map_err(|error| ThemingError::Invalid(format!("encode DMS theme: {error}")))?;
+    let theme_changed = write_under_home(
+        &roots.config_home,
+        &theme_path,
+        format!("{theme_text}\n").as_bytes(),
+    )?;
+    let settings_path = dir.join("settings.json");
+    let existing = read_under_home(&roots.config_home, &settings_path)?;
+    let theme_path_text = theme_path
+        .to_str()
+        .ok_or_else(|| ThemingError::Invalid("DMS theme path is not UTF-8".to_string()))?;
+    let merged = merge_json(
+        &existing,
+        &[
+            ("currentThemeName", json!("custom")),
+            ("customThemeFile", json!(theme_path_text)),
+        ],
+    )?;
+    let settings_changed = write_under_home(&roots.config_home, &settings_path, merged.as_bytes())?;
+    let detail = if theme_changed || settings_changed {
+        "DankMaterialShell custom theme + settings.json written".to_string()
+    } else {
+        "DankMaterialShell theme already up to date".to_string()
+    };
+    if theme_changed || settings_changed {
+        Ok(Applied::Wrote(detail))
+    } else {
+        Ok(Applied::Kept(detail))
+    }
+}
+
+fn dms_variant(name: &str, c: &super::ThemeColors) -> serde_json::Value {
+    let surface_variant = mix(&c.surface, &c.background, 0.35);
+    let surface_container = mix(&c.background, &c.surface, 0.55);
+    let surface_container_high = mix(&c.background, &c.surface, 0.75);
+    json!({
+        "name": name,
+        "primary": c.primary,
+        "primaryText": contrast_on(&c.primary),
+        "primaryContainer": mix(&c.primary, &c.background, 0.4),
+        "secondary": c.secondary,
+        "surface": c.surface,
+        "surfaceText": c.foreground,
+        "surfaceVariant": surface_variant,
+        "surfaceVariantText": c.foreground,
+        "surfaceTint": c.primary,
+        "background": c.background,
+        "backgroundText": c.foreground,
+        "outline": c.outline,
+        "surfaceContainer": surface_container,
+        "surfaceContainerHigh": surface_container_high,
+        "surfaceContainerHighest": c.surface,
+        "error": c.error,
+        "warning": c.warning,
+        "info": c.secondary,
+        "matugen_type": "scheme-tonal-spot"
+    })
+}
+
+fn dms_theme(snap: &ThemeSnapshot) -> serde_json::Value {
+    let c = &snap.colors;
+    json!({
+        "dark": dms_variant("desktop-settings-ashell-dark", c),
+        "light": dms_variant("desktop-settings-ashell-light", c)
+    })
+}
+
+/// Electron: keep Chromium on GTK4 so the GTK layers drive its colors.
 /// Electron: keep Chromium on GTK4 so the GTK layers drive its colors.
 /// Also covers the flatpak Logseq app when its config directory exists.
 fn electron(roots: &ThemeRoots) -> Result<Applied, ThemingError> {

@@ -22364,6 +22364,8 @@ fn theming_target_key(target: ThemingTarget) -> &'static str {
         ThemingTarget::Libreoffice => "theming-target-libreoffice",
         ThemingTarget::Raffi => "theming-target-raffi",
         ThemingTarget::Veila => "theming-target-veila",
+        ThemingTarget::Wayle => "theming-target-wayle",
+        ThemingTarget::Dms => "theming-target-dms",
     }
 }
 

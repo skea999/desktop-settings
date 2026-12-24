@@ -73,7 +73,7 @@ validated `HOME`.
 | Flatpak | `${XDG_DATA_HOME:-~/.local/share}/flatpak/overrides/global` `[Context] filesystems=` read-only mounts for gtk-3.0/gtk-4.0/qt5ct/qt6ct (propagated fonts reach sandboxed apps through those mounted config dirs) | always |
 | Environment | `${XDG_CONFIG_HOME:-~/.config}/environment.d/95-desktop-settings-theme.conf` (`QT_QPA_PLATFORMTHEME=qt6ct`/`qt5ct` when that tool is available; Qt apps receive the qtct fonts) | always |
 | Portal | no direct file; reported skipped because the portal derives color/font from GTK/Qt/KDE | always |
-| Firefox | every Firefox and Thunderbird profile in host/flatpak `profiles.ini`: `chrome/userChrome.css` (marker-owned; custom preserved) + merged `user.js` prefs including `font.name.sans-serif.x-western` (Ashell UI family), `font.name.monospace.x-western` (Monospace), `font.size.variable.x-western` (scaled 16px), and `font.size.monospace.x-western` (scaled 13px) when `font_name` is set; escaped/outside profiles rejected | `profiles.ini` present |
+| Firefox | every Firefox-family browser (Firefox, Waterfox, LibreWolf, Floorp, Zen) and Thunderbird profile in host, XDG-config, and Flatpak roots (`~/.mozilla/firefox`, `~/.waterfox`, `$XDG_CONFIG_HOME/waterfox`, `~/.var/app/net.waterfox.waterfox/.waterfox`, equivalent LibreWolf/Floorp/Zen roots, `~/.thunderbird`, Flatpak Mozilla/Thunderbird): `chrome/userChrome.css` (marker-owned; custom preserved) + merged `user.js` prefs including `font.name.sans-serif.x-western` (Ashell UI family), `font.name.monospace.x-western` (Monospace), `font.size.variable.x-western` (scaled 16px), and `font.size.monospace.x-western` (scaled 13px) when `font_name` is set; escaped/outside profiles rejected | `profiles.ini` present |
 | VSCodium/Code | in-place JSONC merge of `User/settings.json` `workbench.colorCustomizations` + terminal palette + `editor.fontFamily`/`editor.fontSize`/`editor.fontWeight` and `terminal.integrated.fontFamily`/`terminal.integrated.fontSize` when `font_name` is set, preserving comments, formatting, trailing commas, key order, and unrelated/duplicate members | `${XDG_CONFIG_HOME:-~/.config}/VSCodium` or `Code` |
 | Alacritty | `${XDG_CONFIG_HOME:-~/.config}/alacritty/desktop-settings-ashell.toml` (`[font] size` + `[font.normal] family` from Ashell when `font_name` is set) + `general.import` entry in `alacritty.toml` | config dir or binary present |
 | Kitty | `${XDG_CONFIG_HOME:-~/.config}/kitty/desktop-settings-theme.conf` (`font_family`/`font_size` from Ashell when `font_name` is set) + exact uncommented `include` in `kitty.conf` | config dir or binary present |
@@ -88,6 +88,30 @@ validated `HOME`.
 | LibreOffice | marker-owned XML block in `${XDG_CONFIG_HOME:-~/.config}/libreoffice/4/user/registrymodifications.xcu` and Flatpak `~/.var/app/org.libreoffice.LibreOffice/.config/libreoffice/4/user/registrymodifications.xcu` defining/selecting `desktop-settings-ashell` ColorScheme (real LO XCU items/colors, decimal RGB) and Writer `DefaultFont` family/height items (Standard/Heading/List/Caption/Index) from Ashell when `font_name` is set, preserving foreign XML/comments; skips when no profile dir exists | native or Flatpak LibreOffice profile dir |
 | Raffi | lossless YAML merge in `${XDG_CONFIG_HOME:-~/.config}/raffi/raffi.yaml` via the Raffi model: `general.theme` (`dark`/`light`), `general.theme_colors` (`bg_base`, `bg_input`, `accent`, `accent_hover`, `text_main`, `text_muted`, derived accent-tinted `selection_bg`, `border`), `general.preview.colors` (`bg` blended over base, `bg_block`, `text_main`, `text_muted`, `accent`, `border`), and when `font_name` is set `general.font_family`/`general.font_size` plus `general.preview.font_family`/`font_size` (80% of UI point size)/`mono_font_family` from Ashell fonts; preserves comments, addons, unknown keys, lists, and unrelated general settings; manual Raffi theme edits are overwritten by theming apply | `raffi` on `PATH` or `${XDG_CONFIG_HOME:-~/.config}/raffi` present |
 | Veila | lossless TOML merge in `${XDG_CONFIG_HOME:-~/.config}/veila/config.toml` via the Veila model: background `color`, `[visuals.palette]` (`foreground`, `muted`, `pending`, `rejected`), input/avatar/status/power/keyboard/battery/grid/weather/now-playing/username/clock/date/reveal/eye/caps-lock widget colors, and when `font_name` is set text/widget `font_family`/`font_weight`/`font_size` including existing layer rows; preserves comments, includes, unknown keys, theme selection, lock/idle/battery/weather settings, backdrop/layer rows, and unrelated fields; manual Veila theme edits are overwritten by theming apply | `veila` on `PATH` or `${XDG_CONFIG_HOME:-~/.config}/veila` present |
+| Wayle | lossless TOML merge in `${XDG_CONFIG_HOME:-~/.config}/wayle/config.toml`: sets `[styling] theme-provider = "wayle"` and `[styling.palette]` `bg`, `surface`, `elevated`, `fg`, `fg-muted`, `primary`, `red`, `yellow`, `green`, and `blue` from the Ashell palette; preserves bar, modules, comments, and unrelated settings; manual Wayle theme edits are overwritten by theming apply | `wayle` on `PATH` or config dir present |
+| DankMaterialShell | writes `${XDG_CONFIG_HOME:-~/.config}/DankMaterialShell/desktop-settings-ashell.json` (complete dark/light Material 3 color variants derived from Ashell) and merges `currentThemeName = "custom"` + absolute `customThemeFile` into `settings.json` via JSONC-preserving merge; preserves comments, configVersion, plugins, and unrelated settings; manual DMS theme edits are overwritten by theming apply | `dms` on `PATH` or config dir present |
+
+## FeralOS desktop application coverage
+
+Checked against FeralOS `internal_rules.yaml` desktop package sets:
+
+- KDE desktop: `plasma` and `dolphin` use the KDE/Qt targets, `konsole` uses
+  the KDE/Konsole target, and `ursine` uses the COSMIC target.
+- Niri desktop: `dms-shell`/`dms-window-buttons` use the DankMaterialShell
+  target, `alacritty` uses its target, and `libreoffice`, `galculator`,
+  `firefox`, `cosmic-*`, and GNOME/GTK apps use their app, COSMIC, or GTK
+  targets.
+- niriWayle desktop: `wayle` uses the Wayle target, `veila`/`raffi` use their
+  targets, and `firefox`, `thunderbird`, `libreoffice`, `galculator`,
+  `obs-studio`, `alacritty`, `cosmic-*`, GNOME/GTK apps, and Flatpak GTK apps
+  (`KeyRack`, `Flatseal`, `rclone-manager` via the Flatpak GTK mounts) use the
+  corresponding targets; `com.logseq.Logseq` uses the Electron GTK4/font
+  flags.
+- COSMIC desktop: `cosmic-*` and `ursine` use the COSMIC target.
+- CLI/TUI tools from `standardPackages` inherit terminal colors from the
+  terminal targets.
+- User-installed Waterfox, LibreWolf, Floorp, Zen, and Thunderbird profiles are
+  covered by the Firefox target in native, XDG-config, and Flatpak locations.
 
 ## Implementation notes
 
@@ -96,12 +120,13 @@ validated `HOME`.
   mapped to Qt legacy weights, Qt/COSMIC weight variants, Veila numeric
   weight, and VSCode numeric weight strings), and `scale_factor` (`11pt *
   scale_factor`, rounded and clamped to 6–32pt; Firefox sizes use scaled 16px
-  variable / 13px monospace defaults). Fixed-width fields and Firefox/VSCodium
-  monospace settings use the snapshot `mono` family (`Monospace`). Niri, Cava,
-  Flatpak, environment.d, Portal, and Electron have no direct font key;
-  Flatpak/Electron inherit GTK/Qt fonts through their mounted/flag-driven
-  configs, Portal derives font settings, Cava uses the terminal font, and
-  Niri has no font field.
+  variable / 13px monospace defaults). Fixed-width fields and
+  Firefox-family/VSCodium monospace settings use the snapshot `mono` family
+  (`Monospace`). Niri, Cava, Flatpak, environment.d, Portal, Wayle,
+  DankMaterialShell, and Electron have no direct font key; Flatpak/Electron
+  inherit GTK/Qt fonts through their mounted/flag-driven configs,
+  Wayle/DankMaterialShell receive palette only, Portal derives font settings,
+  Cava uses the terminal font, and Niri has no font field.
 
 - All targets in the table above are implemented; target availability still
   decides whether a row is offered. GUI and CLI use the typed core API (see
@@ -109,9 +134,10 @@ validated `HOME`.
   Flatpak, COSMIC, environment.d, Portal) are always available and generated
   even when no consuming application is installed; Niri is generated only when
   the `niri` executable is present on `PATH`; single-application targets
-  (Firefox/Thunderbird, VSCodium/Code, Alacritty, Kitty, Ghostty, Foot,
-  Wezterm, Cava, Electron/Logseq, Galculator, LibreOffice, Raffi, Veila, and
-  the optional OBS Studio part of Qt6) remain presence-gated.
+  (Firefox-family/Thunderbird, VSCodium/Code, Alacritty, Kitty, Ghostty, Foot,
+  Wezterm, Cava, Electron/Logseq, Galculator, LibreOffice, Raffi, Veila, Wayle,
+  DankMaterialShell, and the optional OBS Studio part of Qt6) remain
+  presence-gated.
 - VSCodium/Code JSONC merging splices only affected values: comments,
   whitespace, formatting, trailing commas, key order, and unrelated or duplicate
   members stay byte-for-byte; the first matching target key is updated, and
@@ -251,7 +277,10 @@ Niri color writer merging/recoloring comments/includes/gradients/overrides and
 failing without clobber on invalid KDL, Raffi theme/theme_colors/preview color
 merging preserving YAML comments/addons/unrelated settings and skipping absent
 Raffi, Veila palette/widget/background color merging preserving TOML comments
-and unrelated settings and skipping absent Veila, font propagation across all
+and unrelated settings and skipping absent Veila, Waterfox/native/XDG/Flatpak
+and other Firefox-family profile coverage, Wayle palette/theme-provider TOML
+merge and DankMaterialShell custom theme/settings JSON merge preserving
+unrelated config, font propagation across all
 font-capable targets (family, weight, scaled point size, unquoted and quoted
 Ashell labels, absent `font_name` preserving existing target fonts), read-only
 Ashell config, and serialization shapes.

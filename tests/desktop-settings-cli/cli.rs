@@ -9047,7 +9047,7 @@ fn theming_status_json_reports_availability_targets_and_toggle() {
     assert_eq!(value["source"], "ashell");
     assert_eq!(value["show_minimize"], true);
     let targets = value["targets"].as_array().expect("targets array");
-    assert_eq!(targets.len(), 24);
+    assert_eq!(targets.len(), 26);
     let gtk3 = targets
         .iter()
         .find(|target| target["target"] == "gtk3")
@@ -9175,7 +9175,7 @@ fn theming_apply_writes_targets_under_home_and_reports_results() {
     assert!(output.status.success(), "{}", stderr(&output));
     let value = json_output(&output);
     let results = value["results"].as_array().expect("results array");
-    assert_eq!(results.len(), 24);
+    assert_eq!(results.len(), 26);
     let outcome = |name: &str| {
         results
             .iter()

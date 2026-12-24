@@ -7,12 +7,14 @@
 ## Current position
 
 `v0.68.0` is the release tag for the work below. It adds Raffi and Veila
-theming targets with overwrite notices and Ashell font propagation across
-font-capable targets; Raffi theming also maps main/muted text colors, a derived
-accent-tinted selection background, blended preview backdrop, and 80%-scaled
-preview fonts; Niri theming maps all modeled root/override colors and gradient
-endpoints with proper translucent shadows and insert-hint alpha. Post-release
-work adds the mandatory standalone
+theming targets (26 now including Wayle and DankMaterialShell) with overwrite
+notices and Ashell font propagation across font-capable targets; Raffi theming
+also maps main/muted text colors, a derived accent-tinted selection background,
+blended preview backdrop, and 80%-scaled preview fonts; Niri theming maps all
+modeled root/override colors and gradient endpoints with proper translucent
+shadows and insert-hint alpha; Firefox theming covers Waterfox, LibreWolf,
+Floorp, and Zen native/XDG/Flatpak profiles. Post-release work adds the
+mandatory standalone
 `raffi-validate` validator (Raffi `0.27.0` embedded schema) and
 `greetd-validate` validator (greetd `0.10.3` extracted `config`/`inish`
 parser with strict VT/text adapter checks, GPL-3.0-only). Post-release review rounds 5 and 6 are
