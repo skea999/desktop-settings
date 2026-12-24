@@ -6,6 +6,9 @@
   apply, no root ownership or pkexec path; removed the settings privileged
   helper component and `/etc` install from tarball/Nix. GUI, CLI, man page,
   docs, and packaging updated.
+- Refined Raffi global theme output: explicit main/muted text colors in UI and
+  preview, accent-tinted readable selection background, blended preview
+  backdrop, and preview font size at 80% of the UI point size.
 
 ## 2026-12-23 — Unreleased — Raffi and greetd validators
 

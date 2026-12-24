@@ -9235,6 +9235,10 @@ fn theming_apply_writes_targets_under_home_and_reports_results() {
     let raffi =
         fs::read_to_string(home.join(".config/raffi/raffi.yaml")).expect("read raffi config");
     assert!(raffi.contains("font_family: \"Noto Sans\""), "{raffi}");
+    assert!(raffi.contains("text_main: \"#f0f0f0\""), "{raffi}");
+    assert!(raffi.contains("text_muted: \"#868787\""), "{raffi}");
+    assert!(raffi.contains("selection_bg: \"#13171b\""), "{raffi}");
+    assert!(raffi.contains("bg: \"#090a0b\""), "{raffi}");
     let veila =
         fs::read_to_string(home.join(".config/veila/config.toml")).expect("read veila config");
     assert!(veila.contains("font_weight = 600"), "{veila}");

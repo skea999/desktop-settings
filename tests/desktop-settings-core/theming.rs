@@ -667,14 +667,40 @@ addons:
         "accent_hover:",
         "text_main: \"#f0f0f0\"",
         "text_muted: \"#868787\"",
-        "selection_bg: \"#112233\"",
+        "selection_bg: \"#13171b\"",
         "border: \"#4c4c4d\"",
+        "bg: \"#090a0b\"",
         "bg_block: \"#131415\"",
         "enabled: true",
     ] {
         assert!(text.contains(needle), "missing {needle}:\n{text}");
     }
-    assert_eq!(text.matches("font_size: 14").count(), 2, "{text}");
+    assert_eq!(text.matches("font_size: 14").count(), 1, "{text}");
+    assert_eq!(text.matches("font_size: 11").count(), 1, "{text}");
+    let parsed = desktop_settings_model::raffi::RaffiConfig::parse(text.clone())
+        .expect("parse themed raffi config");
+    let general = &parsed.values().general;
+    assert_eq!(general.theme.as_deref(), Some("dark"));
+    let theme_colors = general.theme_colors.as_ref().expect("theme colors");
+    assert_eq!(theme_colors.bg_base.as_deref(), Some("#050607"));
+    assert_eq!(theme_colors.bg_input.as_deref(), Some("#131415"));
+    assert_eq!(theme_colors.accent.as_deref(), Some("#112233"));
+    assert_eq!(theme_colors.accent_hover.as_deref(), Some("#3e4b59"));
+    assert_eq!(theme_colors.text_main.as_deref(), Some("#f0f0f0"));
+    assert_eq!(theme_colors.text_muted.as_deref(), Some("#868787"));
+    assert_eq!(theme_colors.selection_bg.as_deref(), Some("#13171b"));
+    assert_eq!(theme_colors.border.as_deref(), Some("#4c4c4d"));
+    let preview = general.preview.as_ref().expect("preview");
+    assert_eq!(preview.font_family.as_deref(), Some("Noto Sans"));
+    assert_eq!(preview.font_size, Some(11));
+    assert_eq!(preview.mono_font_family.as_deref(), Some("Monospace"));
+    let preview_colors = preview.colors.as_ref().expect("preview colors");
+    assert_eq!(preview_colors.bg.as_deref(), Some("#090a0b"));
+    assert_eq!(preview_colors.bg_block.as_deref(), Some("#131415"));
+    assert_eq!(preview_colors.text_main.as_deref(), Some("#f0f0f0"));
+    assert_eq!(preview_colors.text_muted.as_deref(), Some("#868787"));
+    assert_eq!(preview_colors.accent.as_deref(), Some("#112233"));
+    assert_eq!(preview_colors.border.as_deref(), Some("#4c4c4d"));
     let first = collect_files(&home);
     theming::apply_in_with(&home, &config, true, &|_| false).expect("re-apply");
     assert_eq!(
@@ -720,6 +746,45 @@ addons:
     assert!(created.contains("bg_base: \"#050607\""), "{created}");
     assert!(created.contains("font_family: \"Noto Sans\""), "{created}");
     assert!(created.contains("font_size: 14"), "{created}");
+}
+
+#[test]
+fn raffi_theme_writer_maps_light_palette_text_and_preview_fonts() {
+    let home = case("raffi-light");
+    let config = config_in(
+        &home,
+        "[appearance]\nbackground_color = \"#faf4ed\"\ntext_color = \"#464261\"\nprimary_color = \"#795e9e\"\nfont_name = \"Inter\"\nscale_factor = 1.0\n",
+    );
+    let report =
+        theming::apply_in_with(&home, &config, true, &|path| path == "raffi").expect("apply");
+    assert_eq!(
+        result(&report, ThemingTarget::Raffi).outcome,
+        ApplyOutcome::Written
+    );
+    let text = read_to_string(&home.join(".config/raffi/raffi.yaml"));
+    let parsed =
+        desktop_settings_model::raffi::RaffiConfig::parse(text.clone()).expect("parse light raffi");
+    let general = &parsed.values().general;
+    assert_eq!(general.theme.as_deref(), Some("light"));
+    let colors = general.theme_colors.as_ref().expect("theme colors");
+    assert_eq!(colors.bg_base.as_deref(), Some("#faf4ed"));
+    assert!(colors.bg_input.is_some());
+    assert_eq!(colors.accent.as_deref(), Some("#795e9e"));
+    assert_eq!(colors.text_main.as_deref(), Some("#464261"));
+    assert!(
+        colors.selection_bg.as_deref() != Some("#795e9e"),
+        "selection background must remain distinct from accent: {text}"
+    );
+    let preview = general.preview.as_ref().expect("preview");
+    assert_eq!(preview.font_family.as_deref(), Some("Inter"));
+    assert_eq!(preview.font_size, Some(9));
+    let preview_colors = preview.colors.as_ref().expect("preview colors");
+    assert_eq!(preview_colors.text_main.as_deref(), Some("#464261"));
+    assert_eq!(
+        preview_colors.text_muted.as_deref(),
+        colors.text_muted.as_deref()
+    );
+    assert_eq!(preview_colors.accent.as_deref(), Some("#795e9e"));
 }
 
 #[test]

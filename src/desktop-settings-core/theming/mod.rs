@@ -684,7 +684,7 @@ pub fn target_statuses_with_roots(
         if exists("raffi") || has_config("raffi") {
             TargetStatus::available(
                 ThemingTarget::Raffi,
-                "~/.config/raffi/raffi.yaml (theme + theme_colors + preview colors; Raffi theme edits are overwritten by theming apply)",
+                "~/.config/raffi/raffi.yaml (theme + theme_colors/text colors + preview colors/fonts; Raffi theme edits are overwritten by theming apply)",
             )
         } else {
             TargetStatus::unavailable(ThemingTarget::Raffi, "Raffi not detected")

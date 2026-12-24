@@ -29,6 +29,11 @@ All notable changes to this project are documented in this file (Keep a Changelo
 
 ### Fixed
 
+- Raffi global theming now applies the Ashell palette text colors consistently
+  to the launcher UI and preview pane, derives a readable accent-tinted
+  selection background instead of using the raw accent, blends the preview
+  backdrop over the base color, and scales preview fonts to 80% of the UI point
+  size; tests assert every Raffi theme color and font field.
 - Feature configuration moved from root-owned
   `/etc/desktop-settings/config.yaml` to user-owned
   `${XDG_CONFIG_HOME:-$HOME/.config}/desktop-settings/config.yaml`; normal

@@ -52,12 +52,15 @@ flow mappings are rejected clearly at parse and edit instead of producing
 invalid YAML. Comments and unknown keys outside rewritten blocks are
 preserved. CRLF files keep CRLF and mixed/bare-CR files are rejected on edit.
 Theming: the `raffi` target merges the Ashell palette into
-`general.theme`, `general.theme_colors`, and `general.preview.colors` through
-the lossless Raffi model applier when Raffi is present (`raffi` on `PATH` or
-`~/.config/raffi` exists); when Ashell `font_name` is set it also writes
-`general.font_family`/`general.font_size` and
-`general.preview.font_family`/`font_size`/`mono_font_family`; comments, addons,
-unknown keys, lists, and unrelated general settings are preserved. The GUI
+`general.theme`, `general.theme_colors` (including `text_main`/`text_muted` font
+colors, derived accent-tinted `selection_bg`, and hover/border colors), and
+`general.preview.colors` (including preview text colors and a base-blended
+preview backdrop) through the lossless Raffi model applier when Raffi is present
+(`raffi` on `PATH` or `~/.config/raffi` exists); when Ashell `font_name` is set
+it also writes `general.font_family`/`general.font_size` and
+`general.preview.font_family`/`font_size` (80% of the UI point size)/
+`mono_font_family`; comments, addons, unknown keys, lists, and unrelated general
+settings are preserved. The GUI
 Raffi editor and CLI Raffi commands display an informational notice that manual
 Raffi theme edits can be overwritten when `theming apply` / Theming Apply runs;
 the theming target detail also carries the overwrite hint.
