@@ -29,6 +29,18 @@
   made it mandatory for greetd across detection, CLI/GUI validation, packaging,
   and Nix; unknown keys remain warnings.
 
+## 2026-12-24 — v0.69.0 — the feature config moves to the user config dir
+
+- The feature configuration lives at
+  `$HOME/.config/desktop-settings/config.yaml` (user-owned reads/writes; the
+  `/etc` install and the pkexec settings path retired — the privileged helper
+  keeps only the root-owned greetd/regreet writes).
+- Theming covers FeralOS apps and Firefox-family profiles (Waterfox,
+  LibreWolf, Floorp, Zen), with the gtk.css color-scheme declaration removed
+  and Niri colors/gradients/shadows fully mapped.
+- Standalone `raffi-validate` and `greetd-validate` ship in the release
+  layout alongside the GUI/CLI validators.
+
 ## 2026-12-23 — v0.68.0 — Raffi and Veila theming, Ashell font propagation
 
 - Added Raffi and Veila theming destinations with overwrite notices in the GUI
