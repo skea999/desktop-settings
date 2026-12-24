@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
-## [Unreleased]
+## [0.69.0] - 2026-12-24
 
 ### Added
 
