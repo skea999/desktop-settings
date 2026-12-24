@@ -22,6 +22,11 @@ All notable changes to this project are documented in this file (Keep a Changelo
   validation, packaging, and Nix; tests, fixtures, `UPSTREAM.toml`, `NOTICE`,
   and docs updated.
 
+### Changed
+
+- Documented the pinned upstream refresh workflow and component extraction
+  map in `docs/validators.md`.
+
 ## [0.68.0] — 2026-12-23
 
 ### Added
