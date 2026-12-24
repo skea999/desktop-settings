@@ -525,25 +525,95 @@ output "DP-1" {
         "layout \"us\"",
         "spawn \"foot\"",
         "gaps 16",
-        "active-gradient from=\"#ff0000\" to=\"#00ff00\" angle=90",
-        "inactive-color \"#4c4c4d\"",
-        "urgent-color \"#445566\"",
-        "active-color \"#112233\"",
-        "color \"#030304\"",
-        "color \"#020202\"",
+        "active-gradient from=\"#112233\" to=\"#495662\" angle=90",
+        "background-color \"#050607\"",
+        "backdrop-color \"#030404\"",
+        "color \"#02020280\"",
+        "color \"#01010154\"",
+        "color \"#11223380\"",
     ] {
         assert!(text.contains(needle), "missing {needle}:\n{text}");
     }
-    assert!(!text.contains("border {\n        active-color"));
-    assert!(text.contains("background-color \"#050607\""));
-    assert!(text.contains("backdrop-color \"#131415\""));
-    assert!(text.contains("background-color \"#abcdef\""));
-    assert!(!text.contains("output \"DP-1\" {\n    background-color \"#050607\""));
-    assert!(text.contains("insert-hint"));
-    assert!(text.contains("recent-windows"));
-    assert!(text.contains("highlight"));
-    assert!(text.contains("active-color \"#112233\""));
-    assert!(text.contains("urgent-color \"#445566\""));
+    assert!(
+        !text.contains("#abcdef"),
+        "output color must be themed: {text}"
+    );
+    let parsed = desktop_settings_model::niri::NiriConfig::parse(text.clone())
+        .expect("parse themed niri config");
+    let values = parsed.values();
+    assert_eq!(values.layout_background_color.as_deref(), Some("#050607"));
+    assert_eq!(
+        values.layout_border_active_color.as_deref(),
+        Some("#112233")
+    );
+    assert_eq!(
+        values.layout_border_inactive_color.as_deref(),
+        Some("#4c4c4d")
+    );
+    assert_eq!(
+        values.layout_border_urgent_color.as_deref(),
+        Some("#445566")
+    );
+    let active_border = values
+        .layout_border_active_gradient
+        .as_ref()
+        .expect("active border gradient preserved");
+    assert_eq!(active_border.from.as_deref(), Some("#112233"));
+    assert_eq!(active_border.to.as_deref(), Some("#495662"));
+    assert_eq!(active_border.angle, Some(90));
+    assert_eq!(
+        values.layout_focus_ring_active_color.as_deref(),
+        Some("#112233")
+    );
+    assert_eq!(
+        values.layout_focus_ring_inactive_color.as_deref(),
+        Some("#4c4c4d")
+    );
+    assert_eq!(
+        values.layout_focus_ring_urgent_color.as_deref(),
+        Some("#445566")
+    );
+    assert_eq!(
+        values.layout_tab_indicator_active_color.as_deref(),
+        Some("#112233")
+    );
+    assert_eq!(
+        values.layout_tab_indicator_inactive_color.as_deref(),
+        Some("#4c4c4d")
+    );
+    assert_eq!(
+        values.layout_tab_indicator_urgent_color.as_deref(),
+        Some("#445566")
+    );
+    assert_eq!(
+        values.layout_insert_hint_color.as_deref(),
+        Some("#11223380")
+    );
+    assert_eq!(values.layout_shadow_color.as_deref(), Some("#02020280"));
+    assert_eq!(
+        values.layout_shadow_inactive_color.as_deref(),
+        Some("#01010154")
+    );
+    assert_eq!(values.overview_backdrop_color.as_deref(), Some("#030404"));
+    assert_eq!(
+        values
+            .overview_workspace_shadow
+            .as_ref()
+            .and_then(|shadow| shadow.color.as_deref()),
+        Some("#02020280")
+    );
+    assert_eq!(
+        values.recent_windows_highlight_active_color.as_deref(),
+        Some("#112233")
+    );
+    assert_eq!(
+        values.recent_windows_highlight_urgent_color.as_deref(),
+        Some("#445566")
+    );
+    assert_eq!(
+        values.outputs[0].background_color.as_deref(),
+        Some("#050607")
+    );
 
     let first = collect_files(&home);
     theming::apply_in_with(&home, &config, true, &niri_probe).expect("re-apply");
@@ -566,6 +636,167 @@ output "DP-1" {
         "{niri:?}"
     );
     assert_eq!(read_to_string(&invalid_path), "layout {\n");
+}
+
+#[test]
+fn niri_theme_writer_maps_override_colors_gradients_and_light_alpha() {
+    let home = case("niri-theme-overrides");
+    let config = config_in(&home, SIMPLE);
+    let niri_path = home.join(".config/niri/config.kdl");
+    let original = r##"// keep overrides
+output "eDP-1" {
+    background-color "#111111"
+    backdrop-color "#222222"
+    layout {
+        background-color "#333333"
+        border {
+            active-color "#444444"
+            active-gradient from="#101010" to="#202020" angle=45
+        }
+    }
+}
+workspace "web" {
+    open-on-output "eDP-1"
+    layout {
+        background-color "#555555"
+        focus-ring {
+            urgent-color "#666666"
+        }
+    }
+}
+window-rule {
+    match app-id="demo"
+    border {
+        active-color "#777777"
+        active-gradient from="#303030" to="#404040" angle=30
+    }
+    focus-ring {
+        urgent-color "#888888"
+    }
+    tab-indicator {
+        active-color "#999999"
+        active-gradient from="#505050" to="#606060" angle=60
+    }
+    shadow {
+        color "#aaaaaa"
+    }
+}
+layer-rule {
+    match namespace="notifications"
+    shadow {
+        color "#bbbbbb"
+    }
+}
+"##;
+    write(&niri_path, original);
+    let niri_probe = |path: &str| path == "niri";
+    theming::apply_in_with(&home, &config, true, &niri_probe).expect("apply overrides");
+    let text = read_to_string(&niri_path);
+    let parsed = desktop_settings_model::niri::NiriConfig::parse(text.clone())
+        .expect("parse override theme");
+    let values = parsed.values();
+    let output = &values.outputs[0];
+    assert_eq!(output.background_color.as_deref(), Some("#050607"));
+    assert_eq!(output.backdrop_color.as_deref(), Some("#030404"));
+    let output_layout = output.layout.as_ref().expect("output layout preserved");
+    assert_eq!(output_layout.background_color.as_deref(), Some("#050607"));
+    let output_border = output_layout.border.as_ref().expect("output border");
+    assert_eq!(output_border.active_color.as_deref(), Some("#112233"));
+    let output_border_gradient = output_border
+        .active_gradient
+        .as_ref()
+        .expect("output border gradient");
+    assert_eq!(output_border_gradient.from.as_deref(), Some("#112233"));
+    assert_eq!(output_border_gradient.to.as_deref(), Some("#495662"));
+    assert_eq!(output_border_gradient.angle, Some(45));
+
+    let workspace = &values.workspaces[0];
+    assert_eq!(workspace.open_on_output.as_deref(), Some("eDP-1"));
+    let workspace_layout = workspace.layout.as_ref().expect("workspace layout");
+    assert_eq!(
+        workspace_layout.background_color.as_deref(),
+        Some("#050607")
+    );
+    assert_eq!(
+        workspace_layout
+            .focus_ring
+            .as_ref()
+            .and_then(|ring| ring.urgent_color.as_deref()),
+        Some("#445566")
+    );
+
+    let rule = &values.window_rules[0];
+    assert_eq!(rule.border_active_color.as_deref(), Some("#112233"));
+    let rule_border_gradient = rule
+        .border_active_gradient
+        .as_ref()
+        .expect("window-rule border gradient");
+    assert_eq!(rule_border_gradient.from.as_deref(), Some("#112233"));
+    assert_eq!(rule_border_gradient.to.as_deref(), Some("#495662"));
+    assert_eq!(rule_border_gradient.angle, Some(30));
+    assert_eq!(rule.focus_ring_urgent_color.as_deref(), Some("#445566"));
+    let rule_tab = rule.tab_indicator.as_ref().expect("window-rule tab");
+    assert_eq!(rule_tab.active_color.as_deref(), Some("#112233"));
+    let rule_tab_gradient = rule_tab
+        .active_gradient
+        .as_ref()
+        .expect("window-rule tab gradient");
+    assert_eq!(rule_tab_gradient.from.as_deref(), Some("#112233"));
+    assert_eq!(rule_tab_gradient.to.as_deref(), Some("#495662"));
+    assert_eq!(rule_tab_gradient.angle, Some(60));
+    assert_eq!(
+        rule.shadow
+            .as_ref()
+            .and_then(|shadow| shadow.color.as_deref()),
+        Some("#02020280")
+    );
+    assert_eq!(
+        values.layer_rules[0]
+            .shadow
+            .as_ref()
+            .and_then(|shadow| shadow.color.as_deref()),
+        Some("#02020280")
+    );
+
+    let light_home = case("niri-theme-light");
+    let light_config = config_in(
+        &light_home,
+        "[appearance]\nbackground_color = \"#faf4ed\"\ntext_color = \"#464261\"\nprimary_color = \"#795e9e\"\nwarning_color = \"#ea9d34\"\ndanger_color = \"#b4637a\"\n",
+    );
+    let light_probe = |path: &str| path == "niri";
+    theming::apply_in_with(&light_home, &light_config, true, &light_probe).expect("light apply");
+    let light_text = read_to_string(&light_home.join(".config/niri/config.kdl"));
+    let light = desktop_settings_model::niri::NiriConfig::parse(light_text)
+        .expect("parse light niri theme");
+    let light_values = light.values();
+    assert_eq!(
+        light_values.layout_background_color.as_deref(),
+        Some("#faf4ed")
+    );
+    assert_eq!(
+        light_values.layout_border_active_color.as_deref(),
+        Some("#795e9e")
+    );
+    assert_eq!(
+        light_values.layout_border_urgent_color.as_deref(),
+        Some("#b4637a")
+    );
+    assert!(
+        light_values
+            .layout_shadow_color
+            .as_deref()
+            .is_some_and(|color| color.ends_with("55")),
+        "{:?}",
+        light_values.layout_shadow_color
+    );
+    assert!(
+        light_values
+            .layout_shadow_inactive_color
+            .as_deref()
+            .is_some_and(|color| color.ends_with("38")),
+        "{:?}",
+        light_values.layout_shadow_inactive_color
+    );
 }
 
 #[test]

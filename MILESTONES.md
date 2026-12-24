@@ -9,6 +9,9 @@
 - Refined Raffi global theme output: explicit main/muted text colors in UI and
   preview, accent-tinted readable selection background, blended preview
   backdrop, and preview font size at 80% of the UI point size.
+- Expanded Niri global theme mapping: border/focus-ring/tab-indicator/insert-hint
+  colors and gradient endpoints, translucent shadows/insert hint, derived
+  overview backdrop, existing output/workspace and rule color overrides.
 
 ## 2026-12-23 — Unreleased — Raffi and greetd validators
 

@@ -34,6 +34,14 @@ All notable changes to this project are documented in this file (Keep a Changelo
   selection background instead of using the raw accent, blends the preview
   backdrop over the base color, and scales preview fonts to 80% of the UI point
   size; tests assert every Raffi theme color and font field.
+- Niri global theming now maps every modeled color surface: root layout
+  background/border/focus-ring/tab-indicator/insert-hint/shadow colors and
+  gradients, translucent insert-hint/shadow alpha, derived darker overview
+  backdrop and workspace shadow, recent-windows highlight, existing output
+  background/backdrop colors, output/workspace layout color overrides,
+  window-rule color/gradient overrides, and layer-rule shadow color. Existing
+  gradients keep their angle/relative-to/interpolation while endpoints are
+  recolored; non-color fields and missing optional overrides stay untouched.
 - Feature configuration moved from root-owned
   `/etc/desktop-settings/config.yaml` to user-owned
   `${XDG_CONFIG_HOME:-$HOME/.config}/desktop-settings/config.yaml`; normal

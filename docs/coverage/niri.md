@@ -112,15 +112,23 @@ Window-rule gradient overrides are editable through typed JSON and GUI fields;
 typed JSON uses canonical `in` and `mode_custom` keys only.
 
 Semicolon clearing: `theming apply` writes the color fields listed above into
-`niri/config.kdl` via `desktop_settings_model::niri` partial apply; it leaves
-includes, comments, unknown nodes, custom gradients, and per-output overrides
-untouched. The external `niri validate -c` check remains the Niri component
-validator; theming applies only normalized custom colors. The GUI Niri editor
-and CLI Niri commands display an informational notice that manual Niri color
-edits can be overwritten when `theming apply` / Theming Apply runs; the
-Theming status/report rows also carry the overwrite hint. The Niri target is
-available and written only when the `niri` executable is present on `PATH`;
-otherwise it is reported unavailable/skipped.
+`niri/config.kdl` via `desktop_settings_model::niri` partial apply. Root
+`layout` gets background, border/focus-ring/tab-indicator active/inactive/urgent
+colors and any existing gradient endpoints recolored (angle, relative-to, and
+interpolation preserved), translucent insert-hint and shadow colors with
+inactive shadow color, derived darker overview backdrop and workspace-shadow
+color, and recent-windows highlight colors. Existing output background/backdrop
+colors, output/workspace `layout` color overrides, window-rule
+border/focus-ring/tab-indicator/shadow color overrides, and layer-rule shadow
+colors are recolored in place; missing optional overrides are not created.
+Comments, includes, unknown nodes, non-color fields, and non-text rule
+semantics stay untouched. The external `niri validate -c` check remains the
+Niri component validator; theming applies only normalized custom colors. The
+GUI Niri editor and CLI Niri commands display an informational notice that
+manual Niri color edits can be overwritten when `theming apply` / Theming Apply
+runs; the Theming status/report rows also carry the overwrite hint. The Niri
+target is available and written only when the `niri` executable is present on
+`PATH`; otherwise it is reported unavailable/skipped.
 
 KDL rendering escapes U+2028/U+2029 and Unicode bidi/format controls
 (`\u{...}`) and applies reparse rendered output; raw unsafe separators in
