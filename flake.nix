@@ -125,7 +125,7 @@
 
         installPhase = ''
           runHook preInstall
-          mkdir -p $out/bin $out/libexec $out/etc/desktop-settings $out/share/applications \
+          mkdir -p $out/bin $out/libexec $out/share/applications \
             $out/share/icons/hicolor/scalable/apps \
             $out/share/man/man1 \
             $out/share/polkit-1/actions \
@@ -150,8 +150,6 @@
             $out/share/man/man1/dsctl.1
           install -m644 assets/org.desktop-settings.policy \
             $out/share/polkit-1/actions/
-          install -m644 assets/desktop-settings-config.yaml \
-            $out/etc/desktop-settings/config.yaml
           install -m644 README.md LICENSE NOTICE UPSTREAM.toml \
             "$TMPDIR/THIRD-PARTY-NOTICES.md" \
             $out/share/doc/desktop-settings/

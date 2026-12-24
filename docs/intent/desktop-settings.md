@@ -23,7 +23,8 @@ ashell.
 - Niri: the managed subset documented in `docs/coverage/niri.md` is editable
   through a hand-written typed model.
 - Each component section is hidden unless that component's binary exists on
-  `PATH` and its `/etc/desktop-settings/config.yaml` feature flag is enabled.
+  `PATH` and its
+  `${XDG_CONFIG_HOME:-$HOME/.config}/desktop-settings/config.yaml` feature flag is enabled.
   The Ashell, greetd, Veila, Stasis, and Raffi sections additionally require their standalone
   validator binaries. Config-file existence does not enable a section.
 - Niri validation uses the official `niri validate -c` parser from the installed

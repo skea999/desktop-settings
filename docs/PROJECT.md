@@ -393,7 +393,8 @@ predicates, split `scroll-factor` forms, invalid gradient forms) are listed in
   `--clear <KEY>` removes top-level item keys (used for Niri recent-window
   `hotkey_overlay_title` absent/null/string parity).
 - **DS-084** Legacy `dsctl awww --image` is config-gated (`features.legacy_awww:
-  true` in `/etc/desktop-settings/config.yaml`, default false; the previous
+  true` in `${XDG_CONFIG_HOME:-$HOME/.config}/desktop-settings/config.yaml`,
+  default false; the previous
   `DESKTOP_SETTINGS_LEGACY_AWWW` environment variable is removed): it validates
   and persists the Niri startup entry before running `awww img`. Validation or
   external-change failures abort before the runtime update; runtime updates
@@ -462,14 +463,13 @@ predicates, split `scroll-factor` forms, invalid gradient forms) are listed in
   `0600` files, opened with `O_NOFOLLOW` and checked by `fstat` for regular
   file, owner, and 1 MiB cap. The helper requires a valid `PKEXEC_UID` and
   returns generic parse errors without config contents. New privileged greeter
-  files use `0600`; the settings component (`--component settings`, fixed
-  `/etc/desktop-settings/config.yaml`, allowed root `/etc/desktop-settings`)
-  validates YAML with the system config parser, allows creation from an empty
-  original with external-change checks, uses `0644` for new files (readable by
-  normal users, writable only by root), preserves existing modes, and rejects
-  symlink/non-regular targets, backups, and atomically replaces with the shared
-  helpers. The polkit policy text covers greeter and system feature
-  configuration.
+  files use `0600`; the helper accepts only the `greetd` and `regreet`
+  components under `/etc/greetd`, validates each draft with the matching
+  strict parser, allows creation from an empty original with external-change
+  checks, preserves existing modes, and rejects symlink/non-regular targets,
+  backups, and atomically replaces with the shared helpers. The polkit policy
+  text covers root-owned greeter configuration; user feature config never uses
+  the helper.
 - **DS-080** Validators run in their own process group. A timeout terminates
   the group and returns without waiting for blocked output readers. Subprocess
   stdout/stderr are capped per stream (64 KiB default) with truncation surfaced;
@@ -483,34 +483,34 @@ predicates, split `scroll-factor` forms, invalid gradient forms) are listed in
   targets are ignored.
 - **DS-082** `awww` image paths are canonicalized to regular absolute files and
   passed after `--`.
-- **DS-096** System feature flags live in root-owned
-  `/etc/desktop-settings/config.yaml` as YAML `features:` booleans for `ashell`,
-  `niri`, `greetd`, `regreet`, `veila`, `stasis`, `raffi`, `awww_session`,
-  `legacy_awww`, `theming`, and `applications` (all default true except
-  `legacy_awww` false). Parsing uses `yaml-rust2`; unknown keys/nested custom
+- **DS-096** User feature flags live in
+  `${XDG_CONFIG_HOME:-$HOME/.config}/desktop-settings/config.yaml` as YAML
+  `features:` booleans for `ashell`, `niri`, `greetd`, `regreet`, `veila`,
+  `stasis`, `raffi`, `awww_session`, `legacy_awww`, `theming`, and
+  `applications` (all default true except `legacy_awww` false). Parsing uses
+  `yaml-rust2`; unknown keys/nested custom
   configuration/comments/ordering are preserved by line-preserving updates.
   Empty/comment-only documents, a YAML `null`/`~` root, and `features: null`/`~`
   yield defaults; other non-mapping roots/`features` values, multiple YAML
   documents, and non-boolean known feature values return clear errors. Missing
-  files use defaults. Real-path loads reject symlinks, non-regular files, >1 MiB
-  files, group/world-writable modes, and non-root ownership; explicit override
-  paths keep the non-owner checks. Packaged installs and privileged-created
-  files are root-owned mode `0644`, readable by normal users and writable only
-  by root. Invalid or unreadable configuration fails closed: `Detection` uses
-  `SystemConfig::disabled()` (all gated features disabled) and surfaces the
-  error in Settings; `dsctl detect` warns and continues disabled. Disabled
-  features hide GUI sections, make components unavailable, and refuse CLI
-  operations; every component CLI command (`show`, `validate`, `set`, `item`,
-  `apply`, `reset`) requires both its feature flag and component/validator
-  availability. `detect` keeps raw binary paths and
+  files use defaults. Loads reject symlinks, non-regular files, >1 MiB files,
+  and group/world-writable modes; no root ownership or `/etc` access is
+  required. New files are created user-owned with mode `0644` and parent
+  `0755`; existing modes are preserved. Invalid or unreadable configuration
+  fails closed: `Detection` uses `SystemConfig::disabled()` (all gated features
+  disabled) and surfaces the error in Settings; `dsctl detect` warns and
+  continues disabled. Disabled features hide GUI sections, make components
+  unavailable, and refuse CLI operations; every component CLI command (`show`,
+  `validate`, `set`, `item`, `apply`, `reset`) requires both its feature flag
+  and component/validator availability. `detect` keeps raw binary paths and
   reports disabled availability. The always-visible Settings GUI page toggles
   features (labels/descriptions in en-US and it-IT) with path/load error
   display, Reload, confirmation, worker pending/error/notice states, and
   post-save refresh without restart; `dsctl settings show|set` and global
   `--settings-config PATH` provide CLI parity (invalid config exits `2`). Writes
-  use the direct atomic/backup path for writable overrides and pkexec helper for
-  root-owned `/etc`, with `assets/desktop-settings-config.yaml` as the default
-  packaging asset. See `docs/system-settings.md`.
+  use the direct validated atomic/backup path to the user-owned file without
+  pkexec; `assets/desktop-settings-config.yaml` remains the commented reference
+  sample and is not installed under `/etc`. See `docs/system-settings.md`.
 
 ## 7. Architecture
 
@@ -526,7 +526,7 @@ library pinned to tag `v0.1.2`. See
 |-------|------|-------|----------|
 | `desktop-settings-gui` | lib + thin bin `desktop-settings` | GUI binary | iced UI, app state, GTK4 appearance integration, reusable client-side header bar from `iced-headerbar` |
 | `desktop-settings-cli` | lib + thin bin `dsctl` | headless CLI | detect, show, validate, apps list/show/set/reset, settings show/set, theming status/show/apply, set, apply, reset, preferences, about, per-item item, awww-session, config-gated awww |
-| `desktop-settings-core` | library only | nothing | detection, paths, prefs, system feature config, validation orchestration, backup/atomic/apply pipeline, uniform theming snapshot/targets/writers, XDG application discovery/mimeapps, wallpaper runtime, privileged helper |
+| `desktop-settings-core` | library only | nothing | detection, paths, prefs, user feature config, validation orchestration, backup/atomic/apply pipeline, uniform theming snapshot/targets/writers, XDG application discovery/mimeapps, wallpaper runtime, privileged helper |
 | `desktop-settings-model` | library only | nothing | hand-written typed models + lossless readers/appliers |
 | `desktop-settings-i18n` | library only | nothing | Fluent catalogs + loader |
 | `ashell-validate` | lib + thin bin `ashell-validate` | validator CLI | ashell-derived schema + validation (PR candidate) |
@@ -574,7 +574,7 @@ src/
 │   ├── prefs.rs                 # app preferences file
 │   ├── privilege.rs             # root-owned helper + pkexec integration
 │   ├── subprocess.rs            # bounded validator subprocess orchestration
-│   ├── system_config.rs         # /etc/desktop-settings/config.yaml feature flags
+│   ├── system_config.rs         # user desktop-settings/config.yaml feature flags
 │   ├── validate.rs              # validator and Niri validation orchestration
 │   ├── wallpaper.rs             # awww-session/legacy awww runtime helpers
 │   ├── theming/                 # Ashell snapshot, COSMIC writer, target writers
@@ -727,7 +727,7 @@ tests/
 │   ├── paths.rs            # path resolution tests
 │   ├── prefs.rs            # preferences tests
 │   ├── privilege.rs        # privileged helper tests
-│   ├── system_config.rs    # system feature config tests
+│   ├── system_config.rs    # user feature config tests
 │   ├── theming.rs          # palette, target writer, GTK4 baseline tests
 │   ├── validate.rs         # subprocess orchestration with fake binaries
 │   ├── wallpaper.rs        # wallpaper runtime tests
@@ -922,18 +922,17 @@ Additional application tests:
   `dsctl`, `ashell-validate`, `greetd-validate`, `veila-validate`, `stasis-validate`,
   `raffi-validate`, the
   `libexec/desktop-settings-privileged` helper copy, the polkit action policy,
-  `/etc/desktop-settings/config.yaml` (default feature YAML), the desktop entry,
-  the icon, README, LICENSE, NOTICE, UPSTREAM.toml,
+  the desktop entry, the icon, README, LICENSE, NOTICE, UPSTREAM.toml,
   THIRD-PARTY-NOTICES.md, and a sha256 file. Tarball members use numeric root
   ownership (UID/GID 0), fixed `0755`/`0644` modes (binaries/helper `0755`;
-  system feature config, policy, desktop entry, icon, and docs `0644`), sorted
-  order, and fixed mtime/gzip metadata so repeated packaging is byte-identical.
+  policy, desktop entry, icon, and docs `0644`), sorted order, and fixed
+  mtime/gzip metadata so repeated packaging is byte-identical.
   The separate third-party notice asset carries the full deterministic license
   bundle: crate metadata, SHA-256-deduplicated
   license/copyright texts from locked sources, and SPDX fallback texts without
   invented copyright (licenses are enforced by cargo-deny and recorded in the
   SBOMs). The Nix package installs the generated `THIRD-PARTY-NOTICES.md` in
-  `share/doc/desktop-settings` and the default feature YAML under `etc` and applies the release archive plus
+  `share/doc/desktop-settings` and applies the release archive plus
   gitignore/secret/temp filters to its source; installing the helper at
   `/usr/libexec` and policy at `/usr/share/polkit-1/actions` remains an
   administrator/package-manager step. They also publish a source tarball

@@ -1,16 +1,19 @@
-# System feature configuration
+# Feature configuration
 
-`desktop-settings` reads a root-owned system YAML file (mode `0644`, readable
-by normal users and writable only by root) to decide which features, sections,
-and CLI operations are enabled.
+`desktop-settings` reads a user-owned YAML file to decide which features,
+sections, and CLI operations are enabled. The file lives in the user's XDG
+config directory, so normal user runs can read and write it without root.
 
 ## Location and schema
 
-Fixed path: `/etc/desktop-settings/config.yaml`.
-Default packaging asset: `assets/desktop-settings-config.yaml`.
+Default path:
+`${XDG_CONFIG_HOME:-$HOME/.config}/desktop-settings/config.yaml`.
+
+`--settings-config PATH` overrides the path for tests and isolated automation.
+Reference sample: `assets/desktop-settings-config.yaml`.
 
 ```yaml
-# Root-owned system feature configuration for desktop-settings.
+# Feature configuration for desktop-settings.
 features:
   ashell: true
   niri: true
@@ -49,33 +52,36 @@ namespaces, nested custom configuration, comments, and ordering are accepted and
 preserved when the file is edited. A known feature value that is not a YAML
 boolean, malformed YAML, or multiple YAML documents returns a clear error.
 
-Administrators may edit the file manually; properties such as ordering and
-comments survive Settings page saves and `dsctl settings set` updates. The
-previous `DESKTOP_SETTINGS_LEGACY_AWWW` environment variable is removed; enable
-the legacy flow with `features.legacy_awww: true` instead.
+Users may edit the file manually; properties such as ordering and comments
+survive Settings page saves and `dsctl settings set` updates. The previous
+`DESKTOP_SETTINGS_LEGACY_AWWW` environment variable is removed; enable the
+legacy flow with `features.legacy_awww: true` instead.
 
 ## Loading and safety
 
 - Missing file yields safe defaults.
-- Real system path (`/etc/desktop-settings/config.yaml`) must be a regular file
-  owned by root (uid 0), not a symlink, at most 1 MiB, and not group- or
-  world-writable. Packaged installs and files created through the privileged
-  helper use `0644` `root:root`, so normal users can read them but only root
-  can write them. Explicit override paths for tests/tools apply the same
-  regular-file, no-symlink, size, and mode checks without requiring root
-  ownership.
-- Invalid or unreadable configuration returns a clear error. Detection callers
-  fail closed: all gated features are disabled and the error is exposed in the
-  Settings page; `dsctl detect` warns on stderr and continues with gated
-  features disabled, while `dsctl settings show`/`set` fail with exit code `2`
-  and the error.
+- The path must be a regular file, not a symlink, at most 1 MiB, and not group-
+  or world-writable. It is owned by the user; no root ownership or `/etc`
+  access is required. Explicit overrides apply the same regular-file,
+  no-symlink, size, and mode checks.
+- New files are created with mode `0644` and a traversable `0755` parent
+  directory; existing file modes are preserved. Writes validate the proposed
+  YAML, check for external changes, create a timestamped backup, and replace
+  atomically.
+- Invalid or unreadable configuration returns a clear error and fails closed.
+  All gated features are disabled and the error is exposed in the Settings
+  page. `dsctl detect` warns on stderr and continues with gated features
+  disabled, while `dsctl settings show`/`set` fail with exit code `2` and the
+  error.
 - Raw binary detection still reports executables on `PATH` while availability
   becomes false/disabled for a feature set to false.
+- The older `/etc/desktop-settings/config.yaml` install path is not read.
+  Copy any desired feature values into the user config file.
 
 ## Settings GUI page
 
 The always-visible `Settings` sidebar section lists every known feature with a
-checkbox, label, and description, and shows the system config path and any load
+checkbox, label, and description, and shows the feature config path and any load
 or apply error.
 
 - **Reload** rereads the YAML file and refreshes feature-gated availability,
@@ -83,11 +89,8 @@ or apply error.
 - **Save** updates only changed known flags through a line-preserving YAML
   edit, opens the usual confirmation window, and runs the write off the UI
   thread with pending, error, and notice states.
-- When the target directory is writable (test or override paths), the write is
-  direct. For the real `/etc/desktop-settings` path, the write goes through the
-  fixed root-owned `/usr/libexec/desktop-settings-privileged` helper and pkexec
-  policy `org.desktop-settings.privileged-apply`, with external-change checks,
-  validation, backup, and atomic replace.
+- Saves write directly to the user-owned config file; no administrator
+  authentication or privileged helper is involved.
 - After save, feature-gated availability, the sidebar, theming state, and
   detection refresh without restarting. If the active section became disabled,
   the GUI switches to the Overview section. The Settings page remains available
@@ -104,28 +107,20 @@ dsctl --settings-config PATH settings show
 - `show` prints `path:` followed by one `<feature>: true|false` line per known
   feature; `--json` emits `{ "path": "...", "features": { ... } }`.
 - `set` validates the feature name and strict `true`/`false` value, preserves
-  comments/unknown content, and uses the same direct-write or pkexec helper
-  path as the GUI.
-- `--settings-config PATH` is a global option for tests and administrators. It
-  is not read from an environment variable.
+  comments/unknown content, and writes directly through the same validated
+  backup/atomic path as the GUI.
+- `--settings-config PATH` is a global option for tests and automation. It is
+  not read from an environment variable.
 - Setting any component feature to false hides the GUI section, makes the
   component unavailable, and makes its CLI commands (`show`, `validate`, `set`,
   `item`, `apply`, `reset`, `theming`, `apps`, `awww`, `awww-session`) refuse
   with a clear disabled-feature message. `dsctl detect` reports the executable
   path and a `disabled` availability value.
 
-## Privileged helper and packaging
+## Packaging and privileged writes
 
-The helper accepts `--component settings` with the fixed target
-`/etc/desktop-settings/config.yaml`; the allowed target root is
-`/etc/desktop-settings`. The proposed file is validated with the same YAML
-parser before backup and atomic replacement. A missing original is allowed for
-creation with an empty original-byte external-change check. New files use mode
-`0644` (readable by normal users, writable only by root); existing file modes
-are preserved. Backups use the standard sibling backup rotation.
-
-The polkit policy description and message cover system feature configuration
-alongside root-owned greeter configuration. Packaging already installs
-`assets/desktop-settings-config.yaml` in the release tarball
-(`etc/desktop-settings/config.yaml`, mode `0644`), the Nix package, and the
-FeralOS APKBUILD.
+The release tarball and Nix package no longer install a feature config under
+`/etc/desktop-settings`. The `desktop-settings-privileged` helper and polkit
+policy remain only for root-owned greeter writes:
+`/etc/greetd/config.toml` and `/etc/greetd/regreet.toml`. Feature config writes
+never invoke pkexec and need no helper.

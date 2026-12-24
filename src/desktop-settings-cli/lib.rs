@@ -12,11 +12,13 @@ use desktop_settings_core::applications::{self, DesktopApp};
 use desktop_settings_core::detect::{Component, Detection};
 use desktop_settings_core::fs::apply::{self, ApplyError};
 use desktop_settings_core::fs::guard;
-use desktop_settings_core::paths::{ConfigPaths, PathOverrides, validate_home_path};
+use desktop_settings_core::paths::{
+    ConfigPaths, PathOverrides, default_settings_path, validate_home_path,
+};
 use desktop_settings_core::prefs::Preferences;
 use desktop_settings_core::privilege::{self, PrivilegedComponent};
 use desktop_settings_core::subprocess::{self, Limits};
-use desktop_settings_core::system_config::{self, Feature, SYSTEM_CONFIG_PATH};
+use desktop_settings_core::system_config::{self, Feature};
 use desktop_settings_core::theming::{self, ApplyOutcome, ThemeApplyReport, ThemingStatus};
 use desktop_settings_core::validate::{
     self, ASHELL_SCHEMA_VERSION, GREETD_SCHEMA_VERSION, NIRI_TARGET_VERSION, RAFFI_SCHEMA_VERSION,
@@ -73,7 +75,7 @@ pub struct Cli {
     )]
     pub lang: Option<String>,
 
-    /// Override the system feature config path for tests or administrators.
+    /// Override the user feature configuration path for tests or administrators.
     #[arg(long, global = true, value_name = "PATH")]
     pub settings_config: Option<PathBuf>,
 
@@ -136,7 +138,7 @@ pub enum Command {
         #[command(subcommand)]
         command: AppsCommand,
     },
-    /// Inspect and change system feature configuration.
+    /// Inspect and change feature configuration.
     Settings {
         #[command(subcommand)]
         command: SettingsCommand,
@@ -147,7 +149,7 @@ pub enum Command {
         command: ThemingCommand,
     },
     /// Change the wallpaper with `awww img` and persist the Niri startup entry.
-    /// Requires `features.legacy_awww: true` in the system configuration.
+    /// Requires `features.legacy_awww: true` in the feature configuration.
     Awww {
         /// Wallpaper image path.
         #[arg(long, value_name = "PATH", conflicts_with = "remove")]
@@ -268,7 +270,7 @@ pub enum ComponentArg {
     Raffi,
 }
 
-/// System feature configuration subcommands.
+/// Feature configuration subcommands.
 #[derive(Debug, Subcommand)]
 pub enum SettingsCommand {
     /// Show the loaded feature flags and configuration path.
@@ -564,7 +566,10 @@ fn execute(cli: Cli) -> Result<ExitCode, CliError> {
         mimeapps_config,
         command,
     } = cli;
-    let settings_path = settings_config.unwrap_or_else(|| PathBuf::from(SYSTEM_CONFIG_PATH));
+    let settings_path = match settings_config {
+        Some(path) => path,
+        None => default_settings_path().map_err(failure)?,
+    };
     match command {
         Command::Detect => detect(lang.as_deref(), &settings_path),
         Command::Show {

@@ -195,11 +195,12 @@ All five standalone validators share the same contract:
   `dsctl: validator output was truncated`.
 - CLI gates fail closed: every component command (`show`, `validate`, `set`,
   `item`, `apply`, `reset`) requires the component's feature flag in
-  `/etc/desktop-settings/config.yaml` plus component availability (and the
-  mandatory validator for Ashell, greetd, Veila, Stasis, and Raffi). This
-  applies to all components, including ReGreet. Disabled or unavailable
-  components exit `2` without touching the target file; invalid or unreadable
-  system config fails closed with all gated features disabled. Missing
+  `${XDG_CONFIG_HOME:-$HOME/.config}/desktop-settings/config.yaml` plus
+  component availability (and the mandatory validator for Ashell, greetd,
+  Veila, Stasis, and Raffi). This applies to all components, including ReGreet.
+  Disabled or unavailable components exit `2` without touching the target
+  file; invalid or unreadable feature config fails closed with all gated
+  features disabled. Missing
   validators fail closed: the Ashell/greetd/Veila/Stasis/Raffi sections stay
   hidden and validation/apply refuses. `dsctl theming status|show|apply` also
   requires `features.theming` plus the Ashell component (`ashell` plus

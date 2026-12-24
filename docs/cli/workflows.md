@@ -12,7 +12,7 @@ dsctl settings show
 dsctl settings show --json
 ```
 
-If the system feature file is invalid, `detect` warns on stderr and reports
+If the feature configuration file is invalid, `detect` warns on stderr and reports
 gated features disabled. `settings show` fails with exit `2` so the error is
 visible in automation.
 
@@ -192,7 +192,7 @@ merge user, config, legacy, and system `mimeapps` sources with the user file
 first. Use `--mimeapps-config PATH` or `DESKTOP_SETTINGS_MIMEAPPS_CONFIG` to
 point `apps show/set/reset` at an alternate `mimeapps.list`.
 
-## System feature flags
+## Feature flags
 
 ```bash
 dsctl settings show
@@ -201,10 +201,11 @@ dsctl settings set legacy_awww true
 dsctl settings set theming false
 ```
 
-The fixed `/etc/desktop-settings/config.yaml` path requires root ownership and
-safe mode; writes to `/etc` use the privileged helper automatically. Use
+Feature flags live in the user-owned
+`${XDG_CONFIG_HOME:-$HOME/.config}/desktop-settings/config.yaml` path and are
+read/written directly without root or the privileged helper. Use
 `--settings-config PATH` for test overrides (still regular-file/no-symlink/
-size/mode checked, without root ownership requirement).
+size/mode checked).
 
 ## Theming from Ashell palette
 

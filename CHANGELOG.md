@@ -27,6 +27,17 @@ All notable changes to this project are documented in this file (Keep a Changelo
 - Documented the pinned upstream refresh workflow and component extraction
   map in `docs/validators.md`.
 
+### Fixed
+
+- Feature configuration moved from root-owned
+  `/etc/desktop-settings/config.yaml` to user-owned
+  `${XDG_CONFIG_HOME:-$HOME/.config}/desktop-settings/config.yaml`; normal
+  users can now load and save Settings and `dsctl settings` without root.
+  Direct validated backup/atomic writes replace the pkexec settings helper
+  path; the release tarball and Nix package no longer install under
+  `/etc/desktop-settings`, and GUI/CLI/man/docs reflect the user path. Existing
+  `/etc` files are not read.
+
 ## [0.68.0] — 2026-12-23
 
 ### Added

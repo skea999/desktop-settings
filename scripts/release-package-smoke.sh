@@ -132,11 +132,6 @@ expect_mode "$PKG/LICENSE" 644
 expect_mode "$PKG/NOTICE" 644
 expect_mode "$PKG/UPSTREAM.toml" 644
 expect_mode "$PKG/THIRD-PARTY-NOTICES.md" 644
-expect_mode "$PKG/etc/desktop-settings/config.yaml" 644
-grep -q "^features:" "$PKG/etc/desktop-settings/config.yaml" ||
-  fail "packaged system config missing features map"
-grep -q "legacy_awww: false" "$PKG/etc/desktop-settings/config.yaml" ||
-  fail "packaged system config missing legacy_awww default"
 grep -q '^\.TH DSCTL 1 ' "$PKG/share/man/man1/dsctl.1" ||
   fail "packaged dsctl man page missing TH header"
 grep -qF "dsctl $VERSION" "$PKG/share/man/man1/dsctl.1" ||

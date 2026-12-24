@@ -3,8 +3,6 @@
 use std::env;
 use std::path::{Component, Path, PathBuf};
 
-use crate::system_config::SYSTEM_CONFIG_PATH;
-
 /// Relative path of the ashell config under the XDG config directory.
 pub const ASHELL_CONFIG: &str = "ashell/config.toml";
 
@@ -22,6 +20,9 @@ pub const RAFFI_CONFIG: &str = "raffi/raffi.yaml";
 
 /// Relative path of the preferences file under the XDG config directory.
 pub const PREFERENCES_FILE: &str = "desktop-settings/preferences.toml";
+
+/// Relative path of the feature configuration under the XDG config directory.
+pub const SETTINGS_CONFIG: &str = "desktop-settings/config.yaml";
 
 /// Explicit config path overrides from the command line.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -49,6 +50,15 @@ pub struct ConfigPaths {
     pub mimeapps: PathBuf,
     pub preferences: PathBuf,
     pub settings_config: PathBuf,
+}
+
+/// Resolve the default user feature configuration path from the environment.
+///
+/// # Errors
+///
+/// Returns `NoConfigHome` when neither `XDG_CONFIG_HOME` nor `HOME` is usable.
+pub fn default_settings_path() -> Result<PathBuf, PathError> {
+    Ok(ConfigPaths::resolve(&PathOverrides::default())?.settings_config)
 }
 
 impl ConfigPaths {
@@ -102,7 +112,7 @@ impl ConfigPaths {
             settings_config: overrides
                 .settings_config
                 .clone()
-                .unwrap_or_else(|| PathBuf::from(SYSTEM_CONFIG_PATH)),
+                .unwrap_or_else(|| config_home.join(SETTINGS_CONFIG)),
         })
     }
 }

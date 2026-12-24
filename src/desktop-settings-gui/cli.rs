@@ -41,7 +41,7 @@ pub struct Args {
     #[arg(long, value_name = "PATH", env = "DESKTOP_SETTINGS_MIMEAPPS_CONFIG")]
     pub mimeapps_config: Option<PathBuf>,
 
-    /// Override the system feature config path for tests or administrators.
+    /// Override the user feature configuration path for tests or administrators.
     #[arg(long, value_name = "PATH")]
     pub settings_config: Option<PathBuf>,
 

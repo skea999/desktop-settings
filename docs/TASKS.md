@@ -478,9 +478,10 @@ Deferred: no new review deferrals; existing open gaps remain listed below.
 
 - [x] Keep legacy awww/Niri startup-entry integration intact but disabled by
   default; detection, legacy GUI visibility, and `dsctl awww` are gated behind
-  `features.legacy_awww: true` in `/etc/desktop-settings/config.yaml`
-  (default false; the previous `DESKTOP_SETTINGS_LEGACY_AWWW` environment
-  variable was removed), with clear refusal when disabled.
+  `features.legacy_awww: true` in the user feature configuration
+  (`${XDG_CONFIG_HOME:-$HOME/.config}/desktop-settings/config.yaml`; default
+  false; the previous `DESKTOP_SETTINGS_LEGACY_AWWW` environment variable was
+  removed), with clear refusal when disabled.
 - [x] Add the default FeralOS awww-session component/section detected from
   `awww` on `PATH` without requiring Niri or legacy markers. GUI image
   path/picker, confirmation, pending/error/notice state, and worker execution
@@ -499,16 +500,15 @@ Deferred: no new review deferrals; existing open gaps remain listed below.
   marker-owned LibreOffice XCU merge preserving foreign XML; update CLI
   theming tests to expect COSMIC and Wezterm written.
 
-## System feature configuration (completed)
+## User feature configuration (completed)
 
-- [x] Add `desktop-settings-core::system_config` for fixed root-owned
-  `/etc/desktop-settings/config.yaml`: YAML `features:` booleans for ashell,
-  niri, greetd, regreet, veila, stasis, raffi, awww_session, legacy_awww,
-  theming, and applications (all true by default except legacy_awww false),
-  safe missing defaults, strict real-path regular/no-symlink/size/mode/owner
-  checks, clear parse errors, comment/unknown-key/ordering-preserving
-  line edits, canonical rendering, and direct atomic/backup apply with pkexec
-  fallback when the parent is not writable.
+- [x] Add `desktop-settings-core::system_config` for user-owned
+  `${XDG_CONFIG_HOME:-$HOME/.config}/desktop-settings/config.yaml`: YAML
+  `features:` booleans for ashell, niri, greetd, regreet, veila, stasis, raffi,
+  awww_session, legacy_awww, theming, and applications (all true by default
+  except legacy_awww false), safe missing defaults, regular/no-symlink/size/
+  mode checks, clear parse errors, comment/unknown-key/ordering-preserving
+  line edits, canonical rendering, and direct atomic/backup apply.
 - [x] Remove `DESKTOP_SETTINGS_LEGACY_AWWW` and env gating; Detection loads
   feature flags and fails closed to all gated features disabled
   (`SystemConfig::disabled()`) with a surfaced error; disabled features make
@@ -516,12 +516,9 @@ Deferred: no new review deferrals; existing open gaps remain listed below.
   clear messages while raw detection keeps binary paths.
   Add optional `--settings-config PATH` overrides (GUI Args, CLI global,
   `PathOverrides`/`ConfigPaths`) without an environment variable.
-- [x] Extend `PrivilegedComponent` with `settings` targeting fixed
-  `/etc/desktop-settings/config.yaml` under allowed root
-  `/etc/desktop-settings`: helper allowlist, YAML validation, missing-original
-  creation, external-change checks, `0644` new files (readable by normal users,
-  writable only by root), preserved existing modes, backups/atomic replace,
-  symlink/non-regular refusal, and updated polkit policy text.
+- [x] Keep feature config writes user-direct with no root ownership check,
+  pkexec fallback, or privileged settings helper component; the helper accepts
+  only greetd/regreet greeter targets under `/etc/greetd`.
 - [x] Add always-visible GUI Settings section listing all known features with
   labels/descriptions (en-US/it-IT), config path, load error, Reload, Save
   confirmation, worker pending/error/notice states, and post-save detection/
@@ -531,10 +528,10 @@ Deferred: no new review deferrals; existing open gaps remain listed below.
   <feature> <true|false>`, global `--settings-config PATH`, unknown-feature/bool
   validation, per-feature gating across component/theming/apps/awww commands,
   and updated legacy awww fixtures/config tests.
-- [x] Add `assets/desktop-settings-config.yaml` commented default asset,
+- [x] Add `assets/desktop-settings-config.yaml` commented reference sample,
   `docs/system-settings.md`, and update README/PROJECT/TODO/CHANGELOG/coverage
-  docs. The asset is installed by the release tarball, Nix package, and FeralOS
-  APKBUILD.
+  docs. The release tarball and Nix package no longer install a feature config
+  under `/etc`; users create it in their config home.
 
 ## FeralOS validator extraction (completed)
 
@@ -552,15 +549,16 @@ Deferred: no new review deferrals; existing open gaps remain listed below.
 - [x] Install the new validator binaries in release tarballs, smoke tests,
   `verify.sh`, and the Nix flake; add `docs/validators.md` with
   not-extracted validator decisions.
-- [x] System feature YAML `/etc/desktop-settings/config.yaml` with Settings
-  page/CLI/privileged writes, default asset packaged in tarball/Nix/APKBUILD,
-  and `DESKTOP_SETTINGS_LEGACY_AWWW` removed.
+- [x] User feature YAML in the XDG config directory with Settings page/CLI
+  direct writes, reference asset documented (not installed under `/etc`), and
+  `DESKTOP_SETTINGS_LEGACY_AWWW` removed.
 - [x] LibreOffice theming destination implemented via marker-owned
   `registrymodifications.xcu` ColorScheme XML (native + Flatpak profiles).
 - [x] Full third-party license-text bundle generated with SHA-256 dedup,
   crate-source license files, and SPDX fallbacks; packaged in release/Nix/smoke.
 - [x] FeralOS `desktop-settings` APKBUILD updated for the new release and
-  installed artifacts including the system feature YAML.
+  installed binaries; the feature config is created in the user's home rather
+  than `/etc`.
 
 ## GTK4-only app appearance and iced-headerbar crate (completed)
 

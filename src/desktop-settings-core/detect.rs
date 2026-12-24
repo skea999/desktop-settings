@@ -6,7 +6,8 @@ use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::system_config::{self, Feature, SYSTEM_CONFIG_PATH, SystemConfig};
+use crate::paths::default_settings_path;
+use crate::system_config::{self, Feature, SystemConfig};
 
 /// A configurable component.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -64,7 +65,7 @@ impl Component {
         }
     }
 
-    /// System feature flag gating this component.
+    /// Feature flag gating this component.
     #[must_use]
     pub const fn feature(self) -> Feature {
         match self {
@@ -102,9 +103,9 @@ pub struct Detection {
     /// FeralOS awww-session binary, detected independently of the legacy
     /// integration flag.
     pub awww_session: Option<PathBuf>,
-    /// Feature flags loaded from the system configuration (or safe defaults).
+    /// Feature flags loaded from the feature configuration (or safe defaults).
     pub system_config: SystemConfig,
-    /// System configuration path used for this detection.
+    /// Feature configuration path used for this detection.
     pub system_config_path: PathBuf,
     /// Load or parse error; present-but-invalid configuration fails closed.
     pub system_config_error: Option<String>,
@@ -128,7 +129,7 @@ impl Default for Detection {
             awww: None,
             awww_session: None,
             system_config: SystemConfig::defaults(),
-            system_config_path: PathBuf::from(SYSTEM_CONFIG_PATH),
+            system_config_path: PathBuf::new(),
             system_config_error: None,
         }
     }
@@ -137,7 +138,16 @@ impl Default for Detection {
 impl Detection {
     #[must_use]
     pub fn detect() -> Self {
-        Self::detect_with_settings(Path::new(SYSTEM_CONFIG_PATH))
+        let path = env::var_os("PATH").unwrap_or_default();
+        match default_settings_path() {
+            Ok(settings) => Self::from_path_var_with_settings(path.as_os_str(), &settings),
+            Err(error) => Self::from_path_var_and_state(
+                path.as_os_str(),
+                SystemConfig::disabled(),
+                PathBuf::new(),
+                Some(error.to_string()),
+            ),
+        }
     }
 
     /// Detect binaries and load feature flags from an explicit settings path.
@@ -149,7 +159,15 @@ impl Detection {
 
     #[must_use]
     pub fn from_path_var(path: &OsStr) -> Self {
-        Self::from_path_var_with_settings(path, Path::new(SYSTEM_CONFIG_PATH))
+        match default_settings_path() {
+            Ok(settings) => Self::from_path_var_with_settings(path, &settings),
+            Err(error) => Self::from_path_var_and_state(
+                path,
+                SystemConfig::disabled(),
+                PathBuf::new(),
+                Some(error.to_string()),
+            ),
+        }
     }
 
     /// Detection with an explicit settings configuration path.
@@ -174,7 +192,7 @@ impl Detection {
     /// Detection with an explicit in-memory feature configuration.
     #[must_use]
     pub fn from_path_var_and_config(path: &OsStr, config: SystemConfig) -> Self {
-        Self::from_path_var_and_state(path, config, PathBuf::from(SYSTEM_CONFIG_PATH), None)
+        Self::from_path_var_and_state(path, config, PathBuf::new(), None)
     }
 
     fn from_path_var_and_state(
@@ -252,7 +270,7 @@ impl Detection {
     }
 
     /// Reload feature flags from a settings path while keeping the detected
-    /// binaries. Used after saving the system configuration.
+    /// binaries. Used after saving the feature configuration.
     #[must_use]
     pub fn reload_settings(mut self, settings_path: &Path) -> Self {
         match system_config::load_file(settings_path) {
@@ -282,13 +300,13 @@ impl Detection {
         &self.system_config
     }
 
-    /// System configuration path used for feature flags.
+    /// Feature configuration path used for feature flags.
     #[must_use]
     pub fn system_config_path(&self) -> &Path {
         &self.system_config_path
     }
 
-    /// System configuration load error; present-but-invalid configuration is
+    /// Feature configuration load error; present-but-invalid configuration is
     /// fail-closed with gated features disabled.
     #[must_use]
     pub fn system_config_error(&self) -> Option<&str> {

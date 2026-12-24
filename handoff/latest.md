@@ -39,17 +39,19 @@ losslessly via the Niri model and GUI/CLI warn that manual Niri color edits can
 be overwritten by theming apply. Review rounds 3-4 hardening fixed
 concurrency, parser-budget, dependency-cache, discovery, YAML-edit, security
 mode, validator/RUNE/Niri parity, CLI parity/docs, CI artifact isolation, and
-code/test findings; `/etc/desktop-settings/config.yaml` is now readable
-non-writable `0644`.
+code/test findings; user feature configuration now lives at
+`${XDG_CONFIG_HOME:-$HOME/.config}/desktop-settings/config.yaml` and is read and
+written directly by the user (no root ownership or pkexec settings path).
 
 Round 5-6 hardening shipped:
 
-- Fail-closed system feature config on present-invalid files
-  (`SystemConfig::disabled()`), null YAML forms accepted/edited, Settings
-  parent/target ownership and mode validation, privileged helper size/no-op
-  checks and all-component parent validation, atomic ownership/group/mode/xattr
-  preservation, bounded reads and prefs caps, PATH/executable detection fixes,
-  desktop-entry shadowing fixes, FIFO-safe wallpaper marker.
+- Fail-closed feature config on present-invalid files
+  (`SystemConfig::disabled()`), null YAML forms accepted/edited, user-owned
+  path with regular/no-symlink/mode checks and direct backup/atomic writes,
+  greeter helper size/no-op checks and parent validation, atomic
+  ownership/group/mode/xattr preservation, bounded reads and prefs caps,
+  PATH/executable detection fixes, desktop-entry shadowing fixes, FIFO-safe
+  wallpaper marker.
 - CLI per-item parity hardened: all component commands require feature flag +
   binary/validator availability, fail-closed show/item/theming, theming
   minimize preservation, missing/empty baseline creation, Veila unnamed
@@ -92,9 +94,10 @@ launchers deferred backlog). awww is action-only.
   `0.12.1` (commit `b5302b1fa813e83036728fdfa782498041a8d545`). `UPSTREAM.toml`
   and `scripts/upstream-check.sh` verify pinned ashell/Niri hashes and report
   latest release tags; field diffing and Veila/Stasis pin checks are manual.
-- Component availability requires matching binaries and its
-  `/etc/desktop-settings/config.yaml` feature flag; invalid/unreadable config
-  fails closed with all gated features disabled and error surfaced.
+- Component availability requires matching binaries and its user feature flag
+  in `${XDG_CONFIG_HOME:-$HOME/.config}/desktop-settings/config.yaml`;
+  invalid/unreadable config fails closed with all gated features disabled and
+  error surfaced.
 - Typed models hold hand-written values; TOML uses `toml_edit` diffing, while
   RUNE/YAML use the shared line-preserving editor. Unknown keys, comments,
   ordering, and preserved-only blocks survive edits.

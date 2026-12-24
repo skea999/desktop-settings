@@ -37,7 +37,7 @@ container gate.
 - [x] Keep legacy awww/Niri startup-entry integration in code and tests.
 - [x] Disable legacy awww by default: hidden/unavailable as if `awww` is absent,
   gated by `features.legacy_awww: true` in the system YAML configuration
-  (`/etc/desktop-settings/config.yaml`).
+  (`${XDG_CONFIG_HOME:-$HOME/.config}/desktop-settings/config.yaml`).
 - [x] Add new FeralOS awww section for `awww-session`:
   - [x] detect `awww` on `PATH` with no Niri requirement and independent of the
     legacy opt-in;
@@ -121,21 +121,19 @@ container gate.
   `references/feralos-aports/APKBUILD` intentionally untouched here; local
   FeralOS APKBUILD refresh remains in backlog).
 
-## 7c. System feature configuration and Settings page (completed)
+## 7c. User feature configuration and Settings page (completed)
 
-- [x] Add `/etc/desktop-settings/config.yaml` core module with `features:`
+- [x] Add `${XDG_CONFIG_HOME:-$HOME/.config}/desktop-settings/config.yaml` core module with `features:`
   booleans (all true except `legacy_awww: false`), safe missing defaults,
-  hardened real-path loads, clear errors, comment/unknown-key-preserving edits,
-  atomic backup replace, and pkexec fallback when `/etc` is not writable.
+  regular/no-symlink/mode checks, clear errors, comment/unknown-key-preserving
+  edits, and direct atomic backup replace in the user config home.
 - [x] Replace `DESKTOP_SETTINGS_LEGACY_AWWW` env opt-in and remove env
   references; add `--settings-config PATH` overrides; gate GUI sections and CLI
   commands (`show`, `validate`, `set`, `item`, `apply`, `reset`, `theming`,
   `apps`, `awww`, `awww-session`) by feature flags while keeping raw detection
   paths and disabled availability output.
-- [x] Add privileged `settings` component targeting fixed
-  `/etc/desktop-settings/config.yaml` (YAML validation, missing-original
-  creation, `0644` new files, preserved existing modes, backup/atomic,
-  symlink/non-regular refusal, updated polkit policy).
+- [x] Keep feature config writes user-direct with no privileged settings
+  component or pkexec/polkit target; the helper remains greeter-only.
 - [x] Add always-visible GUI Settings page with feature labels/descriptions,
   path/load error, Reload, Save confirmation/worker pending/error/notice,
   post-save refresh without restart, and safe fallback when active section is
@@ -144,8 +142,9 @@ container gate.
   <feature> <true|false>` plus validation and gating tests.
 - [x] Add commented default asset `assets/desktop-settings-config.yaml`,
   `docs/system-settings.md`, and update README/PROJECT/TASKS/coverage docs.
-- [x] Wire `assets/desktop-settings-config.yaml` into release/Nix packaging
-  (FeralOS local APKBUILD refresh remains in backlog).
+- [x] Keep `assets/desktop-settings-config.yaml` as a reference sample; remove
+  `/etc/desktop-settings/config.yaml` from release/Nix packaging (FeralOS local
+  APKBUILD refresh remains in backlog).
 
 ## 8. Verification, release, and FeralOS package finalization
 
@@ -163,9 +162,9 @@ container gate.
 
 ## Post-plan FeralOS follow-up
 
-- [x] Replace `DESKTOP_SETTINGS_LEGACY_AWWW` with root-owned
-  `/etc/desktop-settings/config.yaml` feature flags, shipped default asset,
-  Settings page, CLI parity, and privileged helper target.
+- [x] Replace `DESKTOP_SETTINGS_LEGACY_AWWW` with user-owned
+  `${XDG_CONFIG_HOME:-$HOME/.config}/desktop-settings/config.yaml` feature flags,
+  reference sample, Settings page, and CLI parity (direct user writes).
 - [x] Implement LibreOffice theming destination (native + Flatpak XCU).
 - [x] Bundle full third-party license/copyright texts with deterministic
   deduplication and SPDX fallbacks in release/Nix/smoke.

@@ -14,8 +14,9 @@ the detailed behavior, JSON shapes, and examples.
 - `--config <PATH>`: override the component config path for `show`,
   `validate`, `set`, `item`, `apply`, `reset`, `theming`, and legacy `awww`.
   For `validate --data`, the path supplies the base directory for includes.
-- `--settings-config <PATH>`: global override of the system feature config
-  path (default `/etc/desktop-settings/config.yaml`).
+- `--settings-config <PATH>`: global override of the user feature
+  configuration path (default
+  `${XDG_CONFIG_HOME:-$HOME/.config}/desktop-settings/config.yaml`).
 - `--mimeapps-config <PATH>` (environment `DESKTOP_SETTINGS_MIMEAPPS_CONFIG`):
   global override of the `mimeapps.list` path for `apps show/set/reset`
   (default `${XDG_CONFIG_HOME:-$HOME/.config}/mimeapps.list`).
@@ -31,7 +32,7 @@ the detailed behavior, JSON shapes, and examples.
 | `apply` | all 7 | yes | yes |
 | `reset` | Ashell only | yes | yes (empty Ashell config must validate) |
 | `apps set/reset` | mimeapps | yes | desktop/MIME validation |
-| `settings set` | system feature YAML | yes | YAML/feature validation |
+| `settings set` | feature YAML | yes | YAML/feature validation |
 | `theming apply` | theme targets | yes | snapshot normalization |
 | `awww` | Niri startup + runtime | Niri config | Niri validation |
 | `awww-session` | runtime only | no | image/home validation |
@@ -51,7 +52,7 @@ Output lines:
 - `<component> available: available`, `not found`, or `disabled` depending on
   feature flags and binary requirements (status words localized).
 
-If the system feature config exists but is invalid/unreadable, a warning is
+If the feature config exists but is invalid/unreadable, a warning is
 printed to stderr and all gated features are reported disabled. Exit `0`.
 
 ## about
@@ -385,8 +386,9 @@ are lossless and backed up.
 
 ## settings
 
-System feature configuration commands. Reads `/etc/desktop-settings/config.yaml`
-unless `--settings-config PATH` overrides it.
+Feature configuration commands. Reads the user-owned
+`${XDG_CONFIG_HOME:-$HOME/.config}/desktop-settings/config.yaml` unless
+`--settings-config PATH` overrides it.
 
 ### settings show
 
@@ -399,7 +401,7 @@ feature. JSON output:
 
 ```json
 {
-  "path": "/etc/desktop-settings/config.yaml",
+  "path": "/home/user/.config/desktop-settings/config.yaml",
   "features": {
     "ashell": true,
     "niri": true,
@@ -425,9 +427,8 @@ dsctl settings set <FEATURE> <true|false>
 ```
 
 Validates the feature key and boolean, edits only that key while preserving
-comments/order/unknown YAML, backs up, and applies. Uses the pkexec helper for
-the fixed `/etc/desktop-settings/config.yaml` path when the directory is not
-writable. Prints `applied <path>` or `applied <path> (backup: <backup>)`.
+comments/order/unknown YAML, backs up, and applies directly to the user-owned
+file. Prints `applied <path>` or `applied <path> (backup: <backup>)`.
 Unknown feature or invalid value exits `2`.
 
 Feature keys: `ashell`, `niri`, `greetd`, `regreet`, `veila`, `stasis`,
@@ -618,7 +619,8 @@ absolute non-root path and resolves/canonicalizes the image, then runs
 ## Internal helper
 
 `dsctl privileged-apply ...` is hidden from normal help and used at the fixed
-root-owned `/usr/libexec/desktop-settings-privileged` path by pkexec policy.
-It validates uploaded paths, component/target allowlists, root ownership, size
-limits, validation, backups, and atomic writes. Do not invoke it directly as a
-user command; use `dsctl` normally so the helper is selected automatically.
+root-owned `/usr/libexec/desktop-settings-privileged` path by pkexec policy for
+root-owned greeter configurations under `/etc/greetd`. It validates uploaded
+paths, component/target allowlists, root ownership, size limits, validation,
+backups, and atomic writes. Do not invoke it directly as a user command; use
+`dsctl` normally so the helper is selected automatically.

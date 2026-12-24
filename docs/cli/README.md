@@ -88,7 +88,7 @@ registered as global flags.
 | Option | Environment | Meaning |
 | --- | --- | --- |
 | `--lang <LANG>` | `DESKTOP_SETTINGS_LANG` | Override interface language. |
-| `--settings-config <PATH>` | — | Override the system feature config path. |
+| `--settings-config <PATH>` | — | Override the user feature config path. |
 | `--mimeapps-config <PATH>` | `DESKTOP_SETTINGS_MIMEAPPS_CONFIG` | Override the `mimeapps.list` path for `apps show/set/reset`. |
 | `-h`, `--help` | — | Print help and exit `0`. |
 | `-V`, `--version` | — | Print CLI version and exit `0`. |
@@ -153,15 +153,17 @@ Additional guarantees:
   backups still run.
 - `reset` is intentionally restricted to Ashell; other components are never
   emptied by `reset`.
-- `/etc/greetd/*` and `/etc/desktop-settings/config.yaml` writes use the
-  fixed root helper via `pkexec` when the target directory is not writable.
+- Root-owned `/etc/greetd/*` writes use the fixed root helper via `pkexec`
+  when the target directory is not writable. User feature config writes under
+  `${XDG_CONFIG_HOME:-$HOME/.config}/desktop-settings/config.yaml` are direct
+  and never invoke the helper.
 - Reads and writes are capped at 1 MiB; oversized drafts are rejected before
   writing.
 
-## System feature gates
+## Feature gates
 
-Feature flags live in `/etc/desktop-settings/config.yaml` (override with
-`--settings-config PATH`). Defaults enable every feature except `legacy_awww`.
+Feature flags live in `${XDG_CONFIG_HOME:-$HOME/.config}/desktop-settings/config.yaml`
+(override with `--settings-config PATH`). Defaults enable every feature except `legacy_awww`.
 A missing file uses safe defaults; an unreadable or invalid existing file fails
 closed: all gated features are disabled, the config error is surfaced first,
 and gated commands exit `2` reporting the config error instead of a disabled
@@ -204,7 +206,7 @@ home is `$HOME/.config`.
 | Raffi | `${XDG_CONFIG_HOME:-$HOME/.config}/raffi/raffi.yaml` | `--config PATH` |
 | Default apps | `${XDG_CONFIG_HOME:-$HOME/.config}/mimeapps.list` | `--mimeapps-config PATH` (`DESKTOP_SETTINGS_MIMEAPPS_CONFIG`) |
 | Preferences | `${XDG_CONFIG_HOME:-$HOME/.config}/desktop-settings/preferences.toml` | — |
-| System features | `/etc/desktop-settings/config.yaml` | `--settings-config PATH` |
+| Feature config | `${XDG_CONFIG_HOME:-$HOME/.config}/desktop-settings/config.yaml` | `--settings-config PATH` |
 
 An explicit `--config PATH` for a component command skips default config-path
 resolution for that component. For `validate --data`, `--config PATH` supplies
@@ -271,7 +273,7 @@ and use exit `0` valid, `1` invalid, `2` usage/read error. See [validators.md](.
 
 ## Related documentation
 
-- [System feature configuration](../system-settings.md)
+- [Feature configuration](../system-settings.md)
 - [Theming destinations and palette mapping](../coverage/theming.md)
 - [Default applications behavior](../coverage/applications.md)
 - [Per-item parity decision](../adr/0005-cli-per-item-parity.md)

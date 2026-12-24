@@ -66,9 +66,9 @@ FeralOS awww session. No daemon, no IPC, no background service.
 - Lossless writes, explicit Apply per component, timestamped backup, atomic
   replace.
 - Component availability requires its binaries and feature flag in
-  `/etc/desktop-settings/config.yaml` (`features:` booleans; default true
-  except `legacy_awww: false`; invalid/unreadable config fails closed with all
-  gated features disabled). Ashell needs `ashell` plus `ashell-validate`;
+  `${XDG_CONFIG_HOME:-$HOME/.config}/desktop-settings/config.yaml` (`features:`
+  booleans; default true except `legacy_awww: false`; invalid/unreadable config
+  fails closed with all gated features disabled). Ashell needs `ashell` plus `ashell-validate`;
   greetd needs `greetd` plus `greetd-validate`; Veila needs `veila` plus
   `veila-validate`; Stasis needs `stasis` plus `stasis-validate`; Raffi needs
   `raffi` plus `raffi-validate`; Niri needs `niri`.
@@ -166,7 +166,7 @@ The gate runs with the project root read-only and only `artifacts/` writable.
 - `docs/TASKS.md` — implementation plan.
 - `docs/adr/` — architecture decisions.
 - `docs/validators.md` — extracted and external validator decisions.
-- `docs/system-settings.md` — system feature configuration and fail-closed
+- `docs/system-settings.md` — user feature configuration and fail-closed
   gating.
 - `docs/cli/` — complete `dsctl` command reference, item kinds, and workflows
   starting at `docs/cli/README.md`; `man/dsctl.1` is the tracked CLI man page

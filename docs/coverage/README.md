@@ -21,7 +21,7 @@ The goal is to move every `partial` row to `complete`, one release at a time.
 | awww | current | action-only (FeralOS awww session default; legacy Niri entry opt-in) | [awww.md](awww.md) |
 | XDG defaults | mimeapps spec | complete | [applications.md](applications.md) |
 | theming | ashell `[appearance]` palette | complete (XDG-root containment, JSONC-preserving VSCodium merge, COSMIC direct RON, Wezterm safe config, LibreOffice marker-owned XCU, GTK4-only app appearance/header bar via `iced-headerbar`) | [theming.md](theming.md) |
-| System feature config | `/etc/desktop-settings/config.yaml` | complete (root-owned `0644`; Settings GUI + `dsctl settings` + privileged helper; invalid config fails closed) | [system-settings.md](../system-settings.md) |
+| Feature config | `${XDG_CONFIG_HOME:-$HOME/.config}/desktop-settings/config.yaml` | complete (user-owned `0644`; Settings GUI + `dsctl settings` direct writes; invalid config fails closed) | [system-settings.md](../system-settings.md) |
 
 Dependency duplicate audit: [dependency-duplicates.md](dependency-duplicates.md).
 
@@ -35,7 +35,7 @@ reports cap each `errors`/`warnings` list at 200 issues plus the
 `additional issues omitted; report truncated` marker, and capped subprocess
 output reports truncation. Every component CLI command (`show`, `validate`,
 `set`, `item`, `apply`, `reset`) requires its feature flag plus component and
-validator availability; invalid or unreadable system config fails closed with
+validator availability; invalid or unreadable feature config fails closed with
 all gated features disabled. Extracted and not-extracted validator decisions,
 versions, licenses, and dependencies are documented in
 [docs/validators.md](../validators.md).

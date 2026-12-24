@@ -574,8 +574,8 @@ fn polkit_policy_targets_installed_helper() {
     let policy = fs::read_to_string(&policy_path).expect("read polkit policy");
     assert!(policy.contains("org.desktop-settings.privileged-apply"));
     assert!(
-        policy.contains("system configuration"),
-        "policy describes system feature configuration"
+        policy.contains("greeter configuration"),
+        "policy describes greeter configuration"
     );
     assert!(policy.contains(&format!(
         "<annotate key=\"org.freedesktop.policykit.exec.path\">{}</annotate>",
@@ -588,7 +588,6 @@ fn polkit_policy_targets_installed_helper() {
         );
     }
 }
-
 #[test]
 fn helper_invocation_detection_uses_path_and_filename() {
     assert!(is_helper_invocation(Path::new(INSTALLED_HELPER_PATH)));
@@ -767,7 +766,6 @@ fn helper_rejects_semantically_invalid_greetd_and_regreet_drafts() {
         let target = directory.join(match component {
             PrivilegedComponent::Greetd => "config.toml",
             PrivilegedComponent::Regreet => "regreet.toml",
-            PrivilegedComponent::Settings => "config.yaml",
         });
         let original = directory.join("original.tmp");
         let proposed = directory.join("proposed.tmp");
@@ -787,15 +785,10 @@ fn helper_rejects_semantically_invalid_greetd_and_regreet_drafts() {
         assert_eq!(error, "invalid configuration: parse error", "{name}");
     }
 }
-
 #[test]
-fn helper_settings_component_name_and_args_are_allowed() {
-    assert_eq!(
-        PrivilegedComponent::parse("settings"),
-        Some(PrivilegedComponent::Settings)
-    );
-    assert_eq!(PrivilegedComponent::Settings.name(), "settings");
-    let valid = [
+fn helper_rejects_removed_settings_component() {
+    assert_eq!(PrivilegedComponent::parse("settings"), None);
+    let invalid = [
         "privileged-apply",
         "--component",
         "settings",
@@ -806,177 +799,27 @@ fn helper_settings_component_name_and_args_are_allowed() {
         "--proposed",
         "/tmp/proposed",
     ];
-    helper_args_allowed(valid).expect("settings helper args are allowed");
+    let error = helper_args_allowed(invalid).expect_err("settings component must be rejected");
+    assert!(error.contains("only accepts"), "{error}");
 }
-
 #[test]
-fn settings_privileged_apply_creates_0644_preserves_mode_and_validates() {
-    let directory = root("settings-apply");
-    let target = directory.join("config.yaml");
+fn privileged_overwrite_replaces_external_change_with_backup_and_mode() {
+    let directory = root("overwrite");
+    let target = directory.join("config.toml");
     let original = directory.join("original.tmp");
     let proposed = directory.join("proposed.tmp");
-    fs::write(&original, b"").expect("write empty original");
-    let first = b"features:\n  legacy_awww: true\n";
-    fs::write(&proposed, first).expect("write first proposal");
+    let staged = greetd_document("agreety --cmd /bin/sh");
+    let external = greetd_document("agreety --cmd /bin/zsh");
+    let next = greetd_document("agreety --cmd /bin/fish");
+    fs::write(&target, &external).expect("write external change");
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).expect("chmod target");
+    fs::write(&original, &staged).expect("write staged original");
+    fs::write(&proposed, &next).expect("write proposal");
     let uid = owner(&original);
 
     privileged_apply_in(
         &directory,
-        PrivilegedComponent::Settings,
-        &target,
-        &original,
-        &proposed,
-        false,
-        uid,
-    )
-    .expect("create system config");
-    assert_eq!(mode(&target), 0o644);
-    assert_eq!(fs::read(&target).unwrap(), first);
-
-    fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).expect("set existing mode");
-    let second = b"features:\n  legacy_awww: true\n  niri: false\n";
-    fs::write(&original, first).expect("write previous original");
-    fs::write(&proposed, second).expect("write second proposal");
-    privileged_apply_in(
-        &directory,
-        PrivilegedComponent::Settings,
-        &target,
-        &original,
-        &proposed,
-        false,
-        uid,
-    )
-    .expect("update system config");
-    assert_eq!(mode(&target), 0o600, "existing mode preserved");
-    assert_eq!(fs::read(&target).unwrap(), second);
-    let backups = backup_count(&directory);
-    assert!(backups >= 1, "backup missing");
-
-    // External changes are refused.
-    fs::write(&target, b"features:\n  legacy_awww: false\n").expect("external change");
-    let error = privileged_apply_in(
-        &directory,
-        PrivilegedComponent::Settings,
-        &target,
-        &original,
-        &proposed,
-        false,
-        uid,
-    )
-    .expect_err("external change rejected");
-    assert!(error.contains("changed on disk"), "{error}");
-
-    // Invalid YAML is refused even with overwrite.
-    fs::write(&target, second).expect("restore target");
-    let invalid = directory.join("invalid.tmp");
-    fs::write(&invalid, b"features:\n  ashell: nope\n").expect("write invalid");
-    let error = privileged_apply_in(
-        &directory,
-        PrivilegedComponent::Settings,
-        &target,
-        &original,
-        &invalid,
-        true,
-        uid,
-    )
-    .expect_err("invalid YAML rejected");
-    assert_eq!(error, "invalid configuration: parse error");
-    assert_eq!(fs::read(&target).unwrap(), second);
-
-    // Targets outside /etc/desktop-settings (or the test root) are refused.
-    let outside = directory.join("other.yaml");
-    fs::write(&outside, first).expect("write outside target");
-    let error = privileged_apply_in(
-        &directory,
-        PrivilegedComponent::Settings,
-        &outside,
-        &original,
-        &proposed,
-        true,
-        uid,
-    )
-    .expect_err("outside target rejected");
-    assert!(error.contains("refusing"), "{error}");
-}
-
-#[test]
-fn settings_privileged_apply_creates_and_fixes_traversable_parent() {
-    let base = root("settings-parent");
-    let directory = base.join("desktop-settings");
-    let target = directory.join("config.yaml");
-    let original = base.join("original.tmp");
-    let proposed = base.join("proposed.tmp");
-    let first = b"features:\n  legacy_awww: true\n";
-    let second = b"features:\n  legacy_awww: false\n";
-    fs::write(&original, b"").expect("write empty original");
-    fs::write(&proposed, first).expect("write first proposal");
-    let uid = owner(&original);
-
-    privileged_apply_in(
-        &directory,
-        PrivilegedComponent::Settings,
-        &target,
-        &original,
-        &proposed,
-        false,
-        uid,
-    )
-    .expect("create system config with missing parent");
-    assert_eq!(mode(&directory), 0o755);
-    assert_eq!(mode(&target), 0o644);
-    assert_eq!(fs::read(&target).unwrap(), first);
-
-    fs::set_permissions(&directory, fs::Permissions::from_mode(0o700))
-        .expect("make parent private");
-    fs::write(&original, first).expect("write previous original");
-    fs::write(&proposed, second).expect("write second proposal");
-    privileged_apply_in(
-        &directory,
-        PrivilegedComponent::Settings,
-        &target,
-        &original,
-        &proposed,
-        false,
-        uid,
-    )
-    .expect("fix private parent mode");
-    assert_eq!(mode(&directory), 0o755);
-    assert_eq!(fs::read(&target).unwrap(), second);
-
-    fs::set_permissions(&directory, fs::Permissions::from_mode(0o775))
-        .expect("make parent group-writable");
-    let error = privileged_apply_in(
-        &directory,
-        PrivilegedComponent::Settings,
-        &target,
-        &original,
-        &proposed,
-        true,
-        uid,
-    )
-    .expect_err("writable system config directory must be rejected");
-    assert!(error.contains("group- or world-writable"), "{error}");
-    assert_eq!(fs::read(&target).unwrap(), second);
-}
-
-#[test]
-fn settings_privileged_overwrite_replaces_external_change_with_backup_and_mode() {
-    let directory = root("settings-overwrite");
-    let target = directory.join("config.yaml");
-    let original = directory.join("original.tmp");
-    let proposed = directory.join("proposed.tmp");
-    let staged = b"features:\n  legacy_awww: false\n";
-    let external = b"features:\n  legacy_awww: true\n";
-    let next = b"features:\n  niri: false\n";
-    fs::write(&target, external).expect("write external change");
-    fs::set_permissions(&target, fs::Permissions::from_mode(0o644)).expect("chmod target");
-    fs::write(&original, staged).expect("write staged original");
-    fs::write(&proposed, next).expect("write proposal");
-    let uid = owner(&original);
-
-    privileged_apply_in(
-        &directory,
-        PrivilegedComponent::Settings,
+        PrivilegedComponent::Greetd,
         &target,
         &original,
         &proposed,
@@ -985,8 +828,8 @@ fn settings_privileged_overwrite_replaces_external_change_with_backup_and_mode()
     )
     .expect("privileged overwrite");
 
-    assert_eq!(fs::read(&target).unwrap(), next);
-    assert_eq!(mode(&target), 0o644);
+    assert_eq!(fs::read_to_string(&target).unwrap(), next);
+    assert_eq!(mode(&target), 0o600);
     let backups: Vec<Vec<u8>> = fs::read_dir(&directory)
         .expect("read backup directory")
         .filter_map(Result::ok)
@@ -994,11 +837,12 @@ fn settings_privileged_overwrite_replaces_external_change_with_backup_and_mode()
         .map(|entry| fs::read(entry.path()).expect("read backup"))
         .collect();
     assert!(
-        backups.iter().any(|contents| contents == external),
+        backups
+            .iter()
+            .any(|contents| contents.as_slice() == external.as_bytes()),
         "backup missing external contents"
     );
 }
-
 #[test]
 fn privileged_apply_with_unchanged_proposed_does_not_backup_or_rotate() {
     let directory = root("noop-backups");
@@ -1075,8 +919,8 @@ fn parent_rejects_oversized_upload_before_helper_or_pkexec() {
     let over = vec![b'a'; max + 1];
 
     let error = apply_with_pkexec_with_timeout(
-        PrivilegedComponent::Settings,
-        Path::new("/etc/desktop-settings/config.yaml"),
+        PrivilegedComponent::Greetd,
+        Path::new("/etc/greetd/config.toml"),
         &over,
         b"",
         false,
@@ -1089,14 +933,9 @@ fn parent_rejects_oversized_upload_before_helper_or_pkexec() {
         "{error}"
     );
 }
-
 #[test]
 fn privileged_parent_rejects_symlink_and_regular_file() {
-    for component in [
-        PrivilegedComponent::Greetd,
-        PrivilegedComponent::Regreet,
-        PrivilegedComponent::Settings,
-    ] {
+    for component in [PrivilegedComponent::Greetd, PrivilegedComponent::Regreet] {
         let base = root(&format!("parent-shape-{}", component.name()));
         let real = base.join("real");
         fs::create_dir(&real).expect("create real parent");
@@ -1104,13 +943,16 @@ fn privileged_parent_rejects_symlink_and_regular_file() {
         symlink(&real, &linked).expect("create parent symlink");
         let original = base.join("original.tmp");
         let proposed = base.join("proposed.tmp");
+        let proposed_text = match component {
+            PrivilegedComponent::Greetd => greetd_document("agreety --cmd /bin/sh"),
+            PrivilegedComponent::Regreet => "[background]\npath = \"/tmp/bg.png\"\n".to_owned(),
+        };
         fs::write(&original, b"").expect("write original");
-        fs::write(&proposed, b"features:\n  legacy_awww: true\n").expect("write proposed");
+        fs::write(&proposed, proposed_text).expect("write proposed");
         let uid = owner(&original);
         let file_name = match component {
             PrivilegedComponent::Greetd => "config.toml",
             PrivilegedComponent::Regreet => "regreet.toml",
-            PrivilegedComponent::Settings => "config.yaml",
         };
         let linked_target = linked.join(file_name);
 
@@ -1148,7 +990,6 @@ fn privileged_parent_rejects_symlink_and_regular_file() {
         assert_eq!(fs::read(&file_parent).unwrap(), b"keep");
     }
 }
-
 #[test]
 fn privileged_apply_rejects_writable_existing_target_without_backup() {
     for (component, file_name, text) in [
@@ -1161,11 +1002,6 @@ fn privileged_apply_rejects_writable_existing_target_without_backup() {
             PrivilegedComponent::Regreet,
             "regreet.toml",
             "[background]\npath = \"/tmp/bg.png\"\n".to_owned(),
-        ),
-        (
-            PrivilegedComponent::Settings,
-            "config.yaml",
-            "features:\n  legacy_awww: true\n".to_owned(),
         ),
     ] {
         let directory = root(&format!("writable-target-{}", component.name()));
@@ -1197,28 +1033,24 @@ fn privileged_apply_rejects_writable_existing_target_without_backup() {
         assert_eq!(backup_count(&directory), 0);
     }
 }
-
 #[test]
-fn settings_privileged_apply_rejects_foreign_owned_parent_when_possible() {
+fn privileged_apply_rejects_foreign_owned_parent_when_possible() {
     if !is_privileged_root() {
         return;
     }
-    let base = root("settings-foreign-parent");
-    let directory = base.join("desktop-settings");
-    fs::create_dir(&directory).expect("create parent");
-    fs::set_permissions(&directory, fs::Permissions::from_mode(0o755)).expect("chmod parent");
+    let directory = root("foreign-parent");
+    let original = directory.join("original.tmp");
+    let proposed = directory.join("proposed.tmp");
+    fs::write(&original, b"").expect("write original");
+    fs::write(&proposed, greetd_document("agreety --cmd /bin/sh")).expect("write proposed");
     if chown(&directory, Some(65_534), Some(65_534)).is_err() {
         return;
     }
-    let original = base.join("original.tmp");
-    let proposed = base.join("proposed.tmp");
-    fs::write(&original, b"").expect("write original");
-    fs::write(&proposed, b"features:\n  legacy_awww: true\n").expect("write proposed");
 
     let error = privileged_apply_in(
         &directory,
-        PrivilegedComponent::Settings,
-        &directory.join("config.yaml"),
+        PrivilegedComponent::Greetd,
+        &directory.join("config.toml"),
         &original,
         &proposed,
         false,
@@ -1228,7 +1060,6 @@ fn settings_privileged_apply_rejects_foreign_owned_parent_when_possible() {
 
     assert!(error.contains("owned by root (uid 0)"), "{error}");
 }
-
 #[test]
 fn privileged_apply_rejects_foreign_owned_target_when_possible() {
     if !is_privileged_root() {
@@ -1263,20 +1094,21 @@ fn privileged_apply_rejects_foreign_owned_target_when_possible() {
 }
 
 #[test]
-fn settings_privileged_apply_rejects_symlink_target() {
-    let directory = root("settings-symlink");
-    let target = directory.join("config.yaml");
-    let real = directory.join("real.yaml");
+fn privileged_apply_rejects_symlink_target() {
+    let directory = root("symlink-target");
+    let target = directory.join("config.toml");
+    let real = directory.join("real.toml");
     let original = directory.join("original.tmp");
     let proposed = directory.join("proposed.tmp");
-    fs::write(&real, b"features:\n  niri: true\n").expect("write real target");
+    let original_text = greetd_document("agreety --cmd /bin/sh");
+    fs::write(&real, &original_text).expect("write real target");
     fs::write(&original, b"").expect("write original");
-    fs::write(&proposed, b"features:\n  niri: false\n").expect("write proposal");
+    fs::write(&proposed, greetd_document("agreety --cmd /bin/zsh")).expect("write proposal");
     symlink(&real, &target).expect("create target symlink");
 
     let error = privileged_apply_in(
         &directory,
-        PrivilegedComponent::Settings,
+        PrivilegedComponent::Greetd,
         &target,
         &original,
         &proposed,
@@ -1286,53 +1118,39 @@ fn settings_privileged_apply_rejects_symlink_target() {
     .expect_err("symlink target rejected");
     assert!(error.contains("must not be a symlink"), "{error}");
     assert_eq!(
-        fs::read(&real).unwrap(),
-        b"features:\n  niri: true\n",
+        fs::read_to_string(&real).unwrap(),
+        original_text,
         "symlink target stays untouched"
     );
 }
-
 #[test]
 fn parent_noop_validation_rejects_unsafe_metadata() {
     let base = root("noop-validation");
-    let parent = base.join("desktop-settings");
-    let target = parent.join("config.yaml");
-    fs::create_dir(&parent).expect("create settings parent");
-    fs::set_permissions(&parent, fs::Permissions::from_mode(0o755)).expect("chmod parent");
-    let original = b"features:\n  legacy_awww: false\n";
-    fs::write(&target, original).expect("write target");
-    fs::set_permissions(&target, fs::Permissions::from_mode(0o644)).expect("chmod target");
+    let parent = base.join("greetd");
+    let target = parent.join("config.toml");
+    fs::create_dir(&parent).expect("create greeter parent");
+    fs::set_permissions(&parent, fs::Permissions::from_mode(0o700)).expect("chmod parent");
+    let original = greetd_document("agreety --cmd /bin/sh");
+    fs::write(&target, &original).expect("write target");
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).expect("chmod target");
     let uid = owner(&parent);
 
     assert!(
         validate_noop_target(
             &parent,
-            PrivilegedComponent::Settings,
+            PrivilegedComponent::Greetd,
             &target,
-            original,
+            original.as_bytes(),
             uid
         )
-        .expect("valid settings noop")
+        .expect("valid greeter noop")
     );
-
-    fs::set_permissions(&parent, fs::Permissions::from_mode(0o700)).expect("chmod private parent");
-    assert!(
-        !validate_noop_target(
-            &parent,
-            PrivilegedComponent::Settings,
-            &target,
-            original,
-            uid
-        )
-        .expect("private settings parent must defer to helper")
-    );
-    fs::set_permissions(&parent, fs::Permissions::from_mode(0o755)).expect("restore parent");
 
     let error = validate_noop_target(
         &parent,
-        PrivilegedComponent::Settings,
+        PrivilegedComponent::Greetd,
         &target,
-        original,
+        original.as_bytes(),
         uid.wrapping_add(1),
     )
     .expect_err("foreign-owned parent must be rejected");
@@ -1342,79 +1160,79 @@ fn parent_noop_validation_rejects_unsafe_metadata() {
     );
 
     let link_base = root("noop-symlink-parent");
-    let link_parent = link_base.join("desktop-settings");
     let real_parent = link_base.join("real");
     fs::create_dir(&real_parent).expect("create real parent");
-    fs::set_permissions(&real_parent, fs::Permissions::from_mode(0o755))
+    fs::set_permissions(&real_parent, fs::Permissions::from_mode(0o700))
         .expect("chmod real parent");
-    let link_target = link_parent.join("config.yaml");
-    fs::write(real_parent.join("config.yaml"), original).expect("write real target");
+    let link_parent = link_base.join("linked");
+    let link_target = link_parent.join("config.toml");
+    fs::write(real_parent.join("config.toml"), &original).expect("write real target");
     symlink(&real_parent, &link_parent).expect("create parent symlink");
     let error = validate_noop_target(
         &link_parent,
-        PrivilegedComponent::Settings,
+        PrivilegedComponent::Greetd,
         &link_target,
-        original,
+        original.as_bytes(),
         owner(&real_parent),
     )
     .expect_err("symlinked parent must be rejected");
     assert!(error.contains("symlink"), "{error}");
 
     let target_base = root("noop-target-case");
-    let target_parent = target_base.join("desktop-settings");
+    let target_parent = target_base.join("greetd");
     fs::create_dir(&target_parent).expect("create target parent");
-    fs::set_permissions(&target_parent, fs::Permissions::from_mode(0o755))
+    fs::set_permissions(&target_parent, fs::Permissions::from_mode(0o700))
         .expect("chmod target parent");
-    let real_target = target_parent.join("real.yaml");
-    let linked_target = target_parent.join("config.yaml");
-    fs::write(&real_target, original).expect("write target");
+    let real_target = target_parent.join("real.toml");
+    let linked_target = target_parent.join("config.toml");
+    fs::write(&real_target, &original).expect("write target");
     symlink(&real_target, &linked_target).expect("create target symlink");
     let error = validate_noop_target(
         &target_parent,
-        PrivilegedComponent::Settings,
+        PrivilegedComponent::Greetd,
         &linked_target,
-        original,
+        original.as_bytes(),
         owner(&target_parent),
     )
     .expect_err("symlink target must be rejected before no-op");
     assert!(error.contains("must not be a symlink"), "{error}");
 
     let writable_base = root("noop-writable-target");
-    let writable_parent = writable_base.join("desktop-settings");
+    let writable_parent = writable_base.join("greetd");
     fs::create_dir(&writable_parent).expect("create writable parent");
-    fs::set_permissions(&writable_parent, fs::Permissions::from_mode(0o755))
+    fs::set_permissions(&writable_parent, fs::Permissions::from_mode(0o700))
         .expect("chmod writable parent");
-    let writable_target = writable_parent.join("config.yaml");
-    fs::write(&writable_target, original).expect("write writable target");
+    let writable_target = writable_parent.join("config.toml");
+    fs::write(&writable_target, &original).expect("write writable target");
     fs::set_permissions(&writable_target, fs::Permissions::from_mode(0o666))
         .expect("chmod writable target");
     let error = validate_noop_target(
         &writable_parent,
-        PrivilegedComponent::Settings,
+        PrivilegedComponent::Greetd,
         &writable_target,
-        original,
+        original.as_bytes(),
         owner(&writable_parent),
     )
     .expect_err("writable target must be rejected before no-op");
     assert!(error.contains("group- or world-writable"), "{error}");
 
     let foreign_base = root("noop-foreign-target");
-    let foreign_parent = foreign_base.join("desktop-settings");
+    let foreign_parent = foreign_base.join("greetd");
     fs::create_dir(&foreign_parent).expect("create foreign parent");
-    fs::set_permissions(&foreign_parent, fs::Permissions::from_mode(0o755))
+    fs::set_permissions(&foreign_parent, fs::Permissions::from_mode(0o700))
         .expect("chmod foreign parent");
-    let foreign_target = foreign_parent.join("config.yaml");
-    fs::write(&foreign_target, original).expect("write foreign target");
-    fs::set_permissions(&foreign_target, fs::Permissions::from_mode(0o644))
+    let foreign_target = foreign_parent.join("config.toml");
+    fs::write(&foreign_target, &original).expect("write foreign target");
+    fs::set_permissions(&foreign_target, fs::Permissions::from_mode(0o600))
         .expect("chmod foreign target");
     let uid = owner(&foreign_parent);
     let foreign_uid = uid.wrapping_add(1);
     if chown(&foreign_target, Some(foreign_uid), Some(foreign_uid)).is_ok() {
         let error = validate_noop_target(
             &foreign_parent,
-            PrivilegedComponent::Settings,
+            PrivilegedComponent::Greetd,
             &foreign_target,
-            original,
+            original.as_bytes(),
             uid,
         )
         .expect_err("foreign-owned target must be rejected before no-op");
@@ -1424,7 +1242,6 @@ fn parent_noop_validation_rejects_unsafe_metadata() {
         );
     }
 }
-
 #[test]
 fn helper_failure_message_includes_trimmed_bounded_stderr() {
     use std::os::unix::process::ExitStatusExt;

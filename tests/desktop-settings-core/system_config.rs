@@ -1,13 +1,13 @@
-//! System feature configuration parsing, lossless edits, and direct apply.
+//! Feature configuration parsing, lossless edits, and direct apply.
 
 use std::fs;
-use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 
 use desktop_settings_core::fs::guard::MAX_CONFIG_BYTES;
 use desktop_settings_core::system_config::{
-    Feature, SYSTEM_CONFIG_PATH, SystemConfig, SystemConfigApplyError, SystemConfigError,
-    apply_system_config, load_file, load_file_strict, update_feature, update_features,
+    Feature, SystemConfig, SystemConfigApplyError, SystemConfigError, apply_system_config,
+    load_file, update_feature, update_features,
 };
 
 fn fixture_dir(name: &str) -> PathBuf {
@@ -44,7 +44,6 @@ fn missing_file_uses_safe_defaults() {
     assert!(loaded.config.enabled(Feature::AwwwSession));
     assert!(loaded.config.enabled(Feature::Theming));
     assert!(loaded.config.enabled(Feature::Applications));
-    assert_eq!(SYSTEM_CONFIG_PATH, "/etc/desktop-settings/config.yaml");
 
     let _ = fs::remove_dir_all(root);
 }
@@ -494,11 +493,6 @@ fn load_file_enforces_file_safety_checks() {
     assert!(parsed_error.to_string().contains("ashell"));
     assert!(parsed_error.to_string().contains(&target_contains(&root)));
 
-    if fs::metadata(&target).unwrap().uid() != 0 {
-        let error = load_file_strict(&target).expect_err("non-root owner rejected");
-        assert!(matches!(error, SystemConfigError::Owner { .. }), "{error}");
-    }
-
     let _ = fs::remove_dir_all(root);
 }
 
@@ -523,7 +517,7 @@ fn direct_apply_creates_with_0644_backs_up_and_preserves_mode() {
     let path = root.join("config.yaml");
     let proposed = b"features:\n  legacy_awww: true\n";
 
-    let outcome = apply_system_config(&path, b"", proposed, false).expect("create system config");
+    let outcome = apply_system_config(&path, b"", proposed, false).expect("create feature config");
     assert_eq!(fs::read(&path).unwrap(), proposed);
     assert_eq!(mode(&path), 0o644);
     assert!(outcome.backup.is_none(), "new file has no backup");
@@ -532,7 +526,7 @@ fn direct_apply_creates_with_0644_backs_up_and_preserves_mode() {
     fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).expect("chmod existing");
     let updated = b"features:\n  legacy_awww: true\n  niri: false\n";
     let outcome =
-        apply_system_config(&path, proposed, updated, false).expect("update system config");
+        apply_system_config(&path, proposed, updated, false).expect("update feature config");
     assert_eq!(fs::read(&path).unwrap(), updated);
     assert_eq!(mode(&path), 0o600, "existing mode preserved");
     let backup = outcome.backup.expect("existing update backs up");
@@ -596,7 +590,7 @@ fn apply_system_config_rejects_oversized_proposed_and_leaves_target_untouched() 
 
     for overwrite in [false, true] {
         let error = apply_system_config(&path, original, &proposed, overwrite)
-            .expect_err("oversized system config must fail");
+            .expect_err("oversized feature config must fail");
         assert!(
             matches!(
                 error,
@@ -635,13 +629,13 @@ fn direct_apply_rejects_world_writable_existing_target_and_leaves_it_untouched()
 }
 
 #[test]
-fn direct_apply_creates_traversable_parent_for_system_settings() {
+fn direct_apply_creates_traversable_parent_for_feature_config() {
     let root = fixture_dir("apply-missing-parent");
     let directory = root.join("desktop-settings");
     let path = directory.join("config.yaml");
     let proposed = b"features:\n  legacy_awww: true\n";
 
-    apply_system_config(&path, b"", proposed, false).expect("create system settings");
+    apply_system_config(&path, b"", proposed, false).expect("create feature config");
 
     assert_eq!(mode(&directory), 0o755);
     assert_eq!(mode(&path), 0o644);

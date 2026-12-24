@@ -25,8 +25,9 @@ dsctl \- headless configuration tool for desktop-settings
 inspects and edits ashell, Niri, greetd, ReGreet, Veila, Stasis, and Raffi
 configuration files without a GUI. It detects installed components, validates
 writes with the component validator, creates timestamped backups, and applies
-changes atomically. It also manages XDG default applications, system feature
-flags, uniform desktop theming, wallpaper helpers, and stored preferences.
+changes atomically. It also manages XDG default applications, user feature
+configuration flags, uniform desktop theming, wallpaper helpers, and stored
+preferences.
 .PP
 Global options apply before or after any subcommand. Mutating commands require
 the component feature flag and its binaries or validators. Use
@@ -51,8 +52,8 @@ environment variable. For Niri commands and some JSON outputs, English text is
 used for diagnostics.
 .TP
 .BI \-\-settings\-config " PATH"
-Override the system feature configuration path. Default:
-.IR /etc/desktop-settings/config.yaml .
+Override the user feature configuration path. Default:
+.IR \fR${XDG_CONFIG_HOME:-$HOME/.config}/desktop-settings/config.yaml .
 .TP
 .BI \-\-mimeapps\-config " PATH"
 Override the mimeapps.list path used by
@@ -82,7 +83,7 @@ One of:
 Reports detected binaries, validator presence, and component availability.
 Prints each component binary path or
 .IR not\ found ,
-then one availability line per component. Invalid system feature config prints
+then one availability line per component. Invalid feature configuration prints
 a warning to standard error and disables all gated features. Exits 0.
 .SS about
 .B dsctl about
@@ -403,15 +404,13 @@ without preventing the write.
 .PP
 Removes the user association for the role or MIME type.
 .SS settings
-.BR "dsctl settings" " subcommands manage the system feature configuration."
+.BR "dsctl settings" " subcommands manage the user feature configuration."
 The path defaults to
-.IR /etc/desktop-settings/config.yaml
+.IR \fR${XDG_CONFIG_HOME:-$HOME/.config}/desktop-settings/config.yaml
 and is overridden by
 .BR \-\-settings-config .
-Invoking
-.B settings set
-on the fixed path may use the installed pkexec helper when the target directory
-is not writable.
+Edits write directly to the user-owned file without pkexec or administrator
+authentication.
 .SS settings show
 .B dsctl settings show
 .RB [ \-\-json ]
@@ -599,10 +598,13 @@ Prints top-level or subcommand help. Equivalent to
 .PP
 Internal hidden helper installed at the fixed root-owned
 .I /usr/libexec/desktop-settings-privileged
-path and run by pkexec policy to write root-owned greeter configuration. Do
-not invoke directly; use dsctl normally. It validates uploaded paths,
-component and target allowlists, ownership, size limits, validation, backups,
-and atomic writes.
+path and run by pkexec policy to write root-owned greeter configuration under
+.IR /etc/greetd .
+Only the
+.BR greetd " and " regreet
+components are accepted. Do not invoke directly; use dsctl normally. It
+validates uploaded paths, component and target allowlists, ownership, size
+limits, validation, backups, and atomic writes.
 .SH ENVIRONMENT
 .TP
 .B DESKTOP_SETTINGS_LANG
@@ -632,8 +634,8 @@ Explicit WezTerm configuration path; preserved and never overwritten by
 theming.
 .SH FILES
 .TP
-.IR /etc/desktop-settings/config.yaml
-System feature flags.
+.IR \fR${XDG_CONFIG_HOME:-$HOME/.config}/desktop-settings/config.yaml
+User feature flags.
 .TP
 .IR \fR${XDG_CONFIG_HOME:-$HOME/.config}/ashell/config.toml
 Ashell configuration (read-only palette source for theming).

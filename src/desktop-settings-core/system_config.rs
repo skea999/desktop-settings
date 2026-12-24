@@ -1,4 +1,4 @@
-//! Root-owned system feature configuration in `/etc/desktop-settings/config.yaml`.
+//! User feature configuration in `${XDG_CONFIG_HOME:-$HOME/.config}/desktop-settings/config.yaml`.
 //!
 //! The file maps `features:` to booleans. Unknown keys, comments, ordering, and
 //! top-level customizations are preserved by the line editor. Missing files use
@@ -17,17 +17,6 @@ use yaml_rust2::yaml::{Hash, Yaml};
 use crate::fs::apply::ApplyOutcome;
 use crate::fs::guard::{self, MAX_CONFIG_BYTES};
 use crate::fs::{atomic, backup};
-use crate::privilege::{self, PrivilegedComponent};
-
-/// Fixed directory containing the system configuration.
-pub const SYSTEM_CONFIG_DIR: &str = "/etc/desktop-settings";
-
-/// Fixed file name of the system configuration.
-pub const SYSTEM_CONFIG_FILE: &str = "config.yaml";
-
-/// Fixed path of the root-owned system configuration.
-pub const SYSTEM_CONFIG_PATH: &str = "/etc/desktop-settings/config.yaml";
-
 /// A toggleable desktop-settings feature.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Feature {
@@ -124,7 +113,7 @@ impl SystemConfig {
         Self { features }
     }
 
-    /// Parse and validate a YAML system configuration.
+    /// Parse and validate a YAML feature configuration.
     ///
     /// The root must be a mapping. `features:` must be a mapping when present;
     /// known feature values must be booleans. Unknown keys and nested custom
@@ -220,21 +209,10 @@ impl SystemConfig {
         rendered
     }
 
-    /// Load the fixed system configuration path with strict ownership checks.
-    pub fn load_default() -> Result<Self, SystemConfigError> {
-        Self::load_from_strict(Path::new(SYSTEM_CONFIG_PATH))
-    }
-
-    /// Load from an explicit path. The fixed system path keeps root ownership
-    /// enforcement; explicit overrides still reject symlinks, non-regular
-    /// files, oversized files, and group/world-writable modes.
+    /// Load from an explicit path. Rejects symlinks, non-regular files,
+    /// oversized files, and group/world-writable modes.
     pub fn load_from(path: &Path) -> Result<Self, SystemConfigError> {
         load_file(path).map(|loaded| loaded.config)
-    }
-
-    /// Load from an explicit path while enforcing root ownership too.
-    pub fn load_from_strict(path: &Path) -> Result<Self, SystemConfigError> {
-        load_file_strict(path).map(|loaded| loaded.config)
     }
 }
 
@@ -387,7 +365,7 @@ fn parse_yaml_documents(source: &str) -> Result<Vec<Yaml>, String> {
     Ok(loader.docs)
 }
 
-/// A loaded system configuration document with its original source text.
+/// A loaded feature configuration document with its original source text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoadedSystemConfig {
     pub path: PathBuf,
@@ -395,23 +373,9 @@ pub struct LoadedSystemConfig {
     pub config: SystemConfig,
 }
 
-/// Load a system configuration file, treating a missing file as safe defaults.
+/// Load a feature configuration file, treating a missing file as safe defaults.
 pub fn load_file(path: &Path) -> Result<LoadedSystemConfig, SystemConfigError> {
-    let strict_owner = path == Path::new(SYSTEM_CONFIG_PATH);
-    load_file_with_policy(path, strict_owner)
-}
-
-/// Load a system configuration file while enforcing root ownership even for a
-/// test override path.
-pub fn load_file_strict(path: &Path) -> Result<LoadedSystemConfig, SystemConfigError> {
-    load_file_with_policy(path, true)
-}
-
-fn load_file_with_policy(
-    path: &Path,
-    strict_owner: bool,
-) -> Result<LoadedSystemConfig, SystemConfigError> {
-    let bytes = read_checked(path, strict_owner)?.unwrap_or_default();
+    let bytes = read_checked(path)?.unwrap_or_default();
     let source = String::from_utf8(bytes).map_err(|_| SystemConfigError::NotUtf8 {
         path: path.to_path_buf(),
     })?;
@@ -428,7 +392,7 @@ fn load_file_with_policy(
     })
 }
 
-fn read_checked(path: &Path, strict_owner: bool) -> Result<Option<Vec<u8>>, SystemConfigError> {
+fn read_checked(path: &Path) -> Result<Option<Vec<u8>>, SystemConfigError> {
     match fs::symlink_metadata(path) {
         Ok(metadata) => {
             if metadata.file_type().is_symlink() {
@@ -441,7 +405,7 @@ fn read_checked(path: &Path, strict_owner: bool) -> Result<Option<Vec<u8>>, Syst
                     path: path.to_path_buf(),
                 });
             }
-            validate_metadata(path, &metadata, strict_owner)?;
+            validate_metadata(path, &metadata)?;
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(source) => {
@@ -487,7 +451,7 @@ fn read_checked(path: &Path, strict_owner: bool) -> Result<Option<Vec<u8>>, Syst
             path: path.to_path_buf(),
         });
     }
-    validate_metadata(path, &metadata, strict_owner)?;
+    validate_metadata(path, &metadata)?;
     if metadata.len() > MAX_CONFIG_BYTES {
         return Err(SystemConfigError::TooLarge {
             path: path.to_path_buf(),
@@ -521,13 +485,6 @@ fn validate_apply_metadata(path: &Path, metadata: &fs::Metadata) -> Result<(), S
                 mode,
             });
         }
-        let strict_owner = path == Path::new(SYSTEM_CONFIG_PATH);
-        if strict_owner && metadata.uid() != 0 {
-            return Err(SystemConfigError::Owner {
-                path: path.to_path_buf(),
-                uid: metadata.uid(),
-            });
-        }
     }
     #[cfg(not(unix))]
     {
@@ -536,11 +493,7 @@ fn validate_apply_metadata(path: &Path, metadata: &fs::Metadata) -> Result<(), S
     Ok(())
 }
 
-fn validate_metadata(
-    path: &Path,
-    metadata: &fs::Metadata,
-    strict_owner: bool,
-) -> Result<(), SystemConfigError> {
+fn validate_metadata(path: &Path, metadata: &fs::Metadata) -> Result<(), SystemConfigError> {
     if metadata.len() > MAX_CONFIG_BYTES {
         return Err(SystemConfigError::TooLarge {
             path: path.to_path_buf(),
@@ -557,15 +510,9 @@ fn validate_metadata(
                 mode,
             });
         }
-        if strict_owner && metadata.uid() != 0 {
-            return Err(SystemConfigError::Owner {
-                path: path.to_path_buf(),
-                uid: metadata.uid(),
-            });
-        }
     }
     #[cfg(not(unix))]
-    let _ = strict_owner;
+    let _ = path;
     Ok(())
 }
 
@@ -1502,8 +1449,9 @@ fn detect_newline(lines: &[Line]) -> String {
         .map_or_else(|| "\n".to_owned(), |line| line.ending.clone())
 }
 
-/// Apply a proposed system configuration through pkexec when the target parent
-/// is not writable, or directly for writable override/test paths.
+/// Apply a proposed feature configuration directly to the user-controlled
+/// target path with validation, external-change checks, backup, and atomic
+/// replacement.
 pub fn apply_system_config(
     path: &Path,
     original: &[u8],
@@ -1524,40 +1472,7 @@ pub fn apply_system_config(
         })
     })?;
     SystemConfig::parse(text)?;
-    if can_write_directly(path) {
-        apply_direct(path, original, proposed, overwrite)
-    } else {
-        privilege::apply_with_pkexec(
-            PrivilegedComponent::Settings,
-            path,
-            original,
-            proposed,
-            overwrite,
-        )
-        .map_err(SystemConfigApplyError::Privileged)
-    }
-}
-
-fn can_write_directly(path: &Path) -> bool {
-    let Some(parent) = path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-    else {
-        return privilege::directory_writable(Path::new("."));
-    };
-    let mut ancestor = parent;
-    loop {
-        if ancestor.exists() {
-            return ancestor.is_dir() && privilege::directory_writable(ancestor);
-        }
-        let Some(next) = ancestor
-            .parent()
-            .filter(|next| !next.as_os_str().is_empty())
-        else {
-            return false;
-        };
-        ancestor = next;
-    }
+    apply_direct(path, original, proposed, overwrite)
 }
 
 fn apply_direct(
@@ -1628,30 +1543,28 @@ fn apply_direct(
     })
 }
 
-/// Failure while loading, parsing, or editing the system configuration.
+/// Failure while loading, parsing, or editing the feature configuration.
 #[derive(Debug, thiserror::Error)]
 pub enum SystemConfigError {
-    #[error("cannot read system config {path}: {source}")]
+    #[error("cannot read feature config {path}: {source}")]
     Io { path: PathBuf, source: io::Error },
-    #[error("system config {path} must not be a symlink")]
+    #[error("feature config {path} must not be a symlink")]
     Symlink { path: PathBuf },
-    #[error("system config {path} must be a regular file")]
+    #[error("feature config {path} must be a regular file")]
     NotRegular { path: PathBuf },
-    #[error("system config {path} is larger than 1 MiB ({size} bytes)")]
+    #[error("feature config {path} is larger than 1 MiB ({size} bytes)")]
     TooLarge { path: PathBuf, size: u64 },
-    #[error("system config {path} must not be group- or world-writable (mode {mode:o})")]
+    #[error("feature config {path} must not be group- or world-writable (mode {mode:o})")]
     Writable { path: PathBuf, mode: u32 },
-    #[error("system config {path} must be owned by root (uid 0), not uid {uid}")]
-    Owner { path: PathBuf, uid: u32 },
-    #[error("system config {path} is not valid UTF-8")]
+    #[error("feature config {path} is not valid UTF-8")]
     NotUtf8 { path: PathBuf },
-    #[error("invalid system config: {0}")]
+    #[error("invalid feature config: {0}")]
     Parse(String),
-    #[error("system config update failed: {0}")]
+    #[error("feature config update failed: {0}")]
     Update(String),
 }
 
-/// Failure while applying a system configuration update.
+/// Failure while applying a feature configuration update.
 #[derive(Debug, thiserror::Error)]
 pub enum SystemConfigApplyError {
     #[error(transparent)]
@@ -1664,6 +1577,4 @@ pub enum SystemConfigApplyError {
     Backup(#[from] backup::BackupError),
     #[error(transparent)]
     Atomic(#[from] atomic::AtomicError),
-    #[error("{0}")]
-    Privileged(String),
 }

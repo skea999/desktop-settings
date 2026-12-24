@@ -75,7 +75,7 @@ where
     {
         return Err(fail());
     }
-    if args[2] != "greetd" && args[2] != "regreet" && args[2] != "settings" {
+    if args[2] != "greetd" && args[2] != "regreet" {
         return Err(fail());
     }
     for index in [4, 6, 8] {
@@ -206,7 +206,6 @@ pub fn validate_helper_owner(path: &Path, uid: u32) -> Result<(), String> {
 pub enum PrivilegedComponent {
     Greetd,
     Regreet,
-    Settings,
 }
 
 impl PrivilegedComponent {
@@ -216,7 +215,6 @@ impl PrivilegedComponent {
         match self {
             Self::Greetd => "greetd",
             Self::Regreet => "regreet",
-            Self::Settings => "settings",
         }
     }
 
@@ -226,7 +224,6 @@ impl PrivilegedComponent {
         match value {
             "greetd" => Some(Self::Greetd),
             "regreet" => Some(Self::Regreet),
-            "settings" => Some(Self::Settings),
             _ => None,
         }
     }
@@ -234,7 +231,6 @@ impl PrivilegedComponent {
 
 fn allowed_root(component: PrivilegedComponent) -> PathBuf {
     match component {
-        PrivilegedComponent::Settings => PathBuf::from("/etc/desktop-settings"),
         PrivilegedComponent::Greetd | PrivilegedComponent::Regreet => PathBuf::from("/etc/greetd"),
     }
 }
@@ -243,7 +239,6 @@ fn allowed_target(root: &Path, component: PrivilegedComponent) -> PathBuf {
     root.join(match component {
         PrivilegedComponent::Greetd => "config.toml",
         PrivilegedComponent::Regreet => "regreet.toml",
-        PrivilegedComponent::Settings => "config.yaml",
     })
 }
 
@@ -498,6 +493,20 @@ fn check_privileged_parent_metadata(
     Ok(0)
 }
 
+fn privileged_parent_present(parent: &Path, expected_uid: u32) -> Result<bool, String> {
+    match std::fs::symlink_metadata(parent) {
+        Ok(metadata) => {
+            check_privileged_parent_metadata(parent, &metadata, expected_uid)?;
+            Ok(true)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(format!(
+            "cannot inspect system config parent directory {}: {error}",
+            parent.display()
+        )),
+    }
+}
+
 /// Validate existing parent and target metadata before skipping a no-op pkexec.
 ///
 /// Returns `true` only when the no-op can safely skip the helper. Returns
@@ -517,21 +526,8 @@ pub fn validate_noop_target(
     let Some(parent) = expected_target.parent() else {
         return Ok(false);
     };
-    match std::fs::symlink_metadata(parent) {
-        Ok(metadata) => {
-            let mode = check_privileged_parent_metadata(parent, &metadata, expected_uid)?;
-            if component == PrivilegedComponent::Settings && mode != 0o755 {
-                // The installed helper repairs the parent mode; do not skip it.
-                return Ok(false);
-            }
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(error) => {
-            return Err(format!(
-                "cannot inspect system config parent directory {}: {error}",
-                parent.display()
-            ));
-        }
+    if !privileged_parent_present(parent, expected_uid)? {
+        return Ok(false);
     }
     match std::fs::symlink_metadata(target) {
         Ok(metadata) if metadata.file_type().is_symlink() => {
@@ -661,7 +657,7 @@ pub fn privileged_apply_in(
             expected_target.display()
         )
     })?;
-    ensure_privileged_parent(parent, component)?;
+    ensure_privileged_parent(parent)?;
     validate_existing_privileged_target(&expected_target)?;
     let target = guard::resolve_target(target).map_err(|error| error.to_string())?;
     if target != expected_target {
@@ -681,9 +677,6 @@ pub fn privileged_apply_in(
     let parsed = match component {
         PrivilegedComponent::Greetd => GreetdConfig::parse(text).map(|_| ()).map_err(|_| ()),
         PrivilegedComponent::Regreet => RegreetConfig::parse(text).map(|_| ()).map_err(|_| ()),
-        PrivilegedComponent::Settings => crate::system_config::SystemConfig::parse(&text)
-            .map(|_| ())
-            .map_err(|_| ()),
     };
     parsed.map_err(|()| "invalid configuration: parse error".to_owned())?;
     let current = guard::read(&target).map_err(|error| error.to_string())?;
@@ -694,14 +687,8 @@ pub fn privileged_apply_in(
         return Ok(());
     }
     backup::create(&target).map_err(|error| error.to_string())?;
-    let default_mode = match component {
-        PrivilegedComponent::Settings => 0o644,
-        PrivilegedComponent::Greetd | PrivilegedComponent::Regreet => 0o600,
-    };
-    let parent_mode = match component {
-        PrivilegedComponent::Settings => 0o755,
-        PrivilegedComponent::Greetd | PrivilegedComponent::Regreet => 0o700,
-    };
+    let default_mode = 0o600;
+    let parent_mode = 0o700;
     let write_result = if overwrite {
         atomic::write_with_parent_mode(&target, &proposed_bytes, default_mode, parent_mode)
     } else {
@@ -783,58 +770,36 @@ fn validate_existing_privileged_target(path: &Path) -> Result<(), String> {
     }
 }
 
-fn ensure_privileged_parent(parent: &Path, component: PrivilegedComponent) -> Result<(), String> {
+fn ensure_privileged_parent(parent: &Path) -> Result<(), String> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 
-        let settings = component == PrivilegedComponent::Settings;
         let expected_uid = rustix::process::geteuid().as_raw();
-        match std::fs::symlink_metadata(parent) {
-            Ok(metadata) => {
-                let mode = check_privileged_parent_metadata(parent, &metadata, expected_uid)?;
-                if settings && mode != 0o755 {
-                    std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o755))
-                        .map_err(|error| {
-                            format!(
-                                "cannot set mode 0755 on system config directory {}: {error}",
-                                parent.display()
-                            )
-                        })?;
-                }
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                let mode = if settings { 0o755 } else { 0o700 };
-                std::fs::DirBuilder::new()
-                    .mode(mode)
-                    .create(parent)
-                    .map_err(|error| {
-                        format!(
-                            "cannot create system config directory {}: {error}",
-                            parent.display()
-                        )
-                    })?;
-                std::fs::set_permissions(parent, std::fs::Permissions::from_mode(mode)).map_err(
-                    |error| {
-                        format!(
-                            "cannot set mode {mode:o} on system config directory {}: {error}",
-                            parent.display()
-                        )
-                    },
-                )?;
-            }
-            Err(error) => {
-                return Err(format!(
-                    "cannot inspect system config parent directory {}: {error}",
-                    parent.display()
-                ));
-            }
+        if privileged_parent_present(parent, expected_uid)? {
+            return Ok(());
         }
+        let mode = 0o700;
+        std::fs::DirBuilder::new()
+            .mode(mode)
+            .create(parent)
+            .map_err(|error| {
+                format!(
+                    "cannot create system config directory {}: {error}",
+                    parent.display()
+                )
+            })?;
+        std::fs::set_permissions(parent, std::fs::Permissions::from_mode(mode)).map_err(
+            |error| {
+                format!(
+                    "cannot set mode {mode:o} on system config directory {}: {error}",
+                    parent.display()
+                )
+            },
+        )?;
     }
     #[cfg(not(unix))]
-    {
-        let _ = (parent, component);
-    }
+    let _ = parent;
     Ok(())
 }
 

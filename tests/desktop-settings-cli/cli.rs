@@ -10829,6 +10829,54 @@ fn real_raffi_validator_drives_validate_and_apply() {
     );
 }
 
+#[test]
+fn settings_default_path_uses_user_config_home() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let home = prefs_home("cli-settings-default");
+    let expected = home.join("desktop-settings/config.yaml");
+    let set = isolated_command(env!("CARGO_BIN_EXE_dsctl"))
+        .args(["settings", "set", "legacy_awww", "true"])
+        .env("PATH", fake_bin())
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", &home)
+        .env_remove("LC_ALL")
+        .env("LC_MESSAGES", "en-US")
+        .env("LANG", "en-US")
+        .output()
+        .expect("run dsctl settings set with default home path");
+    assert!(set.status.success(), "{}", stderr(&set));
+    assert_eq!(
+        fs::metadata(&expected)
+            .expect("created feature config")
+            .permissions()
+            .mode()
+            & 0o777,
+        0o644
+    );
+    assert!(
+        fs::read_to_string(&expected)
+            .expect("read created feature config")
+            .contains("legacy_awww: true")
+    );
+
+    let show = isolated_command(env!("CARGO_BIN_EXE_dsctl"))
+        .args(["settings", "show", "--json"])
+        .env("PATH", fake_bin())
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", &home)
+        .env_remove("LC_ALL")
+        .env("LC_MESSAGES", "en-US")
+        .env("LANG", "en-US")
+        .output()
+        .expect("run dsctl settings show with default home path");
+    assert!(show.status.success(), "{}", stderr(&show));
+    let value: serde_json::Value =
+        serde_json::from_slice(&show.stdout).expect("settings JSON with default home path");
+    assert_eq!(value["path"], expected.display().to_string());
+    assert_eq!(value["features"]["legacy_awww"], true);
+}
+
 fn settings_fixture(name: &str, source: &str) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
 
@@ -10937,17 +10985,17 @@ fn settings_invalid_yaml_reports_error_and_refuses_writes() {
     let show = run_settings(&path, &["settings", "show"]);
     assert_eq!(show.status.code(), Some(2));
     let message = stderr(&show);
-    assert!(message.contains("invalid system config"), "{message}");
+    assert!(message.contains("invalid feature config"), "{message}");
     assert!(message.contains("ashell"), "{message}");
     let set = run_settings(&path, &["settings", "set", "ashell", "false"]);
     assert_eq!(set.status.code(), Some(2));
-    assert!(stderr(&set).contains("invalid system config"));
+    assert!(stderr(&set).contains("invalid feature config"));
     assert_eq!(fs::read(&path).expect("read unchanged"), before);
 
     let detect = run_settings(&path, &["detect"]);
     assert!(detect.status.success(), "{}", stderr(&detect));
     assert!(
-        stderr(&detect).contains("invalid system config"),
+        stderr(&detect).contains("invalid feature config"),
         "{}",
         stderr(&detect)
     );
@@ -11098,7 +11146,7 @@ fn invalid_system_config_is_reported_before_feature_gates() {
         );
         let message = stderr(&output);
         assert!(
-            message.contains("invalid system config"),
+            message.contains("invalid feature config"),
             "{args:?}: {message}"
         );
         assert!(!message.contains("is false"), "{args:?}: {message}");

@@ -1,3 +1,12 @@
+## 2026-12-24 — Unreleased — User feature configuration
+
+- Moved feature configuration from `/etc/desktop-settings/config.yaml` to
+  user-owned `${XDG_CONFIG_HOME:-$HOME/.config}/desktop-settings/config.yaml`.
+  Loads/writes run as the normal user with direct validated backup/atomic
+  apply, no root ownership or pkexec path; removed the settings privileged
+  helper component and `/etc` install from tarball/Nix. GUI, CLI, man page,
+  docs, and packaging updated.
+
 ## 2026-12-23 — Unreleased — Raffi and greetd validators
 
 - Added standalone `raffi-validate` (Raffi `0.27.0` embedded JSON schema,

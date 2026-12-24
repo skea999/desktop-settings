@@ -41,21 +41,21 @@ still have explicitly deferred coverage documented in `docs/coverage/`.
   `awww img -- <canonical path>`; after success it ensures the empty
   `~/.config/wayle/.wallpaper-seeded` seed-guard marker and surfaces marker
   failures. It never edits Niri config or startup entries. Feature availability
-  is controlled by `/etc/desktop-settings/config.yaml` (`features.awww_session`
-  defaults to true). The legacy awww/Niri `spawn-at-startup` picker remains
+  is controlled by `${XDG_CONFIG_HOME:-$HOME/.config}/desktop-settings/config.yaml`
+  (`features.awww_session` defaults to true). The legacy awww/Niri `spawn-at-startup` picker remains
   available only with `features.legacy_awww: true`; otherwise the legacy
   section is hidden and `dsctl awww` refuses with a clear message.
-- System feature configuration in `/etc/desktop-settings/config.yaml`
+- Feature configuration in
+  `${XDG_CONFIG_HOME:-$HOME/.config}/desktop-settings/config.yaml`
   (`features:` booleans, all true by default except `legacy_awww: false`).
-  Unknown keys/comments/ordering are preserved; the file is root-owned, loaded
-  with regular-file/no-symlink/size/mode checks, and installed/created as
-  root-owned mode `0644` (readable by normal users, writable only by root);
-  invalid or unreadable config fails closed with all gated features disabled.
-  Edits use the Settings page or `dsctl settings set` via the privileged
-  helper when `/etc` is not writable. The Settings page lists every feature
-  with labels and descriptions, shows load errors, reloads, and applies without
-  restart while remaining accessible when all features are disabled. See
-  `docs/system-settings.md`.
+  Unknown keys/comments/ordering are preserved; the file is user-owned, loaded
+  with regular-file/no-symlink/size/mode checks, and created as mode `0644`
+  (parent `0755`). Invalid or unreadable config fails closed with all gated
+  features disabled. Edits use the Settings page or `dsctl settings set` and
+  write directly to the user file without root or pkexec. The Settings page
+  lists every feature with labels and descriptions, shows load errors, reloads,
+  and applies without restart while remaining accessible when all features are
+  disabled. See `docs/system-settings.md`.
 - Applications editor for XDG default associations in
   `${XDG_CONFIG_HOME}/mimeapps.list`: common roles (browser, mail, files,
   image, video, audio, PDF, editor) and individual MIME types, with lossless
@@ -137,7 +137,7 @@ still have explicitly deferred coverage documented in `docs/coverage/`.
   `preferences`, `about`, per-item `item`, `apps list|show|set|reset`,
   `awww-session --image`, `settings show|set`, config-gated legacy `awww`, and
   `theming status|show|apply` commands; every GUI capability has a CLI
-  equivalent. `--settings-config PATH` overrides the system feature file
+  equivalent. `--settings-config PATH` overrides the user feature file
   globally. `dsctl theming status|show` reports the read-only GTK4 appearance
   inputs used by the GUI header bar (see `docs/cli/`); `dsctl theming apply`
   prints per-target results and exits `1` on target failures or `2` on
@@ -176,7 +176,7 @@ still have explicitly deferred coverage documented in `docs/coverage/`.
 - [Product specification](docs/PROJECT.md)
 - [Implementation plan](docs/TASKS.md)
 - [Decisions](docs/adr/)
-- [System feature configuration](docs/system-settings.md)
+- [Feature configuration](docs/system-settings.md)
 - [CLI reference](docs/cli/README.md)
 - [CLI man page](man/dsctl.1)
 - [Validators](docs/validators.md)
@@ -208,13 +208,11 @@ nix develop
 The release workflow publishes a binary tarball with `desktop-settings`,
 `dsctl`, `ashell-validate`, `greetd-validate`, `veila-validate`, `stasis-validate`,
 `raffi-validate`, the privileged
-helper copy, the polkit policy, `/etc/desktop-settings/config.yaml` (default
-feature YAML), the desktop entry, the icon, README, LICENSE, NOTICE,
-UPSTREAM.toml, and THIRD-PARTY-NOTICES.md, plus its sha256 file. Tarball
+helper copy, the polkit policy, the desktop entry, the icon, README, LICENSE,
+NOTICE, UPSTREAM.toml, and THIRD-PARTY-NOTICES.md, plus its sha256 file. Tarball
 members use numeric root ownership (UID/GID 0), fixed modes (binaries/helper
-`0755`; system feature config, policy, desktop entry, icon, and docs `0644`),
-sorted member order, and fixed timestamps/gzip metadata so repeated packaging
-is byte-identical. A separate
+`0755`; policy, desktop entry, icon, and docs `0644`), sorted member order, and
+fixed timestamps/gzip metadata so repeated packaging is byte-identical. A separate
 `desktop-settings-<version>-third-party-notices.md` asset carries the full
 dependency notice bundle: crate metadata plus SHA-256-deduplicated license and
 copyright texts from locked crate sources, with deterministic SPDX fallbacks
@@ -260,18 +258,16 @@ sudo install -o root -g root -m 0755 bin/stasis-validate /usr/bin/stasis-validat
 sudo install -o root -g root -m 0755 bin/raffi-validate /usr/bin/raffi-validate
 sudo install -o root -g root -m 0755 libexec/desktop-settings-privileged /usr/libexec/desktop-settings-privileged
 sudo install -o root -g root -m 0644 share/polkit-1/actions/org.desktop-settings.policy /usr/share/polkit-1/actions/
-sudo install -d -o root -g root -m 0755 /etc/desktop-settings
-sudo install -o root -g root -m 0644 etc/desktop-settings/config.yaml /etc/desktop-settings/config.yaml
 sudo install -o root -g root -m 0644 share/applications/desktop-settings.desktop /usr/share/applications/
 sudo install -o root -g root -m 0644 share/icons/hicolor/scalable/apps/desktop-settings.svg /usr/share/icons/hicolor/scalable/apps/
-sudo stat -c '%U:%G %a %n' /usr/libexec/desktop-settings-privileged /usr/share/polkit-1/actions/org.desktop-settings.policy /etc/desktop-settings/config.yaml
+sudo stat -c '%U:%G %a %n' /usr/libexec/desktop-settings-privileged /usr/share/polkit-1/actions/org.desktop-settings.policy
 ```
 
 The final command must report `root:root 755` for
-`/usr/libexec/desktop-settings-privileged`, `root:root 644` for
-`/usr/share/polkit-1/actions/org.desktop-settings.policy`, and `root:root 644`
-for `/etc/desktop-settings/config.yaml`. The system feature config is readable
-by normal users and writable only by root.
+`/usr/libexec/desktop-settings-privileged` and `root:root 644` for
+`/usr/share/polkit-1/actions/org.desktop-settings.policy`. Feature flags live
+in the user-owned `${XDG_CONFIG_HOME:-$HOME/.config}/desktop-settings/config.yaml`
+and need no root access.
 
 ## License
 

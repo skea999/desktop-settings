@@ -4,8 +4,8 @@ Upstream: current awww. Status: **action-only** (FeralOS awww session by
 default; legacy Niri startup-entry integration is config-gated).
 
 awww has no configuration file. There are two independent flows, each controlled
-by a boolean in `/etc/desktop-settings/config.yaml` (see
-[system-settings.md](../system-settings.md)).
+by a boolean in `${XDG_CONFIG_HOME:-$HOME/.config}/desktop-settings/config.yaml`
+(see [system-settings.md](../system-settings.md)).
 
 ## FeralOS awww session (default)
 
@@ -38,7 +38,8 @@ by a boolean in `/etc/desktop-settings/config.yaml` (see
 ## Legacy awww/Niri integration (config-gated)
 
 The legacy flow is preserved intact but disabled by default: enable
-`features.legacy_awww: true` in `/etc/desktop-settings/config.yaml` from the
+`features.legacy_awww: true` in
+`${XDG_CONFIG_HOME:-$HOME/.config}/desktop-settings/config.yaml` from the
 Settings page or with `dsctl settings set legacy_awww true` (the previous
 `DESKTOP_SETTINGS_LEGACY_AWWW` environment variable was removed). Without the
 flag, legacy availability is false as if `awww` were absent for legacy
@@ -64,8 +65,8 @@ UI/CLI, while raw detection still reports the `awww` binary on `PATH`.
 
 ## Tests
 
-Core detection matrix, system-config parsing/edits/safety/apply, privileged
-settings helper validation/creation/mode checks, GUI Settings page
+Core detection matrix, feature-config parsing/edits/safety/direct apply,
+greeter helper validation/creation/mode checks, GUI Settings page
 toggle/confirm/worker/reload/error/all-disabled flows, legacy feature gating,
 wallpaper marker, GUI confirmation/pending/error and marker behavior, CLI
 settings `show`/`set`/override and success/error/JSON/refusal paths, Niri

@@ -13,11 +13,11 @@ use desktop_settings_core::applications::{self, DesktopApp};
 use desktop_settings_core::detect::{Component, Detection};
 use desktop_settings_core::fs::apply::{self, ApplyError, ApplyOutcome};
 use desktop_settings_core::fs::guard;
-use desktop_settings_core::paths::{ConfigPaths, PathOverrides};
+use desktop_settings_core::paths::{ConfigPaths, PathOverrides, SETTINGS_CONFIG};
 use desktop_settings_core::prefs::Preferences;
 use desktop_settings_core::privilege::{self, PrivilegedComponent};
 use desktop_settings_core::subprocess::{self, Limits};
-use desktop_settings_core::system_config::{self, Feature, SYSTEM_CONFIG_PATH, SystemConfig};
+use desktop_settings_core::system_config::{self, Feature, SystemConfig};
 use desktop_settings_core::theming::{
     self, ApplyOutcome as ThemingOutcome, ThemeApplyReport, ThemeSnapshot, ThemingStatus,
     ThemingTarget,
@@ -4358,28 +4358,28 @@ impl App {
         self.section
     }
 
-    /// System feature config path used by the Settings page.
+    /// Feature configuration path used by the Settings page.
     #[doc(hidden)]
     #[must_use]
     pub fn settings_path(&self) -> &Path {
         &self.settings.path
     }
 
-    /// Persisted system feature flags, exposed for tests.
+    /// Persisted feature flags, exposed for tests.
     #[doc(hidden)]
     #[must_use]
     pub fn settings_config(&self) -> &SystemConfig {
         &self.settings.config
     }
 
-    /// Draft system feature flags, exposed for tests.
+    /// Draft feature flags, exposed for tests.
     #[doc(hidden)]
     #[must_use]
     pub fn settings_draft(&self) -> &SystemConfig {
         &self.settings.draft
     }
 
-    /// System configuration load error, exposed for tests.
+    /// Feature configuration load error, exposed for tests.
     #[doc(hidden)]
     #[must_use]
     pub fn settings_load_error(&self) -> Option<&str> {
@@ -4400,7 +4400,7 @@ impl App {
         self.settings.notice.as_deref()
     }
 
-    /// Whether a system settings apply worker is pending.
+    /// Whether a feature settings apply worker is pending.
     #[doc(hidden)]
     #[must_use]
     pub fn settings_pending(&self) -> bool {
@@ -5318,7 +5318,7 @@ impl App {
         let proposed_bytes = proposed.into_bytes();
         let fallback = Message::SettingsApplyFinished {
             id,
-            result: Err("system settings worker failed".to_owned()),
+            result: Err("feature settings worker failed".to_owned()),
         };
         self.spawn_job(
             move || {
@@ -24445,7 +24445,7 @@ fn settings_path_for(
         .ok()
         .map(|paths| paths.settings_config.clone())
         .or_else(|| args.settings_config.clone())
-        .unwrap_or_else(|| PathBuf::from(SYSTEM_CONFIG_PATH))
+        .unwrap_or_else(|| PathBuf::from(SETTINGS_CONFIG))
 }
 
 fn initial_settings_state(args: &Args, detection: &Detection, path: &Path) -> SettingsState {

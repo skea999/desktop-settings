@@ -29,12 +29,12 @@ for binary in desktop-settings dsctl ashell-validate veila-validate stasis-valid
 done
 
 rm -rf "$STAGE"
-mkdir -p "$STAGE/bin" "$STAGE/libexec" "$STAGE/etc/desktop-settings" \
+mkdir -p "$STAGE/bin" "$STAGE/libexec" \
   "$STAGE/share/applications" \
   "$STAGE/share/icons/hicolor/scalable/apps" \
   "$STAGE/share/man/man1" \
   "$STAGE/share/polkit-1/actions"
-chmod 755 "$STAGE" "$STAGE/bin" "$STAGE/libexec" "$STAGE/etc" "$STAGE/etc/desktop-settings" "$STAGE/share" \
+chmod 755 "$STAGE" "$STAGE/bin" "$STAGE/libexec" "$STAGE/share" \
   "$STAGE/share/applications" "$STAGE/share/icons" \
   "$STAGE/share/icons/hicolor" "$STAGE/share/icons/hicolor/scalable" \
   "$STAGE/share/icons/hicolor/scalable/apps" "$STAGE/share/man" \
@@ -54,8 +54,6 @@ install -m644 assets/desktop-settings.svg \
 install -m644 man/dsctl.1 "$STAGE/share/man/man1/dsctl.1"
 install -m644 assets/org.desktop-settings.policy \
   "$STAGE/share/polkit-1/actions/"
-install -m644 assets/desktop-settings-config.yaml \
-  "$STAGE/etc/desktop-settings/config.yaml"
 install -m644 README.md LICENSE NOTICE UPSTREAM.toml "$STAGE/"
 if ! sh scripts/third-party-notices.sh "$STAGE/THIRD-PARTY-NOTICES.md"; then
   fail "third-party notice generation failed"
@@ -77,7 +75,6 @@ for required in \
   share/icons/hicolor/scalable/apps/desktop-settings.svg \
   share/man/man1/dsctl.1 \
   share/polkit-1/actions/org.desktop-settings.policy \
-  etc/desktop-settings/config.yaml \
   README.md LICENSE NOTICE UPSTREAM.toml THIRD-PARTY-NOTICES.md; do
   [ -f "$STAGE/$required" ] || fail "staged file missing: $required"
 done
@@ -100,7 +97,6 @@ tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner \
 for entry in \
   "$PACKAGE/NOTICE" "$PACKAGE/UPSTREAM.toml" \
   "$PACKAGE/THIRD-PARTY-NOTICES.md" \
-  "$PACKAGE/etc/desktop-settings/config.yaml" \
   "$PACKAGE/share/man/man1/dsctl.1" \
   "$PACKAGE/bin/desktop-settings" "$PACKAGE/bin/dsctl" \
   "$PACKAGE/bin/ashell-validate" "$PACKAGE/bin/veila-validate" \
@@ -128,8 +124,6 @@ awk -v pkg="$PACKAGE" '
         path == pkg "/bin/greetd-validate" ||
         path == pkg "/libexec/desktop-settings-privileged")
       return "-rwxr-xr-x"
-    if (path == pkg "/etc/desktop-settings/config.yaml")
-      return "-rw-r--r--"
     if (path == pkg "/share/polkit-1/actions/org.desktop-settings.policy" ||
         path == pkg "/share/applications/desktop-settings.desktop" ||
         path == pkg "/share/icons/hicolor/scalable/apps/desktop-settings.svg" ||
@@ -156,10 +150,9 @@ awk -v pkg="$PACKAGE" '
     required[11] = pkg "/THIRD-PARTY-NOTICES.md"
     required[12] = pkg "/share/man/man1/dsctl.1"
     required[13] = pkg "/UPSTREAM.toml"
-    required[14] = pkg "/etc/desktop-settings/config.yaml"
-    required[15] = pkg "/bin/raffi-validate"
-    required[16] = pkg "/bin/greetd-validate"
-    required_count = 16
+    required[14] = pkg "/bin/raffi-validate"
+    required[15] = pkg "/bin/greetd-validate"
+    required_count = 15
   }
   {
     mode = $1

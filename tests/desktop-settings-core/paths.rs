@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use desktop_settings_core::paths::{
     ASHELL_CONFIG, ConfigPaths, NIRI_CONFIG, PREFERENCES_FILE, PathError, PathOverrides,
-    config_home,
+    SETTINGS_CONFIG, config_home,
 };
 
 #[test]
@@ -62,12 +62,23 @@ fn defaults_follow_the_config_home() {
     assert_eq!(paths.raffi, Path::new("/xdg/raffi/raffi.yaml"));
     assert_eq!(
         paths.settings_config,
-        PathBuf::from("/etc/desktop-settings/config.yaml")
+        Path::new("/xdg").join(SETTINGS_CONFIG)
     );
 }
 
 #[test]
-fn settings_config_override_replaces_only_system_path() {
+fn settings_config_falls_back_to_home_config() {
+    let paths = ConfigPaths::from_dirs(None, Some(Path::new("/home/u")), &PathOverrides::default())
+        .expect("resolve home defaults");
+
+    assert_eq!(
+        paths.settings_config,
+        PathBuf::from("/home/u/.config/desktop-settings/config.yaml")
+    );
+}
+
+#[test]
+fn settings_config_override_replaces_only_feature_path() {
     let overrides = PathOverrides {
         settings_config: Some(PathBuf::from("/custom/config.yaml")),
         ..PathOverrides::default()
