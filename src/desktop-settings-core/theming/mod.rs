@@ -421,6 +421,13 @@ pub struct TargetResult {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ThemeApplyReport {
     pub results: Vec<TargetResult>,
+    /// The non-deprecated GTK4 dark channel: the
+    /// `org.freedesktop.appearance color-scheme` GSetting applied after the
+    /// targets. `None` = the caller skipped the apply. A FAILED note = the
+    /// gsettings step could not run (no session bus) — visible, never
+    /// silent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color_scheme: Option<String>,
 }
 
 /// Failure while reading the Ashell palette or writing a theming target.

@@ -48,7 +48,54 @@ pub(super) fn run_blocking(
             exists,
         ));
     }
-    ThemeApplyReport { results }
+    let color_scheme = color_scheme_gsetting(snapshot.dark);
+    let color_scheme = match color_scheme {
+        Ok(note) => note,
+        Err(note) => note,
+    };
+    ThemeApplyReport {
+        results,
+        color_scheme: Some(color_scheme),
+    }
+}
+
+/// The non-deprecated GTK4/libadwaita dark channel: the
+/// `org.freedesktop.appearance color-scheme` GSetting (libadwaita reads it
+/// natively; the settings.ini key for GTK4 is the deprecated channel that
+/// libadwaita rejects — see `gtk_settings`). Runs in the CALLER's session
+/// (the apply = in-session for dsctl and the GUI); best-effort with a LOUD
+/// note in the report — a missing session bus must not fail the other ten
+/// targets, but the note must be visible either way.
+fn color_scheme_gsetting(dark: bool) -> Result<String, String> {
+    let scheme = if dark { "prefer-dark" } else { "default" };
+    let mut command = std::process::Command::new("gsettings");
+    command
+        .arg("set")
+        .arg("org.freedesktop.appearance")
+        .arg("color-scheme")
+        .arg(scheme);
+    if let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR") {
+        command.env(
+            "DBUS_SESSION_BUS_ADDRESS",
+            format!(
+                "unix:path={}",
+                std::path::Path::new(&runtime).join("bus").display()
+            ),
+        );
+    }
+    match command.output() {
+        Ok(output) if output.status.success() => {
+            Ok(format!("color-scheme GSetting set to {scheme}"))
+        }
+        Ok(output) => Err(format!(
+            "color-scheme GSetting FAILED (gsettings exit {}): {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
+        )),
+        Err(error) => Err(format!(
+            "color-scheme GSetting FAILED (gsettings unavailable): {error}"
+        )),
+    }
 }
 
 /// What one writer did: `Wrote` (files changed) or `Kept` (nothing touched —
@@ -161,11 +208,21 @@ fn gtk_settings(
                 ":maximize,close".to_string()
             },
         ),
-        (
+    ];
+    // The dark switch = ONLY for GTK3: the key is valid there (adw-gtk3 and
+    // the GTK3 apps honor it). In a gtk-4.0 settings.ini the key is the
+    // DEPRECATED channel libadwaita REJECTS — every libadwaita app start
+    // logs "Using GtkSettings:gtk-application-prefer-dark-theme with
+    // libadwaita is unsupported" (key-rack, flatseal — the
+    // 2026-12-25T01-49-35Z sweep). The GTK4 dark channel = the
+    // org.freedesktop.appearance color-scheme GSetting applied by
+    // run_blocking (the non-deprecated key, libadwaita reads it natively).
+    if dir_name == "gtk-3.0" {
+        updates.push((
             "gtk-application-prefer-dark-theme",
             if snap.dark { "true" } else { "false" }.to_string(),
-        ),
-    ];
+        ));
+    }
     // Empty family = "leave fonts as configured" (Ashell exposes none by default).
     if !snap.fonts.ui.is_empty() {
         let font = format!("{} {}", snap.fonts.ui, font_point(snap.fonts.scale));
@@ -184,7 +241,22 @@ fn gtk_settings(
         .collect();
     let ini_path = dir.join("settings.ini");
     let existing_ini = read_under_home(&roots.config_home, &ini_path)?;
-    let merged = merge_ini(&existing_ini, "Settings", &updates)?;
+    let mut merged = merge_ini(&existing_ini, "Settings", &updates)?;
+    if dir_name == "gtk-4.0" {
+        // merge_ini = update/insert only: strip the deprecated key a
+        // previous apply left behind (hand-written copies too — the key is
+        // deprecated, keeping it keeps the warning).
+        merged = merged
+            .lines()
+            .filter(|line| {
+                !line
+                    .trim_start()
+                    .starts_with("gtk-application-prefer-dark-theme=")
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        merged.push('\n');
+    }
     write_under_home(&roots.config_home, &ini_path, merged.as_bytes())?;
 
     let css_path = dir.join("gtk.css");

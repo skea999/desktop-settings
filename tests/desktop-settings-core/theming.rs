@@ -1257,7 +1257,7 @@ fn apply_writes_all_available_targets_idempotently() {
     assert!(!gtk4_css.contains(".titlebar .titlebutton"));
     assert!(!gtk4_css.contains("color-scheme:"));
     let gtk4_ini = read_to_string(&home.join(".config/gtk-4.0/settings.ini"));
-    assert!(gtk4_ini.contains("gtk-application-prefer-dark-theme=true"));
+    assert!(!gtk4_ini.contains("gtk-application-prefer-dark-theme"));
     assert!(gtk4_ini.contains("gtk-decoration-layout=:minimize,maximize,close"));
     let gtk2 = read_to_string(&home.join(".gtkrc-2.0"));
     assert!(gtk2.contains("Written by desktop-settings"));

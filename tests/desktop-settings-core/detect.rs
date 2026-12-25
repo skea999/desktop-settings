@@ -326,6 +326,11 @@ fn feature_flags_disable_available_components_and_load_from_settings_path() {
         "features:\n  ashell: false\n  niri: false\n  legacy_awww: true\n",
     )
     .expect("write settings");
+    // load_file rejects group/other-writable configs — pin the mode so the
+    // fixture is deterministic under a 002 umask too.
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(&settings, fs::Permissions::from_mode(0o644))
+        .expect("set settings mode");
     let detection = Detection::from_path_var_with_settings(dir.as_os_str(), &settings);
 
     assert!(detection.system_config_error().is_none());
