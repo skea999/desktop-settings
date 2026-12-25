@@ -2694,25 +2694,34 @@ fn gtk_settings_prefer_dark_follows_snapshot() {
     let home = case("gtk-prefer-dark");
     let config = config_in(&home, SIMPLE);
     theming::apply_in_with(&home, &config, true, &|_| false).expect("dark apply");
-    for dir in [".config/gtk-3.0", ".config/gtk-4.0"] {
-        let ini = read_to_string(&home.join(dir).join("settings.ini"));
-        assert!(
-            ini.contains("gtk-application-prefer-dark-theme=true"),
-            "{dir}: {ini}"
-        );
-    }
+    // GTK3 keeps the dark key (valid there); GTK4 = the key must NOT ship
+    // (libadwaita rejects it — the dark channel = the color-scheme GSetting,
+    // applied by the run; see the theming::color_scheme report note).
+    let gtk3_ini = read_to_string(&home.join(".config/gtk-3.0/settings.ini"));
+    assert!(
+        gtk3_ini.contains("gtk-application-prefer-dark-theme=true"),
+        "{gtk3_ini}"
+    );
+    let gtk4_ini = read_to_string(&home.join(".config/gtk-4.0/settings.ini"));
+    assert!(
+        !gtk4_ini.contains("gtk-application-prefer-dark-theme"),
+        "{gtk4_ini}"
+    );
     write(
         &config,
         "[appearance]\nbackground_color = \"#ffffff\"\ntext_color = \"#000000\"\n",
     );
     theming::apply_in_with(&home, &config, true, &|_| false).expect("light apply");
-    for dir in [".config/gtk-3.0", ".config/gtk-4.0"] {
-        let ini = read_to_string(&home.join(dir).join("settings.ini"));
-        assert!(
-            ini.contains("gtk-application-prefer-dark-theme=false"),
-            "{dir}: {ini}"
-        );
-    }
+    let gtk3_ini = read_to_string(&home.join(".config/gtk-3.0/settings.ini"));
+    assert!(
+        gtk3_ini.contains("gtk-application-prefer-dark-theme=false"),
+        "{gtk3_ini}"
+    );
+    let gtk4_ini = read_to_string(&home.join(".config/gtk-4.0/settings.ini"));
+    assert!(
+        !gtk4_ini.contains("gtk-application-prefer-dark-theme"),
+        "{gtk4_ini}"
+    );
 }
 
 #[test]
@@ -3390,7 +3399,7 @@ fn gtk_theme_probe_controls_adw_choice_for_present_and_absent() {
         let gtk4 = read_to_string(&home.join(".config/gtk-4.0/settings.ini"));
         assert!(gtk4.contains("gtk-theme-name=Adwaita"), "{gtk4}");
         assert!(
-            gtk4.contains("gtk-application-prefer-dark-theme=false"),
+            !gtk4.contains("gtk-application-prefer-dark-theme"),
             "{gtk4}"
         );
     }
