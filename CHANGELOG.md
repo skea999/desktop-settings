@@ -2,6 +2,22 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.69.1] — 2026-12-25
+
+### Fixed
+
+- **Theming: the GTK4 dark switch = the color-scheme GSetting.** The
+  uniform theming wrote `gtk-application-prefer-dark-theme` into BOTH
+  settings.ini files; in a gtk-4.0 settings.ini that key is the deprecated
+  channel libadwaita rejects — every libadwaita app start logged "Using
+  GtkSettings:gtk-application-prefer-dark-theme with libadwaita is
+  unsupported" (key-rack, flatseal). GTK3 keeps the key (valid there,
+  adw-gtk3 honors it); the gtk-4.0 ini drops the key (previous applies +
+  hand-written copies stripped) and the dark switch = the NON-deprecated
+  channel: the `org.freedesktop.appearance color-scheme` GSetting applied
+  after the targets (libadwaita reads it natively), best-effort with a loud
+  note in the apply report.
+
 ## [0.69.0] — 2026-12-24
 
 ### Added

@@ -1,4 +1,8 @@
-## 2026-12-24 — Unreleased — User feature configuration
+## 2026-12-25 — v0.69.1 — the GTK4 dark switch = the color-scheme GSetting
+
+- The theming no longer writes the deprecated gtk-application-prefer-dark-theme key into the gtk-4.0 settings.ini (libadwaita rejected it at every app start); the dark switch = the org.freedesktop.appearance color-scheme GSetting applied by the theming run (loud note in the report). The gtk-3.0 settings.ini keeps the key (valid in GTK3).
+
+## 2026-12-24 — v0.69.0 — User feature configuration
 
 - Moved feature configuration from `/etc/desktop-settings/config.yaml` to
   user-owned `${XDG_CONFIG_HOME:-$HOME/.config}/desktop-settings/config.yaml`.
