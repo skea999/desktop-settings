@@ -1,3 +1,18 @@
+## 2026-12-28 — v0.70.0 — COSMIC header bar review and iced-headerbar 0.2.0
+
+- The GUI now uses the COSMIC-style header bar widget from `iced-headerbar`
+  `v0.2.0` instead of a local copy: transparent 47 px surface with top-only
+  12 px radius, rounded top-only window background (`theme.rs`), centered bold
+  14 px non-wrapping title, centered 32 px pill controls, full-bar drag area,
+  and transparent-window rendering.
+- Review fixes: OS/compositor close requests reach the dirty/pending close
+  guard (`exit_on_close_request=false`), child windows have a header-safe
+  minimum size, confirmation windows are taller, the resolved theme is
+  cached, and the `gsettings` color-scheme step is bounded (timeout/output
+  cap). `iced-headerbar` v0.2.0 keeps explicit empty
+  `gtk-decoration-layout` values and multiplies alpha in
+  `alpha(color, ratio)`.
+
 ## 2026-12-25 — v0.69.1 — the GTK4 dark switch = the color-scheme GSetting
 
 - The theming no longer writes the deprecated gtk-application-prefer-dark-theme key into the gtk-4.0 settings.ini (libadwaita rejected it at every app start); the dark switch = the org.freedesktop.appearance color-scheme GSetting applied by the theming run (loud note in the report). The gtk-3.0 settings.ini keeps the key (valid in GTK3).

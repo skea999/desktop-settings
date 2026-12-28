@@ -1,7 +1,7 @@
 # Handoff
 
 **Active state:** `state/session-state.json`
-**Release:** `v0.69.1` (final release commit)
+**Release:** `v0.70.0` (final release commit)
 **Changelog:** `CHANGELOG.md`
 
 ## Current position
@@ -25,11 +25,16 @@ commands, all item kinds, workflows) alongside the installed `man/dsctl.1`
 manual. Development rule (ADR 0007): GUI, CLI, man page, and `docs/cli/` must
 always move together; every GUI option needs a CLI equivalent and every CLI
 option/value/alias/gate/behavior needs a `man/dsctl.1` entry. The GUI draws its
-own client-side iced header bar via the external `iced-headerbar` crate
-(`github.com/skea999/iced-headerbar`, GPL-3.0-or-later, pinned tag `v0.1.2`)
-and reads GTK4 `gtk-4.0/settings.ini` + `gtk-4.0/gtk.css` as its only app
+COSMIC-style client-side iced header bar via the external `iced-headerbar` crate
+(`github.com/skea999/iced-headerbar`, GPL-3.0-or-later, pinned tag `v0.2.0`,
+widget feature for the shared `HeaderBar` + `iced_theme`) over a transparent
+window with a rounded top-only window background (`theme.rs`), and reads GTK4
+`gtk-4.0/settings.ini` + `gtk-4.0/gtk.css` as its only app
 appearance source, refreshing on startup, theming apply/reload, and window
-focus. COSMIC/KDE remain theming writer destinations only. Theming always
+focus. The v0.70.0 review pass also routes OS close requests through the
+dirty/pending close guard (`exit_on_close_request=false`), adds a child-window
+minimum size and taller confirmation window, caches the resolved `Theme`, and
+bounds the `gsettings` color-scheme step via the subprocess helper. COSMIC/KDE remain theming writer destinations only. Theming always
 generates defaults for microsystem targets (GTK2/3/4, Qt5/6, KDE/Konsole,
 Flatpak, COSMIC, environment.d, Portal) even without apps; Niri requires the
 niri executable on PATH; single-app targets stay presence-gated. Raffi theme target merges Ashell palette into raffi.yaml via lossless model;
