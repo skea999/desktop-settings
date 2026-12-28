@@ -103,7 +103,7 @@
         cargoLock = {
           lockFile = ./Cargo.lock;
           outputHashes = {
-            "iced-headerbar-0.1.2" = "sha256-sR4b2LdDKz7KYQGh86Z5lFMx5sDIuMhYOolNA5DL2FI=";
+            "iced-headerbar-0.2.0" = "sha256-L9gWeyNZrIZv5AGw/QMyivL98jAYSDz5TL1iBYrYvWk=";
           };
         };
         cargoBuildFlags = ["--workspace" "--locked"];

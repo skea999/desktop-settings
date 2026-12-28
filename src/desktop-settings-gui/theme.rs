@@ -1,7 +1,30 @@
 //! Shared widget styles and color parsing.
 
-use iced::widget::button;
-use iced::{Border, Color, Theme};
+use iced::widget::{button, container};
+use iced::{Border, Color, Theme, border::Radius};
+use iced_headerbar::HEADER_RADIUS;
+
+/// Rounded window background painted behind the transparent header bar.
+///
+/// Top corners match the header bar radius; the bottom corners stay square,
+/// mirroring COSMIC's window container.
+#[must_use]
+pub fn window_background_style(theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(theme.palette().background.into()),
+        text_color: Some(theme.palette().text),
+        border: Border {
+            radius: Radius {
+                top_left: HEADER_RADIUS,
+                top_right: HEADER_RADIUS,
+                bottom_right: 0.0,
+                bottom_left: 0.0,
+            },
+            ..Border::default()
+        },
+        ..container::Style::default()
+    }
+}
 
 /// Parse a normalized `#rgb`/`#rrggbb`/`#rrggbbaa` color into an iced color.
 #[must_use]

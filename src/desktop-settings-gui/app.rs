@@ -50,11 +50,12 @@ use iced::widget::{
     button, checkbox, column, container, pick_list, row, scrollable, text, text_input,
 };
 use iced::{Element, Fill, Length, Size, Subscription, Task, Theme, window};
-use iced_headerbar::{Gtk4Appearance, WindowButton, WindowButtonLayout, read_gtk4_appearance};
+use iced_headerbar::{
+    Gtk4Appearance, HeaderBar, WindowButton, WindowButtonLayout, read_gtk4_appearance,
+};
 use serde_json::{Map as JsonMap, Value as JsonValue};
 
 use crate::cli::Args;
-use crate::header::HeaderBar;
 use crate::theme;
 
 const DRAFT_DEBOUNCE_INTERVAL: Duration = Duration::from_millis(120);
@@ -65,6 +66,8 @@ const AWWW_PICKER_SCAN_LIMIT: usize = 4096;
 const VALIDATION_DEPENDENCY_MAX_FILES: usize = 64;
 const VALIDATION_DEPENDENCY_MAX_FILE_BYTES: usize = 128 * 1024;
 const VALIDATION_DEPENDENCY_MAX_TOTAL_BYTES: usize = 512 * 1024;
+const CHILD_MIN_WIDTH: f32 = 260.0;
+const CHILD_MIN_HEIGHT: f32 = 160.0;
 
 macro_rules! parsed_value {
     ($error:ident, $parser:path, $value:expr, $name:expr) => {
@@ -84,8 +87,55 @@ pub fn run(args: Args) -> iced::Result {
     iced::daemon(move || App::new(args.clone()), App::update, App::view)
         .title(App::window_title)
         .theme(App::theme)
+        .style(|_, theme| iced::theme::Style {
+            background_color: iced::Color::TRANSPARENT,
+            text_color: theme.palette().text,
+        })
         .subscription(App::subscription)
         .run()
+}
+
+fn main_window_settings(appearance: &Gtk4Appearance) -> window::Settings {
+    window::Settings {
+        size: Size::new(1080.0, 720.0),
+        min_size: Some(Size::new(760.0, 520.0)),
+        decorations: false,
+        transparent: true,
+        exit_on_close_request: false,
+        closeable: appearance.buttons.contains(WindowButton::Close),
+        minimizable: appearance.buttons.contains(WindowButton::Minimize),
+        ..window::Settings::default()
+    }
+}
+
+fn child_window_settings(appearance: &Gtk4Appearance, size: (f32, f32)) -> window::Settings {
+    window::Settings {
+        size: Size::new(size.0, size.1),
+        min_size: Some(Size::new(CHILD_MIN_WIDTH, CHILD_MIN_HEIGHT)),
+        decorations: false,
+        transparent: true,
+        exit_on_close_request: false,
+        closeable: appearance.buttons.contains(WindowButton::Close),
+        minimizable: appearance.buttons.contains(WindowButton::Minimize),
+        ..window::Settings::default()
+    }
+}
+
+/// Main-window settings builder, exposed for tests.
+#[doc(hidden)]
+#[must_use]
+pub fn main_window_settings_for_test(appearance: &Gtk4Appearance) -> window::Settings {
+    main_window_settings(appearance)
+}
+
+/// Child-window settings builder, exposed for tests.
+#[doc(hidden)]
+#[must_use]
+pub fn child_window_settings_for_test(
+    appearance: &Gtk4Appearance,
+    size: (f32, f32),
+) -> window::Settings {
+    child_window_settings(appearance, size)
 }
 
 #[derive(Debug, Clone)]
@@ -226,6 +276,7 @@ pub struct App {
     home: Option<PathBuf>,
     theming: ThemingState,
     system_appearance: Gtk4Appearance,
+    resolved_theme: Theme,
     appearance_generation: u64,
     appearance_refresh_generation: Option<u64>,
     appearance_refresh_queued: bool,
@@ -3159,14 +3210,8 @@ impl App {
     fn new(args: Args) -> (Self, Task<Message>) {
         let home = theming::user_home().ok();
         let system_appearance = system_appearance_for_home(home.as_deref());
-        let (id, open) = window::open(window::Settings {
-            size: Size::new(1080.0, 720.0),
-            min_size: Some(Size::new(760.0, 520.0)),
-            decorations: false,
-            closeable: system_appearance.buttons.contains(WindowButton::Close),
-            minimizable: system_appearance.buttons.contains(WindowButton::Minimize),
-            ..window::Settings::default()
-        });
+        let resolved_theme = iced_headerbar::iced_theme(&system_appearance);
+        let (id, open) = window::open(main_window_settings(&system_appearance));
 
         let mut windows = BTreeMap::new();
         windows.insert(id, WindowKind::Main);
@@ -3194,6 +3239,7 @@ impl App {
             home,
             theming: ThemingState::default(),
             system_appearance,
+            resolved_theme,
             appearance_generation: 0,
             appearance_refresh_generation: None,
             appearance_refresh_queued: false,
@@ -3329,6 +3375,8 @@ impl App {
         let main_window = window::Id::unique();
         let mut windows = BTreeMap::new();
         windows.insert(main_window, WindowKind::Main);
+        let system_appearance = Gtk4Appearance::default();
+        let resolved_theme = iced_headerbar::iced_theme(&system_appearance);
         let mut app = Self {
             args,
             detection,
@@ -3339,7 +3387,8 @@ impl App {
             settings,
             home: None,
             theming: ThemingState::default(),
-            system_appearance: Gtk4Appearance::default(),
+            system_appearance,
+            resolved_theme,
             appearance_generation: 0,
             appearance_refresh_generation: None,
             appearance_refresh_queued: false,
@@ -4464,13 +4513,6 @@ impl App {
         self.appearance_apply_count
     }
 
-    /// Whether the client-side header bar is enabled, exposed for tests.
-    #[doc(hidden)]
-    #[must_use]
-    pub fn header_bar_visible_for_test(&self) -> bool {
-        true
-    }
-
     /// Active header bar button layout, exposed for tests.
     #[doc(hidden)]
     #[must_use]
@@ -4544,7 +4586,7 @@ impl App {
     #[doc(hidden)]
     #[must_use]
     pub fn current_theme(&self) -> Theme {
-        iced_headerbar::iced_theme(&self.system_appearance)
+        self.resolved_theme.clone()
     }
 
     /// Current locale, exposed for tests.
@@ -5053,21 +5095,12 @@ impl App {
     }
 
     fn open_child(&self, kind: WindowKind, size: (f32, f32)) -> Task<Message> {
-        let (_, open) = window::open(window::Settings {
-            size: Size::new(size.0, size.1),
-            decorations: false,
-            closeable: self.system_appearance.buttons.contains(WindowButton::Close),
-            minimizable: self
-                .system_appearance
-                .buttons
-                .contains(WindowButton::Minimize),
-            ..window::Settings::default()
-        });
+        let (_, open) = window::open(child_window_settings(&self.system_appearance, size));
         open.map(move |id| Message::ChildOpened(id, kind))
     }
 
     fn open_confirm(&self, kind: ConfirmKind) -> Task<Message> {
-        self.open_child(WindowKind::Confirm(kind), (460.0, 220.0))
+        self.open_child(WindowKind::Confirm(kind), (480.0, 280.0))
     }
 
     fn clear_pending_awww(&mut self) {
@@ -5463,6 +5496,7 @@ impl App {
 
     fn apply_system_appearance(&mut self, appearance: Gtk4Appearance) -> Task<Message> {
         self.appearance_apply_count = self.appearance_apply_count.wrapping_add(1);
+        self.resolved_theme = iced_headerbar::iced_theme(&appearance);
         self.system_appearance = appearance;
         Task::none()
     }
@@ -11870,6 +11904,7 @@ impl App {
         };
         let header = HeaderBar::new(
             self.window_title(window_id),
+            window_id,
             self.system_appearance.buttons.clone(),
         )
         .on_drag(Message::HeaderDrag(window_id))
@@ -11877,9 +11912,10 @@ impl App {
         .on_maximize(Message::HeaderMaximize(window_id))
         .on_close(Message::HeaderClose(window_id))
         .view();
-        column![header, container(body).width(Fill).height(Fill)]
+        container(column![header, container(body).width(Fill).height(Fill)])
             .width(Fill)
             .height(Fill)
+            .style(theme::window_background_style)
             .into()
     }
 
@@ -22139,7 +22175,7 @@ impl App {
     }
 
     fn theme(&self, _window: window::Id) -> Option<Theme> {
-        Some(iced_headerbar::iced_theme(&self.system_appearance))
+        Some(self.resolved_theme.clone())
     }
 
     fn subscription(&self) -> Subscription<Message> {

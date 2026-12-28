@@ -4,12 +4,32 @@ All notable changes to this project are documented in this file (Keep a Changelo
 
 ## [Unreleased]
 
+### Changed
+
+- The GUI's client-side iced header bar now comes from `iced-headerbar`
+  `v0.2.0` (no local duplicate widget): a transparent 47 px surface with only
+  the top corners rounded (12 px), bottom edge flush with the window body,
+  centered bold 14 px non-wrapping title, full-bar drag area, and centered
+  32 px pill window controls with text-colour hover/pressed overlays. Windows
+  are transparent and paint a matching rounded top-only window background from
+  `theme.rs`; the resolved theme is cached in app state instead of re-parsed
+  on every theme query.
+- Theming apply's `gsettings` color-scheme step now runs through the bounded
+  subprocess helper (timeout and capped output) instead of an unbounded
+  `Command::output`.
+
 ### Fixed
 
-- The GUI's client-side iced header bar now follows COSMIC's header bar: a
-  transparent 47 px surface with only the top corners rounded (12 px), bottom
-  edge flush with the window body, centered bold title, and 32 px pill window
-  controls with hover/pressed overlays.
+- OS/compositor close requests now reach the GUI's dirty/pending close guard
+  (`exit_on_close_request=false` on main and child windows), matching the
+  header close button and Alt+F4/`niri msg action close-window`.
+- The GUI's child windows have a minimum size that keeps the full header
+  control slots reachable, and confirmation windows are taller to fit the
+  header plus long localized messages.
+- `iced-headerbar` now preserves explicit empty `gtk-decoration-layout`
+  layouts (`:` / `:menu`) instead of falling back to default controls, and
+  `alpha(color, ratio)` multiplies the existing alpha channel (GTK4
+  semantics).
 
 ## [0.69.1] — 2026-12-25
 

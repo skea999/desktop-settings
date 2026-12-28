@@ -97,12 +97,13 @@ still have explicitly deferred coverage documented in `docs/coverage/`.
   touching the pre-existing `CosmicComp/v1/decoration_preference` input. The
   Ashell config is never modified.
 - App appearance and the window header bar use GTK4 as the single source of
-  truth through the external `iced-headerbar` crate (`v0.1.2` git tag;
-  `widget` feature for `iced_theme`, default; optional iced dependency;
-  `--no-default-features` leaves the pure GTK4 appearance reader/layout parser
-  without iced). The GUI renders a COSMIC-style client-side iced header bar
-  (`src/desktop-settings-gui/header.rs`): transparent 47 px surface with only
-  the top corners rounded, centered bold title, and 32 px pill window controls.
+  truth through the external `iced-headerbar` crate (`v0.2.0` git tag;
+  `widget` feature for the header bar and `iced_theme`, default; optional iced
+  dependency; `--no-default-features` leaves the pure GTK4 appearance
+  reader/layout parser without iced). The GUI uses the crate's COSMIC-style
+  client-side iced header bar: transparent 47 px surface with only the top
+  corners rounded, centered bold title, and 32 px pill window controls, over a
+  rounded window background painted in `theme.rs`.
   The GUI reads
   `${XDG_CONFIG_HOME:-$HOME/.config}/gtk-4.0/settings.ini` `[Settings]`
   (`gtk-decoration-layout`, `gtk-application-prefer-dark-theme`,
@@ -113,7 +114,8 @@ still have explicitly deferred coverage documented in `docs/coverage/`.
   `destructive_bg_color`, `error_bg_color`). It uses the `gtk.css` custom
   palette when complete, else Light when GTK4 appearance is present and not
   dark, and Dark when dark or missing. The GUI always draws its COSMIC-style
-  client-side iced header bar with `decorations=false`. There is no
+  client-side iced header bar with `transparent=true` and `decorations=false`.
+  There is no
   Ashell-snapshot app theme fallback and no COSMIC/KDE config read for app
   appearance or decoration; COSMIC remains a theming writer destination only,
   KDE/GTK3 are no longer read back, and `show_minimize` is GTK4-only. Pure text
@@ -159,7 +161,7 @@ still have explicitly deferred coverage documented in `docs/coverage/`.
   `dsctl`, `ashell-validate`, `greetd-validate`, `veila-validate`, `stasis-validate`,
   `raffi-validate`)
 - iced 0.14 with wgpu and a tiny-skia fallback
-- External `iced-headerbar` git dependency (`v0.1.2`) for the GTK4 appearance
+- External `iced-headerbar` git dependency (`v0.2.0`) for the GTK4 appearance
   reader, decoration-layout parser, and iced theme conversion (`widget`
   feature, default; optional iced dependency) usable without iced when default
   features are disabled

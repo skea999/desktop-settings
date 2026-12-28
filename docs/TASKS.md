@@ -563,16 +563,18 @@ Deferred: no new review deferrals; existing open gaps remain listed below.
 ## GTK4-only app appearance and iced-headerbar crate (completed)
 
 - [x] Split reusable `iced-headerbar` crate (published as external GPL-3.0-or-later
-  repository `skea999/iced-headerbar`, pinned at tag `v0.1.2`): `widget`
-  feature (default) with optional iced dependency for the client-side header
-  bar, plus pure GTK4 appearance reader/layout parser usable without iced and
-  without GTK/C bindings or unsafe code.
+  repository `skea999/iced-headerbar`, pinned at tag `v0.2.0`): `widget`
+  feature (default) with optional iced dependency for the COSMIC-style
+  client-side header bar, plus pure GTK4 appearance reader/layout parser
+  usable without iced and without GTK/C bindings or unsafe code.
 - [x] Make GTK4 the single app appearance source: read
   `gtk-4.0/settings.ini` `[Settings]` (`gtk-decoration-layout`,
   `gtk-application-prefer-dark-theme`, `gtk-theme-name`, `gtk-font-name`) and
   `gtk-4.0/gtk.css` `@define-color` palette variables; custom palette when
   complete, else Light when present and not dark, Dark when dark or missing.
-- [x] Always draw the client-side header bar (`decorations=false`); remove old
+- [x] Always draw the COSMIC-style client-side header bar from `iced-headerbar`
+  with a transparent window and rounded window background (`decorations=false`);
+  remove old
   decoration-preference/client-server switch docs and COSMIC/KDE app readback,
   remove the Ashell-snapshot app theme fallback, keep COSMIC as a writer
   destination, make `baseline_show_minimize` GTK4-only, and update CLI/coverage

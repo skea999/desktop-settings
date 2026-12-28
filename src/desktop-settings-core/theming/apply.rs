@@ -17,6 +17,7 @@ use super::{
     ThemingError, ThemingTarget, font_enabled, font_point, qt_font_string, qtct_tool_installed,
     target_statuses_with_roots,
 };
+use crate::subprocess::{self, Limits};
 
 /// Marker line: files we own carry it so a hand-edited file is never stomped.
 pub(super) const MARKER: &str = "# Written by desktop-settings (uniform theming)";
@@ -83,14 +84,14 @@ fn color_scheme_gsetting(dark: bool) -> Result<String, String> {
             ),
         );
     }
-    match command.output() {
-        Ok(output) if output.status.success() => {
+    match subprocess::run(&mut command, Limits::default()) {
+        Ok(captured) if captured.status.success() => {
             Ok(format!("color-scheme GSetting set to {scheme}"))
         }
-        Ok(output) => Err(format!(
+        Ok(captured) => Err(format!(
             "color-scheme GSetting FAILED (gsettings exit {}): {}",
-            output.status,
-            String::from_utf8_lossy(&output.stderr).trim()
+            captured.status,
+            String::from_utf8_lossy(&captured.stderr).trim()
         )),
         Err(error) => Err(format!(
             "color-scheme GSetting FAILED (gsettings unavailable): {error}"

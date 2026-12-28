@@ -12,9 +12,11 @@ use desktop_settings_gui::app::{
     NiriOutputField, NiriRecentBindField, NiriRuleMatchField, NiriWindowRuleField,
     NiriWorkspaceField, PendingPhase, RaffiField, RegreetField, StasisActionField,
     StasisActionScope, StasisField, StasisListKind, ThemingData, ValidationPurpose, VeilaField,
-    VeilaListKind, WebSearchField, WindowKind, page_bounds,
-    validation_dependencies_complete_for_test, validation_dependencies_hash_for_test,
+    VeilaListKind, WebSearchField, WindowKind, child_window_settings_for_test,
+    main_window_settings_for_test, page_bounds, validation_dependencies_complete_for_test,
+    validation_dependencies_hash_for_test,
 };
+use desktop_settings_gui::theme::window_background_style;
 use desktop_settings_gui::{App, Args, Message, Section};
 use desktop_settings_model::ashell::AshellConfig;
 use desktop_settings_model::greetd::GreetdConfig;
@@ -25,7 +27,10 @@ use desktop_settings_model::raffi::RaffiConfig;
 use desktop_settings_model::regreet::RegreetConfig;
 use desktop_settings_model::stasis::StasisConfig;
 use desktop_settings_model::veila::{Color, VeilaConfig, VeilaValues};
-use iced_headerbar::{Gtk4Appearance, WindowButton, read_gtk4_appearance};
+use iced_headerbar::{
+    Gtk4Appearance, HEADER_RADIUS, WindowButton, WindowButtonLayout, header_bar_style,
+    header_button_style, read_gtk4_appearance,
+};
 
 fn args() -> Args {
     Args {
@@ -10988,6 +10993,53 @@ fn write_gtk4_appearance(
     }
 }
 
+fn assert_header_follows_theme(app: &App) {
+    let theme = app.current_theme();
+    let palette = theme.palette();
+    let surface = window_background_style(&theme);
+    assert_eq!(surface.background, Some(palette.background.into()));
+    assert_eq!(surface.text_color, Some(palette.text));
+    let header = header_bar_style(&theme, HEADER_RADIUS);
+    assert!(header.background.is_none());
+    assert_eq!(header.text_color, Some(palette.text));
+    assert_eq!(
+        header.border.radius,
+        iced::border::Radius {
+            top_left: HEADER_RADIUS,
+            top_right: HEADER_RADIUS,
+            bottom_right: 0.0,
+            bottom_left: 0.0,
+        }
+    );
+}
+
+#[test]
+fn window_settings_route_close_requests_and_enable_transparency() {
+    let appearance = Gtk4Appearance {
+        present: true,
+        dark: false,
+        buttons: WindowButtonLayout {
+            left: Vec::new(),
+            right: vec![WindowButton::Close],
+        },
+        ..Gtk4Appearance::default()
+    };
+    let main = main_window_settings_for_test(&appearance);
+    assert!(!main.exit_on_close_request);
+    assert!(main.transparent);
+    assert!(!main.decorations);
+    assert!(main.closeable);
+    assert!(!main.minimizable);
+
+    let child = child_window_settings_for_test(&appearance, (480.0, 280.0));
+    assert!(!child.exit_on_close_request);
+    assert!(child.transparent);
+    assert!(!child.decorations);
+    assert!(child.closeable);
+    assert!(!child.minimizable);
+    assert_eq!(child.min_size, Some(iced::Size::new(260.0, 160.0)));
+}
+
 #[test]
 fn gtk4_appearance_drives_gui_theme_and_header_bar() {
     let (mut app, home, _config) = theming_app("gtk4-gui", THEMING_SOURCE);
@@ -10997,7 +11049,7 @@ fn gtk4_appearance_drives_gui_theme_and_header_bar() {
         iced::Theme::Dark,
         "missing GTK4 files default to Dark"
     );
-    assert!(app.header_bar_visible_for_test());
+    assert_header_follows_theme(&app);
     app.reload_system_appearance_for_test();
 
     write_gtk4_appearance(
@@ -11009,14 +11061,23 @@ fn gtk4_appearance_drives_gui_theme_and_header_bar() {
         ]),
     );
     app.reload_system_appearance_for_test();
-    let palette = app.current_theme().palette();
+    let theme = app.current_theme();
+    let palette = theme.palette();
     assert_eq!(palette.background, iced::Color::from_rgb8(0x0a, 0x0b, 0x0c));
     assert_eq!(palette.text, iced::Color::from_rgb8(0xee, 0xee, 0xee));
     assert_eq!(palette.primary, iced::Color::from_rgb8(0xff, 0x00, 0x00));
     assert_eq!(palette.success, iced::Color::from_rgb8(0x00, 0xff, 0x00));
     assert_eq!(palette.warning, iced::Color::from_rgb8(0xff, 0xff, 0x00));
     assert_eq!(palette.danger, iced::Color::from_rgb8(0x00, 0x00, 0xff));
-    assert!(app.header_bar_visible_for_test());
+    assert_header_follows_theme(&app);
+    match header_button_style(&theme, iced::widget::button::Status::Hovered, 16.0).background {
+        Some(iced::Background::Color(color)) => {
+            assert_eq!(color.r, palette.text.r);
+            assert_eq!(color.g, palette.text.g);
+            assert_eq!(color.b, palette.text.b);
+        }
+        other => panic!("expected text-colour overlay, got {other:?}"),
+    }
     let layout = app.header_button_layout_for_test();
     assert_eq!(layout.left, vec![WindowButton::Close]);
     assert_eq!(layout.right, vec![WindowButton::Minimize]);
@@ -11044,19 +11105,53 @@ fn gtk4_appearance_drives_gui_theme_and_header_bar() {
         ]),
     );
     app.reload_system_appearance_for_test();
-    let one_button = app.header_button_layout_for_test();
-    assert!(one_button.left.is_empty());
-    assert_eq!(one_button.right, vec![WindowButton::Close]);
+    assert_eq!(
+        app.header_button_layout_for_test(),
+        WindowButtonLayout {
+            left: Vec::new(),
+            right: vec![WindowButton::Close],
+        }
+    );
+
+    // An explicit empty GTK layout hides every window control.
+    write_gtk4_appearance(
+        &config_home,
+        ":",
+        Some(true),
+        Some([
+            "#0a0b0c", "#eeeeee", "#ff0000", "#00ff00", "#ffff00", "#0000ff",
+        ]),
+    );
+    app.reload_system_appearance_for_test();
+    assert_eq!(
+        app.header_button_layout_for_test(),
+        WindowButtonLayout {
+            left: Vec::new(),
+            right: Vec::new(),
+        }
+    );
+
+    write_gtk4_appearance(
+        &config_home,
+        ":close",
+        Some(true),
+        Some([
+            "#0a0b0c", "#eeeeee", "#ff0000", "#00ff00", "#ffff00", "#0000ff",
+        ]),
+    );
+    app.reload_system_appearance_for_test();
 
     // Server-side decoration preference is gone; the iced header bar is always drawn.
     let preference = config_home.join("cosmic/com.system76.CosmicComp/v1/decoration_preference");
     std::fs::create_dir_all(preference.parent().expect("parent")).expect("create cosmic comp dir");
     std::fs::write(&preference, "ServerSide\n").expect("write server side preference");
     app.reload_system_appearance_for_test();
-    assert!(app.header_bar_visible_for_test());
-    assert!(
-        app.header_button_layout_for_test()
-            .contains(WindowButton::Close)
+    assert_eq!(
+        app.header_button_layout_for_test(),
+        WindowButtonLayout {
+            left: Vec::new(),
+            right: vec![WindowButton::Close],
+        }
     );
 }
 
@@ -11364,6 +11459,7 @@ fn initial_theming_reuses_supplied_appearance_without_second_read() {
         app.header_button_layout_for_test().left,
         vec![WindowButton::Close]
     );
+    assert_header_follows_theme(&app);
     assert_ne!(
         app.current_theme().palette().background,
         iced::Color::from_rgb8(0xf1, 0xf2, 0xf3),
@@ -11391,6 +11487,7 @@ fn gtk4_partial_css_and_removal_fall_back_to_light_and_dark_theme() {
     .expect("write partial gtk4 css");
     app.reload_system_appearance_for_test();
     assert_eq!(app.current_theme(), iced::Theme::Light);
+    assert_header_follows_theme(&app);
     assert_eq!(
         app.header_button_layout_for_test().left,
         vec![WindowButton::Close]
@@ -11412,11 +11509,13 @@ fn gtk4_partial_css_and_removal_fall_back_to_light_and_dark_theme() {
     assert_eq!(palette.success, iced::Color::from_rgb8(0x22, 0xaa, 0x44));
     assert_eq!(palette.warning, iced::Color::from_rgb8(0xe0, 0xaa, 0x00));
     assert_eq!(palette.danger, iced::Color::from_rgb8(0xcc, 0x22, 0x33));
+    assert_header_follows_theme(&app);
 
     // Removing gtk.css reverts to the Light/Dark preference fallback.
     std::fs::remove_file(gtk4.join("gtk.css")).expect("remove gtk4 css");
     app.reload_system_appearance_for_test();
     assert_eq!(app.current_theme(), iced::Theme::Light);
+    assert_header_follows_theme(&app);
     std::fs::write(
         gtk4.join("settings.ini"),
         "[Settings]\ngtk-decoration-layout=close:minimize\ngtk-application-prefer-dark-theme=true\n",
@@ -11424,11 +11523,13 @@ fn gtk4_partial_css_and_removal_fall_back_to_light_and_dark_theme() {
     .expect("write dark gtk4 settings");
     app.reload_system_appearance_for_test();
     assert_eq!(app.current_theme(), iced::Theme::Dark);
+    assert_header_follows_theme(&app);
 
     // Missing GTK4 files also default to Dark.
     std::fs::remove_dir_all(&gtk4).expect("remove gtk4 files");
     app.reload_system_appearance_for_test();
     assert_eq!(app.current_theme(), iced::Theme::Dark);
+    assert_header_follows_theme(&app);
 }
 
 #[test]
@@ -11454,9 +11555,15 @@ fn theming_apply_minimize_toggle_updates_header_layout() {
     let _ = app.update(Message::ThemingShowMinimize(true));
     let confirm = confirm_window(&mut app, ConfirmKind::ApplyTheming);
     let _ = app.update(Message::Confirm(confirm));
-    assert!(
-        app.header_button_layout_for_test()
-            .contains(WindowButton::Minimize)
+    let layout = app.header_button_layout_for_test();
+    assert!(layout.left.is_empty());
+    assert_eq!(
+        layout.right,
+        vec![
+            WindowButton::Minimize,
+            WindowButton::Maximize,
+            WindowButton::Close
+        ]
     );
 }
 

@@ -4208,8 +4208,16 @@ fn minimize_baseline_reads_gtk4_decoration_layout_only() {
     write(&gtk4, "[Settings]\ngtk-decoration-layout=close:minimize\n");
     assert!(theming::status_in_with(&home, &config, &|_| false).show_minimize);
 
-    // Invalid GTK4 layout (no recognized buttons) falls back to the default
-    // right-side trio.
+    // A syntactically valid layout with no supported buttons is explicit empty.
     write(&gtk4, "[Settings]\ngtk-decoration-layout=menu\n");
+    assert!(!theming::status_in_with(&home, &config, &|_| false).show_minimize);
+    let empty = iced_headerbar::read_gtk4_appearance(&config_home).buttons;
+    assert!(empty.left.is_empty() && empty.right.is_empty());
+
+    // Malformed GTK4 layouts fall back to the default right-side trio.
+    write(
+        &gtk4,
+        "[Settings]\ngtk-decoration-layout=minimize:maximize:close\n",
+    );
     assert!(theming::status_in_with(&home, &config, &|_| false).show_minimize);
 }

@@ -17,11 +17,12 @@
 > binaries. `veila-validate` and `stasis-validate` follow the same standalone
 > validator pattern for Veila `0.6.0` and FeralOS Stasis `1.6.3` (the Stasis
 > crate/binary is GPL-3.0-only as a separate derivative aggregate). The
-> external `iced-headerbar` crate (`v0.1.2` git tag in
-> `https://github.com/skea999/iced-headerbar`) provides the reusable
+> external `iced-headerbar` crate (`v0.2.0` git tag in
+> `https://github.com/skea999/iced-headerbar`) provides the reusable COSMIC-style
 > client-side header bar widget (default `widget` feature) and pure GTK4
-> appearance reader for app chrome; `gui` uses the widget feature, while `core`
-> and `cli` depend on it with default features off for the pure reader. See
+> appearance reader for app chrome; `gui` uses the widget feature (including
+> the header bar widget and `iced_theme`), while `core` and `cli` depend on it
+> with default features off for the pure reader. See
 > `docs/validators.md`, `docs/coverage/theming.md`, and `UPSTREAM.toml` for
 > pins, coverage, and licensing.
 >
