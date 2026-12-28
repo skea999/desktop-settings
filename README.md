@@ -98,9 +98,12 @@ still have explicitly deferred coverage documented in `docs/coverage/`.
   Ashell config is never modified.
 - App appearance and the window header bar use GTK4 as the single source of
   truth through the external `iced-headerbar` crate (`v0.1.2` git tag;
-  `widget` feature, default; optional iced dependency; `--no-default-features`
-  leaves the pure GTK4 appearance reader/layout parser without iced). The GUI
-  reads
+  `widget` feature for `iced_theme`, default; optional iced dependency;
+  `--no-default-features` leaves the pure GTK4 appearance reader/layout parser
+  without iced). The GUI renders a COSMIC-style client-side iced header bar
+  (`src/desktop-settings-gui/header.rs`): transparent 47 px surface with only
+  the top corners rounded, centered bold title, and 32 px pill window controls.
+  The GUI reads
   `${XDG_CONFIG_HOME:-$HOME/.config}/gtk-4.0/settings.ini` `[Settings]`
   (`gtk-decoration-layout`, `gtk-application-prefer-dark-theme`,
   `gtk-theme-name`, `gtk-font-name`) and
@@ -109,12 +112,12 @@ still have explicitly deferred coverage documented in `docs/coverage/`.
   `theme_selected_bg_color`, `success_color`, `warning_color`,
   `destructive_bg_color`, `error_bg_color`). It uses the `gtk.css` custom
   palette when complete, else Light when GTK4 appearance is present and not
-  dark, and Dark when dark or missing. The GUI always draws its client-side
-  iced header bar with `decorations=false`. There is no Ashell-snapshot app
-  theme fallback and no COSMIC/KDE config read for app appearance or
-  decoration; COSMIC remains a theming writer destination only, KDE/GTK3 are
-  no longer read back, and `show_minimize` is GTK4-only. Pure text readers add
-  no GTK/C bindings or unsafe code, and the widget crate is reusable. See
+  dark, and Dark when dark or missing. The GUI always draws its COSMIC-style
+  client-side iced header bar with `decorations=false`. There is no
+  Ashell-snapshot app theme fallback and no COSMIC/KDE config read for app
+  appearance or decoration; COSMIC remains a theming writer destination only,
+  KDE/GTK3 are no longer read back, and `show_minimize` is GTK4-only. Pure text
+  readers add no GTK/C bindings or unsafe code. See
   `docs/coverage/theming.md`.
 - Sections are hidden when their required binaries are absent: `ashell` plus
   `ashell-validate`, `greetd` plus `greetd-validate`, `veila` plus
@@ -156,9 +159,10 @@ still have explicitly deferred coverage documented in `docs/coverage/`.
   `dsctl`, `ashell-validate`, `greetd-validate`, `veila-validate`, `stasis-validate`,
   `raffi-validate`)
 - iced 0.14 with wgpu and a tiny-skia fallback
-- External `iced-headerbar` git dependency (`v0.1.2`) for the reusable
-  client-side header bar widget (`widget` feature, default; optional iced
-  dependency) and pure GTK4 appearance reader usable without iced
+- External `iced-headerbar` git dependency (`v0.1.2`) for the GTK4 appearance
+  reader, decoration-layout parser, and iced theme conversion (`widget`
+  feature, default; optional iced dependency) usable without iced when default
+  features are disabled
 - Alpine 3.24 build container (musl 1.2.6-r7 from edge/main)
 - Nix flake and GitHub release tarball
 - GPL-3.0-or-later (`raffi-validate` embeds Raffi's Apache-2.0 JSON schema;

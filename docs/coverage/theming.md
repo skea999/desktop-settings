@@ -7,8 +7,9 @@ as RON config under the resolved config root without adding git crates; Wezterm
 writes a generated config only when no user config exists. LibreOffice color
 schemes are written via marker-owned `registrymodifications.xcu` XML for native
 and Flatpak profiles. App appearance and the GUI header bar read GTK4 only
-through the reusable `iced-headerbar` crate; COSMIC and KDE are writer
-destinations only.
+through the reusable `iced-headerbar` crate; the GUI draws its own COSMIC-style
+header bar locally (`src/desktop-settings-gui/header.rs`). COSMIC and KDE are
+writer destinations only.
 
 ## Snapshot source
 
@@ -189,17 +190,25 @@ optional `gtk.css` palette, theme/font names) in text and JSON (see
 
 ## App header bar and theme
 
-The GUI renders its own client-side iced header bar on every window (title,
-draggable area, minimize/maximize/close controls) and always disables
-compositor decorations (`decorations=false`). The external crate
-`iced-headerbar` provides the header bar widget behind its `widget` feature
-(default; optional iced dependency) and the pure GTK4 appearance reader/layout
-parser, which works without iced when default features are disabled. These are
-plain text readers with no GTK/C bindings or unsafe code; reads are bounded
-(1 MiB per file), no-follow, and nonblocking regular-file checks under the
-resolved `config_home`. GTK4 is the single source of truth, and the widget
-crate is reusable. COSMIC and KDE are writer destinations only, not sources for
-the app's own appearance or decoration.
+The GUI renders its own COSMIC-style client-side iced header bar on every
+window (`src/desktop-settings-gui/header.rs`: title, draggable area,
+minimize/maximize/close controls) and always disables compositor decorations
+(`decorations=false`). The external crate `iced-headerbar` provides the pure
+GTK4 appearance reader/layout parser and iced theme conversion behind its
+`widget` feature (default; optional iced dependency); building it without
+default features leaves the reader/layout parser working without iced. These
+are plain text readers with no GTK/C bindings or unsafe code; reads are
+bounded (1 MiB per file), no-follow, and nonblocking regular-file checks under
+the resolved `config_home`. GTK4 is the single source of truth, and the crate
+is reusable. COSMIC and KDE are writer destinations only, not sources for the
+app's own appearance or decoration.
+
+- The header bar widget mirrors COSMIC's client-side header bar geometry and
+  controls: 47 px tall transparent surface with only the top corners rounded
+  (12 px), centered bold 14 px title, 7/7/8/7 px padding, and 32 px pill window
+  controls spaced 8 px apart with text-colour hover/pressed overlays. The
+  bottom edge stays flush with the window body; there is no rounded lower bar.
+  Button order comes from GTK4 `gtk-decoration-layout` only.
 
 - Reads `${XDG_CONFIG_HOME:-$HOME/.config}/gtk-4.0/settings.ini` `[Settings]`
   for `gtk-decoration-layout`, `gtk-application-prefer-dark-theme`,
@@ -251,10 +260,11 @@ them.
 - Loading, Reload, Ashell Reload, and successful Ashell Apply refresh the
   status, snapshot, target rows, minimize state, and GTK4 app appearance from
   disk.
-- Global GUI chrome: the client-side iced header bar and app theme come from
-  `iced-headerbar` reading GTK4 `gtk-4.0/settings.ini` and `gtk-4.0/gtk.css`
-  only, applied through `App::theme` to every window and widget. Extended
-  palette colors derive from the base so sidebar/button styles stay readable.
+- Global GUI chrome: the COSMIC-style client-side iced header bar
+  (`header.rs`) and app theme come from GTK4 `gtk-4.0/settings.ini` and
+  `gtk-4.0/gtk.css` read through `iced-headerbar`, applied through `App::theme`
+  to every window and widget. Extended palette colors derive from the base so
+  sidebar/button styles stay readable.
   A complete `gtk.css` palette is used directly; otherwise Light when GTK4
   appearance is present and not dark, and Dark when dark or missing. COSMIC/KDE
   configs are not read for app appearance or decoration.
@@ -313,6 +323,9 @@ GTK4-driven header bar/theme appearance with layout and palette,
 no COSMIC/KDE app config readback, reload/re-apply theme updates (ignoring
 drafts until applied), deferred worker pending/stale handling, and
 deterministic inline/manual executors.
+`tests/desktop-settings-gui/header.rs` covers the local COSMIC-style header bar:
+transparent top-only rounded surface, 47 px height, pill controls with
+hover/pressed overlays, title and control layout rendering.
 `tests/desktop-settings-i18n/i18n.rs` asserts every theming key exists in both
 catalogs. All tests use the shared Cargo target temp helper (no host `/tmp`
 writes).

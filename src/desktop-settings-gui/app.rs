@@ -50,12 +50,11 @@ use iced::widget::{
     button, checkbox, column, container, pick_list, row, scrollable, text, text_input,
 };
 use iced::{Element, Fill, Length, Size, Subscription, Task, Theme, window};
-use iced_headerbar::{
-    Gtk4Appearance, HeaderBar, WindowButton, WindowButtonLayout, read_gtk4_appearance,
-};
+use iced_headerbar::{Gtk4Appearance, WindowButton, WindowButtonLayout, read_gtk4_appearance};
 use serde_json::{Map as JsonMap, Value as JsonValue};
 
 use crate::cli::Args;
+use crate::header::HeaderBar;
 use crate::theme;
 
 const DRAFT_DEBOUNCE_INTERVAL: Duration = Duration::from_millis(120);
@@ -11871,14 +11870,12 @@ impl App {
         };
         let header = HeaderBar::new(
             self.window_title(window_id),
-            window_id,
             self.system_appearance.buttons.clone(),
         )
-        .radius(8.0)
-        .on_drag(Message::HeaderDrag)
-        .on_minimize(Message::HeaderMinimize)
-        .on_maximize(Message::HeaderMaximize)
-        .on_close(Message::HeaderClose)
+        .on_drag(Message::HeaderDrag(window_id))
+        .on_minimize(Message::HeaderMinimize(window_id))
+        .on_maximize(Message::HeaderMaximize(window_id))
+        .on_close(Message::HeaderClose(window_id))
         .view();
         column![header, container(body).width(Fill).height(Fill)]
             .width(Fill)

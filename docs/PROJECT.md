@@ -288,15 +288,16 @@ predicates, split `scroll-factor` forms, invalid gradient forms) are listed in
   unapplied draft). Loading, Reload, Ashell Reload, and successful Ashell
   Apply refresh the section from disk.
 - **DS-088** The external `iced-headerbar` crate (`v0.1.2` git tag in
-  `https://github.com/skea999/iced-headerbar`) provides the reusable
-  client-side iced header bar widget behind its `widget` feature (default;
-  optional iced dependency) and a pure GTK4 appearance reader/layout parser
-  usable without iced when default features are disabled. The parser uses
-  plain text readers with no GTK/C bindings or unsafe code. The GUI always
-  draws its own client-side
-  iced header bar on every window (title, draggable region,
-  minimize/maximize/close controls) with `decorations=false`; it has no
-  decoration-preference mode or server/client switch. App appearance and
+  `https://github.com/skea999/iced-headerbar`) provides a pure GTK4 appearance
+  reader/layout parser usable without iced when default features are disabled,
+  plus iced theme conversion behind its `widget` feature (optional iced
+  dependency). The parser uses plain text readers with no GTK/C bindings or
+  unsafe code. The GUI always draws its own COSMIC-style client-side iced header
+  bar on every window (`src/desktop-settings-gui/header.rs`: 47 px transparent
+  surface with 12 px top-only corners, centered bold 14 px title, 32 px pill
+  minimize/maximize/close controls with hover/pressed overlays) with
+  `decorations=false`; it has no decoration-preference mode or server/client
+  switch. App appearance and
   window-button layout have GTK4 as the single source of truth under
   `${XDG_CONFIG_HOME:-$HOME/.config}/gtk-4.0/`. `settings.ini` `[Settings]`
   supplies `gtk-decoration-layout`, `gtk-application-prefer-dark-theme`,
@@ -316,7 +317,7 @@ predicates, split `scroll-factor` forms, invalid gradient forms) are listed in
   `settings.ini`. Appearance refreshes at startup, on Theming/Ashell
   refresh/apply, and when a window gains focus. GTK4 is the single source
   because the desktop stack owns appearance; pure text readers avoid GTK/C
-  bindings and unsafe code; the widget crate is reusable.
+  bindings and unsafe code; the crate is reusable.
 - **DS-089** `dsctl theming` provides CLI parity: `status [--config PATH]
   [--json]`, `show [--config PATH] [--json]`, and `apply [--config PATH]
   [--json] [--show-minimize true|false] [--no-minimize]`. All commands require
@@ -521,13 +522,13 @@ predicates, split `scroll-factor` forms, invalid gradient forms) are listed in
 
 Cargo workspace with ten crates and seven shipped binaries. Split by
 responsibility: `core` is framework-agnostic, GUI and CLI are thin adapters,
-and the external `iced-headerbar` crate is a reusable header bar/appearance
+and the external `iced-headerbar` crate is a reusable GTK4 appearance/theme
 library pinned to tag `v0.1.2`. See
 [ADR 0004](adr/0004-validator-and-model-workspace.md).
 
 | Crate | Kind | Ships | Contains |
 |-------|------|-------|----------|
-| `desktop-settings-gui` | lib + thin bin `desktop-settings` | GUI binary | iced UI, app state, GTK4 appearance integration, reusable client-side header bar from `iced-headerbar` |
+| `desktop-settings-gui` | lib + thin bin `desktop-settings` | GUI binary | iced UI, app state, GTK4 appearance integration, COSMIC-style client-side header bar (`header.rs`) |
 | `desktop-settings-cli` | lib + thin bin `dsctl` | headless CLI | detect, show, validate, apps list/show/set/reset, settings show/set, theming status/show/apply, set, apply, reset, preferences, about, per-item item, awww-session, config-gated awww |
 | `desktop-settings-core` | library only | nothing | detection, paths, prefs, user feature config, validation orchestration, backup/atomic/apply pipeline, uniform theming snapshot/targets/writers, XDG application discovery/mimeapps, wallpaper runtime, privileged helper |
 | `desktop-settings-model` | library only | nothing | hand-written typed models + lossless readers/appliers |
@@ -544,7 +545,7 @@ Dependency direction (one-way, no cycles):
 gui -> core -> model
 cli -> core -> model
 gui, cli -> i18n
-gui -> iced-headerbar (default `widget` feature)
+gui -> iced-headerbar (`widget` feature for `iced_theme`)
 core, cli -> iced-headerbar (default features off: pure GTK4 reader, no iced)
 iced-headerbar: external git dependency (`v0.1.2`); optional iced only under the `widget` feature
 ashell-validate, greetd-validate, veila-validate, stasis-validate, raffi-validate: standalone, depend on nothing of ours
@@ -563,6 +564,7 @@ src/
 │   ├── main.rs                  # thin: parse args, init logging, run
 │   ├── app.rs                   # App state, update, view, subscriptions
 │   ├── cli.rs                   # GUI argument surface
+│   ├── header.rs                # COSMIC-style client-side header bar widget
 │   └── theme.rs                 # shared widget styles and color parsing
 ├── desktop-settings-cli/        # headless CLI crate (bin: dsctl)
 │   ├── Cargo.toml
@@ -760,9 +762,9 @@ Each crate declares its tests with `[[test]] name = "..." path =
 - Multi-window through `iced::window::{open, close, Id}` and a per-window state
   map.
 - Renderer: wgpu with the tiny-skia fallback.
-- App appearance/header bar are read from GTK4 only via `iced-headerbar`
-  (bounded pure-Rust reads; no GTK/C bindings); windows always use the
-  client-side iced header bar (`decorations=false`).
+- App appearance/header bar inputs are read from GTK4 only via
+  `iced-headerbar` (bounded pure-Rust reads; no GTK/C bindings); windows always
+  use the COSMIC-style client-side iced header bar (`decorations=false`).
 - No daemon, no background service, no network, no auto-start, no file watcher.
 - The GUI never links ashell upstream code.
 
@@ -821,7 +823,8 @@ Each crate declares its tests with `[[test]] name = "..." path =
 - `iced-headerbar` (external git dependency, tag `v0.1.2`): `rustix`; optional
   `iced` 0.14 behind the default `widget` feature (`--no-default-features`
   omits iced); the pure GTK4 appearance reader/layout parser has no GTK/C
-  bindings or unsafe code.
+  bindings or unsafe code. The GUI's COSMIC-style header bar widget lives in
+  `src/desktop-settings-gui/header.rs`.
 - `ashell-validate`: `hex_color`, `regex`, `serde`, `serde_ignored`,
   `serde_json`, `toml`.
 - `veila-validate`: `libc`, `serde`, `serde_json`, `toml`.
@@ -900,7 +903,10 @@ Additional application tests:
   regular-file reads, no COSMIC/KDE app config readback,
   deduplicated/bounded GTK4 header button layouts with malformed multi-colon
   rejection, GTK4-only minimize readback, pure reader usable without iced, and
-  CLI `theming status/show` GTK4 appearance output.
+  CLI `theming status/show` GTK4 appearance output. The COSMIC-style header bar
+  widget tests cover its transparent surface, top-only 12 px corner radius,
+  47 px height, centered title/controls rendering, and 32 px pill controls with
+  hover/pressed overlays.
 - i18n: en-US and it-IT key parity.
 
 ## 9. Build and Release
@@ -982,8 +988,8 @@ Additional application tests:
       writes COSMIC RON and safe Wezterm config, and writes LibreOffice color
       schemes through a marker-owned `registrymodifications.xcu` block for
       native and Flatpak profiles. The GUI header bar and app theme read GTK4
-      only (`gtk-4.0/settings.ini` and `gtk.css` palette) through the reusable
-      `iced-headerbar` crate and always draw the client-side header bar
+      only (`gtk-4.0/settings.ini` and `gtk.css` palette) through
+      `iced-headerbar` and always draw the COSMIC-style client-side header bar
       (`decorations=false`); COSMIC is a writer destination only.
 - [x] Full blocking gate and Nix package pass.
 - [x] Tagged release contains the musl binary tarball and checksum.

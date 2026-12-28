@@ -22,6 +22,10 @@ path = "main.rs"
 name = "app"
 path = "../../tests/desktop-settings-gui/app.rs"
 
+[[test]]
+name = "header"
+path = "../../tests/desktop-settings-gui/header.rs"
+
 [dependencies]
 clap.workspace = true
 desktop-settings-core.workspace = true

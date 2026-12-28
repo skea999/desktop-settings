@@ -6,12 +6,13 @@ Use these terms consistently in code, docs, commits, and conversation.
 
 **Header bar crate**
 `iced-headerbar`: external GPL-3.0-or-later crate (GitHub
-`skea999/iced-headerbar`, pinned tag `v0.1.2`) that provides the client-side
-iced header bar widget behind the default `widget` feature (optional iced
-dependency) and a pure GTK4 appearance reader/layout parser usable without
-iced when default features are disabled. It uses plain text readers with no
+`skea999/iced-headerbar`, pinned tag `v0.1.2`) that provides the pure GTK4
+appearance reader/layout parser, iced theme conversion behind the default
+`widget` feature (optional iced dependency), and a reusable header bar widget
+with that feature. desktop-settings-gui renders its own COSMIC-style header bar
+locally (`header.rs`) from that model. It uses plain text readers with no
 GTK/C bindings or unsafe code.
-_Avoid_: header module, titlebar widget.
+_Avoid_: titlebar widget.
 
 **App appearance**
 The GTK4-only inputs for the GUI's own chrome:

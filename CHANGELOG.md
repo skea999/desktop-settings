@@ -2,6 +2,15 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [Unreleased]
+
+### Fixed
+
+- The GUI's client-side iced header bar now follows COSMIC's header bar: a
+  transparent 47 px surface with only the top corners rounded (12 px), bottom
+  edge flush with the window body, centered bold title, and 32 px pill window
+  controls with hover/pressed overlays.
+
 ## [0.69.1] — 2026-12-25
 
 ### Fixed
