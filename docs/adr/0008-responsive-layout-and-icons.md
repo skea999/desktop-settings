@@ -49,17 +49,20 @@ reference.
 - No all-percentage layout; no fixed-width table columns in narrow mode.
 - Scroll vertically when content exceeds available height.
 
-### Navigation rail icons
+### Navigation icons
 
-- Until a richer icon set is adopted, the compact rail uses monochrome
-  Unicode glyph icons tinted by the theme palette, with localized tooltip
-  labels and active-primary state.
-- TODO: evaluate symbolic SVG icons through iced's `svg` feature (`resvg`
-  dependency) or a small subset icon font. Keep navigation icons monochrome and
-  theme-tinted; avoid emoji, fixed-colour bitmap icons, and per-app palette
-  duplication.
-- Icons and tooltips stay in sync with the full sidebar through one shared
-  navigation-entry source.
+- Navigation uses embedded monochrome symbolic SVG icons from
+  `assets/icons/nav/`, loaded with iced's `svg` feature (`resvg` dependency),
+  drawn at 16 px in the full sidebar and 18 px in the compact rail.
+- Icons are tinted from the shared palette through `svg::Style { color }`:
+  idle icons use muted text, active/selected icons use the primary accent, and
+  the rail brand uses primary. No per-app palette duplication.
+- Every rail icon has a localized tooltip label; active state, full sidebar,
+  and rail share one navigation-entry source with icons and labels in sync.
+- Avoid emoji, fixed-colour bitmap icons, and hard-coded icon colors so light,
+  dark, and custom GTK4 palettes remain readable.
+- TODO: refine the hand-written icon set for visual consistency and add any
+  missing semantic glyphs as the UI grows.
 
 ## Consequences
 

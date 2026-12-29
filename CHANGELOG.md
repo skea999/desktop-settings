@@ -2,6 +2,19 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.76.0] — 2026-12-29
+
+### Changed
+
+- Navigation now uses embedded monochrome symbolic SVG icons from
+  `assets/icons/nav/` via iced's `svg` feature (`resvg` dependency),
+  replacing Unicode glyphs in both the full sidebar and compact icon rail.
+- Icons are tinted from the shared palette: muted text at idle, primary accent
+  for active/selected navigation, and primary for the rail brand; rail tooltips
+  remain localized.
+- ADR 0008 updated with the SVG icon decision and remaining icon-set
+  refinement TODO.
+
 ## [0.75.0] — 2026-12-29
 
 ### Added

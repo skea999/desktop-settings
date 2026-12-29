@@ -24,14 +24,17 @@ drift all fail. `scripts/duplicates-gate.sh --self-test` covers those cases.
 
 | Crate | Versions | Immediate source | Controllable |
 |---|---|---|---|
+| bitflags | 1.3.2, 2.13.2 | resvg/usvg SVG stack vs iced/wgpu stack | no |
 | calloop | 0.13.0, 0.14.5 | winit 0.30 vs iced's smithay-clipboard | no |
 | calloop-wayland-source | 0.3.0, 0.4.1 | follows the two smithay-client-toolkit versions | no |
 | foldhash | 0.1.5, 0.2.0 | wgpu hashbrown 0.15 vs 0.16 | no |
 | font-types | 0.10.1, 0.12.7 | cosmic-text 0.15 harfrust vs swash branches | no |
 | hashbrown | 0.15.5, 0.16.1, 0.17.2 | wgpu (0.15/0.16) plus shared indexmap 2.14 (0.17.2) | no |
 | kdl | 4.7.1, 6.5.0 | our model's `v1-fallback` recursively pulls kdl 4 | keep: Niri 25.11 needs KDL v1 |
+| kurbo | 0.10.4, 0.11.3 | resvg/usvg vs iced/wgpu curve stack | no |
 | linux-raw-sys | 0.4.15, 0.12.1 | rustix 0.38 vs 1.1 | no |
 | miette | 5.10.0, 7.6.0 | kdl 4 vs kdl 6 | only by dropping KDL v1 |
+| miniz_oxide | 0.8.9, 0.9.1 | resvg/usvg vs existing image/deflate stack | no |
 | read-fonts | 0.35.0, 0.41.0 | cosmic-text font branches | no |
 | rustc-hash | 1.1.0, 2.1.3 | cosmic-text/naga/wgpu vs iced/fluent-bundle | no |
 | rustix | 0.38.44, 1.1.6 | older winit vs newer wayland/softbuffer | no |
@@ -48,6 +51,7 @@ drift all fail. `scripts/duplicates-gate.sh --self-test` covers those cases.
 - **iced/wgpu/winit/cosmic-text:** calloop, calloop-wayland-source,
   smithay-client-toolkit, rustix, linux-raw-sys, hashbrown, foldhash,
   font-types, read-fonts, skrifa, rustc-hash, unicode-width 0.2.
+- **iced svg/resvg:** bitflags, kurbo, and miniz_oxide from the SVG icon stack.
 - **Niri KDL v1 support:** kdl 4, miette 5, and part of thiserror 1. KDL v2
   rejects bare `true`, `false`, and `null`; Niri 25.11 uses those tokens, so
   dropping `v1-fallback` breaks real configs and the full-field fixture.

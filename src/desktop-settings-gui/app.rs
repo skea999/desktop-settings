@@ -46,7 +46,9 @@ use desktop_settings_model::stasis::{
     valid_action_name, valid_profile_name,
 };
 use desktop_settings_model::veila::{self, Color, VeilaConfig, VeilaValues};
-use iced::widget::{button, checkbox, column, container, row, scrollable, space, text, tooltip};
+use iced::widget::{
+    button, checkbox, column, container, row, scrollable, space, svg, text, tooltip,
+};
 use iced::{Alignment, Element, Fill, Length, Padding, Size, Subscription, Task, Theme, window};
 use iced_headerbar::{
     Gtk4Appearance, HeaderBar, WindowButton, WindowButtonLayout, read_gtk4_appearance,
@@ -75,6 +77,39 @@ const STACK_BREAKPOINT_WIDTH: f32 = 760.0;
 const SIDEBAR_WIDTH: f32 = 244.0;
 const NAV_RAIL_WIDTH: f32 = 64.0;
 const CONTENT_MAX_WIDTH: f32 = 1040.0;
+
+const ICON_BRAND: &[u8] = include_bytes!("../../assets/icons/nav/brand.svg");
+const ICON_OVERVIEW: &[u8] = include_bytes!("../../assets/icons/nav/overview.svg");
+const ICON_ASHELL: &[u8] = include_bytes!("../../assets/icons/nav/ashell.svg");
+const ICON_NIRI: &[u8] = include_bytes!("../../assets/icons/nav/niri.svg");
+const ICON_GREETD: &[u8] = include_bytes!("../../assets/icons/nav/greetd.svg");
+const ICON_REGREET: &[u8] = include_bytes!("../../assets/icons/nav/regreet.svg");
+const ICON_VEILA: &[u8] = include_bytes!("../../assets/icons/nav/veila.svg");
+const ICON_STASIS: &[u8] = include_bytes!("../../assets/icons/nav/stasis.svg");
+const ICON_RAFFI: &[u8] = include_bytes!("../../assets/icons/nav/raffi.svg");
+const ICON_AWWW: &[u8] = include_bytes!("../../assets/icons/nav/awww.svg");
+const ICON_AWWW_SESSION: &[u8] = include_bytes!("../../assets/icons/nav/awww_session.svg");
+const ICON_THEMING: &[u8] = include_bytes!("../../assets/icons/nav/theming.svg");
+const ICON_APPS: &[u8] = include_bytes!("../../assets/icons/nav/apps.svg");
+const ICON_SETTINGS: &[u8] = include_bytes!("../../assets/icons/nav/settings.svg");
+const ICON_REFRESH: &[u8] = include_bytes!("../../assets/icons/nav/refresh.svg");
+const ICON_ABOUT: &[u8] = include_bytes!("../../assets/icons/nav/about.svg");
+const ICON_PREFERENCES: &[u8] = include_bytes!("../../assets/icons/nav/preferences.svg");
+const ICON_QUIT: &[u8] = include_bytes!("../../assets/icons/nav/quit.svg");
+
+fn themed_icon(icon: &'static [u8], selected: bool, size: f32) -> Element<'static, Message> {
+    svg(svg::Handle::from_memory(icon))
+        .width(size)
+        .height(size)
+        .style(move |palette_theme: &Theme, _| svg::Style {
+            color: Some(if selected {
+                palette_theme.palette().primary
+            } else {
+                theme::muted_text_color(palette_theme)
+            }),
+        })
+        .into()
+}
 
 macro_rules! parsed_value {
     ($error:ident, $parser:path, $value:expr, $name:expr) => {
@@ -133,7 +168,7 @@ enum NavGroup {
 
 struct NavEntry {
     label: String,
-    icon: &'static str,
+    icon: &'static [u8],
     selected: bool,
     message: Message,
     group: NavGroup,
@@ -12269,34 +12304,34 @@ impl App {
             .into()
     }
 
-    fn nav_item(&self, label: String, selected: bool, message: Message) -> Element<'_, Message> {
-        button(text(label).size(14))
-            .style(move |palette_theme, status| theme::nav_button(palette_theme, status, selected))
-            .width(Fill)
-            .padding([8, 12])
-            .on_press(message)
-            .into()
+    fn nav_item(
+        &self,
+        icon: &'static [u8],
+        label: String,
+        selected: bool,
+        message: Message,
+    ) -> Element<'_, Message> {
+        button(
+            row![themed_icon(icon, selected, 16.0), text(label).size(14)]
+                .spacing(8)
+                .align_y(Alignment::Center),
+        )
+        .style(move |palette_theme, status| theme::nav_button(palette_theme, status, selected))
+        .width(Fill)
+        .padding([8, 12])
+        .on_press(message)
+        .into()
     }
 
     fn rail_nav_item(
         &self,
         label: String,
-        icon: &'static str,
+        icon: &'static [u8],
         selected: bool,
         message: Message,
     ) -> Element<'_, Message> {
-        let icon =
-            text(icon)
-                .size(18)
-                .style(move |palette_theme: &Theme| iced::widget::text::Style {
-                    color: Some(if selected {
-                        palette_theme.palette().primary
-                    } else {
-                        palette_theme.palette().text
-                    }),
-                });
         let button = button(
-            container(icon)
+            container(themed_icon(icon, selected, 18.0))
                 .width(Fill)
                 .height(Fill)
                 .align_x(Alignment::Center)
@@ -12334,7 +12369,7 @@ impl App {
     fn nav_entries(&self) -> Vec<NavEntry> {
         let mut entries = vec![NavEntry {
             label: self.tr("nav-overview", &[]),
-            icon: "⌂",
+            icon: ICON_OVERVIEW,
             selected: self.section == Section::Overview,
             message: Message::ShowOverview,
             group: NavGroup::Primary,
@@ -12342,15 +12377,15 @@ impl App {
         for component in Component::ALL {
             if self.component_available(component) {
                 let icon = match component {
-                    Component::Ashell => "▤",
-                    Component::Niri => "◫",
-                    Component::Greetd => "◐",
-                    Component::Regreet => "◑",
-                    Component::Veila => "◈",
-                    Component::Stasis => "◉",
-                    Component::Raffi => "✦",
-                    Component::Awww => "▧",
-                    Component::AwwwSession => "◨",
+                    Component::Ashell => ICON_ASHELL,
+                    Component::Niri => ICON_NIRI,
+                    Component::Greetd => ICON_GREETD,
+                    Component::Regreet => ICON_REGREET,
+                    Component::Veila => ICON_VEILA,
+                    Component::Stasis => ICON_STASIS,
+                    Component::Raffi => ICON_RAFFI,
+                    Component::Awww => ICON_AWWW,
+                    Component::AwwwSession => ICON_AWWW_SESSION,
                 };
                 entries.push(NavEntry {
                     label: self.component_name(component),
@@ -12364,7 +12399,7 @@ impl App {
         if self.theming_available() {
             entries.push(NavEntry {
                 label: self.tr("nav-theming", &[]),
-                icon: "◒",
+                icon: ICON_THEMING,
                 selected: self.section == Section::Theming,
                 message: Message::OpenTheming,
                 group: NavGroup::System,
@@ -12373,7 +12408,7 @@ impl App {
         if self.apps_available() {
             entries.push(NavEntry {
                 label: self.tr("section-apps-title", &[]),
-                icon: "▦",
+                icon: ICON_APPS,
                 selected: self.section == Section::Apps,
                 message: Message::OpenApps,
                 group: NavGroup::System,
@@ -12381,35 +12416,35 @@ impl App {
         }
         entries.push(NavEntry {
             label: self.tr("nav-settings", &[]),
-            icon: "⚙",
+            icon: ICON_SETTINGS,
             selected: self.section == Section::Settings,
             message: Message::OpenSettings,
             group: NavGroup::System,
         });
         entries.push(NavEntry {
             label: self.tr("nav-refresh", &[]),
-            icon: "↻",
+            icon: ICON_REFRESH,
             selected: false,
             message: Message::RefreshDetection,
             group: NavGroup::System,
         });
         entries.push(NavEntry {
             label: self.tr("nav-about", &[]),
-            icon: "ⓘ",
+            icon: ICON_ABOUT,
             selected: false,
             message: Message::OpenAbout,
             group: NavGroup::Footer,
         });
         entries.push(NavEntry {
             label: self.tr("nav-preferences", &[]),
-            icon: "☰",
+            icon: ICON_PREFERENCES,
             selected: false,
             message: Message::OpenPreferences,
             group: NavGroup::Footer,
         });
         entries.push(NavEntry {
             label: self.tr("nav-quit", &[]),
-            icon: "✕",
+            icon: ICON_QUIT,
             selected: false,
             message: Message::Quit,
             group: NavGroup::Footer,
@@ -12437,7 +12472,7 @@ impl App {
         let mut has_system = false;
         let mut has_footer = false;
         for entry in self.nav_entries() {
-            let item = self.nav_item(entry.label, entry.selected, entry.message);
+            let item = self.nav_item(entry.icon, entry.label, entry.selected, entry.message);
             match entry.group {
                 NavGroup::Primary => {
                     primary = primary.push(item);
@@ -12500,11 +12535,14 @@ impl App {
 
     fn view_rail(&self) -> Element<'_, Message> {
         let brand = tooltip::Tooltip::new(
-            container(text("◈").size(20).style(|palette_theme: &Theme| {
-                iced::widget::text::Style {
-                    color: Some(palette_theme.palette().primary),
-                }
-            }))
+            container(
+                svg(svg::Handle::from_memory(ICON_BRAND))
+                    .width(22)
+                    .height(22)
+                    .style(|palette_theme: &Theme, _| svg::Style {
+                        color: Some(palette_theme.palette().primary),
+                    }),
+            )
             .width(Fill)
             .align_x(Alignment::Center),
             text(self.tr("app-title", &[])).size(12),

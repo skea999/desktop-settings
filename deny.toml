@@ -10,7 +10,7 @@ yanked = "deny"
 # Advisory checks are report-only in scripts/static-check.sh per user policy.
 # scripts/advisory-review-check.sh is blocking and fails once Review-by has
 # passed.
-# Reviewed: 2026-12-16
+# Reviewed: 2026-12-29
 # Review-by: 2027-06-15
 # Revisit when iced 0.14 / wgpu 27 or their upstream pinned deps bump:
 # - RUSTSEC-2026-0253: lru 0.16.4 through cryoglyph; release profile sets
@@ -20,7 +20,9 @@ yanked = "deny"
 # - RUSTSEC-2024-0436: paste via metal; Apple/target-only, absent from the
 #   x86_64/aarch64 musl license/bans/sources graph. static-check adds this
 #   ignore to cargo audit only.
-ignore = [ "RUSTSEC-2026-0253", "RUSTSEC-2026-0192" ]
+# - RUSTSEC-2026-0206: rustybuzz unmaintained through usvg/resvg (iced svg
+#   feature); no patched release in the pinned iced/resvg graph.
+ignore = [ "RUSTSEC-2026-0253", "RUSTSEC-2026-0192", "RUSTSEC-2026-0206" ]
 
 [licenses]
 version = 2

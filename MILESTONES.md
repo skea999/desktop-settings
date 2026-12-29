@@ -1,3 +1,11 @@
+## 2026-12-29 — v0.76.0 — themed SVG navigation icons
+
+- Added 18 embedded monochrome SVG navigation icons under `assets/icons/nav/`
+  and enabled iced's `svg` feature.
+- Full sidebar uses 16 px tinted icons; compact rail uses 18 px icons with
+  localized tooltips; active icons use the primary accent.
+- Updated ADR 0008 and release metadata.
+
 ## 2026-12-29 — v0.75.0 — responsive layout with minimum threshold
 
 - Main-window responsive modes: wide `>= 900`, compact `760–899`, narrow

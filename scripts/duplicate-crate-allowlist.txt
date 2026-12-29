@@ -4,6 +4,8 @@
 # Format: one "crate version" row per line. The gate fails on unknown crates,
 # stale rows, or version drift. Keep rows sorted; remove rows no longer present.
 # Audit and reasons: docs/coverage/dependency-duplicates.md
+bitflags 1.3.2
+bitflags 2.13.2
 calloop 0.13.0
 calloop 0.14.5
 calloop-wayland-source 0.3.0
@@ -17,10 +19,14 @@ hashbrown 0.16.1
 hashbrown 0.17.2
 kdl 4.7.1
 kdl 6.5.0
+kurbo 0.10.4
+kurbo 0.11.3
 linux-raw-sys 0.12.1
 linux-raw-sys 0.4.15
 miette 5.10.0
 miette 7.6.0
+miniz_oxide 0.8.9
+miniz_oxide 0.9.1
 read-fonts 0.35.0
 read-fonts 0.41.0
 rustc-hash 1.1.0
