@@ -7,14 +7,15 @@ use desktop_settings_core::detect::{Component, Detection};
 use desktop_settings_core::system_config::{Feature, SystemConfig};
 use desktop_settings_core::theming::ThemingStatus;
 use desktop_settings_gui::app::{
-    AshellField, ButtonField, ConfirmKind, CustomModuleField, GreetdField, NiriAnimationField,
-    NiriAnimationKind, NiriEnvField, NiriField, NiriLayerRuleField, NiriLayoutField,
-    NiriOutputField, NiriRecentBindField, NiriRuleMatchField, NiriWindowRuleField,
+    AshellField, ButtonField, ConfirmKind, CustomModuleField, GreetdField, LayoutMode,
+    NiriAnimationField, NiriAnimationKind, NiriEnvField, NiriField, NiriLayerRuleField,
+    NiriLayoutField, NiriOutputField, NiriRecentBindField, NiriRuleMatchField, NiriWindowRuleField,
     NiriWorkspaceField, PendingPhase, RaffiField, RegreetField, StasisActionField,
     StasisActionScope, StasisField, StasisListKind, ThemingData, ValidationPurpose, VeilaField,
     VeilaListKind, WebSearchField, WindowKind, WindowShortcut, child_window_settings_for_test,
-    main_window_settings_for_test, page_bounds, validation_dependencies_complete_for_test,
-    validation_dependencies_hash_for_test, window_shortcut_for_event,
+    layout_mode_for_width, main_window_settings_for_test, page_bounds,
+    validation_dependencies_complete_for_test, validation_dependencies_hash_for_test,
+    window_shortcut_for_event,
 };
 use desktop_settings_gui::{App, Args, Message, Section};
 use desktop_settings_model::ashell::AshellConfig;
@@ -11030,6 +11031,8 @@ fn window_settings_route_close_requests_and_enable_transparency() {
     assert!(!main.decorations);
     assert!(main.closeable);
     assert!(!main.minimizable);
+    assert_eq!(main.size, iced::Size::new(1080.0, 720.0));
+    assert_eq!(main.min_size, Some(iced::Size::new(640.0, 480.0)));
 
     let child = child_window_settings_for_test(&appearance, (480.0, 280.0));
     assert!(!child.exit_on_close_request);
@@ -11454,6 +11457,38 @@ fn focus_refresh_skips_unchanged_gtk4_files_and_runs_on_change() {
     assert_eq!(changed.left, vec![WindowButton::Close]);
     assert!(changed.right.is_empty());
     assert_eq!(app.appearance_apply_count_for_test(), applies + 1);
+}
+
+#[test]
+fn responsive_layout_breakpoints_and_resize_routing() {
+    assert_eq!(layout_mode_for_width(1080.0), LayoutMode::Wide);
+    assert_eq!(layout_mode_for_width(900.0), LayoutMode::Wide);
+    assert_eq!(layout_mode_for_width(899.0), LayoutMode::Compact);
+    assert_eq!(layout_mode_for_width(760.0), LayoutMode::Compact);
+    assert_eq!(layout_mode_for_width(759.0), LayoutMode::Narrow);
+    assert_eq!(layout_mode_for_width(640.0), LayoutMode::Narrow);
+
+    let mut app = app_with(Detection::default());
+    let main = app.main_window().expect("main window");
+    assert_eq!(app.layout_mode_for_test(), LayoutMode::Wide);
+    app.render_window_for_test(main);
+
+    let _ = app.update(Message::WindowResized(main, iced::Size::new(840.0, 620.0)));
+    assert_eq!(app.layout_mode_for_test(), LayoutMode::Compact);
+    app.render_window_for_test(main);
+
+    let _ = app.update(Message::WindowResized(main, iced::Size::new(700.0, 520.0)));
+    assert_eq!(app.layout_mode_for_test(), LayoutMode::Narrow);
+    app.render_window_for_test(main);
+
+    let child = iced::window::Id::unique();
+    let _ = app.update(Message::ChildOpened(child, WindowKind::About));
+    let _ = app.update(Message::WindowResized(child, iced::Size::new(300.0, 240.0)));
+    assert_eq!(
+        app.layout_mode_for_test(),
+        LayoutMode::Narrow,
+        "child window size must not change the main responsive mode"
+    );
 }
 
 #[test]

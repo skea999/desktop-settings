@@ -1,3 +1,12 @@
+## 2026-12-29 — v0.75.0 — responsive layout with minimum threshold
+
+- Main-window responsive modes: wide `>= 900`, compact `760–899`, narrow
+  `< 760`; minimum `640×480`; width tracked from window events.
+- Compact sidebar collapses to a `64 px` monochrome icon rail with localized
+  tooltips and active-primary icons; narrow forms stack vertically and Apps
+  loses fixed MIME width.
+- Added ADR 0008 documenting responsive rules, thresholds, and icon TODO.
+
 ## 2026-12-29 — v0.74.0 — shared iced-gtk-theme crate
 
 - Extracted theme ownership into `iced-gtk-theme` (`v0.1.0`) inside the

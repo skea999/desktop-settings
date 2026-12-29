@@ -291,6 +291,10 @@ them.
   semibold headings, a bottom status bar, 8 px rounded action buttons, and
   6 px rounded text inputs/pick lists with a primary focus border. Sidebar
   navigation scrolls independently while the utility footer stays fixed.
+  Responsive layout (ADR 0008): `640×480` minimum; wide `>= 900 px` full
+  sidebar; compact `760–899 px` `64 px` monochrome icon rail with localized
+  tooltips and active-primary icons; narrow `< 760 px` stacked form rows,
+  fluid MIME rows, and `12 px` padding; content card capped at `1040 px`.
   A complete `gtk.css` palette is used directly; otherwise Light when GTK4
   appearance is present and not dark, and Dark when dark or missing. COSMIC/KDE
   configs are not read for app appearance or decoration.

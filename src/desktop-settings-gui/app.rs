@@ -46,8 +46,8 @@ use desktop_settings_model::stasis::{
     valid_action_name, valid_profile_name,
 };
 use desktop_settings_model::veila::{self, Color, VeilaConfig, VeilaValues};
-use iced::widget::{button, checkbox, column, container, row, scrollable, space, text};
-use iced::{Element, Fill, Length, Padding, Size, Subscription, Task, Theme, window};
+use iced::widget::{button, checkbox, column, container, row, scrollable, space, text, tooltip};
+use iced::{Alignment, Element, Fill, Length, Padding, Size, Subscription, Task, Theme, window};
 use iced_headerbar::{
     Gtk4Appearance, HeaderBar, WindowButton, WindowButtonLayout, read_gtk4_appearance,
 };
@@ -66,6 +66,15 @@ const VALIDATION_DEPENDENCY_MAX_FILE_BYTES: usize = 128 * 1024;
 const VALIDATION_DEPENDENCY_MAX_TOTAL_BYTES: usize = 512 * 1024;
 const CHILD_MIN_WIDTH: f32 = 260.0;
 const CHILD_MIN_HEIGHT: f32 = 160.0;
+const MAIN_WINDOW_WIDTH: f32 = 1080.0;
+const MAIN_WINDOW_HEIGHT: f32 = 720.0;
+const MAIN_MIN_WIDTH: f32 = 640.0;
+const MAIN_MIN_HEIGHT: f32 = 480.0;
+const RAIL_BREAKPOINT_WIDTH: f32 = 900.0;
+const STACK_BREAKPOINT_WIDTH: f32 = 760.0;
+const SIDEBAR_WIDTH: f32 = 244.0;
+const NAV_RAIL_WIDTH: f32 = 64.0;
+const CONTENT_MAX_WIDTH: f32 = 1040.0;
 
 macro_rules! parsed_value {
     ($error:ident, $parser:path, $value:expr, $name:expr) => {
@@ -93,10 +102,47 @@ pub fn run(args: Args) -> iced::Result {
         .run()
 }
 
+/// Responsive layout mode selected from the main-window width.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LayoutMode {
+    Wide,
+    Compact,
+    Narrow,
+}
+
+/// Select the responsive layout mode for `width` logical pixels.
+#[doc(hidden)]
+#[must_use]
+pub fn layout_mode_for_width(width: f32) -> LayoutMode {
+    if width < STACK_BREAKPOINT_WIDTH {
+        LayoutMode::Narrow
+    } else if width < RAIL_BREAKPOINT_WIDTH {
+        LayoutMode::Compact
+    } else {
+        LayoutMode::Wide
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NavGroup {
+    Primary,
+    Components,
+    System,
+    Footer,
+}
+
+struct NavEntry {
+    label: String,
+    icon: &'static str,
+    selected: bool,
+    message: Message,
+    group: NavGroup,
+}
+
 fn main_window_settings(appearance: &Gtk4Appearance) -> window::Settings {
     window::Settings {
-        size: Size::new(1080.0, 720.0),
-        min_size: Some(Size::new(760.0, 520.0)),
+        size: Size::new(MAIN_WINDOW_WIDTH, MAIN_WINDOW_HEIGHT),
+        min_size: Some(Size::new(MAIN_MIN_WIDTH, MAIN_MIN_HEIGHT)),
         decorations: false,
         transparent: true,
         exit_on_close_request: false,
@@ -302,6 +348,7 @@ pub struct App {
     appearance_apply_count: u64,
     appearance_config_home: Option<PathBuf>,
     window_maximized: BTreeMap<window::Id, bool>,
+    main_window_width: f32,
     locale: Locale,
     translator: Translator,
     editors: BTreeMap<Component, EditorState>,
@@ -2844,6 +2891,7 @@ pub enum Message {
     HeaderMaximize(window::Id),
     HeaderClose(window::Id),
     WindowFocused(window::Id),
+    WindowResized(window::Id, Size),
     CheckWindowMaximized(window::Id),
     WindowMaximizedLoaded {
         window: window::Id,
@@ -3405,6 +3453,7 @@ impl App {
             appearance_apply_count: 0,
             appearance_config_home: None,
             window_maximized,
+            main_window_width: MAIN_WINDOW_WIDTH,
             locale,
             translator: translator(locale),
             editors: BTreeMap::new(),
@@ -3558,6 +3607,7 @@ impl App {
             appearance_apply_count: 0,
             appearance_config_home: None,
             window_maximized,
+            main_window_width: MAIN_WINDOW_WIDTH,
             locale,
             translator: translator(locale),
             editors: BTreeMap::new(),
@@ -3675,6 +3725,12 @@ impl App {
                 self.request_system_appearance_refresh(),
                 self.check_window_maximized(id),
             ]),
+            Message::WindowResized(id, size) => {
+                if self.main_window == Some(id) {
+                    self.main_window_width = size.width;
+                }
+                self.check_window_maximized(id)
+            }
             Message::CheckWindowMaximized(id) => self.check_window_maximized(id),
             Message::WindowMaximizedLoaded { window, maximized } => {
                 self.window_maximized.insert(window, maximized);
@@ -4573,7 +4629,7 @@ impl App {
     /// Render the active content view for tests without exposing widgets.
     #[doc(hidden)]
     pub fn render_content_for_test(&self) {
-        let _ = self.view_content();
+        let _ = self.view_content(self.layout_mode());
     }
 
     /// Current section, exposed for tests.
@@ -4676,6 +4732,19 @@ impl App {
     #[must_use]
     pub fn window_maximized_for_test(&self, id: window::Id) -> bool {
         self.window_maximized.get(&id).copied().unwrap_or(false)
+    }
+
+    /// Current responsive layout mode, exposed for tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn layout_mode_for_test(&self) -> LayoutMode {
+        self.layout_mode()
+    }
+
+    /// Override the main-window width without a compositor, for tests.
+    #[doc(hidden)]
+    pub fn set_main_window_width_for_test(&mut self, width: f32) {
+        self.main_window_width = width;
     }
 
     /// Current monotonic appearance generation, exposed for tests.
@@ -12161,15 +12230,40 @@ impl App {
             .into()
     }
 
+    fn layout_mode(&self) -> LayoutMode {
+        layout_mode_for_width(self.main_window_width)
+    }
+
+    fn responsive_field<'a>(
+        &self,
+        label: String,
+        control: impl Into<Element<'a, Message>>,
+    ) -> Element<'a, Message> {
+        let label = text(label).size(14);
+        if self.layout_mode() == LayoutMode::Narrow {
+            column![label, control.into()].spacing(4).width(Fill).into()
+        } else {
+            row![label, control.into()]
+                .spacing(8)
+                .align_y(Alignment::Center)
+                .into()
+        }
+    }
+
     fn view_main(&self) -> Element<'_, Message> {
-        let sidebar = self.view_sidebar();
-        let content = self.view_content();
+        let mode = self.layout_mode();
+        let navigation = if mode == LayoutMode::Wide {
+            self.view_sidebar()
+        } else {
+            self.view_rail()
+        };
+        let content = self.view_content(mode);
         let status = container(text(self.status_text()).size(12))
             .padding([7, 16])
             .width(Fill)
             .style(theme::status_bar);
 
-        container(column![row![sidebar, content].height(Fill), status])
+        container(column![row![navigation, content].height(Fill), status])
             .width(Fill)
             .height(Fill)
             .into()
@@ -12181,6 +12275,43 @@ impl App {
             .width(Fill)
             .padding([8, 12])
             .on_press(message)
+            .into()
+    }
+
+    fn rail_nav_item(
+        &self,
+        label: String,
+        icon: &'static str,
+        selected: bool,
+        message: Message,
+    ) -> Element<'_, Message> {
+        let icon =
+            text(icon)
+                .size(18)
+                .style(move |palette_theme: &Theme| iced::widget::text::Style {
+                    color: Some(if selected {
+                        palette_theme.palette().primary
+                    } else {
+                        palette_theme.palette().text
+                    }),
+                });
+        let button = button(
+            container(icon)
+                .width(Fill)
+                .height(Fill)
+                .align_x(Alignment::Center)
+                .align_y(Alignment::Center),
+        )
+        .style(move |palette_theme, status| theme::nav_button(palette_theme, status, selected))
+        .width(Length::Fixed(44.0))
+        .height(Length::Fixed(40.0))
+        .padding(0)
+        .on_press(message);
+        tooltip::Tooltip::new(button, text(label).size(12), tooltip::Position::Right)
+            .gap(4)
+            .padding(4)
+            .delay(Duration::from_millis(300))
+            .style(container::rounded_box)
             .into()
     }
 
@@ -12200,6 +12331,92 @@ impl App {
         .into()
     }
 
+    fn nav_entries(&self) -> Vec<NavEntry> {
+        let mut entries = vec![NavEntry {
+            label: self.tr("nav-overview", &[]),
+            icon: "⌂",
+            selected: self.section == Section::Overview,
+            message: Message::ShowOverview,
+            group: NavGroup::Primary,
+        }];
+        for component in Component::ALL {
+            if self.component_available(component) {
+                let icon = match component {
+                    Component::Ashell => "▤",
+                    Component::Niri => "◫",
+                    Component::Greetd => "◐",
+                    Component::Regreet => "◑",
+                    Component::Veila => "◈",
+                    Component::Stasis => "◉",
+                    Component::Raffi => "✦",
+                    Component::Awww => "▧",
+                    Component::AwwwSession => "◨",
+                };
+                entries.push(NavEntry {
+                    label: self.component_name(component),
+                    icon,
+                    selected: self.section.component() == Some(component),
+                    message: Message::SelectComponent(component),
+                    group: NavGroup::Components,
+                });
+            }
+        }
+        if self.theming_available() {
+            entries.push(NavEntry {
+                label: self.tr("nav-theming", &[]),
+                icon: "◒",
+                selected: self.section == Section::Theming,
+                message: Message::OpenTheming,
+                group: NavGroup::System,
+            });
+        }
+        if self.apps_available() {
+            entries.push(NavEntry {
+                label: self.tr("section-apps-title", &[]),
+                icon: "▦",
+                selected: self.section == Section::Apps,
+                message: Message::OpenApps,
+                group: NavGroup::System,
+            });
+        }
+        entries.push(NavEntry {
+            label: self.tr("nav-settings", &[]),
+            icon: "⚙",
+            selected: self.section == Section::Settings,
+            message: Message::OpenSettings,
+            group: NavGroup::System,
+        });
+        entries.push(NavEntry {
+            label: self.tr("nav-refresh", &[]),
+            icon: "↻",
+            selected: false,
+            message: Message::RefreshDetection,
+            group: NavGroup::System,
+        });
+        entries.push(NavEntry {
+            label: self.tr("nav-about", &[]),
+            icon: "ⓘ",
+            selected: false,
+            message: Message::OpenAbout,
+            group: NavGroup::Footer,
+        });
+        entries.push(NavEntry {
+            label: self.tr("nav-preferences", &[]),
+            icon: "☰",
+            selected: false,
+            message: Message::OpenPreferences,
+            group: NavGroup::Footer,
+        });
+        entries.push(NavEntry {
+            label: self.tr("nav-quit", &[]),
+            icon: "✕",
+            selected: false,
+            message: Message::Quit,
+            group: NavGroup::Footer,
+        });
+        entries
+    }
+
     fn view_sidebar(&self) -> Element<'_, Message> {
         let header = column![
             text(self.tr("app-title", &[]))
@@ -12211,60 +12428,134 @@ impl App {
         ]
         .spacing(2);
 
-        let mut nav = column![self.nav_item(
-            self.tr("nav-overview", &[]),
-            self.section == Section::Overview,
-            Message::ShowOverview,
-        )]
-        .spacing(10);
-
+        let mut primary = column![].spacing(4);
         let mut components = column![].spacing(4);
+        let mut system = column![].spacing(4);
+        let mut footer = column![].spacing(4);
+        let mut has_primary = false;
         let mut has_components = false;
-        for component in Component::ALL {
-            if self.component_available(component) {
-                has_components = true;
-                components = components.push(self.nav_item(
-                    self.component_name(component),
-                    self.section.component() == Some(component),
-                    Message::SelectComponent(component),
-                ));
+        let mut has_system = false;
+        let mut has_footer = false;
+        for entry in self.nav_entries() {
+            let item = self.nav_item(entry.label, entry.selected, entry.message);
+            match entry.group {
+                NavGroup::Primary => {
+                    primary = primary.push(item);
+                    has_primary = true;
+                }
+                NavGroup::Components => {
+                    components = components.push(item);
+                    has_components = true;
+                }
+                NavGroup::System => {
+                    system = system.push(item);
+                    has_system = true;
+                }
+                NavGroup::Footer => {
+                    footer = footer.push(item);
+                    has_footer = true;
+                }
             }
+        }
+
+        let mut nav = column![].spacing(10);
+        if has_primary {
+            nav = nav.push(primary);
         }
         if has_components {
             nav = nav.push(self.sidebar_group_label("nav-components"));
             nav = nav.push(components);
         }
+        if has_system {
+            nav = nav.push(self.sidebar_group_label("nav-system"));
+            nav = nav.push(system);
+        }
 
-        let mut system = column![].spacing(4);
-        if self.theming_available() {
-            system = system.push(self.nav_item(
-                self.tr("nav-theming", &[]),
-                self.section == Section::Theming,
-                Message::OpenTheming,
+        let mut items = column![
+            header,
+            container(space())
+                .height(1)
+                .width(Fill)
+                .style(theme::divider),
+            scrollable(nav).height(Fill).width(Fill),
+        ]
+        .spacing(10);
+        if has_footer {
+            items = items.push(
+                container(space())
+                    .height(1)
+                    .width(Fill)
+                    .style(theme::divider),
+            );
+            items = items.push(footer);
+        }
+
+        container(items)
+            .width(Length::Fixed(SIDEBAR_WIDTH))
+            .height(Fill)
+            .padding([14, 10])
+            .style(theme::sidebar_panel)
+            .into()
+    }
+
+    fn view_rail(&self) -> Element<'_, Message> {
+        let brand = tooltip::Tooltip::new(
+            container(text("◈").size(20).style(|palette_theme: &Theme| {
+                iced::widget::text::Style {
+                    color: Some(palette_theme.palette().primary),
+                }
+            }))
+            .width(Fill)
+            .align_x(Alignment::Center),
+            text(self.tr("app-title", &[])).size(12),
+            tooltip::Position::Right,
+        )
+        .gap(4)
+        .padding(4)
+        .delay(Duration::from_millis(300))
+        .style(container::rounded_box);
+
+        let mut groups: [Vec<Element<'_, Message>>; 4] = std::array::from_fn(|_| Vec::new());
+        for entry in self.nav_entries() {
+            let index = match entry.group {
+                NavGroup::Primary => 0,
+                NavGroup::Components => 1,
+                NavGroup::System => 2,
+                NavGroup::Footer => 3,
+            };
+            groups[index].push(self.rail_nav_item(
+                entry.label,
+                entry.icon,
+                entry.selected,
+                entry.message,
             ));
         }
-        if self.apps_available() {
-            system = system.push(self.nav_item(
-                self.tr("section-apps-title", &[]),
-                self.section == Section::Apps,
-                Message::OpenApps,
-            ));
+        let mut groups = groups.into_iter();
+        let primary = groups.next().unwrap_or_default();
+        let components = groups.next().unwrap_or_default();
+        let system = groups.next().unwrap_or_default();
+        let footer_items = groups.next().unwrap_or_default();
+        let mut nav_items = Vec::new();
+        for group in [primary, components, system] {
+            if group.is_empty() {
+                continue;
+            }
+            if !nav_items.is_empty() {
+                nav_items.push(
+                    container(space())
+                        .height(1)
+                        .width(Fill)
+                        .style(theme::divider)
+                        .into(),
+                );
+            }
+            nav_items.extend(group);
         }
-        system = system.push(self.nav_item(
-            self.tr("nav-settings", &[]),
-            self.section == Section::Settings,
-            Message::OpenSettings,
-        ));
-        system = system.push(self.nav_item(
-            self.tr("nav-refresh", &[]),
-            false,
-            Message::RefreshDetection,
-        ));
-        nav = nav.push(self.sidebar_group_label("nav-system"));
-        nav = nav.push(system);
+        let nav = iced::widget::Column::with_children(nav_items).spacing(6);
+        let footer_column = iced::widget::Column::with_children(footer_items).spacing(6);
 
         let items = column![
-            header,
+            brand,
             container(space())
                 .height(1)
                 .width(Fill)
@@ -12274,28 +12565,19 @@ impl App {
                 .height(1)
                 .width(Fill)
                 .style(theme::divider),
-            column![
-                self.nav_item(self.tr("nav-about", &[]), false, Message::OpenAbout,),
-                self.nav_item(
-                    self.tr("nav-preferences", &[]),
-                    false,
-                    Message::OpenPreferences,
-                ),
-                self.nav_item(self.tr("nav-quit", &[]), false, Message::Quit),
-            ]
-            .spacing(4),
+            footer_column,
         ]
-        .spacing(10);
+        .spacing(8);
 
         container(items)
-            .width(Length::Fixed(244.0))
+            .width(Length::Fixed(NAV_RAIL_WIDTH))
             .height(Fill)
-            .padding([14, 10])
+            .padding([10, 8])
             .style(theme::sidebar_panel)
             .into()
     }
 
-    fn view_content(&self) -> Element<'_, Message> {
+    fn view_content(&self, mode: LayoutMode) -> Element<'_, Message> {
         let body: Element<'_, Message> = match self.section {
             Section::Overview => self.view_overview(),
             Section::Ashell => self.view_ashell(),
@@ -12311,12 +12593,19 @@ impl App {
             Section::Theming => self.view_theming(),
             Section::Settings => self.view_settings(),
         };
+        let padding = match mode {
+            LayoutMode::Wide => 24.0,
+            LayoutMode::Compact => 16.0,
+            LayoutMode::Narrow => 12.0,
+        };
         let page = container(body)
-            .padding(24)
+            .padding(padding)
             .width(Fill)
+            .max_width(CONTENT_MAX_WIDTH)
             .style(theme::content_card);
+        let centered = container(page).width(Fill).align_x(Alignment::Center);
 
-        scrollable(container(page).padding(24).width(Fill))
+        scrollable(container(centered).padding(padding).width(Fill))
             .height(Fill)
             .width(Fill)
             .into()
@@ -13645,24 +13934,20 @@ impl App {
         if let Some(options) = field.options() {
             let options: Vec<String> = options.iter().map(|option| (*option).to_owned()).collect();
             let selected = (!value.is_empty()).then_some(value);
-            return row![
-                text(self.tr(label, &[])),
+            return self.responsive_field(
+                self.tr(label, &[]),
                 styled_pick_list(options, selected, move |value| {
                     Message::NiriOutputText(index, field, value)
                 })
                 .width(Fill),
-            ]
-            .spacing(8)
-            .into();
+            );
         }
-        row![
-            text(self.tr(label, &[])),
+        self.responsive_field(
+            self.tr(label, &[]),
             styled_input(field.placeholder(), &value)
                 .on_input(move |value| Message::NiriOutputText(index, field, value))
                 .width(Fill),
-        ]
-        .spacing(8)
-        .into()
+        )
     }
 
     fn niri_layout_part_controls<'a>(
@@ -13695,14 +13980,12 @@ impl App {
                             .unwrap_or_default()
                     });
                 items.push(
-                    row![
-                        text(self.tr(field.label(), &[])),
+                    self.responsive_field(
+                        self.tr(field.label(), &[]),
                         styled_input(field.placeholder(), &value)
                             .on_input(move |value| text_message(field, value))
                             .width(Fill),
-                    ]
-                    .spacing(8)
-                    .into(),
+                    ),
                 );
             }
         }
@@ -13791,14 +14074,12 @@ impl App {
         field: NiriEnvField,
     ) -> Element<'_, Message> {
         let value: String = value.into();
-        row![
-            text(self.tr(label, &[])),
+        self.responsive_field(
+            self.tr(label, &[]),
             styled_input(field.placeholder(), &value)
                 .on_input(move |value| Message::NiriEnvText(index, field, value))
                 .width(Fill),
-        ]
-        .spacing(8)
-        .into()
+        )
     }
 
     fn add_niri_bind(&mut self) {
@@ -14058,25 +14339,27 @@ impl App {
                         .join("; ")
                 });
             items = items.push(
-                row![
-                    text(self.tr("niri-bind-key", &[])),
-                    styled_input("", &bind.key)
-                        .on_input(move |value| Message::NiriBindKey(index, value))
-                        .width(Fill),
-                    button(text(self.tr("delete", &[])))
-                        .style(theme::danger_button)
-                        .on_press(Message::NiriBindDelete(index)),
-                ]
-                .spacing(8),
+                self.responsive_field(
+                    self.tr("niri-bind-key", &[]),
+                    row![
+                        styled_input("", &bind.key)
+                            .on_input(move |value| Message::NiriBindKey(index, value))
+                            .width(Fill),
+                        button(text(self.tr("delete", &[])))
+                            .style(theme::danger_button)
+                            .on_press(Message::NiriBindDelete(index)),
+                    ]
+                    .spacing(8)
+                    .width(Fill),
+                ),
             );
             items = items.push(
-                row![
-                    text(self.tr("niri-bind-actions", &[])),
+                self.responsive_field(
+                    self.tr("niri-bind-actions", &[]),
                     styled_input("", &actions)
                         .on_input(move |value| Message::NiriBindActions(index, value))
                         .width(Fill),
-                ]
-                .spacing(8),
+                ),
             );
         }
         items = items.push(
@@ -14155,16 +14438,19 @@ impl App {
                 .and_then(|form| form.raw_spawn.get(&index).cloned())
                 .unwrap_or_else(|| entry.command.join(" "));
             items = items.push(
-                row![
-                    text(self.tr("niri-spawn-command", &[])),
-                    styled_input("", &value)
-                        .on_input(move |value| Message::NiriSpawnText(index, value))
-                        .width(Fill),
-                    button(text(self.tr("delete", &[])))
-                        .style(theme::danger_button)
-                        .on_press(Message::NiriSpawnDelete(index)),
-                ]
-                .spacing(8),
+                self.responsive_field(
+                    self.tr("niri-spawn-command", &[]),
+                    row![
+                        styled_input("", &value)
+                            .on_input(move |value| Message::NiriSpawnText(index, value))
+                            .width(Fill),
+                        button(text(self.tr("delete", &[])))
+                            .style(theme::danger_button)
+                            .on_press(Message::NiriSpawnDelete(index)),
+                    ]
+                    .spacing(8)
+                    .width(Fill),
+                ),
             );
         }
         items = items.push(
@@ -14185,17 +14471,14 @@ impl App {
                     .font(theme::HEADING_FONT),
             );
             items = items.push(
-                row![
-                    text(self.tr("niri-recent-bind-key", &[])),
-                    styled_input(NiriRecentBindField::Key.placeholder(), &bind.key,)
-                        .on_input(move |value| Message::NiriRecentBindText(
-                            index,
-                            NiriRecentBindField::Key,
-                            value,
-                        ))
+                self.responsive_field(
+                    self.tr("niri-recent-bind-key", &[]),
+                    styled_input(NiriRecentBindField::Key.placeholder(), &bind.key)
+                        .on_input(move |value| {
+                            Message::NiriRecentBindText(index, NiriRecentBindField::Key, value)
+                        })
                         .width(Fill),
-                ]
-                .spacing(8),
+                ),
             );
             for (label, field, selected) in [
                 (
@@ -14239,14 +14522,13 @@ impl App {
                     .collect();
                 let selected = Some(selected);
                 items = items.push(
-                    row![
-                        text(self.tr(label, &[])),
+                    self.responsive_field(
+                        self.tr(label, &[]),
                         styled_pick_list(options, selected, move |value| {
                             Message::NiriRecentBindText(index, field, value)
                         })
                         .width(Fill),
-                    ]
-                    .spacing(8),
+                    ),
                 );
             }
             items = items.push(
@@ -14255,8 +14537,8 @@ impl App {
                     .on_toggle(move |value| Message::NiriRecentBindBool(index, value)),
             );
             items = items.push(
-                row![
-                    text(self.tr("niri-recent-bind-title", &[])),
+                self.responsive_field(
+                    self.tr("niri-recent-bind-title", &[]),
                     styled_input(
                         NiriRecentBindField::Title.placeholder(),
                         bind.hotkey_overlay_title
@@ -14264,14 +14546,11 @@ impl App {
                             .and_then(|title| title.as_deref())
                             .unwrap_or_default(),
                     )
-                    .on_input(move |value| Message::NiriRecentBindText(
-                        index,
-                        NiriRecentBindField::Title,
-                        value,
-                    ))
+                    .on_input(move |value| {
+                        Message::NiriRecentBindText(index, NiriRecentBindField::Title, value)
+                    })
                     .width(Fill),
-                ]
-                .spacing(8),
+                ),
             );
             items = items.push(
                 row![
@@ -14762,13 +15041,12 @@ impl App {
             ];
             for (label, value, field) in fields {
                 items = items.push(
-                    row![
-                        text(label),
+                    self.responsive_field(
+                        label.to_owned(),
                         styled_input(field.placeholder(), value)
                             .on_input(move |value| Message::RaffiWebText(index, field, value))
                             .width(Fill),
-                    ]
-                    .spacing(8),
+                    ),
                 );
             }
             items = items.push(
@@ -14813,14 +15091,12 @@ impl App {
         value: impl AsRef<str>,
         field: RaffiField,
     ) -> Element<'_, Message> {
-        row![
-            text(self.tr(label, &[])),
+        self.responsive_field(
+            self.tr(label, &[]),
             styled_input(field.placeholder(), value.as_ref())
                 .on_input(move |value| Message::RaffiText(field, value))
                 .width(Fill),
-        ]
-        .spacing(8)
-        .into()
+        )
     }
 
     fn raffi_choice_field(
@@ -14831,15 +15107,13 @@ impl App {
         field: RaffiField,
     ) -> Element<'_, Message> {
         let options: Vec<String> = options.iter().map(|option| (*option).to_owned()).collect();
-        row![
-            text(self.tr(label, &[])),
-            styled_pick_list(options, value, move |value| Message::RaffiChoice(
-                field, value
-            ))
+        self.responsive_field(
+            self.tr(label, &[]),
+            styled_pick_list(options, value, move |value| {
+                Message::RaffiChoice(field, value)
+            })
             .width(Fill),
-        ]
-        .spacing(8)
-        .into()
+        )
     }
 
     fn view_apps(&self) -> Element<'_, Message> {
@@ -14885,16 +15159,16 @@ impl App {
                 .width(Fill)
                 .into()
             };
-            items = items.push(
-                row![
-                    text(self.tr(&format!("apps-{role}"), &[])),
-                    control,
-                    button(text(self.tr("apps-reset", &[])))
-                        .style(theme::danger_button)
-                        .on_press_maybe((!busy).then_some(Message::AppsResetRole(index))),
-                ]
-                .spacing(8),
-            );
+            let control_row = row![
+                control,
+                button(text(self.tr("apps-reset", &[])))
+                    .style(theme::danger_button)
+                    .on_press_maybe((!busy).then_some(Message::AppsResetRole(index))),
+            ]
+            .spacing(8)
+            .width(Fill);
+            items = items
+                .push(self.responsive_field(self.tr(&format!("apps-{role}"), &[]), control_row));
         }
         items = items.push(
             text(self.tr("apps-advanced", &[]))
@@ -14922,16 +15196,29 @@ impl App {
                 .width(Fill)
                 .into()
             };
-            items = items.push(
-                row![
-                    text(row.mime.as_str()).width(Length::Fixed(260.0)),
-                    control,
-                    button(text(self.tr("apps-unset", &[])))
-                        .style(theme::danger_button)
-                        .on_press_maybe((!busy).then_some(Message::AppsResetType(mime_for_reset))),
-                ]
-                .spacing(8),
-            );
+            let control_row = row![
+                control,
+                button(text(self.tr("apps-unset", &[])))
+                    .style(theme::danger_button)
+                    .on_press_maybe((!busy).then_some(Message::AppsResetType(mime_for_reset))),
+            ]
+            .spacing(8)
+            .width(Fill);
+            if self.layout_mode() == LayoutMode::Narrow {
+                items = items.push(
+                    column![text(row.mime.as_str()), control_row]
+                        .spacing(4)
+                        .width(Fill),
+                );
+            } else {
+                items = items.push(
+                    row![
+                        text(row.mime.as_str()).width(Length::Fixed(260.0)),
+                        control_row,
+                    ]
+                    .spacing(8),
+                );
+            }
         }
         if cache.filtered.is_empty() {
             items = items.push(text(self.tr("apps-no-matches", &[])));
@@ -14982,16 +15269,19 @@ impl App {
             items = items.push(text(self.tr("awww-current", &[("path", current.as_str())])));
         }
         items = items.push(
-            row![
-                text(self.tr("awww-image", &[])),
-                styled_input("/path/to/wallpaper.jpg", &self.awww_path)
-                    .on_input(Message::AwwwPath)
-                    .width(Fill),
-                button(text(self.tr("awww-browse", &[])))
-                    .style(theme::sidebar_button)
-                    .on_press(Message::AwwwBrowse),
-            ]
-            .spacing(8),
+            self.responsive_field(
+                self.tr("awww-image", &[]),
+                row![
+                    styled_input("/path/to/wallpaper.jpg", &self.awww_path)
+                        .on_input(Message::AwwwPath)
+                        .width(Fill),
+                    button(text(self.tr("awww-browse", &[])))
+                        .style(theme::sidebar_button)
+                        .on_press(Message::AwwwBrowse),
+                ]
+                .spacing(8)
+                .width(Fill),
+            ),
         );
         let pending = self.is_pending_operation(Component::Niri)
             || self.is_pending_operation(Component::Awww);
@@ -15018,14 +15308,18 @@ impl App {
     fn view_awww_session(&self) -> Element<'_, Message> {
         let pending =
             self.is_pending_operation(Component::AwwwSession) || self.has_pending_awww_session();
-        let mut items = column![
-            text(self.component_name(Component::AwwwSession))
-                .size(30)
-                .font(theme::HEADING_FONT),
-            text(self.tr("awww-session-subtitle", &[])),
-            text(self.tr("awww-session-image", &[]))
-                .size(18)
-                .font(theme::HEADING_FONT),
+        let image_control: Element<'_, Message> = if self.layout_mode() == LayoutMode::Narrow {
+            column![
+                styled_input("/path/to/wallpaper.jpg", &self.awww_session_path)
+                    .on_input(Message::AwwwSessionPath)
+                    .width(Fill),
+                button(text(self.tr("awww-session-browse", &[])))
+                    .style(theme::sidebar_button)
+                    .on_press(Message::AwwwSessionBrowse),
+            ]
+            .spacing(6)
+            .into()
+        } else {
             row![
                 styled_input("/path/to/wallpaper.jpg", &self.awww_session_path)
                     .on_input(Message::AwwwSessionPath)
@@ -15034,7 +15328,18 @@ impl App {
                     .style(theme::sidebar_button)
                     .on_press(Message::AwwwSessionBrowse),
             ]
-            .spacing(8),
+            .spacing(8)
+            .into()
+        };
+        let mut items = column![
+            text(self.component_name(Component::AwwwSession))
+                .size(30)
+                .font(theme::HEADING_FONT),
+            text(self.tr("awww-session-subtitle", &[])),
+            text(self.tr("awww-session-image", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+            image_control,
             button(text(self.tr("awww-session-apply", &[])))
                 .style(theme::primary_button)
                 .on_press_maybe((!pending).then_some(Message::AwwwSessionApply)),
@@ -15192,28 +15497,30 @@ impl App {
                 .font(theme::HEADING_FONT),
             );
             items = items.push(
-                row![
-                    text(self.tr("stasis-profile-name", &[])),
-                    styled_input("e.g. gaming", &form.profile_name)
-                        .on_input(Message::StasisProfileName)
-                        .on_submit(Message::StasisProfileRename)
-                        .width(Fill),
-                    button(text(self.tr("stasis-profile-rename", &[])))
-                        .style(theme::primary_button)
-                        .on_press(Message::StasisProfileRename),
-                ]
-                .spacing(8),
+                self.responsive_field(
+                    self.tr("stasis-profile-name", &[]),
+                    row![
+                        styled_input("e.g. gaming", &form.profile_name)
+                            .on_input(Message::StasisProfileName)
+                            .on_submit(Message::StasisProfileRename)
+                            .width(Fill),
+                        button(text(self.tr("stasis-profile-rename", &[])))
+                            .style(theme::primary_button)
+                            .on_press(Message::StasisProfileRename),
+                    ]
+                    .spacing(8)
+                    .width(Fill),
+                ),
             );
             let mode_options = vec!["overlay".to_owned(), "fresh".to_owned()];
             items = items.push(
-                row![
-                    text(self.tr("stasis-profile-mode", &[])),
+                self.responsive_field(
+                    self.tr("stasis-profile-mode", &[]),
                     styled_pick_list(mode_options, profile.mode.clone(), move |value| {
                         Message::StasisProfileMode(value)
                     })
                     .width(Fill),
-                ]
-                .spacing(8),
+                ),
             );
             for item in self.stasis_defaults_fields(StasisTarget::Profile, &profile.values) {
                 items = items.push(item);
@@ -15395,14 +15702,12 @@ impl App {
         field: StasisField,
     ) -> Element<'_, Message> {
         let value: String = value.into();
-        row![
-            text(self.tr(label, &[])),
+        self.responsive_field(
+            self.tr(label, &[]),
             styled_input(field.placeholder(), &value)
                 .on_input(move |value| target.text(field, value))
                 .width(Fill),
-        ]
-        .spacing(8)
-        .into()
+        )
     }
 
     fn view_stasis_list(
@@ -15420,17 +15725,18 @@ impl App {
         .spacing(6);
         for (index, pattern) in items.iter().enumerate() {
             let value = pattern.render_text();
-            section = section.push(
-                row![
-                    styled_input("literal or r\"regex\"", &value)
-                        .on_input(move |value| target.list_text(kind, index, value))
-                        .width(Fill),
-                    button(text(self.tr("delete", &[])))
-                        .style(theme::danger_button)
-                        .on_press(target.list_delete(kind, index)),
-                ]
-                .spacing(8),
-            );
+            let input = styled_input("literal or r\"regex\"", &value)
+                .on_input(move |value| target.list_text(kind, index, value))
+                .width(Fill);
+            let delete = button(text(self.tr("delete", &[])))
+                .style(theme::danger_button)
+                .on_press(target.list_delete(kind, index));
+            let row: Element<'_, Message> = if self.layout_mode() == LayoutMode::Narrow {
+                column![input, delete].spacing(6).into()
+            } else {
+                row![input, delete].spacing(8).into()
+            };
+            section = section.push(row);
         }
         section = section.push(
             button(text(self.tr("stasis-list-add", &[])))
@@ -15454,18 +15760,21 @@ impl App {
         .spacing(6);
         for (index, action) in actions.iter().enumerate() {
             let mut card = column![
-                row![
-                    text(self.tr("stasis-action-name", &[])),
-                    styled_input("startup, dpms, custom_name", &action.name)
-                        .on_input(move |value| {
-                            target.action_text(scope, index, StasisActionField::Name, value)
-                        })
-                        .width(Fill),
-                    button(text(self.tr("delete", &[])))
-                        .style(theme::danger_button)
-                        .on_press(target.action_delete(scope, index)),
-                ]
-                .spacing(8)
+                self.responsive_field(
+                    self.tr("stasis-action-name", &[]),
+                    row![
+                        styled_input("startup, dpms, custom_name", &action.name)
+                            .on_input(move |value| {
+                                target.action_text(scope, index, StasisActionField::Name, value)
+                            })
+                            .width(Fill),
+                        button(text(self.tr("delete", &[])))
+                            .style(theme::danger_button)
+                            .on_press(target.action_delete(scope, index)),
+                    ]
+                    .spacing(8)
+                    .width(Fill),
+                )
             ]
             .spacing(4);
             for field in [
@@ -15478,15 +15787,12 @@ impl App {
             ] {
                 let value = field.value(action);
                 card = card.push(
-                    row![
-                        text(self.tr(field.label_key(), &[])),
+                    self.responsive_field(
+                        self.tr(field.label_key(), &[]),
                         styled_input(field.placeholder(), &value)
-                            .on_input(move |value| {
-                                target.action_text(scope, index, field, value)
-                            })
+                            .on_input(move |value| target.action_text(scope, index, field, value))
                             .width(Fill),
-                    ]
-                    .spacing(8),
+                    ),
                 );
             }
             section = section.push(container(card).padding(8));
@@ -17715,14 +18021,12 @@ impl App {
         value: impl AsRef<str>,
         field: VeilaField,
     ) -> Element<'_, Message> {
-        row![
-            text(self.tr(label, &[])),
+        self.responsive_field(
+            self.tr(label, &[]),
             styled_input(field.placeholder(), value.as_ref())
                 .on_input(move |value| Message::VeilaText(field, value))
                 .width(Fill),
-        ]
-        .spacing(8)
-        .into()
+        )
     }
 
     fn veila_choice_field(
@@ -17733,15 +18037,13 @@ impl App {
         field: VeilaField,
     ) -> Element<'_, Message> {
         let options: Vec<String> = options.iter().map(|option| (*option).to_owned()).collect();
-        row![
-            text(self.tr(label, &[])),
-            styled_pick_list(options, value, move |value| Message::VeilaChoice(
-                field, value
-            ))
+        self.responsive_field(
+            self.tr(label, &[]),
+            styled_pick_list(options, value, move |value| {
+                Message::VeilaChoice(field, value)
+            })
             .width(Fill),
-        ]
-        .spacing(8)
-        .into()
+        )
     }
 
     fn veila_path_input(
@@ -17754,14 +18056,12 @@ impl App {
     ) -> Element<'_, Message> {
         let value = json_text(json, path);
         let field = make(path);
-        row![
-            text(self.tr(label, &[])),
+        self.responsive_field(
+            self.tr(label, &[]),
             styled_input(placeholder, &value)
                 .on_input(move |value| Message::VeilaText(field, value))
                 .width(Fill),
-        ]
-        .spacing(8)
-        .into()
+        )
     }
 
     fn veila_path_choice(
@@ -17773,16 +18073,13 @@ impl App {
     ) -> Element<'_, Message> {
         let options: Vec<String> = options.iter().map(|option| (*option).to_owned()).collect();
         let value = json_choice(json, path);
-        row![
-            text(self.tr(label, &[])),
-            styled_pick_list(options, value, move |value| Message::VeilaChoice(
-                VeilaField::PathChoice(path),
-                value,
-            ))
+        self.responsive_field(
+            self.tr(label, &[]),
+            styled_pick_list(options, value, move |value| {
+                Message::VeilaChoice(VeilaField::PathChoice(path), value)
+            })
             .width(Fill),
-        ]
-        .spacing(8)
-        .into()
+        )
     }
 
     fn veila_path_bool(
@@ -17811,14 +18108,12 @@ impl App {
     ) -> Element<'_, Message> {
         let value = json_row_text(json, base, index, field_name);
         let field = make(base, index, field_name);
-        row![
-            text(self.tr(label, &[])),
+        self.responsive_field(
+            self.tr(label, &[]),
             styled_input(placeholder, &value)
                 .on_input(move |value| Message::VeilaText(field, value))
                 .width(Fill),
-        ]
-        .spacing(8)
-        .into()
+        )
     }
 
     fn veila_row_choice(
@@ -17833,15 +18128,13 @@ impl App {
         let options: Vec<String> = options.iter().map(|option| (*option).to_owned()).collect();
         let value = json_row_choice(json, base, index, field_name);
         let field = VeilaField::RowChoice(base, index, field_name);
-        row![
-            text(self.tr(label, &[])),
-            styled_pick_list(options, value, move |value| Message::VeilaChoice(
-                field, value
-            ))
+        self.responsive_field(
+            self.tr(label, &[]),
+            styled_pick_list(options, value, move |value| {
+                Message::VeilaChoice(field, value)
+            })
             .width(Fill),
-        ]
-        .spacing(8)
-        .into()
+        )
     }
 
     fn veila_row_bool(
@@ -18134,14 +18427,12 @@ impl App {
                     .map(|(_, value)| value.clone())
             })
             .unwrap_or_else(|| value.into());
-        row![
-            text(self.tr(label, &[])),
+        self.responsive_field(
+            self.tr(label, &[]),
             styled_input(field.placeholder(), &value)
                 .on_input(move |value| Message::RegreetText(field, value))
                 .width(Fill),
-        ]
-        .spacing(8)
-        .into()
+        )
     }
 
     fn regreet_choice_field(
@@ -18152,31 +18443,30 @@ impl App {
         field: RegreetField,
     ) -> Element<'_, Message> {
         let options: Vec<String> = options.iter().map(|option| (*option).to_owned()).collect();
-        row![
-            text(self.tr(label, &[])),
-            styled_pick_list(options, value, move |value| Message::RegreetChoice(
-                field, value
-            ))
+        self.responsive_field(
+            self.tr(label, &[]),
+            styled_pick_list(options, value, move |value| {
+                Message::RegreetChoice(field, value)
+            })
             .width(Fill),
-        ]
-        .spacing(8)
-        .into()
+        )
     }
 
     fn regreet_env_row(&self, index: usize, key: &str, value: &str) -> Element<'_, Message> {
-        row![
-            styled_input("NAME", key)
-                .on_input(move |value| Message::RegreetEnvKey(index, value))
-                .width(Length::Fixed(240.0)),
-            styled_input("value", value)
-                .on_input(move |value| Message::RegreetEnvValue(index, value))
-                .width(Fill),
-            button(text(self.tr("delete", &[])))
-                .style(theme::danger_button)
-                .on_press(Message::RegreetEnvDelete(index)),
-        ]
-        .spacing(8)
-        .into()
+        let key_input = styled_input("NAME", key)
+            .on_input(move |value| Message::RegreetEnvKey(index, value))
+            .width(Fill);
+        let value_input = styled_input("value", value)
+            .on_input(move |value| Message::RegreetEnvValue(index, value))
+            .width(Fill);
+        let delete = button(text(self.tr("delete", &[])))
+            .style(theme::danger_button)
+            .on_press(Message::RegreetEnvDelete(index));
+        if self.layout_mode() == LayoutMode::Narrow {
+            column![key_input, value_input, delete].spacing(6).into()
+        } else {
+            row![key_input, value_input, delete].spacing(8).into()
+        }
     }
 
     fn view_greetd(&self) -> Element<'_, Message> {
@@ -18351,14 +18641,12 @@ impl App {
                     .map(|(_, value)| value.clone())
             })
             .unwrap_or_else(|| value.into());
-        row![
-            text(self.tr(label, &[])),
+        self.responsive_field(
+            self.tr(label, &[]),
             styled_input(field.placeholder(), &value)
                 .on_input(move |value| Message::GreetdText(field, value))
                 .width(Fill),
-        ]
-        .spacing(8)
-        .into()
+        )
     }
 
     fn niri_rule_exclude_row<'a>(
@@ -18371,21 +18659,22 @@ impl App {
         let mut items = column![].spacing(4);
         if layer {
             items = items.push(
-                row![
-                    text(self.tr("niri-layer-namespace", &[])),
+                self.responsive_field(
+                    self.tr("niri-layer-namespace", &[]),
                     styled_input(
                         NiriRuleMatchField::Namespace.placeholder(),
                         matched.namespace.as_deref().unwrap_or_default(),
                     )
-                    .on_input(move |value| Message::NiriLayerRuleExcludeText(
-                        rule_index,
-                        exclude_index,
-                        NiriRuleMatchField::Namespace,
-                        value,
-                    ))
+                    .on_input(move |value| {
+                        Message::NiriLayerRuleExcludeText(
+                            rule_index,
+                            exclude_index,
+                            NiriRuleMatchField::Namespace,
+                            value,
+                        )
+                    })
                     .width(Fill),
-                ]
-                .spacing(8),
+                ),
             );
             items = items.push(
                 checkbox(matched.at_startup.unwrap_or(false))
@@ -18413,18 +18702,19 @@ impl App {
                 ),
             ] {
                 items = items.push(
-                    row![
-                        text(self.tr(label, &[])),
+                    self.responsive_field(
+                        self.tr(label, &[]),
                         styled_input(field.placeholder(), &value)
-                            .on_input(move |value| Message::NiriWindowRuleExcludeText(
-                                rule_index,
-                                exclude_index,
-                                field,
-                                value,
-                            ))
+                            .on_input(move |value| {
+                                Message::NiriWindowRuleExcludeText(
+                                    rule_index,
+                                    exclude_index,
+                                    field,
+                                    value,
+                                )
+                            })
                             .width(Fill),
-                    ]
-                    .spacing(8),
+                    ),
                 );
             }
             for (label, checked, field) in [
@@ -20049,13 +20339,12 @@ impl App {
                 ),
             ] {
                 items = items.push(
-                    row![
-                        text(self.tr(label, &[])),
+                    self.responsive_field(
+                        self.tr(label, &[]),
                         styled_input(field.placeholder(), &value)
                             .on_input(move |value| Message::NiriWorkspaceText(index, field, value))
                             .width(Fill),
-                    ]
-                    .spacing(8),
+                    ),
                 );
             }
             items = items.push(
@@ -20367,13 +20656,12 @@ impl App {
                     .and_then(|form| form.raw_window_rules.get(&(index, field)).cloned())
                     .unwrap_or(value);
                 items = items.push(
-                    row![
-                        text(self.tr(label, &[])),
+                    self.responsive_field(
+                        self.tr(label, &[]),
                         styled_input(field.placeholder(), &value)
                             .on_input(move |value| Message::NiriWindowRuleText(index, field, value))
                             .width(Fill),
-                    ]
-                    .spacing(8),
+                    ),
                 );
             }
             items = items.push(
@@ -20580,13 +20868,12 @@ impl App {
                     .and_then(|form| form.raw_layer_rules.get(&(index, field)).cloned())
                     .unwrap_or(value);
                 items = items.push(
-                    row![
-                        text(self.tr(label, &[])),
+                    self.responsive_field(
+                        self.tr(label, &[]),
                         styled_input(field.placeholder(), &value)
                             .on_input(move |value| Message::NiriLayerRuleText(index, field, value))
                             .width(Fill),
-                    ]
-                    .spacing(8),
+                    ),
                 );
             }
             for (label, checked, field) in [
@@ -20697,13 +20984,12 @@ impl App {
         ] {
             let key = key.to_owned();
             items = items.push(
-                row![
-                    text(self.tr(label, &[])),
+                self.responsive_field(
+                    self.tr(label, &[]),
                     styled_input("", &value)
                         .on_input(move |value| Message::NiriDebugText(key.clone(), value))
                         .width(Fill),
-                ]
-                .spacing(8),
+                ),
             );
         }
         items = items.push(
@@ -20755,24 +21041,20 @@ impl App {
         if let Some(options) = field.options() {
             let options: Vec<String> = options.iter().map(|option| (*option).to_owned()).collect();
             let selected = (!value.is_empty()).then_some(value);
-            return row![
-                text(self.tr(label, &[])),
+            return self.responsive_field(
+                self.tr(label, &[]),
                 styled_pick_list(options, selected, move |value| {
                     Message::NiriText(field, value)
                 })
                 .width(Fill),
-            ]
-            .spacing(8)
-            .into();
+            );
         }
-        row![
-            text(self.tr(label, &[])),
+        self.responsive_field(
+            self.tr(label, &[]),
             styled_input(field.placeholder(), &value)
                 .on_input(move |value| Message::NiriText(field, value))
                 .width(Fill),
-        ]
-        .spacing(8)
-        .into()
+        )
     }
 
     fn view_ashell(&self) -> Element<'_, Message> {
@@ -20850,13 +21132,12 @@ impl App {
                     .unwrap_or_default()
             });
         items = items.push(
-            row![
-                text(self.tr("ashell-outputs", &[])),
+            self.responsive_field(
+                self.tr("ashell-outputs", &[]),
                 styled_input("", &outputs)
                     .on_input(Message::AshellOutputs)
                     .width(Fill),
-            ]
-            .spacing(8),
+            ),
         );
         items = items.push(
             checkbox(values.enable_esc_key.unwrap_or(false))
@@ -22361,24 +22642,20 @@ impl App {
         if let Some(options) = field.options() {
             let options: Vec<String> = options.iter().map(|option| (*option).to_owned()).collect();
             let selected = (!value.is_empty()).then_some(value);
-            return row![
-                text(self.tr(label, &[])),
+            return self.responsive_field(
+                self.tr(label, &[]),
                 styled_pick_list(options, selected, move |value| {
                     Message::AshellText(field, value)
                 })
                 .width(Fill),
-            ]
-            .spacing(8)
-            .into();
+            );
         }
-        row![
-            text(self.tr(label, &[])),
+        self.responsive_field(
+            self.tr(label, &[]),
             styled_input(field.placeholder(), &value)
                 .on_input(move |value| Message::AshellText(field, value))
                 .width(Fill),
-        ]
-        .spacing(8)
-        .into()
+        )
     }
 
     fn view_about(&self, id: window::Id) -> Element<'_, Message> {
@@ -22536,14 +22813,12 @@ impl App {
         field: ButtonField,
     ) -> Element<'_, Message> {
         let value: String = value.into();
-        row![
-            text(self.tr(label, &[])),
+        self.responsive_field(
+            self.tr(label, &[]),
             styled_input(field.placeholder(), &value)
                 .on_input(move |value| Message::ButtonText(index, field, value))
                 .width(Fill),
-        ]
-        .spacing(8)
-        .into()
+        )
     }
 
     fn view_buttons(&self, id: window::Id) -> Element<'_, Message> {
@@ -22706,24 +22981,20 @@ impl App {
         if let Some(options) = field.options() {
             let options: Vec<String> = options.iter().map(|option| (*option).to_owned()).collect();
             let selected = (!value.is_empty()).then_some(value);
-            return row![
-                text(self.tr(label, &[])),
+            return self.responsive_field(
+                self.tr(label, &[]),
                 styled_pick_list(options, selected, move |value| {
                     Message::CustomModuleText(index, field, value)
                 })
                 .width(Fill),
-            ]
-            .spacing(8)
-            .into();
+            );
         }
-        row![
-            text(self.tr(label, &[])),
+        self.responsive_field(
+            self.tr(label, &[]),
             styled_input(field.placeholder(), &value)
                 .on_input(move |value| Message::CustomModuleText(index, field, value))
                 .width(Fill),
-        ]
-        .spacing(8)
-        .into()
+        )
     }
 
     fn view_custom_modules(&self, id: window::Id) -> Element<'_, Message> {
@@ -23066,7 +23337,8 @@ impl App {
             window::close_requests().map(Message::WindowCloseRequested),
             window::events().filter_map(|(id, event)| match event {
                 window::Event::Focused => Some(Message::WindowFocused(id)),
-                window::Event::Resized(_) => Some(Message::CheckWindowMaximized(id)),
+                window::Event::Resized(size) => Some(Message::WindowResized(id, size)),
+                window::Event::Opened { size, .. } => Some(Message::WindowResized(id, size)),
                 _ => None,
             }),
             iced::event::listen_with(window_shortcut_message),

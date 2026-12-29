@@ -2,6 +2,26 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.75.0] — 2026-12-29
+
+### Added
+
+- Responsive main-window layout with explicit minimum threshold and
+  breakpoints (ADR 0008): `640×480` minimum, wide `>= 900 px`, compact
+  `760–899 px`, narrow `< 760 px`.
+- Compact sidebar becomes a `64 px` monochrome icon rail with localized
+  tooltips, active-primary icons, scrollable navigation, and fixed footer.
+- Narrow mode stacks form rows (label above control), removes the fixed MIME
+  column, and tightens content padding; wide content is capped at `1040 px`
+  and centered. Main-window width tracks iced `Opened`/`Resized` events.
+- ADR 0008 documents responsive policy, breakpoints, and the current icon
+  decision plus TODO for symbolic SVG or icon-font upgrade.
+
+### Changed
+
+- Apps MIME/list rows and common form/field helpers use responsive fields
+  and fluid widths instead of fixed layout assumptions.
+
 ## [0.74.0] — 2026-12-29
 
 ### Changed
