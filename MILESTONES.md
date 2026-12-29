@@ -1,3 +1,14 @@
+## 2026-12-29 — v0.72.0 — visual polish for the settings shell
+
+- Grouped scrollable sidebar rail with localized `Components`/`System` labels,
+  primary-tinted active navigation, and a fixed utility footer.
+- Elevated content and child-window cards, muted subtitles, semibold heading
+  hierarchy, and a distinct bottom status bar.
+- Rounded secondary/primary/danger buttons with disabled alpha states;
+  rounded text inputs and pick lists with a primary focus border.
+- `theme.rs` gains surface, card, status, divider, nav, input, and pick-list
+  style helpers covered by palette tests.
+
 ## 2026-12-29 — v0.71.0 — header interaction polish and focus refresh fingerprint
 
 - Window controls gained localized tooltips with keyboard shortcuts (Alt+F9

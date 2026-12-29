@@ -46,10 +46,8 @@ use desktop_settings_model::stasis::{
     valid_action_name, valid_profile_name,
 };
 use desktop_settings_model::veila::{self, Color, VeilaConfig, VeilaValues};
-use iced::widget::{
-    button, checkbox, column, container, pick_list, row, scrollable, text, text_input,
-};
-use iced::{Element, Fill, Length, Size, Subscription, Task, Theme, window};
+use iced::widget::{button, checkbox, column, container, row, scrollable, space, text};
+use iced::{Element, Fill, Length, Padding, Size, Subscription, Task, Theme, window};
 use iced_headerbar::{
     Gtk4Appearance, HeaderBar, WindowButton, WindowButtonLayout, read_gtk4_appearance,
 };
@@ -136,6 +134,25 @@ pub fn child_window_settings_for_test(
     size: (f32, f32),
 ) -> window::Settings {
     child_window_settings(appearance, size)
+}
+
+fn styled_input<'a>(placeholder: &str, value: &str) -> iced::widget::TextInput<'a, Message> {
+    iced::widget::text_input(placeholder, value)
+        .style(theme::input_style)
+        .padding([7, 10])
+}
+
+fn styled_pick_list<'a, T, L, V>(
+    options: L,
+    selected: Option<V>,
+    on_selected: impl Fn(T) -> Message + 'a,
+) -> iced::widget::PickList<'a, T, L, V, Message>
+where
+    T: ToString + PartialEq + Clone + 'a,
+    L: std::borrow::Borrow<[T]> + 'a,
+    V: std::borrow::Borrow<T> + 'a,
+{
+    iced::widget::pick_list(options, selected, on_selected).style(theme::pick_list_style)
 }
 
 #[derive(Debug, Clone)]
@@ -12091,7 +12108,7 @@ impl App {
     }
 
     fn view(&self, window_id: window::Id) -> Element<'_, Message> {
-        let body: Element<'_, Message> = match self.windows.get(&window_id) {
+        let raw_body: Element<'_, Message> = match self.windows.get(&window_id) {
             Some(WindowKind::Main) => self.view_main(),
             Some(WindowKind::About) => self.view_about(window_id),
             Some(WindowKind::Preferences) => self.view_preferences(window_id),
@@ -12106,6 +12123,17 @@ impl App {
             Some(WindowKind::Confirm(kind)) => self.view_confirm(window_id, *kind),
             None => container(text("")).into(),
         };
+        let body: Element<'_, Message> =
+            if matches!(self.windows.get(&window_id), Some(WindowKind::Main)) {
+                raw_body
+            } else {
+                container(raw_body)
+                    .padding(12)
+                    .width(Fill)
+                    .height(Fill)
+                    .style(theme::content_card)
+                    .into()
+            };
         let maximized = self
             .window_maximized
             .get(&window_id)
@@ -12136,9 +12164,10 @@ impl App {
     fn view_main(&self) -> Element<'_, Message> {
         let sidebar = self.view_sidebar();
         let content = self.view_content();
-        let status = container(text(self.status_text()))
-            .padding([8, 16])
-            .width(Fill);
+        let status = container(text(self.status_text()).size(12))
+            .padding([7, 16])
+            .width(Fill)
+            .style(theme::status_bar);
 
         container(column![row![sidebar, content].height(Fill), status])
             .width(Fill)
@@ -12146,85 +12175,123 @@ impl App {
             .into()
     }
 
+    fn nav_item(&self, label: String, selected: bool, message: Message) -> Element<'_, Message> {
+        button(text(label).size(14))
+            .style(move |palette_theme, status| theme::nav_button(palette_theme, status, selected))
+            .width(Fill)
+            .padding([8, 12])
+            .on_press(message)
+            .into()
+    }
+
+    fn sidebar_group_label(&self, key: &str) -> Element<'_, Message> {
+        container(
+            text(self.tr(key, &[]))
+                .size(11)
+                .font(theme::HEADING_FONT)
+                .style(theme::muted_text_style),
+        )
+        .padding(Padding {
+            top: 8.0,
+            right: 12.0,
+            bottom: 2.0,
+            left: 12.0,
+        })
+        .into()
+    }
+
     fn view_sidebar(&self) -> Element<'_, Message> {
-        let mut items = column![
-            text(self.tr("app-title", &[])).size(24),
-            text(self.tr("phase-label", &[])).size(12),
+        let header = column![
+            text(self.tr("app-title", &[]))
+                .size(20)
+                .font(theme::HEADING_FONT),
+            text(self.tr("phase-label", &[]))
+                .size(12)
+                .style(theme::muted_text_style),
         ]
-        .spacing(12)
-        .padding(16);
+        .spacing(2);
 
-        items = items.push(
-            button(text(self.tr("nav-overview", &[])))
-                .style(theme::sidebar_button)
-                .width(Fill)
-                .on_press(Message::ShowOverview),
-        );
+        let mut nav = column![self.nav_item(
+            self.tr("nav-overview", &[]),
+            self.section == Section::Overview,
+            Message::ShowOverview,
+        )]
+        .spacing(10);
 
+        let mut components = column![].spacing(4);
+        let mut has_components = false;
         for component in Component::ALL {
             if self.component_available(component) {
-                items = items.push(
-                    button(text(self.component_name(component)))
-                        .style(theme::sidebar_button)
-                        .width(Fill)
-                        .on_press(Message::SelectComponent(component)),
-                );
+                has_components = true;
+                components = components.push(self.nav_item(
+                    self.component_name(component),
+                    self.section.component() == Some(component),
+                    Message::SelectComponent(component),
+                ));
             }
         }
+        if has_components {
+            nav = nav.push(self.sidebar_group_label("nav-components"));
+            nav = nav.push(components);
+        }
 
+        let mut system = column![].spacing(4);
         if self.theming_available() {
-            items = items.push(
-                button(text(self.tr("nav-theming", &[])))
-                    .style(theme::sidebar_button)
-                    .width(Fill)
-                    .on_press(Message::OpenTheming),
-            );
+            system = system.push(self.nav_item(
+                self.tr("nav-theming", &[]),
+                self.section == Section::Theming,
+                Message::OpenTheming,
+            ));
         }
-
         if self.apps_available() {
-            items = items.push(
-                button(text(self.tr("section-apps-title", &[])))
-                    .style(theme::sidebar_button)
-                    .width(Fill)
-                    .on_press(Message::OpenApps),
-            );
+            system = system.push(self.nav_item(
+                self.tr("section-apps-title", &[]),
+                self.section == Section::Apps,
+                Message::OpenApps,
+            ));
         }
+        system = system.push(self.nav_item(
+            self.tr("nav-settings", &[]),
+            self.section == Section::Settings,
+            Message::OpenSettings,
+        ));
+        system = system.push(self.nav_item(
+            self.tr("nav-refresh", &[]),
+            false,
+            Message::RefreshDetection,
+        ));
+        nav = nav.push(self.sidebar_group_label("nav-system"));
+        nav = nav.push(system);
 
-        items = items.push(
-            button(text(self.tr("nav-settings", &[])))
-                .style(theme::sidebar_button)
+        let items = column![
+            header,
+            container(space())
+                .height(1)
                 .width(Fill)
-                .on_press(Message::OpenSettings),
-        );
-        items = items.push(
-            button(text(self.tr("nav-refresh", &[])))
-                .style(theme::sidebar_button)
+                .style(theme::divider),
+            scrollable(nav).height(Fill).width(Fill),
+            container(space())
+                .height(1)
                 .width(Fill)
-                .on_press(Message::RefreshDetection),
-        );
-        items = items.push(
-            button(text(self.tr("nav-about", &[])))
-                .style(theme::sidebar_button)
-                .width(Fill)
-                .on_press(Message::OpenAbout),
-        );
-        items = items.push(
-            button(text(self.tr("nav-preferences", &[])))
-                .style(theme::sidebar_button)
-                .width(Fill)
-                .on_press(Message::OpenPreferences),
-        );
-        items = items.push(
-            button(text(self.tr("nav-quit", &[])))
-                .style(theme::sidebar_button)
-                .width(Fill)
-                .on_press(Message::Quit),
-        );
+                .style(theme::divider),
+            column![
+                self.nav_item(self.tr("nav-about", &[]), false, Message::OpenAbout,),
+                self.nav_item(
+                    self.tr("nav-preferences", &[]),
+                    false,
+                    Message::OpenPreferences,
+                ),
+                self.nav_item(self.tr("nav-quit", &[]), false, Message::Quit),
+            ]
+            .spacing(4),
+        ]
+        .spacing(10);
 
         container(items)
-            .width(Length::Fixed(230.0))
+            .width(Length::Fixed(244.0))
             .height(Fill)
-            .padding(8)
+            .padding([14, 10])
+            .style(theme::sidebar_panel)
             .into()
     }
 
@@ -12244,8 +12311,12 @@ impl App {
             Section::Theming => self.view_theming(),
             Section::Settings => self.view_settings(),
         };
+        let page = container(body)
+            .padding(24)
+            .width(Fill)
+            .style(theme::content_card);
 
-        scrollable(container(body).padding(24).width(Fill))
+        scrollable(container(page).padding(24).width(Fill))
             .height(Fill)
             .width(Fill)
             .into()
@@ -12253,10 +12324,16 @@ impl App {
 
     fn view_overview(&self) -> Element<'_, Message> {
         let mut items = column![
-            text(self.tr("overview-title", &[])).size(32),
-            text(self.tr("overview-subtitle", &[])),
+            text(self.tr("overview-title", &[]))
+                .size(30)
+                .font(theme::HEADING_FONT),
+            text(self.tr("overview-subtitle", &[]))
+                .size(14)
+                .style(theme::muted_text_style),
             text(""),
-            text(self.tr("overview-detected", &[])).size(20),
+            text(self.tr("overview-detected", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
         ]
         .spacing(10);
 
@@ -12324,8 +12401,12 @@ impl App {
             .ok()
             .map(|paths| paths.ashell.display().to_string());
         let mut items = column![
-            text(self.tr("theming-title", &[])).size(32),
-            text(self.tr("theming-subtitle", &[])),
+            text(self.tr("theming-title", &[]))
+                .size(30)
+                .font(theme::HEADING_FONT),
+            text(self.tr("theming-subtitle", &[]))
+                .size(14)
+                .style(theme::muted_text_style),
             row![
                 button(text(self.tr("theming-reload", &[])))
                     .style(theme::sidebar_button)
@@ -12354,14 +12435,22 @@ impl App {
             items = items.push(text(notice.clone()));
         }
         if !available {
-            items = items.push(text(self.tr("theming-inactive", &[])).size(20));
+            items = items.push(
+                text(self.tr("theming-inactive", &[]))
+                    .size(18)
+                    .font(theme::HEADING_FONT),
+            );
             if let Some(path) = config_path.as_deref() {
                 items = items.push(text(self.tr("theming-inactive-detail", &[("path", path)])));
             }
         }
 
         if let Some(snapshot) = &self.theming.snapshot {
-            items = items.push(text(self.tr("theming-palette", &[])).size(20));
+            items = items.push(
+                text(self.tr("theming-palette", &[]))
+                    .size(18)
+                    .font(theme::HEADING_FONT),
+            );
             items = items.push(text(
                 self.tr("theming-source", &[("source", snapshot.source.as_str())]),
             ));
@@ -12405,7 +12494,11 @@ impl App {
                     row![swatch, text(self.tr(label_key, &[])), text(hex.to_owned())].spacing(8),
                 );
             }
-            items = items.push(text(self.tr("theming-fonts", &[])).size(20));
+            items = items.push(
+                text(self.tr("theming-fonts", &[]))
+                    .size(18)
+                    .font(theme::HEADING_FONT),
+            );
             let fonts = &snapshot.fonts;
             for (label_key, value) in [
                 ("theming-font-ui", fonts.ui.clone()),
@@ -12453,7 +12546,11 @@ impl App {
         if let Some(status) = status
             && !status.targets.is_empty()
         {
-            items = items.push(text(self.tr("theming-targets", &[])).size(20));
+            items = items.push(
+                text(self.tr("theming-targets", &[]))
+                    .size(18)
+                    .font(theme::HEADING_FONT),
+            );
             for target in &status.targets {
                 let availability = self.tr(
                     if target.available {
@@ -12475,7 +12572,11 @@ impl App {
         }
 
         if let Some(report) = &self.theming.report {
-            items = items.push(text(self.tr("theming-report", &[])).size(20));
+            items = items.push(
+                text(self.tr("theming-report", &[]))
+                    .size(18)
+                    .font(theme::HEADING_FONT),
+            );
             for result in &report.results {
                 let outcome = self.tr(
                     match result.outcome {
@@ -12504,8 +12605,12 @@ impl App {
         let path = self.settings.path.display().to_string();
         let can_save = !pending && self.settings.load_error.is_none() && self.settings.dirty();
         let mut items = column![
-            text(self.tr("settings-title", &[])).size(32),
-            text(self.tr("settings-subtitle", &[])),
+            text(self.tr("settings-title", &[]))
+                .size(30)
+                .font(theme::HEADING_FONT),
+            text(self.tr("settings-subtitle", &[]))
+                .size(14)
+                .style(theme::muted_text_style),
             text(self.tr("settings-path", &[("path", path.as_str())])),
             row![
                 button(text(self.tr("settings-reload", &[])))
@@ -12557,8 +12662,12 @@ impl App {
         let dirty = editor.is_some_and(|editor| editor.dirty)
             || self.draft_render_pending.contains(&component);
         let mut items = column![
-            text(self.component_name(component)).size(32),
+            text(self.component_name(component))
+                .size(30)
+                .font(theme::HEADING_FONT),
             text(description.to_owned())
+                .size(14)
+                .style(theme::muted_text_style)
         ]
         .spacing(10);
 
@@ -13508,7 +13617,7 @@ impl App {
             let selected = (!value.is_empty()).then_some(value);
             return row![
                 text(self.tr(label, &[])),
-                pick_list(options, selected, move |value| {
+                styled_pick_list(options, selected, move |value| {
                     Message::NiriOutputText(index, field, value)
                 })
                 .width(Fill),
@@ -13518,7 +13627,7 @@ impl App {
         }
         row![
             text(self.tr(label, &[])),
-            text_input(field.placeholder(), &value)
+            styled_input(field.placeholder(), &value)
                 .on_input(move |value| Message::NiriOutputText(index, field, value))
                 .width(Fill),
         ]
@@ -13558,7 +13667,7 @@ impl App {
                 items.push(
                     row![
                         text(self.tr(field.label(), &[])),
-                        text_input(field.placeholder(), &value)
+                        styled_input(field.placeholder(), &value)
                             .on_input(move |value| text_message(field, value))
                             .width(Fill),
                     ]
@@ -13654,7 +13763,7 @@ impl App {
         let value: String = value.into();
         row![
             text(self.tr(label, &[])),
-            text_input(field.placeholder(), &value)
+            styled_input(field.placeholder(), &value)
                 .on_input(move |value| Message::NiriEnvText(index, field, value))
                 .width(Fill),
         ]
@@ -13843,7 +13952,12 @@ impl App {
     }
 
     fn view_validation(&self, id: window::Id) -> Element<'_, Message> {
-        let mut items = column![text(self.tr("validation-title", &[])).size(24)].spacing(10);
+        let mut items = column![
+            text(self.tr("validation-title", &[]))
+                .size(22)
+                .font(theme::HEADING_FONT)
+        ]
+        .spacing(10);
         let state = self
             .section
             .component()
@@ -13883,7 +13997,9 @@ impl App {
             .map(|form| form.values.keybinds.as_slice())
             .unwrap_or_default();
         let mut items = column![
-            text(self.tr("niri-binds", &[])).size(24),
+            text(self.tr("niri-binds", &[]))
+                .size(22)
+                .font(theme::HEADING_FONT),
             text(self.tr("niri-binds-hint", &[])),
         ]
         .spacing(10);
@@ -13914,7 +14030,7 @@ impl App {
             items = items.push(
                 row![
                     text(self.tr("niri-bind-key", &[])),
-                    text_input("", &bind.key)
+                    styled_input("", &bind.key)
                         .on_input(move |value| Message::NiriBindKey(index, value))
                         .width(Fill),
                     button(text(self.tr("delete", &[])))
@@ -13926,7 +14042,7 @@ impl App {
             items = items.push(
                 row![
                     text(self.tr("niri-bind-actions", &[])),
-                    text_input("", &actions)
+                    styled_input("", &actions)
                         .on_input(move |value| Message::NiriBindActions(index, value))
                         .width(Fill),
                 ]
@@ -13965,8 +14081,12 @@ impl App {
             .and_then(|form| form.values.recent_windows_binds.as_deref())
             .unwrap_or_default();
         let mut items = column![
-            text(self.tr("niri-lists", &[])).size(24),
-            text(self.tr("niri-environment", &[])).size(20),
+            text(self.tr("niri-lists", &[]))
+                .size(22)
+                .font(theme::HEADING_FONT),
+            text(self.tr("niri-environment", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
         ]
         .spacing(10);
         for (index, variable) in environment.iter().enumerate() {
@@ -13993,7 +14113,11 @@ impl App {
                 .style(theme::primary_button)
                 .on_press(Message::NiriEnvAdd),
         );
-        items = items.push(text(self.tr("niri-spawn", &[])).size(20));
+        items = items.push(
+            text(self.tr("niri-spawn", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+        );
         for (index, entry) in spawn.iter().enumerate() {
             let value = self
                 .niri_form
@@ -14003,7 +14127,7 @@ impl App {
             items = items.push(
                 row![
                     text(self.tr("niri-spawn-command", &[])),
-                    text_input("", &value)
+                    styled_input("", &value)
                         .on_input(move |value| Message::NiriSpawnText(index, value))
                         .width(Fill),
                     button(text(self.tr("delete", &[])))
@@ -14018,14 +14142,22 @@ impl App {
                 .style(theme::primary_button)
                 .on_press(Message::NiriSpawnAdd),
         );
-        items = items.push(text(self.tr("niri-recent-binds", &[])).size(20));
+        items = items.push(
+            text(self.tr("niri-recent-binds", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+        );
         items = items.push(text(self.tr("niri-recent-binds-hint", &[])));
         for (index, bind) in recent_binds.iter().enumerate() {
-            items = items.push(text(format!("#{}", index + 1)).size(18));
+            items = items.push(
+                text(format!("#{}", index + 1))
+                    .size(16)
+                    .font(theme::HEADING_FONT),
+            );
             items = items.push(
                 row![
                     text(self.tr("niri-recent-bind-key", &[])),
-                    text_input(NiriRecentBindField::Key.placeholder(), &bind.key,)
+                    styled_input(NiriRecentBindField::Key.placeholder(), &bind.key,)
                         .on_input(move |value| Message::NiriRecentBindText(
                             index,
                             NiriRecentBindField::Key,
@@ -14079,7 +14211,7 @@ impl App {
                 items = items.push(
                     row![
                         text(self.tr(label, &[])),
-                        pick_list(options, selected, move |value| {
+                        styled_pick_list(options, selected, move |value| {
                             Message::NiriRecentBindText(index, field, value)
                         })
                         .width(Fill),
@@ -14095,7 +14227,7 @@ impl App {
             items = items.push(
                 row![
                     text(self.tr("niri-recent-bind-title", &[])),
-                    text_input(
+                    styled_input(
                         NiriRecentBindField::Title.placeholder(),
                         bind.hotkey_overlay_title
                             .as_ref()
@@ -14144,12 +14276,18 @@ impl App {
             .map(|form| form.values.outputs.as_slice())
             .unwrap_or_default();
         let mut items = column![
-            text(self.tr("niri-outputs", &[])).size(24),
+            text(self.tr("niri-outputs", &[]))
+                .size(22)
+                .font(theme::HEADING_FONT),
             text(self.tr("niri-outputs-hint", &[])),
         ]
         .spacing(10);
         for (index, output) in outputs.iter().enumerate() {
-            items = items.push(text(format!("#{}", index + 1)).size(18));
+            items = items.push(
+                text(format!("#{}", index + 1))
+                    .size(16)
+                    .font(theme::HEADING_FONT),
+            );
             items = items.push(self.niri_output_field(
                 "niri-output-name",
                 &output.name,
@@ -14254,7 +14392,11 @@ impl App {
             ] {
                 items = items.push(self.niri_output_field(label, value, index, field));
             }
-            items = items.push(text(self.tr("niri-output-layout", &[])).size(16));
+            items = items.push(
+                text(self.tr("niri-output-layout", &[]))
+                    .size(15)
+                    .font(theme::HEADING_FONT),
+            );
             let raw = self.niri_form.as_ref().map(|form| &form.raw_output_layouts);
             for control in self.niri_layout_part_controls(
                 output.layout.as_ref(),
@@ -14302,8 +14444,12 @@ impl App {
         let general = &form.values.general;
         let dirty = self.is_dirty_for_view(Component::Raffi);
         let mut items = column![
-            text(self.component_name(Component::Raffi)).size(32),
-            text(self.tr("raffi-general", &[])).size(20),
+            text(self.component_name(Component::Raffi))
+                .size(30)
+                .font(theme::HEADING_FONT),
+            text(self.tr("raffi-general", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
         ]
         .spacing(10);
         if let Some(error) = &form.error {
@@ -14447,7 +14593,11 @@ impl App {
         }
         {
             items = items.push(text(self.tr("raffi-theming-overwrite-notice", &[])));
-            items = items.push(text(self.tr("raffi-theme-colors", &[])).size(20));
+            items = items.push(
+                text(self.tr("raffi-theme-colors", &[]))
+                    .size(18)
+                    .font(theme::HEADING_FONT),
+            );
         }
         for (index, key) in THEME_COLOR_KEYS.iter().enumerate() {
             let value = general
@@ -14457,7 +14607,11 @@ impl App {
                 .unwrap_or_default();
             items = items.push(self.raffi_text_field(key, value, RaffiField::ThemeColor(index)));
         }
-        items = items.push(text(self.tr("raffi-preview", &[])).size(20));
+        items = items.push(
+            text(self.tr("raffi-preview", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+        );
         for (label, value, field) in [
             (
                 "raffi-preview-font-size",
@@ -14500,7 +14654,11 @@ impl App {
         ] {
             items = items.push(self.raffi_text_field(label, value, field));
         }
-        items = items.push(text(self.tr("raffi-preview-colors", &[])).size(20));
+        items = items.push(
+            text(self.tr("raffi-preview-colors", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+        );
         for (index, key) in PREVIEW_COLOR_KEYS.iter().enumerate() {
             let value = general
                 .preview
@@ -14510,7 +14668,11 @@ impl App {
                 .unwrap_or_default();
             items = items.push(self.raffi_text_field(key, value, RaffiField::PreviewColor(index)));
         }
-        items = items.push(text(self.tr("raffi-lists", &[])).size(20));
+        items = items.push(
+            text(self.tr("raffi-lists", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+        );
         for (label, value, field) in [
             (
                 "raffi-main-view-entries",
@@ -14543,7 +14705,11 @@ impl App {
         ] {
             items = items.push(self.raffi_text_field(label, value, field));
         }
-        items = items.push(text(self.tr("raffi-web-searches", &[])).size(20));
+        items = items.push(
+            text(self.tr("raffi-web-searches", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+        );
         for (index, search) in form.values.web_searches.iter().enumerate() {
             let close_on_action = search
                 .close_on_action
@@ -14568,7 +14734,7 @@ impl App {
                 items = items.push(
                     row![
                         text(label),
-                        text_input(field.placeholder(), value)
+                        styled_input(field.placeholder(), value)
                             .on_input(move |value| Message::RaffiWebText(index, field, value))
                             .width(Fill),
                     ]
@@ -14586,7 +14752,11 @@ impl App {
                 .style(theme::primary_button)
                 .on_press(Message::RaffiWebAdd),
         );
-        items = items.push(text(self.tr("raffi-addons", &[])).size(20));
+        items = items.push(
+            text(self.tr("raffi-addons", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+        );
         for (name, enabled) in &form.addons {
             items = items.push(
                 checkbox(*enabled)
@@ -14615,7 +14785,7 @@ impl App {
     ) -> Element<'_, Message> {
         row![
             text(self.tr(label, &[])),
-            text_input(field.placeholder(), value.as_ref())
+            styled_input(field.placeholder(), value.as_ref())
                 .on_input(move |value| Message::RaffiText(field, value))
                 .width(Fill),
         ]
@@ -14633,7 +14803,7 @@ impl App {
         let options: Vec<String> = options.iter().map(|option| (*option).to_owned()).collect();
         row![
             text(self.tr(label, &[])),
-            pick_list(options, value, move |value| Message::RaffiChoice(
+            styled_pick_list(options, value, move |value| Message::RaffiChoice(
                 field, value
             ))
             .width(Fill),
@@ -14646,8 +14816,12 @@ impl App {
         let loading = self.apps_loading();
         let Some(cache) = self.apps_cache.as_ref() else {
             let mut items = column![
-                text(self.tr("section-apps-title", &[])).size(32),
-                text(self.tr("apps-common", &[])).size(20),
+                text(self.tr("section-apps-title", &[]))
+                    .size(30)
+                    .font(theme::HEADING_FONT),
+                text(self.tr("apps-common", &[]))
+                    .size(18)
+                    .font(theme::HEADING_FONT),
             ]
             .spacing(10);
             if loading {
@@ -14657,8 +14831,12 @@ impl App {
         };
         let busy = loading || self.apps_write_pending.is_some();
         let mut items = column![
-            text(self.tr("section-apps-title", &[])).size(32),
-            text(self.tr("apps-common", &[])).size(20),
+            text(self.tr("section-apps-title", &[]))
+                .size(30)
+                .font(theme::HEADING_FONT),
+            text(self.tr("apps-common", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
         ]
         .spacing(10);
         if loading {
@@ -14671,7 +14849,7 @@ impl App {
             let control: Element<'_, Message> = if busy {
                 text(current.cloned().unwrap_or_else(|| "-".to_owned())).into()
             } else {
-                pick_list(options, current, move |desktop| {
+                styled_pick_list(options, current, move |desktop| {
                     Message::AppsSetRole(index, desktop)
                 })
                 .width(Fill)
@@ -14688,9 +14866,13 @@ impl App {
                 .spacing(8),
             );
         }
-        items = items.push(text(self.tr("apps-advanced", &[])).size(20));
         items = items.push(
-            text_input("application/pdf", &self.apps_search)
+            text(self.tr("apps-advanced", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+        );
+        items = items.push(
+            styled_input("application/pdf", &self.apps_search)
                 .on_input(Message::AppsSearch)
                 .width(Fill),
         );
@@ -14704,7 +14886,7 @@ impl App {
             let control: Element<'_, Message> = if busy {
                 text(row.current.clone().unwrap_or_else(|| "-".to_owned())).into()
             } else {
-                pick_list(row.options.as_ref(), row.current.as_ref(), move |desktop| {
+                styled_pick_list(row.options.as_ref(), row.current.as_ref(), move |desktop| {
                     Message::AppsSetType(mime_for_set.clone(), desktop)
                 })
                 .width(Fill)
@@ -14758,8 +14940,12 @@ impl App {
             .as_ref()
             .and_then(|form| niri::wallpaper::image(&form.values));
         let mut items = column![
-            text(self.component_name(Component::Awww)).size(32),
-            text(self.tr("awww-wallpaper", &[])).size(20),
+            text(self.component_name(Component::Awww))
+                .size(30)
+                .font(theme::HEADING_FONT),
+            text(self.tr("awww-wallpaper", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
         ]
         .spacing(10);
         if let Some(current) = current {
@@ -14768,7 +14954,7 @@ impl App {
         items = items.push(
             row![
                 text(self.tr("awww-image", &[])),
-                text_input("/path/to/wallpaper.jpg", &self.awww_path)
+                styled_input("/path/to/wallpaper.jpg", &self.awww_path)
                     .on_input(Message::AwwwPath)
                     .width(Fill),
                 button(text(self.tr("awww-browse", &[])))
@@ -14803,11 +14989,15 @@ impl App {
         let pending =
             self.is_pending_operation(Component::AwwwSession) || self.has_pending_awww_session();
         let mut items = column![
-            text(self.component_name(Component::AwwwSession)).size(32),
+            text(self.component_name(Component::AwwwSession))
+                .size(30)
+                .font(theme::HEADING_FONT),
             text(self.tr("awww-session-subtitle", &[])),
-            text(self.tr("awww-session-image", &[])).size(20),
+            text(self.tr("awww-session-image", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
             row![
-                text_input("/path/to/wallpaper.jpg", &self.awww_session_path)
+                styled_input("/path/to/wallpaper.jpg", &self.awww_session_path)
                     .on_input(Message::AwwwSessionPath)
                     .width(Fill),
                 button(text(self.tr("awww-session-browse", &[])))
@@ -14841,7 +15031,9 @@ impl App {
             return container(cancel()).padding(20).width(Fill).into();
         };
         let mut items = column![
-            text(self.tr("awww-browse-title", &[])).size(24),
+            text(self.tr("awww-browse-title", &[]))
+                .size(22)
+                .font(theme::HEADING_FONT),
             text(state.dir.display().to_string()),
         ]
         .spacing(8);
@@ -14889,8 +15081,12 @@ impl App {
         let defaults = &form.values.default;
         let dirty = self.is_dirty_for_view(Component::Stasis);
         let mut items = column![
-            text(self.component_name(Component::Stasis)).size(32),
-            text(self.tr("stasis-idle", &[])).size(20),
+            text(self.component_name(Component::Stasis))
+                .size(30)
+                .font(theme::HEADING_FONT),
+            text(self.tr("stasis-idle", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
         ]
         .spacing(10);
         if let Some(error) = &form.error {
@@ -14906,7 +15102,11 @@ impl App {
         for item in self.stasis_defaults_fields(StasisTarget::Default, defaults) {
             items = items.push(item);
         }
-        items = items.push(text(self.tr("stasis-profiles", &[])).size(20));
+        items = items.push(
+            text(self.tr("stasis-profiles", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+        );
         if form.values.profiles.is_empty() {
             items = items.push(text(self.tr("stasis-profiles-empty", &[])));
         } else {
@@ -14958,12 +15158,13 @@ impl App {
                     self.tr("stasis-profile-editor", &[]),
                     name
                 ))
-                .size(16),
+                .size(15)
+                .font(theme::HEADING_FONT),
             );
             items = items.push(
                 row![
                     text(self.tr("stasis-profile-name", &[])),
-                    text_input("e.g. gaming", &form.profile_name)
+                    styled_input("e.g. gaming", &form.profile_name)
                         .on_input(Message::StasisProfileName)
                         .on_submit(Message::StasisProfileRename)
                         .width(Fill),
@@ -14977,7 +15178,7 @@ impl App {
             items = items.push(
                 row![
                     text(self.tr("stasis-profile-mode", &[])),
-                    pick_list(mode_options, profile.mode.clone(), move |value| {
+                    styled_pick_list(mode_options, profile.mode.clone(), move |value| {
                         Message::StasisProfileMode(value)
                     })
                     .width(Fill),
@@ -15067,7 +15268,12 @@ impl App {
             number_text(defaults.debounce_seconds),
             StasisField::DebounceSeconds,
         ));
-        items.push(text(self.tr("stasis-lid", &[])).size(20).into());
+        items.push(
+            text(self.tr("stasis-lid", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT)
+                .into(),
+        );
         for (label, value, field) in [
             (
                 "stasis-lid-close",
@@ -15082,7 +15288,12 @@ impl App {
         ] {
             items.push(self.stasis_text_field_for(target, label, value, field));
         }
-        items.push(text(self.tr("stasis-power", &[])).size(20).into());
+        items.push(
+            text(self.tr("stasis-power", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT)
+                .into(),
+        );
         items.push(
             checkbox(defaults.low_power_when_idle.unwrap_or(false))
                 .label(self.tr("stasis-low-power", &[]))
@@ -15113,7 +15324,12 @@ impl App {
             defaults.notification_icon.clone().unwrap_or_default(),
             StasisField::NotificationIcon,
         ));
-        items.push(text(self.tr("stasis-lists", &[])).size(20).into());
+        items.push(
+            text(self.tr("stasis-lists", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT)
+                .into(),
+        );
         for kind in [
             StasisListKind::GameBlacklist,
             StasisListKind::ExtraGames,
@@ -15124,7 +15340,12 @@ impl App {
         ] {
             items.push(self.view_stasis_list(target, kind, defaults));
         }
-        items.push(text(self.tr("stasis-actions", &[])).size(20).into());
+        items.push(
+            text(self.tr("stasis-actions", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT)
+                .into(),
+        );
         for scope in [
             StasisActionScope::Default,
             StasisActionScope::Ac,
@@ -15146,7 +15367,7 @@ impl App {
         let value: String = value.into();
         row![
             text(self.tr(label, &[])),
-            text_input(field.placeholder(), &value)
+            styled_input(field.placeholder(), &value)
                 .on_input(move |value| target.text(field, value))
                 .width(Fill),
         ]
@@ -15161,12 +15382,17 @@ impl App {
         defaults: &StasisDefaults,
     ) -> Element<'_, Message> {
         let items = kind.items(defaults).cloned().unwrap_or_default();
-        let mut section = column![text(self.tr(kind.label_key(), &[])).size(16)].spacing(6);
+        let mut section = column![
+            text(self.tr(kind.label_key(), &[]))
+                .size(15)
+                .font(theme::HEADING_FONT)
+        ]
+        .spacing(6);
         for (index, pattern) in items.iter().enumerate() {
             let value = pattern.render_text();
             section = section.push(
                 row![
-                    text_input("literal or r\"regex\"", &value)
+                    styled_input("literal or r\"regex\"", &value)
                         .on_input(move |value| target.list_text(kind, index, value))
                         .width(Fill),
                     button(text(self.tr("delete", &[])))
@@ -15190,12 +15416,17 @@ impl App {
         scope: StasisActionScope,
         actions: &[StasisAction],
     ) -> Element<'_, Message> {
-        let mut section = column![text(self.tr(scope.heading_key(), &[])).size(16)].spacing(6);
+        let mut section = column![
+            text(self.tr(scope.heading_key(), &[]))
+                .size(15)
+                .font(theme::HEADING_FONT)
+        ]
+        .spacing(6);
         for (index, action) in actions.iter().enumerate() {
             let mut card = column![
                 row![
                     text(self.tr("stasis-action-name", &[])),
-                    text_input("startup, dpms, custom_name", &action.name)
+                    styled_input("startup, dpms, custom_name", &action.name)
                         .on_input(move |value| {
                             target.action_text(scope, index, StasisActionField::Name, value)
                         })
@@ -15219,7 +15450,7 @@ impl App {
                 card = card.push(
                     row![
                         text(self.tr(field.label_key(), &[])),
-                        text_input(field.placeholder(), &value)
+                        styled_input(field.placeholder(), &value)
                             .on_input(move |value| {
                                 target.action_text(scope, index, field, value)
                             })
@@ -15254,8 +15485,12 @@ impl App {
         let weather = values.weather.as_ref();
         let dirty = self.is_dirty_for_view(Component::Veila);
         let mut items = column![
-            text(self.component_name(Component::Veila)).size(32),
-            text(self.tr("veila-theme", &[])).size(20),
+            text(self.component_name(Component::Veila))
+                .size(30)
+                .font(theme::HEADING_FONT),
+            text(self.tr("veila-theme", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
         ]
         .spacing(10);
         if let Some(error) = &form.error {
@@ -15274,7 +15509,11 @@ impl App {
             values.theme.as_deref().unwrap_or_default(),
             VeilaField::Theme,
         ));
-        items = items.push(text(self.tr("veila-lock", &[])).size(20));
+        items = items.push(
+            text(self.tr("veila-lock", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+        );
         for (label, checked, field) in [
             (
                 "veila-lock-auto-reload",
@@ -15369,7 +15608,11 @@ impl App {
         ] {
             items = items.push(self.veila_text_field(label, value, field));
         }
-        items = items.push(text(self.tr("veila-idle", &[])).size(20));
+        items = items.push(
+            text(self.tr("veila-idle", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+        );
         for (label, checked, field) in [
             (
                 "veila-idle-enabled",
@@ -15393,7 +15636,11 @@ impl App {
             number_text(idle.and_then(|idle| idle.lock_after_seconds)),
             VeilaField::IdleLockAfterSeconds,
         ));
-        items = items.push(text(self.tr("veila-battery", &[])).size(20));
+        items = items.push(
+            text(self.tr("veila-battery", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+        );
         items = items.push(
             checkbox(battery.and_then(|battery| battery.enabled).unwrap_or(true))
                 .label(self.tr("veila-battery-enabled", &[]))
@@ -15404,7 +15651,11 @@ impl App {
             number_text(battery.and_then(|battery| battery.refresh_seconds)),
             VeilaField::BatteryRefreshSeconds,
         ));
-        items = items.push(text(self.tr("veila-fingerprint", &[])).size(20));
+        items = items.push(
+            text(self.tr("veila-fingerprint", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+        );
         items = items.push(
             checkbox(
                 fingerprint
@@ -15419,7 +15670,11 @@ impl App {
             number_text(fingerprint.and_then(|fingerprint| fingerprint.max_failed_attempts)),
             VeilaField::FingerprintMaxFailed,
         ));
-        items = items.push(text(self.tr("veila-weather", &[])).size(20));
+        items = items.push(
+            text(self.tr("veila-weather", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+        );
         items = items.push(
             checkbox(weather.and_then(|weather| weather.enabled).unwrap_or(false))
                 .label(self.tr("veila-weather-enabled", &[]))
@@ -15497,7 +15752,11 @@ impl App {
         }
         macro_rules! now_playing_text_group {
             ($json:expr, $base:literal, $heading:literal) => {{
-                items = items.push(text(self.tr($heading, &[])).size(16));
+                items = items.push(
+                    text(self.tr($heading, &[]))
+                        .size(15)
+                        .font(theme::HEADING_FONT),
+                );
                 items = items.push(self.veila_path_bool(
                     "veila-field-enabled",
                     concat!($base, ".enabled"),
@@ -15550,7 +15809,11 @@ impl App {
         }
         macro_rules! power_button_group {
             ($json:expr, $base:literal, $heading:literal, $confirm_default:expr) => {{
-                items = items.push(text(self.tr($heading, &[])).size(16));
+                items = items.push(
+                    text(self.tr($heading, &[]))
+                        .size(15)
+                        .font(theme::HEADING_FONT),
+                );
                 items = items.push(self.veila_path_bool(
                     "veila-field-enabled",
                     concat!($base, ".enabled"),
@@ -15602,7 +15865,11 @@ impl App {
             }};
         }
 
-        items = items.push(text(self.tr("veila-background", &[])).size(20));
+        items = items.push(
+            text(self.tr("veila-background", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+        );
         items = items.push(self.veila_path_choice(
             "veila-background-mode",
             "background.mode",
@@ -15645,7 +15912,11 @@ impl App {
                 items.push(self.veila_path_input(label, path, "0..255", VeilaField::PathU64, json));
         }
 
-        items = items.push(text(self.tr("veila-background-outputs", &[])).size(16));
+        items = items.push(
+            text(self.tr("veila-background-outputs", &[]))
+                .size(15)
+                .font(theme::HEADING_FONT),
+        );
         for index in 0..json_array_len(json, "background.outputs") {
             items = items.push(
                 column![
@@ -15680,7 +15951,11 @@ impl App {
             VeilaListKind::BackgroundOutputs,
         ));
 
-        items = items.push(text(self.tr("veila-background-slideshow", &[])).size(20));
+        items = items.push(
+            text(self.tr("veila-background-slideshow", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+        );
         items = items.push(self.veila_path_bool(
             "veila-background-slideshow-enabled",
             "background.slideshow.enabled",
@@ -15713,7 +15988,11 @@ impl App {
             VeilaField::PathU64,
             json,
         ));
-        items = items.push(text(self.tr("veila-background-slideshow-files", &[])).size(16));
+        items = items.push(
+            text(self.tr("veila-background-slideshow-files", &[]))
+                .size(15)
+                .font(theme::HEADING_FONT),
+        );
         for index in 0..json_array_len(json, "background.slideshow.files") {
             items = items.push(
                 row![
@@ -15736,7 +16015,11 @@ impl App {
             VeilaListKind::SlideshowFiles,
         ));
 
-        items = items.push(text(self.tr("veila-background-gradient", &[])).size(18));
+        items = items.push(
+            text(self.tr("veila-background-gradient", &[]))
+                .size(16)
+                .font(theme::HEADING_FONT),
+        );
         for (label, path) in [
             (
                 "veila-background-gradient-top-left",
@@ -15763,7 +16046,11 @@ impl App {
                 json,
             ));
         }
-        items = items.push(text(self.tr("veila-background-radial", &[])).size(18));
+        items = items.push(
+            text(self.tr("veila-background-radial", &[]))
+                .size(16)
+                .font(theme::HEADING_FONT),
+        );
         for (label, path, placeholder) in [
             (
                 "veila-background-radial-center",
@@ -15798,8 +16085,16 @@ impl App {
             items = items.push(self.veila_path_input(label, path, "50", VeilaField::PathU64, json));
         }
 
-        items = items.push(text(self.tr("veila-background-layered", &[])).size(20));
-        items = items.push(text(self.tr("veila-background-layered-base", &[])).size(18));
+        items = items.push(
+            text(self.tr("veila-background-layered", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+        );
+        items = items.push(
+            text(self.tr("veila-background-layered-base", &[]))
+                .size(16)
+                .font(theme::HEADING_FONT),
+        );
         items = items.push(self.veila_path_choice(
             "veila-background-layered-base-mode",
             "background.layered.base.mode",
@@ -15813,7 +16108,11 @@ impl App {
             VeilaField::PathText,
             json,
         ));
-        items = items.push(text(self.tr("veila-background-gradient", &[])).size(16));
+        items = items.push(
+            text(self.tr("veila-background-gradient", &[]))
+                .size(15)
+                .font(theme::HEADING_FONT),
+        );
         for (label, path) in [
             (
                 "veila-background-gradient-top-left",
@@ -15840,7 +16139,11 @@ impl App {
                 json,
             ));
         }
-        items = items.push(text(self.tr("veila-background-radial", &[])).size(16));
+        items = items.push(
+            text(self.tr("veila-background-radial", &[]))
+                .size(15)
+                .font(theme::HEADING_FONT),
+        );
         for (label, path, placeholder) in [
             (
                 "veila-background-radial-center",
@@ -15877,7 +16180,11 @@ impl App {
         ] {
             items = items.push(self.veila_path_input(label, path, "50", VeilaField::PathU64, json));
         }
-        items = items.push(text(self.tr("veila-background-layered-blobs", &[])).size(18));
+        items = items.push(
+            text(self.tr("veila-background-layered-blobs", &[]))
+                .size(16)
+                .font(theme::HEADING_FONT),
+        );
         for index in 0..json_array_len(json, "background.layered.blobs") {
             items = items.push(
                 column![
@@ -15942,7 +16249,11 @@ impl App {
             VeilaListKind::LayeredBlobs,
         ));
 
-        items = items.push(text(self.tr("veila-now-playing", &[])).size(20));
+        items = items.push(
+            text(self.tr("veila-now-playing", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+        );
         for (heading, base, kind) in [
             (
                 "veila-now-playing-include",
@@ -15955,7 +16266,11 @@ impl App {
                 VeilaListKind::NowPlayingExclude,
             ),
         ] {
-            items = items.push(text(self.tr(heading, &[])).size(16));
+            items = items.push(
+                text(self.tr(heading, &[]))
+                    .size(15)
+                    .font(theme::HEADING_FONT),
+            );
             for index in 0..json_array_len(json, base) {
                 items = items.push(
                     row![
@@ -15981,9 +16296,17 @@ impl App {
             items = items.push(self.veila_list_add_button(add_label, kind));
         }
 
-        items = items.push(text(self.tr("veila-visuals", &[])).size(20));
+        items = items.push(
+            text(self.tr("veila-visuals", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+        );
 
-        items = items.push(text(self.tr("veila-visuals-input", &[])).size(18));
+        items = items.push(
+            text(self.tr("veila-visuals-input", &[]))
+                .size(16)
+                .font(theme::HEADING_FONT),
+        );
         for (label, path, placeholder) in [
             (
                 "veila-field-placeholder",
@@ -16068,7 +16391,11 @@ impl App {
         }
         position_rows!(json, "visuals.input");
 
-        items = items.push(text(self.tr("veila-visuals-avatar", &[])).size(18));
+        items = items.push(
+            text(self.tr("veila-visuals-avatar", &[]))
+                .size(16)
+                .font(theme::HEADING_FONT),
+        );
         items = items.push(self.veila_path_bool(
             "veila-field-enabled",
             "visuals.avatar.enabled",
@@ -16125,7 +16452,11 @@ impl App {
         }
         position_rows!(json, "visuals.avatar");
 
-        items = items.push(text(self.tr("veila-visuals-username", &[])).size(18));
+        items = items.push(
+            text(self.tr("veila-visuals-username", &[]))
+                .size(16)
+                .font(theme::HEADING_FONT),
+        );
         items = items.push(self.veila_path_bool(
             "veila-field-enabled",
             "visuals.username.enabled",
@@ -16173,7 +16504,11 @@ impl App {
         }
         position_rows!(json, "visuals.username");
 
-        items = items.push(text(self.tr("veila-visuals-clock", &[])).size(18));
+        items = items.push(
+            text(self.tr("veila-visuals-clock", &[]))
+                .size(16)
+                .font(theme::HEADING_FONT),
+        );
         items = items.push(self.veila_path_bool(
             "veila-field-enabled",
             "visuals.clock.enabled",
@@ -16250,7 +16585,11 @@ impl App {
         }
         position_rows!(json, "visuals.clock");
 
-        items = items.push(text(self.tr("veila-visuals-date", &[])).size(18));
+        items = items.push(
+            text(self.tr("veila-visuals-date", &[]))
+                .size(16)
+                .font(theme::HEADING_FONT),
+        );
         items = items.push(self.veila_path_bool(
             "veila-field-enabled",
             "visuals.date.enabled",
@@ -16299,7 +16638,11 @@ impl App {
         }
         position_rows!(json, "visuals.date");
 
-        items = items.push(text(self.tr("veila-visuals-placeholder", &[])).size(18));
+        items = items.push(
+            text(self.tr("veila-visuals-placeholder", &[]))
+                .size(16)
+                .font(theme::HEADING_FONT),
+        );
         items = items.push(self.veila_path_bool(
             "veila-field-enabled",
             "visuals.placeholder.enabled",
@@ -16314,7 +16657,11 @@ impl App {
             json,
         ));
 
-        items = items.push(text(self.tr("veila-visuals-reveal", &[])).size(18));
+        items = items.push(
+            text(self.tr("veila-visuals-reveal", &[]))
+                .size(16)
+                .font(theme::HEADING_FONT),
+        );
         items = items.push(self.veila_path_choice(
             "veila-field-mode",
             "visuals.reveal.mode",
@@ -16365,7 +16712,11 @@ impl App {
             ));
         }
 
-        items = items.push(text(self.tr("veila-visuals-status", &[])).size(18));
+        items = items.push(
+            text(self.tr("veila-visuals-status", &[]))
+                .size(16)
+                .font(theme::HEADING_FONT),
+        );
         items = items.push(self.veila_path_bool(
             "veila-field-enabled",
             "visuals.status.enabled",
@@ -16400,7 +16751,11 @@ impl App {
             ("veila-visuals-eye", "visuals.eye", true),
             ("veila-visuals-caps-lock", "visuals.caps_lock", true),
         ] {
-            items = items.push(text(self.tr(heading, &[])).size(18));
+            items = items.push(
+                text(self.tr(heading, &[]))
+                    .size(16)
+                    .font(theme::HEADING_FONT),
+            );
             let enabled_path = if base == "visuals.eye" {
                 "visuals.eye.enabled"
             } else {
@@ -16454,7 +16809,11 @@ impl App {
                 "visuals.battery.color",
             ),
         ] {
-            items = items.push(text(self.tr(heading, &[])).size(18));
+            items = items.push(
+                text(self.tr(heading, &[]))
+                    .size(16)
+                    .font(theme::HEADING_FONT),
+            );
             let enabled_path = if base == "visuals.keyboard" {
                 "visuals.keyboard.enabled"
             } else {
@@ -16503,7 +16862,11 @@ impl App {
             }
         }
 
-        items = items.push(text(self.tr("veila-visuals-power-status", &[])).size(18));
+        items = items.push(
+            text(self.tr("veila-visuals-power-status", &[]))
+                .size(16)
+                .font(theme::HEADING_FONT),
+        );
         items = items.push(self.veila_path_bool(
             "veila-field-enabled",
             "visuals.power_status.enabled",
@@ -16512,7 +16875,11 @@ impl App {
         ));
         position_rows!(json, "visuals.power_status");
 
-        items = items.push(text(self.tr("veila-visuals-power", &[])).size(18));
+        items = items.push(
+            text(self.tr("veila-visuals-power", &[]))
+                .size(16)
+                .font(theme::HEADING_FONT),
+        );
         power_button_group!(
             json,
             "visuals.power.suspend",
@@ -16532,7 +16899,11 @@ impl App {
             true
         );
 
-        items = items.push(text(self.tr("veila-visuals-grid", &[])).size(18));
+        items = items.push(
+            text(self.tr("veila-visuals-grid", &[]))
+                .size(16)
+                .font(theme::HEADING_FONT),
+        );
         items = items.push(self.veila_path_bool(
             "veila-field-enabled",
             "visuals.grid.enabled",
@@ -16568,8 +16939,16 @@ impl App {
             json,
         ));
 
-        items = items.push(text(self.tr("veila-visuals-weather", &[])).size(18));
-        items = items.push(text(self.tr("veila-visuals-weather-icon", &[])).size(16));
+        items = items.push(
+            text(self.tr("veila-visuals-weather", &[]))
+                .size(16)
+                .font(theme::HEADING_FONT),
+        );
+        items = items.push(
+            text(self.tr("veila-visuals-weather-icon", &[]))
+                .size(15)
+                .font(theme::HEADING_FONT),
+        );
         items = items.push(self.veila_path_bool(
             "veila-field-enabled",
             "visuals.weather.icon.enabled",
@@ -16592,7 +16971,11 @@ impl App {
         ));
         position_rows!(json, "visuals.weather.icon");
 
-        items = items.push(text(self.tr("veila-visuals-weather-temperature", &[])).size(16));
+        items = items.push(
+            text(self.tr("veila-visuals-weather-temperature", &[]))
+                .size(15)
+                .font(theme::HEADING_FONT),
+        );
         items = items.push(self.veila_path_bool(
             "veila-field-enabled",
             "visuals.weather.temperature.enabled",
@@ -16652,7 +17035,11 @@ impl App {
         }
         position_rows!(json, "visuals.weather.temperature");
 
-        items = items.push(text(self.tr("veila-visuals-weather-location", &[])).size(16));
+        items = items.push(
+            text(self.tr("veila-visuals-weather-location", &[]))
+                .size(15)
+                .font(theme::HEADING_FONT),
+        );
         items = items.push(self.veila_path_bool(
             "veila-field-enabled",
             "visuals.weather.location.enabled",
@@ -16707,7 +17094,11 @@ impl App {
         }
         position_rows!(json, "visuals.weather.location");
 
-        items = items.push(text(self.tr("veila-visuals-backdrop", &[])).size(18));
+        items = items.push(
+            text(self.tr("veila-visuals-backdrop", &[]))
+                .size(16)
+                .font(theme::HEADING_FONT),
+        );
         for index in 0..json_array_len(json, "visuals.backdrop") {
             const BACKDROP: &str = "visuals.backdrop";
             items = items.push(
@@ -16956,7 +17347,11 @@ impl App {
                 VeilaListKind::VisualsBackdrop,
             ));
 
-        items = items.push(text(self.tr("veila-visuals-layer", &[])).size(18));
+        items = items.push(
+            text(self.tr("veila-visuals-layer", &[]))
+                .size(16)
+                .font(theme::HEADING_FONT),
+        );
         for index in 0..json_array_len(json, "visuals.layer") {
             const LAYER: &str = "visuals.layer";
             items = items.push(
@@ -17169,7 +17564,11 @@ impl App {
             self.veila_list_add_button("veila-visuals-layer-add", VeilaListKind::VisualsLayer),
         );
 
-        items = items.push(text(self.tr("veila-visuals-now-playing", &[])).size(18));
+        items = items.push(
+            text(self.tr("veila-visuals-now-playing", &[]))
+                .size(16)
+                .font(theme::HEADING_FONT),
+        );
         items = items.push(self.veila_path_bool(
             "veila-field-enabled",
             "visuals.now_playing.enabled",
@@ -17183,7 +17582,11 @@ impl App {
             VeilaField::PathU16,
             json,
         ));
-        items = items.push(text(self.tr("veila-visuals-now-playing-artwork", &[])).size(16));
+        items = items.push(
+            text(self.tr("veila-visuals-now-playing-artwork", &[]))
+                .size(15)
+                .font(theme::HEADING_FONT),
+        );
         items = items.push(self.veila_path_bool(
             "veila-field-enabled",
             "visuals.now_playing.artwork.enabled",
@@ -17225,7 +17628,11 @@ impl App {
             "veila-visuals-now-playing-title"
         );
 
-        items = items.push(text(self.tr("veila-visuals-outputs", &[])).size(18));
+        items = items.push(
+            text(self.tr("veila-visuals-outputs", &[]))
+                .size(16)
+                .font(theme::HEADING_FONT),
+        );
         items = items.push(self.veila_path_choice(
             "veila-field-ui-mode",
             "visuals.outputs.ui_mode",
@@ -17240,7 +17647,11 @@ impl App {
             json,
         ));
 
-        items = items.push(text(self.tr("veila-visuals-palette", &[])).size(18));
+        items = items.push(
+            text(self.tr("veila-visuals-palette", &[]))
+                .size(16)
+                .font(theme::HEADING_FONT),
+        );
         for (label, path) in [
             ("veila-field-foreground", "visuals.palette.foreground"),
             ("veila-field-muted", "visuals.palette.muted"),
@@ -17276,7 +17687,7 @@ impl App {
     ) -> Element<'_, Message> {
         row![
             text(self.tr(label, &[])),
-            text_input(field.placeholder(), value.as_ref())
+            styled_input(field.placeholder(), value.as_ref())
                 .on_input(move |value| Message::VeilaText(field, value))
                 .width(Fill),
         ]
@@ -17294,7 +17705,7 @@ impl App {
         let options: Vec<String> = options.iter().map(|option| (*option).to_owned()).collect();
         row![
             text(self.tr(label, &[])),
-            pick_list(options, value, move |value| Message::VeilaChoice(
+            styled_pick_list(options, value, move |value| Message::VeilaChoice(
                 field, value
             ))
             .width(Fill),
@@ -17315,7 +17726,7 @@ impl App {
         let field = make(path);
         row![
             text(self.tr(label, &[])),
-            text_input(placeholder, &value)
+            styled_input(placeholder, &value)
                 .on_input(move |value| Message::VeilaText(field, value))
                 .width(Fill),
         ]
@@ -17334,7 +17745,7 @@ impl App {
         let value = json_choice(json, path);
         row![
             text(self.tr(label, &[])),
-            pick_list(options, value, move |value| Message::VeilaChoice(
+            styled_pick_list(options, value, move |value| Message::VeilaChoice(
                 VeilaField::PathChoice(path),
                 value,
             ))
@@ -17372,7 +17783,7 @@ impl App {
         let field = make(base, index, field_name);
         row![
             text(self.tr(label, &[])),
-            text_input(placeholder, &value)
+            styled_input(placeholder, &value)
                 .on_input(move |value| Message::VeilaText(field, value))
                 .width(Fill),
         ]
@@ -17394,7 +17805,7 @@ impl App {
         let field = VeilaField::RowChoice(base, index, field_name);
         row![
             text(self.tr(label, &[])),
-            pick_list(options, value, move |value| Message::VeilaChoice(
+            styled_pick_list(options, value, move |value| Message::VeilaChoice(
                 field, value
             ))
             .width(Fill),
@@ -17453,8 +17864,12 @@ impl App {
             .and_then(|widget| widget.clock.as_ref());
         let dirty = self.is_dirty_for_view(Component::Regreet);
         let mut items = column![
-            text(self.component_name(Component::Regreet)).size(32),
-            text(self.tr("regreet-session", &[])).size(20),
+            text(self.component_name(Component::Regreet))
+                .size(30)
+                .font(theme::HEADING_FONT),
+            text(self.tr("regreet-session", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
         ]
         .spacing(10);
         if let Some(error) = &form.error {
@@ -17472,7 +17887,11 @@ impl App {
                 .label(self.tr("regreet-skip-selection", &[]))
                 .on_toggle(|value| Message::RegreetBool(RegreetField::SkipSelection, value)),
         );
-        items = items.push(text(self.tr("regreet-background", &[])).size(20));
+        items = items.push(
+            text(self.tr("regreet-background", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+        );
         items = items.push(
             self.regreet_text_field(
                 "regreet-background-path",
@@ -17488,7 +17907,11 @@ impl App {
             background.and_then(|background| background.fit.clone()),
             RegreetField::BackgroundFit,
         ));
-        items = items.push(text(self.tr("regreet-gtk", &[])).size(20));
+        items = items.push(
+            text(self.tr("regreet-gtk", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+        );
         items = items.push(
             checkbox(
                 gtk.and_then(|gtk| gtk.application_prefer_dark_theme)
@@ -17530,7 +17953,11 @@ impl App {
         ] {
             items = items.push(self.regreet_text_field(label, value, field));
         }
-        items = items.push(text(self.tr("regreet-appearance", &[])).size(20));
+        items = items.push(
+            text(self.tr("regreet-appearance", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+        );
         items = items.push(
             self.regreet_text_field(
                 "regreet-greeting",
@@ -17540,7 +17967,11 @@ impl App {
                 RegreetField::Greeting,
             ),
         );
-        items = items.push(text(self.tr("regreet-clock", &[])).size(20));
+        items = items.push(
+            text(self.tr("regreet-clock", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+        );
         for (label, value, field) in [
             (
                 "regreet-clock-format",
@@ -17599,7 +18030,11 @@ impl App {
             clock.and_then(|clock| clock.halign.clone()),
             RegreetField::ClockHalign,
         ));
-        items = items.push(text(self.tr("regreet-commands", &[])).size(20));
+        items = items.push(
+            text(self.tr("regreet-commands", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+        );
         for (label, value, field) in [
             (
                 "regreet-command-reboot",
@@ -17628,7 +18063,11 @@ impl App {
         ] {
             items = items.push(self.regreet_text_field(label, value, field));
         }
-        items = items.push(text(self.tr("regreet-env", &[])).size(20));
+        items = items.push(
+            text(self.tr("regreet-env", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+        );
         for (index, (key, value)) in form.env_rows.iter().enumerate() {
             items = items.push(self.regreet_env_row(index, key, value));
         }
@@ -17667,7 +18106,7 @@ impl App {
             .unwrap_or_else(|| value.into());
         row![
             text(self.tr(label, &[])),
-            text_input(field.placeholder(), &value)
+            styled_input(field.placeholder(), &value)
                 .on_input(move |value| Message::RegreetText(field, value))
                 .width(Fill),
         ]
@@ -17685,7 +18124,7 @@ impl App {
         let options: Vec<String> = options.iter().map(|option| (*option).to_owned()).collect();
         row![
             text(self.tr(label, &[])),
-            pick_list(options, value, move |value| Message::RegreetChoice(
+            styled_pick_list(options, value, move |value| Message::RegreetChoice(
                 field, value
             ))
             .width(Fill),
@@ -17696,10 +18135,10 @@ impl App {
 
     fn regreet_env_row(&self, index: usize, key: &str, value: &str) -> Element<'_, Message> {
         row![
-            text_input("NAME", key)
+            styled_input("NAME", key)
                 .on_input(move |value| Message::RegreetEnvKey(index, value))
                 .width(Length::Fixed(240.0)),
-            text_input("value", value)
+            styled_input("value", value)
                 .on_input(move |value| Message::RegreetEnvValue(index, value))
                 .width(Fill),
             button(text(self.tr("delete", &[])))
@@ -17725,8 +18164,12 @@ impl App {
         let initial_session = values.initial_session.as_ref();
         let dirty = self.is_dirty_for_view(Component::Greetd);
         let mut items = column![
-            text(self.component_name(Component::Greetd)).size(32),
-            text(self.tr("greetd-terminal", &[])).size(20),
+            text(self.component_name(Component::Greetd))
+                .size(30)
+                .font(theme::HEADING_FONT),
+            text(self.tr("greetd-terminal", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
         ]
         .spacing(10);
         if let Some(error) = &form.error {
@@ -17758,7 +18201,11 @@ impl App {
             .label(self.tr("greetd-switch", &[]))
             .on_toggle(|value| Message::GreetdBool(GreetdField::TerminalSwitch, value)),
         );
-        items = items.push(text(self.tr("greetd-general", &[])).size(20));
+        items = items.push(
+            text(self.tr("greetd-general", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+        );
         items = items.push(
             checkbox(
                 general
@@ -17786,7 +18233,11 @@ impl App {
         ] {
             items = items.push(self.greetd_text_field(label, value, field));
         }
-        items = items.push(text(self.tr("greetd-default-session", &[])).size(20));
+        items = items.push(
+            text(self.tr("greetd-default-session", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+        );
         for (label, value, field) in [
             (
                 "greetd-command",
@@ -17812,7 +18263,11 @@ impl App {
         ] {
             items = items.push(self.greetd_text_field(label, value, field));
         }
-        items = items.push(text(self.tr("greetd-initial-session", &[])).size(20));
+        items = items.push(
+            text(self.tr("greetd-initial-session", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+        );
         for (label, value, field) in [
             (
                 "greetd-command",
@@ -17868,7 +18323,7 @@ impl App {
             .unwrap_or_else(|| value.into());
         row![
             text(self.tr(label, &[])),
-            text_input(field.placeholder(), &value)
+            styled_input(field.placeholder(), &value)
                 .on_input(move |value| Message::GreetdText(field, value))
                 .width(Fill),
         ]
@@ -17888,7 +18343,7 @@ impl App {
             items = items.push(
                 row![
                     text(self.tr("niri-layer-namespace", &[])),
-                    text_input(
+                    styled_input(
                         NiriRuleMatchField::Namespace.placeholder(),
                         matched.namespace.as_deref().unwrap_or_default(),
                     )
@@ -17930,7 +18385,7 @@ impl App {
                 items = items.push(
                     row![
                         text(self.tr(label, &[])),
-                        text_input(field.placeholder(), &value)
+                        styled_input(field.placeholder(), &value)
                             .on_input(move |value| Message::NiriWindowRuleExcludeText(
                                 rule_index,
                                 exclude_index,
@@ -18009,8 +18464,12 @@ impl App {
         let values = &form.values;
         let dirty = self.is_dirty_for_view(Component::Niri);
         let mut items = column![
-            text(self.component_name(Component::Niri)).size(32),
-            text(self.tr("niri-layout", &[])).size(20),
+            text(self.component_name(Component::Niri))
+                .size(30)
+                .font(theme::HEADING_FONT),
+            text(self.tr("niri-layout", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
         ]
         .spacing(10);
         if let Some(error) = &form.error {
@@ -18076,7 +18535,11 @@ impl App {
             items = items.push(self.niri_text_field(label, value, field));
         }
 
-        items = items.push(text(self.tr("niri-animations", &[])).size(20));
+        items = items.push(
+            text(self.tr("niri-animations", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+        );
         items = items.push(
             checkbox(values.animations_off.unwrap_or(false))
                 .label(self.tr("niri-animations-off", &[]))
@@ -18230,7 +18693,11 @@ impl App {
             );
         }
 
-        items = items.push(text(self.tr("niri-input", &[])).size(20));
+        items = items.push(
+            text(self.tr("niri-input", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+        );
         for (label, value, field) in [
             (
                 "niri-keyboard-layout",
@@ -18319,7 +18786,11 @@ impl App {
             );
         }
 
-        items = items.push(text(self.tr("niri-gestures", &[])).size(20));
+        items = items.push(
+            text(self.tr("niri-gestures", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+        );
         for (label, value, field) in [
             (
                 "niri-edge-view-width",
@@ -18402,7 +18873,11 @@ impl App {
                     .on_toggle(move |value| Message::NiriBool(field, value)),
             );
         }
-        items = items.push(text(self.tr("niri-misc", &[])).size(20));
+        items = items.push(
+            text(self.tr("niri-misc", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+        );
         items = items.push(self.niri_text_field(
             "niri-screenshot-path",
             values.screenshot_path.clone().unwrap_or_default(),
@@ -18477,7 +18952,11 @@ impl App {
             values.input_mod_key_nested.clone().unwrap_or_default(),
             NiriField::InputModKeyNested,
         ));
-        items = items.push(text(self.tr("niri-trackpoint", &[])).size(20));
+        items = items.push(
+            text(self.tr("niri-trackpoint", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+        );
         for (label, value, field) in [
             (
                 "niri-trackpoint-accel-speed",
@@ -18544,7 +19023,11 @@ impl App {
             );
         }
 
-        items = items.push(text(self.tr("niri-layout-style", &[])).size(20));
+        items = items.push(
+            text(self.tr("niri-layout-style", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+        );
         for (label, value, field) in [
             (
                 "niri-layout-border-active-color",
@@ -18873,7 +19356,11 @@ impl App {
                     .on_toggle(move |value| Message::NiriBool(field, value)),
             );
         }
-        items = items.push(text(self.tr("niri-animations-extra", &[])).size(20));
+        items = items.push(
+            text(self.tr("niri-animations-extra", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+        );
         for (name, kind, animation) in [
             (
                 "workspace-switch",
@@ -18921,7 +19408,7 @@ impl App {
                 &values.animations_recent_windows_close,
             ),
         ] {
-            items = items.push(text(name).size(18));
+            items = items.push(text(name).size(16).font(theme::HEADING_FONT));
             items = items.push(
                 checkbox(animation.off.unwrap_or(false))
                     .label(self.tr("niri-animation-off", &[]))
@@ -18987,7 +19474,11 @@ impl App {
                 ));
             }
         }
-        items = items.push(text(self.tr("niri-input-extra", &[])).size(20));
+        items = items.push(
+            text(self.tr("niri-input-extra", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+        );
         for (label, value, field) in [
             (
                 "niri-keyboard-xkb-rules",
@@ -19202,7 +19693,11 @@ impl App {
                     .on_toggle(move |value| Message::NiriBool(field, value)),
             );
         }
-        items = items.push(text(self.tr("niri-switch-events", &[])).size(20));
+        items = items.push(
+            text(self.tr("niri-switch-events", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+        );
         for (label, value, field) in [
             (
                 "niri-switch-lid-open",
@@ -19247,7 +19742,11 @@ impl App {
         ] {
             items = items.push(self.niri_text_field(label, value, field));
         }
-        items = items.push(text(self.tr("niri-recent-windows", &[])).size(20));
+        items = items.push(
+            text(self.tr("niri-recent-windows", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+        );
         for (label, value, field) in [
             (
                 "niri-recent-debounce-ms",
@@ -19316,7 +19815,11 @@ impl App {
                     .on_toggle(move |value| Message::NiriBool(field, value)),
             );
         }
-        items = items.push(text(self.tr("niri-trackball", &[])).size(20));
+        items = items.push(
+            text(self.tr("niri-trackball", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+        );
         for (label, value, field) in [
             (
                 "niri-trackball-accel-speed",
@@ -19412,7 +19915,11 @@ impl App {
             );
         }
 
-        items = items.push(text(self.tr("niri-tablet", &[])).size(20));
+        items = items.push(
+            text(self.tr("niri-tablet", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+        );
         items = items.push(
             self.niri_text_field(
                 "niri-tablet-map-output",
@@ -19460,7 +19967,11 @@ impl App {
                     .on_toggle(move |value| Message::NiriBool(field, value)),
             );
         }
-        items = items.push(text(self.tr("niri-touch", &[])).size(20));
+        items = items.push(
+            text(self.tr("niri-touch", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+        );
         items = items.push(self.niri_text_field(
             "niri-touch-map-output",
             values.input_touch.map_to_output.clone().unwrap_or_default(),
@@ -19489,7 +20000,11 @@ impl App {
                 .label(self.tr("niri-touch-off", &[]))
                 .on_toggle(|value| Message::NiriBool(NiriField::TouchOff, value)),
         );
-        items = items.push(text(self.tr("niri-workspaces", &[])).size(20));
+        items = items.push(
+            text(self.tr("niri-workspaces", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+        );
         for (index, workspace) in values.workspaces.iter().enumerate() {
             for (label, value, field) in [
                 (
@@ -19506,14 +20021,18 @@ impl App {
                 items = items.push(
                     row![
                         text(self.tr(label, &[])),
-                        text_input(field.placeholder(), &value)
+                        styled_input(field.placeholder(), &value)
                             .on_input(move |value| Message::NiriWorkspaceText(index, field, value))
                             .width(Fill),
                     ]
                     .spacing(8),
                 );
             }
-            items = items.push(text(self.tr("niri-workspace-layout", &[])).size(16));
+            items = items.push(
+                text(self.tr("niri-workspace-layout", &[]))
+                    .size(15)
+                    .font(theme::HEADING_FONT),
+            );
             items = items.push(text(self.tr("niri-workspace-layout-hint", &[])));
             let raw = self
                 .niri_form
@@ -19544,7 +20063,11 @@ impl App {
                 .style(theme::primary_button)
                 .on_press(Message::NiriWorkspaceAdd),
         );
-        items = items.push(text(self.tr("niri-window-rules", &[])).size(20));
+        items = items.push(
+            text(self.tr("niri-window-rules", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+        );
         for (index, rule) in values.window_rules.iter().enumerate() {
             for (label, value, field) in [
                 (
@@ -19816,7 +20339,7 @@ impl App {
                 items = items.push(
                     row![
                         text(self.tr(label, &[])),
-                        text_input(field.placeholder(), &value)
+                        styled_input(field.placeholder(), &value)
                             .on_input(move |value| Message::NiriWindowRuleText(index, field, value))
                             .width(Fill),
                     ]
@@ -19929,7 +20452,11 @@ impl App {
                 );
             }
             if !rule.excludes.is_empty() {
-                items = items.push(text(self.tr("niri-rule-excludes", &[])).size(16));
+                items = items.push(
+                    text(self.tr("niri-rule-excludes", &[]))
+                        .size(15)
+                        .font(theme::HEADING_FONT),
+                );
             }
             for (exclude_index, matched) in rule.excludes.iter().enumerate() {
                 items =
@@ -19951,7 +20478,11 @@ impl App {
                 .style(theme::primary_button)
                 .on_press(Message::NiriWindowRuleAdd),
         );
-        items = items.push(text(self.tr("niri-layer-rules", &[])).size(20));
+        items = items.push(
+            text(self.tr("niri-layer-rules", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+        );
         for (index, rule) in values.layer_rules.iter().enumerate() {
             for (label, value, field) in [
                 (
@@ -20021,7 +20552,7 @@ impl App {
                 items = items.push(
                     row![
                         text(self.tr(label, &[])),
-                        text_input(field.placeholder(), &value)
+                        styled_input(field.placeholder(), &value)
                             .on_input(move |value| Message::NiriLayerRuleText(index, field, value))
                             .width(Fill),
                     ]
@@ -20060,7 +20591,11 @@ impl App {
                 );
             }
             if !rule.excludes.is_empty() {
-                items = items.push(text(self.tr("niri-rule-excludes", &[])).size(16));
+                items = items.push(
+                    text(self.tr("niri-rule-excludes", &[]))
+                        .size(15)
+                        .font(theme::HEADING_FONT),
+                );
             }
             for (exclude_index, matched) in rule.excludes.iter().enumerate() {
                 items = items.push(self.niri_rule_exclude_row(index, exclude_index, matched, true));
@@ -20081,7 +20616,11 @@ impl App {
                 .style(theme::primary_button)
                 .on_press(Message::NiriLayerRuleAdd),
         );
-        items = items.push(text(self.tr("niri-debug", &[])).size(20));
+        items = items.push(
+            text(self.tr("niri-debug", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+        );
         for key in [
             "dbus-interfaces-in-non-session-instances",
             "wait-for-frame-completion-before-queueing",
@@ -20130,7 +20669,7 @@ impl App {
             items = items.push(
                 row![
                     text(self.tr(label, &[])),
-                    text_input("", &value)
+                    styled_input("", &value)
                         .on_input(move |value| Message::NiriDebugText(key.clone(), value))
                         .width(Fill),
                 ]
@@ -20188,7 +20727,7 @@ impl App {
             let selected = (!value.is_empty()).then_some(value);
             return row![
                 text(self.tr(label, &[])),
-                pick_list(options, selected, move |value| {
+                styled_pick_list(options, selected, move |value| {
                     Message::NiriText(field, value)
                 })
                 .width(Fill),
@@ -20198,7 +20737,7 @@ impl App {
         }
         row![
             text(self.tr(label, &[])),
-            text_input(field.placeholder(), &value)
+            styled_input(field.placeholder(), &value)
                 .on_input(move |value| Message::NiriText(field, value))
                 .width(Fill),
         ]
@@ -20217,8 +20756,12 @@ impl App {
         let values = &form.values;
         let dirty = self.is_dirty_for_view(Component::Ashell);
         let mut items = column![
-            text(self.component_name(Component::Ashell)).size(32),
-            text(self.tr("ashell-general", &[])).size(20),
+            text(self.component_name(Component::Ashell))
+                .size(30)
+                .font(theme::HEADING_FONT),
+            text(self.tr("ashell-general", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
         ]
         .spacing(10);
 
@@ -20279,7 +20822,7 @@ impl App {
         items = items.push(
             row![
                 text(self.tr("ashell-outputs", &[])),
-                text_input("", &outputs)
+                styled_input("", &outputs)
                     .on_input(Message::AshellOutputs)
                     .width(Fill),
             ]
@@ -20302,7 +20845,11 @@ impl App {
             .on_toggle(|value| Message::AshellBool(AshellField::AnimationsEnabled, value)),
         );
 
-        items = items.push(text(self.tr("ashell-logging", &[])).size(20));
+        items = items.push(
+            text(self.tr("ashell-logging", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+        );
         items = items.push(
             self.text_field(
                 "ashell-level",
@@ -20337,7 +20884,11 @@ impl App {
             ),
         );
 
-        items = items.push(text(self.tr("ashell-osd", &[])).size(20));
+        items = items.push(
+            text(self.tr("ashell-osd", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+        );
         items = items.push(
             checkbox(
                 values
@@ -20384,7 +20935,11 @@ impl App {
             .on_toggle(|value| Message::AshellBool(AshellField::OsdBrightnessPercentage, value)),
         );
 
-        items = items.push(text(self.tr("ashell-updates", &[])).size(20));
+        items = items.push(
+            text(self.tr("ashell-updates", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+        );
         items = items.push(
             self.text_field(
                 "ashell-updates-check",
@@ -20420,7 +20975,11 @@ impl App {
             ),
         );
 
-        items = items.push(text(self.tr("ashell-workspaces", &[])).size(20));
+        items = items.push(
+            text(self.tr("ashell-workspaces", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+        );
         items = items.push(
             self.text_field(
                 "ashell-workspaces-visibility",
@@ -20523,7 +21082,11 @@ impl App {
             .on_toggle(|value| Message::AshellBool(AshellField::WorkspacesVirtual, value)),
         );
 
-        items = items.push(text(self.tr("ashell-window-title", &[])).size(20));
+        items = items.push(
+            text(self.tr("ashell-window-title", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+        );
         items = items.push(
             self.text_field(
                 "ashell-window-title-mode",
@@ -20548,7 +21111,11 @@ impl App {
             ),
         );
 
-        items = items.push(text(self.tr("ashell-keyboard", &[])).size(20));
+        items = items.push(
+            text(self.tr("ashell-keyboard", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+        );
         items = items.push(
             self.text_field(
                 "ashell-keyboard-labels",
@@ -20568,7 +21135,11 @@ impl App {
             ),
         );
 
-        items = items.push(text(self.tr("ashell-system-info", &[])).size(20));
+        items = items.push(
+            text(self.tr("ashell-system-info", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+        );
         items = items.push(
             self.text_field(
                 "ashell-system-indicators",
@@ -20593,7 +21164,11 @@ impl App {
                 AshellField::SystemInterval,
             ),
         );
-        items = items.push(text(self.tr("ashell-system-cpu", &[])).size(16));
+        items = items.push(
+            text(self.tr("ashell-system-cpu", &[]))
+                .size(15)
+                .font(theme::HEADING_FONT),
+        );
         items = items.push(
             self.text_field(
                 "ashell-threshold-warn",
@@ -20632,7 +21207,11 @@ impl App {
                 AshellField::SystemCpuFormat,
             ),
         );
-        items = items.push(text(self.tr("ashell-system-memory", &[])).size(16));
+        items = items.push(
+            text(self.tr("ashell-system-memory", &[]))
+                .size(15)
+                .font(theme::HEADING_FONT),
+        );
         items = items.push(
             self.text_field(
                 "ashell-threshold-warn",
@@ -20671,7 +21250,11 @@ impl App {
                 AshellField::SystemMemoryFormat,
             ),
         );
-        items = items.push(text(self.tr("ashell-system-temperature", &[])).size(16));
+        items = items.push(
+            text(self.tr("ashell-system-temperature", &[]))
+                .size(15)
+                .font(theme::HEADING_FONT),
+        );
         items = items.push(
             self.text_field(
                 "ashell-threshold-warn",
@@ -20722,7 +21305,11 @@ impl App {
                 AshellField::SystemTemperatureUnits,
             ),
         );
-        items = items.push(text(self.tr("ashell-system-disk", &[])).size(16));
+        items = items.push(
+            text(self.tr("ashell-system-disk", &[]))
+                .size(15)
+                .font(theme::HEADING_FONT),
+        );
         items = items.push(
             self.text_field(
                 "ashell-threshold-warn",
@@ -20775,7 +21362,11 @@ impl App {
             ),
         );
 
-        items = items.push(text(self.tr("ashell-notifications", &[])).size(20));
+        items = items.push(
+            text(self.tr("ashell-notifications", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+        );
         items = items.push(
             self.text_field(
                 "ashell-notifications-format",
@@ -20906,7 +21497,11 @@ impl App {
             items = items.push(self.text_field(label, value, field));
         }
 
-        items = items.push(text(self.tr("ashell-tray", &[])).size(20));
+        items = items.push(
+            text(self.tr("ashell-tray", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+        );
         for (label, value, field) in [
             (
                 "ashell-tray-blocklist",
@@ -20932,7 +21527,11 @@ impl App {
             items = items.push(self.text_field(label, value, field));
         }
 
-        items = items.push(text(self.tr("ashell-tempo", &[])).size(20));
+        items = items.push(
+            text(self.tr("ashell-tempo", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+        );
         for (label, value, field) in [
             (
                 "ashell-tempo-clock",
@@ -20998,7 +21597,11 @@ impl App {
             items = items.push(self.text_field(label, value, field));
         }
 
-        items = items.push(text(self.tr("ashell-media-player", &[])).size(20));
+        items = items.push(
+            text(self.tr("ashell-media-player", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+        );
         items = items.push(
             checkbox(
                 values
@@ -21109,7 +21712,11 @@ impl App {
             items = items.push(self.text_field(label, value, field));
         }
 
-        items = items.push(text(self.tr("ashell-settings", &[])).size(20));
+        items = items.push(
+            text(self.tr("ashell-settings", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+        );
         for (label, value, field) in [
             (
                 "ashell-settings-lock-cmd",
@@ -21445,7 +22052,11 @@ impl App {
             );
         }
 
-        items = items.push(text(self.tr("ashell-appearance", &[])).size(20));
+        items = items.push(
+            text(self.tr("ashell-appearance", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+        );
         for (label, value, field) in [
             (
                 "ashell-appearance-font",
@@ -21722,7 +22333,7 @@ impl App {
             let selected = (!value.is_empty()).then_some(value);
             return row![
                 text(self.tr(label, &[])),
-                pick_list(options, selected, move |value| {
+                styled_pick_list(options, selected, move |value| {
                     Message::AshellText(field, value)
                 })
                 .width(Fill),
@@ -21732,7 +22343,7 @@ impl App {
         }
         row![
             text(self.tr(label, &[])),
-            text_input(field.placeholder(), &value)
+            styled_input(field.placeholder(), &value)
                 .on_input(move |value| Message::AshellText(field, value))
                 .width(Fill),
         ]
@@ -21742,12 +22353,16 @@ impl App {
 
     fn view_about(&self, id: window::Id) -> Element<'_, Message> {
         let mut items = column![
-            text(self.tr("about-title", &[])).size(28),
+            text(self.tr("about-title", &[]))
+                .size(26)
+                .font(theme::HEADING_FONT),
             text(self.tr("about-version", &[("version", env!("CARGO_PKG_VERSION"))])),
             text(self.tr("about-schema", &[("schema", ASHELL_SCHEMA_VERSION)])),
             text(self.tr("about-niri", &[("version", NIRI_TARGET_VERSION)])),
             text(""),
-            text(self.tr("about-detected", &[])).size(20),
+            text(self.tr("about-detected", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
         ]
         .spacing(8);
 
@@ -21804,8 +22419,12 @@ impl App {
 
     fn view_preferences(&self, id: window::Id) -> Element<'_, Message> {
         let items = column![
-            text(self.tr("preferences-title", &[])).size(28),
-            text(self.tr("preferences-language", &[])).size(20),
+            text(self.tr("preferences-title", &[]))
+                .size(26)
+                .font(theme::HEADING_FONT),
+            text(self.tr("preferences-language", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
             button(text(self.tr("preferences-en", &[])))
                 .style(theme::sidebar_button)
                 .on_press(Message::SetLanguage("en-US".to_owned())),
@@ -21889,7 +22508,7 @@ impl App {
         let value: String = value.into();
         row![
             text(self.tr(label, &[])),
-            text_input(field.placeholder(), &value)
+            styled_input(field.placeholder(), &value)
                 .on_input(move |value| Message::ButtonText(index, field, value))
                 .width(Fill),
         ]
@@ -21904,9 +22523,18 @@ impl App {
             .and_then(|form| form.values.settings.as_ref())
             .and_then(|settings| settings.custom_buttons.as_deref())
             .unwrap_or_default();
-        let mut items = column![text(self.tr("settings-buttons", &[])).size(24)].spacing(10);
+        let mut items = column![
+            text(self.tr("settings-buttons", &[]))
+                .size(22)
+                .font(theme::HEADING_FONT)
+        ]
+        .spacing(10);
         for (index, custom_button) in buttons.iter().enumerate() {
-            items = items.push(text(format!("#{}", index + 1)).size(18));
+            items = items.push(
+                text(format!("#{}", index + 1))
+                    .size(16)
+                    .font(theme::HEADING_FONT),
+            );
             items = items.push(self.button_field(
                 "settings-button-name",
                 custom_button.name.as_deref().unwrap_or_default(),
@@ -22050,7 +22678,7 @@ impl App {
             let selected = (!value.is_empty()).then_some(value);
             return row![
                 text(self.tr(label, &[])),
-                pick_list(options, selected, move |value| {
+                styled_pick_list(options, selected, move |value| {
                     Message::CustomModuleText(index, field, value)
                 })
                 .width(Fill),
@@ -22060,7 +22688,7 @@ impl App {
         }
         row![
             text(self.tr(label, &[])),
-            text_input(field.placeholder(), &value)
+            styled_input(field.placeholder(), &value)
                 .on_input(move |value| Message::CustomModuleText(index, field, value))
                 .width(Fill),
         ]
@@ -22075,12 +22703,18 @@ impl App {
             .and_then(|form| form.values.custom_modules.as_deref())
             .unwrap_or_default();
         let mut items = column![
-            text(self.tr("custom-modules", &[])).size(24),
+            text(self.tr("custom-modules", &[]))
+                .size(22)
+                .font(theme::HEADING_FONT),
             text(self.tr("custom-modules-hint", &[])),
         ]
         .spacing(10);
         for (index, module) in modules.iter().enumerate() {
-            items = items.push(text(format!("#{}", index + 1)).size(18));
+            items = items.push(
+                text(format!("#{}", index + 1))
+                    .size(16)
+                    .font(theme::HEADING_FONT),
+            );
             items = items.push(self.custom_text_field(
                 "custom-module-name",
                 module.name.as_deref().unwrap_or_default(),
@@ -22207,7 +22841,9 @@ impl App {
             ),
         ];
         let mut items = column![
-            text(self.tr("module-layout", &[])).size(24),
+            text(self.tr("module-layout", &[]))
+                .size(22)
+                .font(theme::HEADING_FONT),
             text(self.tr("module-layout-hint", &[])),
         ]
         .spacing(10);
@@ -22271,7 +22907,9 @@ impl App {
         };
 
         let items = column![
-            text(self.tr("confirm-title", &[])).size(24),
+            text(self.tr("confirm-title", &[]))
+                .size(22)
+                .font(theme::HEADING_FONT),
             text(message),
             row![
                 button(text(self.tr("cancel", &[])))

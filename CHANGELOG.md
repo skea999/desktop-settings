@@ -2,6 +2,27 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.72.0] — 2026-12-29
+
+### Added
+
+- Grouped sidebar navigation rail with localized section labels
+  (`nav-components`, `nav-system`), selected accent state, scrollable
+  navigation for short windows, and a fixed utility footer.
+- Elevated content/dialog card surfaces, muted subtitles and captions, a
+  consistent semibold heading hierarchy, and a distinct bottom status bar.
+
+### Changed
+
+- Secondary, primary, and danger buttons share 8 px rounded corners with
+  clearer hover/pressed/disabled states; disabled actions fade with alpha.
+- Text inputs and pick lists use 6 px rounded surfaces and a primary accent
+  border on focus/open through shared `styled_input` and `styled_pick_list`
+  helpers.
+- The active section is highlighted in the sidebar for Overview, component
+  editors, Theming, Apps, and Settings; child windows sit on the same card
+  surface as the main page.
+
 ## [0.71.0] — 2026-12-29
 
 ### Added

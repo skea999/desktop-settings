@@ -279,7 +279,12 @@ them.
   `gtk-4.0/gtk.css`, applied through a cached `Theme` copy (`App::theme`) to
   every window and widget; `theme.rs` paints the matching rounded window
   surface. Extended palette colors derive from the base so sidebar/button
-  styles stay readable.
+  styles stay readable. The visual system adds a weak-background sidebar rail
+  with grouped localized labels and a primary-tinted selected item, an elevated
+  content card (and matching child-window cards), muted subtitle/caption text,
+  semibold headings, a bottom status bar, 8 px rounded action buttons, and
+  6 px rounded text inputs/pick lists with a primary focus border. Sidebar
+  navigation scrolls independently while the utility footer stays fixed.
   A complete `gtk.css` palette is used directly; otherwise Light when GTK4
   appearance is present and not dark, and Dark when dark or missing. COSMIC/KDE
   configs are not read for app appearance or decoration.
@@ -346,7 +351,10 @@ deterministic inline/manual executors.
 47 px height/12 px top radius/32 px pill geometry constants, transparent
 top-only header surface over the rounded window background, pill control
 overlay styles across Dark/Light/custom themes, and header-bar view
-construction with tooltips/maximized state; `tests/desktop-settings-gui/app.rs`
+construction with tooltips/maximized state; `tests/desktop-settings-gui/header.rs`
+also covers the sidebar/content/status surface styles, selected nav accent,
+button states, and rounded input/pick-list styles across Dark, Light, and
+custom palettes; `tests/desktop-settings-gui/app.rs`
 covers GTK4 palette/layout reloads, explicit empty layouts, header style
 updates, transparent window settings (`exit_on_close_request=false`, child
 minimum size), maximize state tracking, Alt+F4/F9/F10 shortcut mapping, and

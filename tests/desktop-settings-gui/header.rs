@@ -1,11 +1,14 @@
-use iced::widget::button;
+use iced::widget::{button, pick_list, text_input};
 use iced::{Background, Color, Element, Theme, border::Radius, window};
 use iced_headerbar::{
     CONTROL_RADIUS, CONTROL_SIZE, HEADER_HEIGHT, HEADER_RADIUS, HeaderBar, WindowButton,
     WindowButtonLayout, header_bar_style, header_button_style,
 };
 
-use desktop_settings_gui::theme::window_background_style;
+use desktop_settings_gui::theme::{
+    content_card, danger_button, divider, input_style, nav_button, pick_list_style, primary_button,
+    sidebar_button, sidebar_panel, status_bar, window_background_style,
+};
 
 fn custom_theme() -> Theme {
     Theme::custom(
@@ -48,6 +51,90 @@ fn window_surface_rounds_only_the_header_corners() {
         assert!(header.background.is_none());
         assert_eq!(header.text_color, Some(palette.text));
         assert_eq!(header.border.radius, radius);
+    }
+}
+
+#[test]
+fn visual_surface_styles_use_palette_hierarchy() {
+    for theme in [Theme::Dark, Theme::Light, custom_theme()] {
+        let palette = theme.extended_palette();
+
+        let sidebar = sidebar_panel(&theme);
+        assert_eq!(
+            sidebar.background,
+            Some(palette.background.weak.color.into())
+        );
+        assert_eq!(sidebar.text_color, Some(palette.background.weak.text));
+
+        let card = content_card(&theme);
+        assert_eq!(
+            card.background,
+            Some(palette.background.weakest.color.into())
+        );
+        assert_eq!(card.text_color, Some(palette.background.weakest.text));
+        assert_eq!(card.border.radius, Radius::from(12.0));
+        assert_eq!(card.border.width, 1.0);
+        assert!(card.border.color.a < 1.0);
+
+        let status = status_bar(&theme);
+        assert_eq!(
+            status.background,
+            Some(palette.background.weakest.color.into())
+        );
+        assert!(status.text_color.is_some());
+
+        let divider = divider(&theme);
+        assert_eq!(
+            divider.background,
+            Some(palette.background.strong.color.into())
+        );
+
+        let active = nav_button(&theme, button::Status::Active, false);
+        assert!(active.background.is_none());
+        assert_eq!(active.text_color, palette.background.weak.text);
+
+        let selected = nav_button(&theme, button::Status::Active, true);
+        assert_eq!(
+            selected.background,
+            Some(Background::Color(palette.primary.weak.color))
+        );
+        assert_eq!(selected.text_color, palette.primary.weak.text);
+        assert_eq!(selected.border.radius, Radius::from(8.0));
+
+        let hovered = nav_button(&theme, button::Status::Hovered, false);
+        assert_eq!(
+            hovered.background,
+            Some(Background::Color(palette.background.strong.color))
+        );
+
+        for style in [
+            sidebar_button(&theme, button::Status::Active),
+            primary_button(&theme, button::Status::Active),
+            danger_button(&theme, button::Status::Active),
+        ] {
+            assert_eq!(style.border.radius, Radius::from(8.0));
+        }
+        let disabled = primary_button(&theme, button::Status::Disabled);
+        match disabled.background {
+            Some(Background::Color(Color { a, .. })) => {
+                assert!((a - 0.45).abs() < 1e-6);
+            }
+            other => panic!("expected translucent disabled button, got {other:?}"),
+        }
+
+        let input = input_style(&theme, text_input::Status::Active);
+        assert_eq!(input.background, palette.background.base.color.into());
+        assert_eq!(input.border.radius, Radius::from(6.0));
+        assert_eq!(input.border.color, palette.background.strong.color);
+        let focused_input = input_style(&theme, text_input::Status::Focused { is_hovered: false });
+        assert_eq!(focused_input.border.color, palette.primary.base.color);
+
+        let pick = pick_list_style(&theme, pick_list::Status::Active);
+        assert_eq!(pick.background, palette.background.base.color.into());
+        assert_eq!(pick.border.radius, Radius::from(6.0));
+        assert_eq!(pick.border.color, palette.background.strong.color);
+        let opened_pick = pick_list_style(&theme, pick_list::Status::Opened { is_hovered: false });
+        assert_eq!(opened_pick.border.color, palette.primary.base.color);
     }
 }
 

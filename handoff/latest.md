@@ -1,12 +1,12 @@
 # Handoff
 
 **Active state:** `state/session-state.json`
-**Release:** `v0.71.0` (final release commit)
+**Release:** `v0.72.0` (final release commit)
 **Changelog:** `CHANGELOG.md`
 
 ## Current position
 
-`v0.68.0` is the release tag for the work below. It adds Raffi and Veila
+`v0.72.0` is the release tag for the work below. It adds Raffi and Veila
 theming targets (26 now including Wayle and DankMaterialShell) with overwrite
 notices and Ashell font propagation across font-capable targets; Raffi theming
 also maps main/muted text colors, a derived accent-tinted selection background,
@@ -37,7 +37,12 @@ minimum size and taller confirmation window, caches the resolved `Theme`, and
 bounds the `gsettings` color-scheme step via the subprocess helper. v0.71.0
 adds localized control tooltips/keyboard shortcuts (Alt+F9/F10/F4), the
 maximize restore glyph and double-click toggle, per-window maximize tracking,
-and skips unchanged GTK4 focus refreshes via metadata fingerprints; COSMIC/KDE remain theming writer destinations only. Theming always
+and skips unchanged GTK4 focus refreshes via metadata fingerprints. v0.72.0
+adds the visual shell: grouped scrollable sidebar with localized labels and
+primary-tinted active state, fixed utility footer, elevated content/dialog
+cards, muted subtitles, semibold heading hierarchy, status bar, rounded
+action buttons, and rounded inputs/pick lists with a primary focus border;
+COSMIC/KDE remain theming writer destinations only. Theming always
 generates defaults for microsystem targets (GTK2/3/4, Qt5/6, KDE/Konsole,
 Flatpak, COSMIC, environment.d, Portal) even without apps; Niri requires the
 niri executable on PATH; single-app targets stay presence-gated. Raffi theme target merges Ashell palette into raffi.yaml via lossless model;

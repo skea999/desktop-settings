@@ -5,7 +5,7 @@ A native settings application for **ashell**, **Niri**, **greetd**,
 wallpaper session, written in Rust with iced. It edits configuration files
 directly. No daemon, no IPC, no background service.
 
-**Status:** alpha; v0.71.0 released. The Ashell editor, Niri managed subset,
+**Status:** alpha; v0.72.0 released. The Ashell editor, Niri managed subset,
 greetd, ReGreet, Veila, Stasis, and Raffi config-subset editors, the
 Applications editor, the FeralOS awww wallpaper session, uniform theming from
 the Ashell palette (GUI + CLI), GTK4-only app appearance and header bar
@@ -107,7 +107,11 @@ still have explicitly deferred coverage documented in `docs/coverage/`.
   localized tooltips with keyboard shortcuts (Alt+F9 minimize, Alt+F10
   maximize/restore, Alt+F4 close), switch to a restore glyph when maximized,
   and double-clicking the bar maximizes/restores. Focus refreshes skip GTK4
-  re-reads when the config files are unchanged (metadata fingerprint).
+  re-reads when the config files are unchanged (metadata fingerprint). The
+  settings shell uses a grouped scrollable sidebar rail with a primary-tinted
+  active item and fixed footer, elevated content/dialog cards, muted
+  subtitles, semibold headings, a status bar, rounded action buttons, and
+  rounded inputs/pick lists with a primary focus border.
   The GUI reads
   `${XDG_CONFIG_HOME:-$HOME/.config}/gtk-4.0/settings.ini` `[Settings]`
   (`gtk-decoration-layout`, `gtk-application-prefer-dark-theme`,

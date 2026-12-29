@@ -1,7 +1,7 @@
 # desktop-settings — Product Specification
 
-**Status:** implemented; v0.71.0 released
-**Version:** 0.71.0
+**Status:** implemented; v0.72.0 released
+**Version:** 0.72.0
 **Date:** 2026-12-16
 **Intent:** [`docs/intent/desktop-settings.md`](intent/desktop-settings.md)
 **Plan:** [`docs/TASKS.md`](TASKS.md)
@@ -287,7 +287,7 @@ predicates, split `scroll-factor` forms, invalid gradient forms) are listed in
   reports every target result, and reads the persisted config (never an
   unapplied draft). Loading, Reload, Ashell Reload, and successful Ashell
   Apply refresh the section from disk.
-- **DS-088** The external `iced-headerbar` crate (`v0.2.0` git tag in
+- **DS-088** The external `iced-headerbar` crate (`v0.3.0` git tag in
   `https://github.com/skea999/iced-headerbar`) provides a pure GTK4 appearance
   reader/layout parser usable without iced when default features are disabled,
   plus the COSMIC-style header bar widget and iced theme conversion behind its
@@ -300,7 +300,12 @@ predicates, split `scroll-factor` forms, invalid gradient forms) are listed in
   shortcuts (Alt+F9 minimize, Alt+F10 maximize/restore, Alt+F4 close); the
   maximize control shows a restore glyph when maximized and double-clicking
   the bar toggles maximize. Window maximize state is tracked per window,
-  synced on focus/resize, and queryable from the windowing backend. Windows
+  synced on focus/resize, and queryable from the windowing backend. The main
+  window uses a grouped weak-background sidebar rail with localized labels,
+  a primary-tinted selected item, scrollable navigation, and a fixed utility
+  footer; content and child windows sit on rounded cards with muted
+  subtitles, semibold headings, 8 px rounded buttons, and 6 px rounded inputs
+  and pick lists with a primary focus border. Windows
   are `transparent=true` with
   `decorations=false` and paint a rounded window background in
   `src/desktop-settings-gui/theme.rs` (top corners 12 px, square bottom); there
@@ -535,7 +540,7 @@ predicates, split `scroll-factor` forms, invalid gradient forms) are listed in
 Cargo workspace with ten crates and seven shipped binaries. Split by
 responsibility: `core` is framework-agnostic, GUI and CLI are thin adapters,
 and the external `iced-headerbar` crate is a reusable GTK4 appearance/theme
-and header-bar library pinned to tag `v0.2.0`. See
+and header-bar library pinned to tag `v0.3.0`. See
 [ADR 0004](adr/0004-validator-and-model-workspace.md).
 
 | Crate | Kind | Ships | Contains |
@@ -559,7 +564,7 @@ cli -> core -> model
 gui, cli -> i18n
 gui -> iced-headerbar (`widget` feature for `HeaderBar` + `iced_theme`)
 core, cli -> iced-headerbar (default features off: pure GTK4 reader, no iced)
-iced-headerbar: external git dependency (`v0.2.0`); optional iced only under the `widget` feature
+iced-headerbar: external git dependency (`v0.3.0`); optional iced only under the `widget` feature
 ashell-validate, greetd-validate, veila-validate, stasis-validate, raffi-validate: standalone, depend on nothing of ours
 ```
 
@@ -833,7 +838,7 @@ Each crate declares its tests with `[[test]] name = "..." path =
 - Model: `kdl` (`=6.5.0` with `v1-fallback`), `serde`, `thiserror`, `toml`,
   `toml_edit` (`serde`), `yaml-rust2`.
 - i18n: `fluent-bundle`, `thiserror`, `unic-langid`.
-- `iced-headerbar` (external git dependency, tag `v0.2.0`): `rustix`; optional
+- `iced-headerbar` (external git dependency, tag `v0.3.0`): `rustix`; optional
   `iced` 0.14 behind the default `widget` feature (`--no-default-features`
   omits iced); the pure GTK4 appearance reader/layout parser has no GTK/C
   bindings or unsafe code. The crate provides the COSMIC-style `HeaderBar`
