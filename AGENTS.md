@@ -14,13 +14,14 @@ FeralOS awww session. No daemon, no IPC, no background service.
   `desktop-settings-core`, `desktop-settings-model`, and
   `desktop-settings-i18n`. GUI and CLI are thin
   adapters over `core`; `core` is framework-agnostic.
-- External git dependency `iced-headerbar` (`v0.3.0` tag, repository
-  `https://github.com/skea999/iced-headerbar`, GPL-3.0-or-later) provides the
-  pure GTK4 appearance reader, decoration-layout parser, iced theme
-  conversion, and the COSMIC-style reusable header bar widget under its
-  default `widget` feature. The GUI uses that widget; building without default
-  features leaves the pure GTK4 appearance reader/layout parser working
-  without iced.
+- External git dependencies `iced-headerbar` (`v0.4.0`) and
+  `iced-gtk-theme` (`v0.1.0`) from repository
+  `https://github.com/skea999/iced-headerbar` (GPL-3.0-or-later) provide the
+  pure GTK4 appearance reader/layout parser, shared tinted palette and generic
+  widget styles (`iced-gtk-theme`), and the COSMIC-style reusable header bar
+  widget (`iced-headerbar`). `iced-headerbar` depends on `iced-gtk-theme` and
+  re-exports the reader; `iced-gtk-theme` builds without iced when its `theme`
+  feature is disabled.
 - iced 0.14, multi-window, wgpu renderer with tiny-skia fallback.
 - Alpine 3.24 container build.
 - Nix flake and GitHub release tarball.
@@ -46,12 +47,13 @@ FeralOS awww session. No daemon, no IPC, no background service.
   client-side iced header bar from `iced-headerbar` (a 47 px transparent
   surface with only its top corners rounded, a centered bold title, and 32 px
   pill window controls) over a rounded window background painted by
-  `src/desktop-settings-gui/theme.rs`, with `transparent=true` and
+  `iced-gtk-theme` (`window_background_style`), with `transparent=true` and
   `decorations=false`. COSMIC remains a theming writer destination; the app
   does not read COSMIC/KDE config for its own appearance, KDE/GTK3 are no
   longer read back, and `baseline_show_minimize` is GTK4-only. The external
-  `iced-headerbar` crate uses pure text readers with no GTK/C bindings or
-  unsafe code: GTK4 is the single source; the crate is reusable.
+  `iced-gtk-theme` / `iced-headerbar` crates use pure text readers with no
+  GTK/C bindings or unsafe code: GTK4 is the single source; both crates are
+  reusable and `iced-gtk-theme` is independent of the header bar.
 - Ashell: full pinned tag `0.12.1` config UI driven by the hand-written
   `AshellValues` model. Validation runs the standalone `ashell-validate`
   binary as a subprocess.
@@ -80,12 +82,14 @@ FeralOS awww session. No daemon, no IPC, no background service.
   or Raffi upstream code.
 - Dependency direction: `gui -> core -> model`; `cli -> core -> model`;
   `gui, cli -> i18n`; `gui -> iced-headerbar` (`widget` feature for
-  `HeaderBar` + `iced_theme`); `core, cli -> iced-headerbar` (default features
-  off: pure GTK4 reader, no iced); `ashell-validate`, `greetd-validate`,
-  `veila-validate`, `stasis-validate`, and `raffi-validate` stand alone.
-  `iced-headerbar` is an external git dependency pinned to tag `v0.3.0` in the
-  root manifest and `deny.toml`; it depends on no workspace crate and adds iced
-  only with the default `widget` feature. No cycles.
+  `HeaderBar` + `iced_theme`) and `gui -> iced-gtk-theme` (`theme` feature for
+  palette/styles); `core, cli -> iced-headerbar` (default features off: pure
+  GTK4 reader re-exported from `iced-gtk-theme`, no iced);
+  `iced-headerbar -> iced-gtk-theme`; `iced-gtk-theme` depends on no consumer
+  crate. `ashell-validate`, `greetd-validate`, `veila-validate`,
+  `stasis-validate`, and `raffi-validate` stand alone. Both external crates
+  are pinned to tag `v0.4.0` in the root manifest and `deny.toml`; iced is
+  optional in both (`widget` / `theme` features). No cycles.
 - Crate roots live under `src/<crate>/` and hold `Cargo.toml` plus compiled
   source files directly, with no nested `src/`. All tests and fixtures live in
   the workspace `tests/` tree, wired per crate with explicit `[[test]]`

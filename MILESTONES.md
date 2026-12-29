@@ -1,3 +1,12 @@
+## 2026-12-29 — v0.74.0 — shared iced-gtk-theme crate
+
+- Extracted theme ownership into `iced-gtk-theme` (`v0.1.0`) inside the
+  `iced-headerbar` (`v0.4.0`) workspace: GTK4 reader, tinted extended palette,
+  tokens, and generic widget styles.
+- Removed the local `desktop-settings-gui/theme.rs`; the GUI imports the shared
+  crate directly, while `iced-headerbar` depends on it and keeps backwards-
+  compatible re-exports.
+
 ## 2026-12-29 — v0.73.0 — GTK4-tinted theme palette
 
 - Build a custom iced extended palette from the six extracted GTK4 colors:

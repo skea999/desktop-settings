@@ -2,6 +2,22 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.74.0] — 2026-12-29
+
+### Changed
+
+- Extracted all shared theme code into the independent `iced-gtk-theme`
+  `v0.1.0` crate in the `iced-headerbar` `v0.4.0` workspace: pure GTK4
+  appearance reader/layout parser, extended tinted palette, design tokens, and
+  generic styles for window background, sidebar, cards, navigation, buttons,
+  inputs, pick lists, banners, and status bar.
+- `desktop-settings-gui` now imports `iced-gtk-theme` directly and no longer
+  owns a local `theme.rs`; `iced-headerbar` depends on the theme crate and
+  re-exports its reader/theme API.
+- `iced-gtk-theme` is independently importable by other iced applications;
+  its default `theme` feature enables iced, while `--no-default-features`
+  keeps the pure reader dependency-free.
+
 ## [0.73.0] — 2026-12-29
 
 ### Added

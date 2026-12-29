@@ -4,14 +4,23 @@ Use these terms consistently in code, docs, commits, and conversation.
 
 ## Terms
 
+**Theme crate**
+`iced-gtk-theme`: external GPL-3.0-or-later crate (GitHub
+`skea999/iced-headerbar`, pinned tag `v0.4.0`) that provides the pure GTK4
+appearance reader/layout parser, the extended palette derived from the six
+GTK4 colors, and generic COSMIC/GNOME-style widget styles (surfaces, cards,
+navigation, buttons, inputs, pick lists, banners, status bar). The default
+`theme` feature adds the iced dependency; without it the crate is a pure
+reader. Consumer apps import it directly and do not define their own palette or
+styles.
+_Avoid_: local theme module, per-app palette.
+
 **Header bar crate**
 `iced-headerbar`: external GPL-3.0-or-later crate (GitHub
-`skea999/iced-headerbar`, pinned tag `v0.3.0`) that provides the pure GTK4
-appearance reader/layout parser, iced theme conversion behind the default
-`widget` feature (optional iced dependency), and the COSMIC-style reusable
-header bar widget used by desktop-settings-gui. The GUI pairs it with a
-rounded window background in `theme.rs`. It uses plain text readers with no
-GTK/C bindings or unsafe code.
+`skea999/iced-headerbar`, pinned tag `v0.4.0`) providing the COSMIC-style
+reusable `HeaderBar` widget used by desktop-settings-gui. It depends on
+`iced-gtk-theme` and re-exports its GTK4 appearance reader/layout type. It uses
+plain text readers with no GTK/C bindings or unsafe code.
 _Avoid_: titlebar widget.
 
 **App appearance**

@@ -3,7 +3,6 @@
 
 pub mod app;
 pub mod cli;
-pub mod theme;
 
 pub use app::{App, Message, Section};
 pub use cli::Args;

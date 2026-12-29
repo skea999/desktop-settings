@@ -5,7 +5,7 @@ A native settings application for **ashell**, **Niri**, **greetd**,
 wallpaper session, written in Rust with iced. It edits configuration files
 directly. No daemon, no IPC, no background service.
 
-**Status:** alpha; v0.73.0 released. The Ashell editor, Niri managed subset,
+**Status:** alpha; v0.74.0 released. The Ashell editor, Niri managed subset,
 greetd, ReGreet, Veila, Stasis, and Raffi config-subset editors, the
 Applications editor, the FeralOS awww wallpaper session, uniform theming from
 the Ashell palette (GUI + CLI), GTK4-only app appearance and header bar
@@ -97,13 +97,16 @@ still have explicitly deferred coverage documented in `docs/coverage/`.
   touching the pre-existing `CosmicComp/v1/decoration_preference` input. The
   Ashell config is never modified.
 - App appearance and the window header bar use GTK4 as the single source of
-  truth through the external `iced-headerbar` crate (`v0.3.0` git tag;
-  `widget` feature for the header bar and `iced_theme`, default; optional iced
-  dependency; `--no-default-features` leaves the pure GTK4 appearance
-  reader/layout parser without iced). The GUI uses the crate's COSMIC-style
-  client-side iced header bar: transparent 47 px surface with only the top
-  corners rounded, centered bold title, and 32 px pill window controls, over a
-  rounded window background painted in `theme.rs`. Window controls show
+  truth through the external `iced-headerbar` (`v0.4.0`) and
+  `iced-gtk-theme` (`v0.1.0`) crates from the same workspace repository.
+  `iced-gtk-theme` owns the pure GTK4 appearance reader/layout parser, the
+  extended tinted palette, and generic styles for surfaces, cards, navigation,
+  buttons, inputs, pick lists, banners, and the status bar; it is independently
+  importable for any iced app, and builds without iced using
+  `--no-default-features`. `iced-headerbar` depends on it and provides the
+  COSMIC-style client-side iced header bar: transparent 47 px surface with only
+  the top corners rounded, centered bold title, and 32 px pill window controls,
+  over the rounded window background from `iced-gtk-theme`. Window controls show
   localized tooltips with keyboard shortcuts (Alt+F9 minimize, Alt+F10
   maximize/restore, Alt+F4 close), switch to a restore glyph when maximized,
   and double-clicking the bar maximizes/restores. Focus refreshes skip GTK4
@@ -169,10 +172,10 @@ still have explicitly deferred coverage documented in `docs/coverage/`.
   `dsctl`, `ashell-validate`, `greetd-validate`, `veila-validate`, `stasis-validate`,
   `raffi-validate`)
 - iced 0.14 with wgpu and a tiny-skia fallback
-- External `iced-headerbar` git dependency (`v0.3.0`) for the GTK4 appearance
-  reader, decoration-layout parser, and iced theme conversion (`widget`
-  feature, default; optional iced dependency) usable without iced when default
-  features are disabled
+- External `iced-headerbar` (`v0.4.0`) and `iced-gtk-theme` (`v0.1.0`) git
+  dependencies for the GTK4 appearance reader, decoration-layout parser, shared
+  tinted palette and generic widget styles, and the COSMIC-style header bar;
+  both build without iced when `theme`/`widget` features are disabled
 - Alpine 3.24 build container (musl 1.2.6-r7 from edge/main)
 - Nix flake and GitHub release tarball
 - GPL-3.0-or-later (`raffi-validate` embeds Raffi's Apache-2.0 JSON schema;

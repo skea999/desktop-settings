@@ -5,7 +5,7 @@ use iced_headerbar::{
     HeaderBar, WindowButton, WindowButtonLayout, header_bar_style, header_button_style,
 };
 
-use desktop_settings_gui::theme::{
+use iced_gtk_theme::{
     content_card, danger_button, divider, error_banner, input_style, nav_button, notice_banner,
     pick_list_style, primary_button, sidebar_button, sidebar_panel, status_bar,
     theme_for_appearance, window_background_style,

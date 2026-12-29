@@ -16,7 +16,6 @@ use desktop_settings_gui::app::{
     main_window_settings_for_test, page_bounds, validation_dependencies_complete_for_test,
     validation_dependencies_hash_for_test, window_shortcut_for_event,
 };
-use desktop_settings_gui::theme::window_background_style;
 use desktop_settings_gui::{App, Args, Message, Section};
 use desktop_settings_model::ashell::AshellConfig;
 use desktop_settings_model::greetd::GreetdConfig;
@@ -27,6 +26,7 @@ use desktop_settings_model::raffi::RaffiConfig;
 use desktop_settings_model::regreet::RegreetConfig;
 use desktop_settings_model::stasis::StasisConfig;
 use desktop_settings_model::veila::{Color, VeilaConfig, VeilaValues};
+use iced_gtk_theme::window_background_style;
 use iced_headerbar::{
     Gtk4Appearance, HEADER_RADIUS, WindowButton, WindowButtonLayout, header_bar_style,
     header_button_style, read_gtk4_appearance,
@@ -9144,15 +9144,15 @@ fn xwayland_off_and_on_toggles_clear_opposite_value() {
 #[test]
 fn theme_color_parser_handles_three_six_and_eight_digits() {
     assert_eq!(
-        desktop_settings_gui::theme::parse_color("#abc"),
+        iced_gtk_theme::parse_color("#abc"),
         Some(iced::Color::from_rgb8(0xaa, 0xbb, 0xcc))
     );
     assert_eq!(
-        desktop_settings_gui::theme::parse_color("#112233"),
+        iced_gtk_theme::parse_color("#112233"),
         Some(iced::Color::from_rgb8(0x11, 0x22, 0x33))
     );
     assert_eq!(
-        desktop_settings_gui::theme::parse_color("#11223380"),
+        iced_gtk_theme::parse_color("#11223380"),
         Some(iced::Color::from_rgba8(
             0x11,
             0x22,
@@ -9160,8 +9160,8 @@ fn theme_color_parser_handles_three_six_and_eight_digits() {
             f32::from(0x80u8) / 255.0
         ))
     );
-    assert!(desktop_settings_gui::theme::parse_color("#12345").is_none());
-    assert!(desktop_settings_gui::theme::parse_color("112233").is_none());
+    assert!(iced_gtk_theme::parse_color("#12345").is_none());
+    assert!(iced_gtk_theme::parse_color("112233").is_none());
 }
 
 #[test]

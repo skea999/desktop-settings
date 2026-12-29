@@ -34,6 +34,7 @@ desktop-settings-model.workspace = true
 env_logger.workspace = true
 iced.workspace = true
 iced-headerbar = { workspace = true, features = [ "widget" ] }
+iced-gtk-theme = { workspace = true, features = [ "theme" ] }
 serde_json.workspace = true
 toml.workspace = true
 

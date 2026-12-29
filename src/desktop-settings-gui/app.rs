@@ -54,7 +54,7 @@ use iced_headerbar::{
 use serde_json::{Map as JsonMap, Value as JsonValue};
 
 use crate::cli::Args;
-use crate::theme;
+use iced_gtk_theme as theme;
 
 const DRAFT_DEBOUNCE_INTERVAL: Duration = Duration::from_millis(120);
 const NIRI_VERSION_TIMEOUT: Duration = Duration::from_secs(2);

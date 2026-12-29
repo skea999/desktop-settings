@@ -1,7 +1,7 @@
 # desktop-settings — Product Specification
 
-**Status:** implemented; v0.73.0 released
-**Version:** 0.73.0
+**Status:** implemented; v0.74.0 released
+**Version:** 0.74.0
 **Date:** 2026-12-16
 **Intent:** [`docs/intent/desktop-settings.md`](intent/desktop-settings.md)
 **Plan:** [`docs/TASKS.md`](TASKS.md)
@@ -287,12 +287,15 @@ predicates, split `scroll-factor` forms, invalid gradient forms) are listed in
   reports every target result, and reads the persisted config (never an
   unapplied draft). Loading, Reload, Ashell Reload, and successful Ashell
   Apply refresh the section from disk.
-- **DS-088** The external `iced-headerbar` crate (`v0.3.0` git tag in
-  `https://github.com/skea999/iced-headerbar`) provides a pure GTK4 appearance
-  reader/layout parser usable without iced when default features are disabled,
-  plus the COSMIC-style header bar widget and iced theme conversion behind its
-  `widget` feature (optional iced dependency). The parser uses plain text
-  readers with no GTK/C bindings or unsafe code. The GUI always draws the
+- **DS-088** The external `iced-headerbar` (`v0.4.0`) and `iced-gtk-theme`
+  (`v0.1.0`) crates from `https://github.com/skea999/iced-headerbar` provide
+  the pure GTK4 appearance reader/layout parser, the extended tinted palette
+  and generic COSMIC/GNOME-style widget styles (`iced-gtk-theme`, iced behind
+  its default `theme` feature), and the COSMIC-style header bar widget
+  (`iced-headerbar`, which depends on `iced-gtk-theme` and re-exports the
+  reader). Both are reusable; the theme crate is independent of the header bar
+  and builds without iced when its `theme` feature is disabled. The parser uses
+  plain text readers with no GTK/C bindings or unsafe code. The GUI always draws the
   reusable COSMIC-style client-side iced header bar on every window: a 47 px
   transparent surface with 12 px top-only corners, centered bold 14 px title,
   32 px pill minimize/maximize/close controls with hover/pressed overlays, and
@@ -307,8 +310,9 @@ predicates, split `scroll-factor` forms, invalid gradient forms) are listed in
   subtitles, semibold headings, 8 px rounded buttons, and 6 px rounded inputs
   and pick lists with a primary focus border; surfaces carry a subtle primary tint derived from the six GTK4 colors, and errors/notices use tinted semantic banners. Windows
   are `transparent=true` with
-  `decorations=false` and paint a rounded window background in
-  `src/desktop-settings-gui/theme.rs` (top corners 12 px, square bottom); there
+  `decorations=false` and paint a rounded window background through
+  `iced-gtk-theme` (`window_background_style`; top corners 12 px, square
+  bottom); there
   is no decoration-preference mode or server/client switch. Appearance refresh
   checks GTK4 file metadata fingerprints before spawning a worker, so focus
   events skip work when `settings.ini`/`gtk.css` are unchanged; a changed file
@@ -539,13 +543,13 @@ predicates, split `scroll-factor` forms, invalid gradient forms) are listed in
 
 Cargo workspace with ten crates and seven shipped binaries. Split by
 responsibility: `core` is framework-agnostic, GUI and CLI are thin adapters,
-and the external `iced-headerbar` crate is a reusable GTK4 appearance/theme
-and header-bar library pinned to tag `v0.3.0`. See
+and the external `iced-headerbar` (`v0.4.0`) / `iced-gtk-theme` (`v0.1.0`)
+crates are reusable GTK4 appearance/theme and header-bar libraries. See
 [ADR 0004](adr/0004-validator-and-model-workspace.md).
 
 | Crate | Kind | Ships | Contains |
 |-------|------|-------|----------|
-| `desktop-settings-gui` | lib + thin bin `desktop-settings` | GUI binary | iced UI, app state, GTK4 appearance integration, transparent rounded window background (`theme.rs`) with the COSMIC-style client-side header bar from `iced-headerbar` |
+| `desktop-settings-gui` | lib + thin bin `desktop-settings` | GUI binary | iced UI, app state, GTK4 appearance integration from `iced-gtk-theme`, transparent rounded window background and styles from `iced-gtk-theme`, COSMIC-style client-side header bar from `iced-headerbar` |
 | `desktop-settings-cli` | lib + thin bin `dsctl` | headless CLI | detect, show, validate, apps list/show/set/reset, settings show/set, theming status/show/apply, set, apply, reset, preferences, about, per-item item, awww-session, config-gated awww |
 | `desktop-settings-core` | library only | nothing | detection, paths, prefs, user feature config, validation orchestration, backup/atomic/apply pipeline, uniform theming snapshot/targets/writers, XDG application discovery/mimeapps, wallpaper runtime, privileged helper |
 | `desktop-settings-model` | library only | nothing | hand-written typed models + lossless readers/appliers |
@@ -562,9 +566,10 @@ Dependency direction (one-way, no cycles):
 gui -> core -> model
 cli -> core -> model
 gui, cli -> i18n
-gui -> iced-headerbar (`widget` feature for `HeaderBar` + `iced_theme`)
-core, cli -> iced-headerbar (default features off: pure GTK4 reader, no iced)
-iced-headerbar: external git dependency (`v0.3.0`); optional iced only under the `widget` feature
+gui -> iced-headerbar (`widget` feature for `HeaderBar` + `iced_theme`) and iced-gtk-theme (`theme` feature for palette/styles)
+core, cli -> iced-headerbar (default features off: pure GTK4 reader re-exported from iced-gtk-theme, no iced)
+iced-headerbar -> iced-gtk-theme; iced-gtk-theme has no consumer dependency
+external git dependencies pinned to tag v0.4.0 (iced-headerbar 0.4.0, iced-gtk-theme 0.1.0); optional iced under theme/widget features
 ashell-validate, greetd-validate, veila-validate, stasis-validate, raffi-validate: standalone, depend on nothing of ours
 ```
 
@@ -581,7 +586,7 @@ src/
 │   ├── main.rs                  # thin: parse args, init logging, run
 │   ├── app.rs                   # App state, update, view, subscriptions
 │   ├── cli.rs                   # GUI argument surface
-│   └── theme.rs                 # shared widget styles, rounded window background, color parsing
+│   └── (theme/styles come from external iced-gtk-theme crate)
 ├── desktop-settings-cli/        # headless CLI crate (bin: dsctl)
 │   ├── Cargo.toml
 │   ├── lib.rs                   # run(): clap commands and dispatch
@@ -828,7 +833,8 @@ Each crate declares its tests with `[[test]] name = "..." path =
 
 - GUI: `iced` 0.14, `clap`, `env_logger`, `serde_json`, `toml`; depends on
   `desktop-settings-core`, `desktop-settings-model`,
-  `desktop-settings-i18n`, and `iced-headerbar` (`widget` feature).
+  `desktop-settings-i18n`, `iced-headerbar` (`widget` feature), and
+  `iced-gtk-theme` (`theme` feature).
 - CLI: `clap`, `serde`, `serde_ignored`, `serde_json`, `toml`, `toml_edit`;
   depends on `desktop-settings-core`, `desktop-settings-model`,
   `desktop-settings-i18n`, and `iced-headerbar` (default features off).
@@ -838,12 +844,14 @@ Each crate declares its tests with `[[test]] name = "..." path =
 - Model: `kdl` (`=6.5.0` with `v1-fallback`), `serde`, `thiserror`, `toml`,
   `toml_edit` (`serde`), `yaml-rust2`.
 - i18n: `fluent-bundle`, `thiserror`, `unic-langid`.
-- `iced-headerbar` (external git dependency, tag `v0.3.0`): `rustix`; optional
-  `iced` 0.14 behind the default `widget` feature (`--no-default-features`
-  omits iced); the pure GTK4 appearance reader/layout parser has no GTK/C
-  bindings or unsafe code. The crate provides the COSMIC-style `HeaderBar`
-  widget used by the GUI; `desktop-settings-gui/theme.rs` paints the rounded
-  window background behind it.
+- `iced-gtk-theme` (external git dependency, tag `v0.4.0`, version `0.1.0`):
+  `rustix`; optional `iced` 0.14 behind the default `theme` feature
+  (`--no-default-features` omits iced); owns the pure GTK4 appearance
+  reader/layout parser, extended tinted palette, rounded window background, and
+  generic COSMIC/GNOME-style widget styles. No GTK/C bindings or unsafe code.
+- `iced-headerbar` (external git dependency, tag `v0.4.0`): depends on
+  `iced-gtk-theme`; optional `iced` 0.14 behind the default `widget` feature;
+  provides the COSMIC-style `HeaderBar` widget and header styles/re-exports.
 - `ashell-validate`: `hex_color`, `regex`, `serde`, `serde_ignored`,
   `serde_json`, `toml`.
 - `veila-validate`: `libc`, `serde`, `serde_json`, `toml`.

@@ -154,7 +154,7 @@ dependencies = [
 
 [[package]]
 name = "ashell-validate"
-version = "0.73.0"
+version = "0.74.0"
 dependencies = [
  "hex_color",
  "regex",
@@ -562,7 +562,7 @@ checksum = "f27ae1dd37df86211c42e150270f82743308803d90a6f6e6651cd730d5e1732f"
 
 [[package]]
 name = "desktop-settings-cli"
-version = "0.73.0"
+version = "0.74.0"
 dependencies = [
  "clap",
  "desktop-settings-core",
@@ -578,7 +578,7 @@ dependencies = [
 
 [[package]]
 name = "desktop-settings-core"
-version = "0.73.0"
+version = "0.74.0"
 dependencies = [
  "desktop-settings-model",
  "iced-headerbar",
@@ -594,7 +594,7 @@ dependencies = [
 
 [[package]]
 name = "desktop-settings-gui"
-version = "0.73.0"
+version = "0.74.0"
 dependencies = [
  "clap",
  "desktop-settings-core",
@@ -602,6 +602,7 @@ dependencies = [
  "desktop-settings-model",
  "env_logger",
  "iced",
+ "iced-gtk-theme",
  "iced-headerbar",
  "serde_json",
  "toml",
@@ -609,7 +610,7 @@ dependencies = [
 
 [[package]]
 name = "desktop-settings-i18n"
-version = "0.73.0"
+version = "0.74.0"
 dependencies = [
  "fluent-bundle",
  "thiserror 2.0.21",
@@ -618,7 +619,7 @@ dependencies = [
 
 [[package]]
 name = "desktop-settings-model"
-version = "0.73.0"
+version = "0.74.0"
 dependencies = [
  "kdl 6.5.0",
  "regex",
@@ -1103,7 +1104,7 @@ dependencies = [
 
 [[package]]
 name = "greetd-validate"
-version = "0.73.0"
+version = "0.74.0"
 dependencies = [
  "enquote",
  "libc",
@@ -1229,12 +1230,21 @@ dependencies = [
 ]
 
 [[package]]
-name = "iced-headerbar"
-version = "0.3.0"
-source = "git+https://github.com/skea999/iced-headerbar?tag=v0.3.0#f1bb06489124c55cd3192c129a68e57a63899fee"
+name = "iced-gtk-theme"
+version = "0.1.0"
+source = "git+https://github.com/skea999/iced-headerbar?tag=v0.4.1#f735a7a3710fe6024af7e828b4253a4564811dce"
 dependencies = [
  "iced",
  "rustix 1.1.6",
+]
+
+[[package]]
+name = "iced-headerbar"
+version = "0.4.1"
+source = "git+https://github.com/skea999/iced-headerbar?tag=v0.4.1#f735a7a3710fe6024af7e828b4253a4564811dce"
+dependencies = [
+ "iced",
+ "iced-gtk-theme",
 ]
 
 [[package]]
@@ -2423,7 +2433,7 @@ checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 
 [[package]]
 name = "raffi-validate"
-version = "0.73.0"
+version = "0.74.0"
 dependencies = [
  "libc",
  "regex",
@@ -2905,7 +2915,7 @@ dependencies = [
 
 [[package]]
 name = "stasis-validate"
-version = "0.73.0"
+version = "0.74.0"
 dependencies = [
  "libc",
  "regex",
@@ -3251,7 +3261,7 @@ checksum = "06abde3611657adf66d383f00b093d7faecc7fa57071cce2578660c9f1010821"
 
 [[package]]
 name = "veila-validate"
-version = "0.73.0"
+version = "0.74.0"
 dependencies = [
  "libc",
  "serde",

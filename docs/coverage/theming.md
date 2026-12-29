@@ -7,9 +7,10 @@ as RON config under the resolved config root without adding git crates; Wezterm
 writes a generated config only when no user config exists. LibreOffice color
 schemes are written via marker-owned `registrymodifications.xcu` XML for native
 and Flatpak profiles. App appearance and the GUI header bar read GTK4 only
-through the reusable `iced-headerbar` crate, which also provides the
-COSMIC-style header bar widget used by the GUI (`theme.rs` paints the rounded
-window background behind it). COSMIC and KDE are writer destinations only.
+through the reusable `iced-gtk-theme` crate, which owns the extended tinted
+palette and generic widget styles; `iced-headerbar` provides the COSMIC-style
+header bar widget and re-exports the reader. `iced-gtk-theme` paints the
+rounded window background and is independently importable by other iced apps. COSMIC and KDE are writer destinations only.
 
 ## Snapshot source
 
@@ -194,10 +195,12 @@ The GUI renders the COSMIC-style client-side iced header bar from
 `iced-headerbar` on every window (title, full-bar draggable area,
 minimize/maximize/close controls), disables compositor decorations
 (`decorations=false`), and enables transparent windows (`transparent=true`)
-with a rounded window background from `src/desktop-settings-gui/theme.rs`.
-The external crate `iced-headerbar` provides the pure GTK4 appearance
-reader/layout parser, the COSMIC-style iced header bar widget, and iced theme
-conversion behind its `widget` feature (default; optional iced dependency);
+with a rounded window background from `iced-gtk-theme`
+(`window_background_style`). The external `iced-gtk-theme` crate provides the
+pure GTK4 appearance reader/layout parser, the extended tinted iced palette,
+and generic widget styles; `iced-headerbar` provides re-exports, header theme
+conversion, and the COSMIC-style iced header bar widget behind its `widget`
+feature (default; optional iced dependency);
 building it without default features leaves the reader/layout parser working
 without iced. These are plain text readers with no GTK/C bindings or unsafe
 code; reads are bounded (1 MiB per file), no-follow, and nonblocking
@@ -277,8 +280,8 @@ them.
 - Global GUI chrome: the COSMIC-style client-side iced header bar from
   `iced-headerbar` and app theme come from GTK4 `gtk-4.0/settings.ini` and
   `gtk-4.0/gtk.css`, applied through a cached `Theme` copy (`App::theme`) to
-  every window and widget; `theme.rs` paints the matching rounded window
-  surface. Extended palette colors derive from the six GTK4 colors: surfaces are
+  every window and widget; `iced-gtk-theme` paints the matching rounded window
+  surface and supplies all surface/control style helpers. Extended palette colors derive from the six GTK4 colors: surfaces are
   subtly tinted toward the primary accent, secondary roles are tinted neutral,
   and success/warning/error keep their GTK4 values. Sidebar/button styles stay
   readable via `Pair::new` contrast selection. Error/notice messages use tinted
