@@ -97,13 +97,13 @@
       };
       desktop-settings = pkgs.rustPlatform.buildRustPackage {
         pname = "desktop-settings";
-        version = "0.70.0";
+        version = "0.71.0";
         inherit src;
 
         cargoLock = {
           lockFile = ./Cargo.lock;
           outputHashes = {
-            "iced-headerbar-0.2.0" = "sha256-L9gWeyNZrIZv5AGw/QMyivL98jAYSDz5TL1iBYrYvWk=";
+            "iced-headerbar-0.3.0" = "sha256-7MFwI/vMSUnItvvlSrng45mpQ27ZRXmhEPu8GMv8WyU=";
           };
         };
         cargoBuildFlags = ["--workspace" "--locked"];

@@ -12,9 +12,9 @@ use desktop_settings_gui::app::{
     NiriOutputField, NiriRecentBindField, NiriRuleMatchField, NiriWindowRuleField,
     NiriWorkspaceField, PendingPhase, RaffiField, RegreetField, StasisActionField,
     StasisActionScope, StasisField, StasisListKind, ThemingData, ValidationPurpose, VeilaField,
-    VeilaListKind, WebSearchField, WindowKind, child_window_settings_for_test,
+    VeilaListKind, WebSearchField, WindowKind, WindowShortcut, child_window_settings_for_test,
     main_window_settings_for_test, page_bounds, validation_dependencies_complete_for_test,
-    validation_dependencies_hash_for_test,
+    validation_dependencies_hash_for_test, window_shortcut_for_event,
 };
 use desktop_settings_gui::theme::window_background_style;
 use desktop_settings_gui::{App, Args, Message, Section};
@@ -11410,16 +11410,133 @@ fn focus_refresh_coalesces_inflight_requests_and_skips_equal_apply() {
     let _ = app.update(Message::RefreshSystemAppearance);
     let _ = app.update(Message::RefreshSystemAppearance);
     assert!(app.run_next_operation(), "first coalesced worker");
-    assert!(app.run_next_operation(), "trailing latest worker");
     assert!(
         !app.run_next_operation(),
-        "focus storm must coalesce to one trailing worker"
+        "unchanged focus storm must not spawn a trailing worker"
     );
     assert_eq!(
         app.appearance_apply_count_for_test(),
         before,
         "equal appearance must skip applying the theme"
     );
+}
+
+#[test]
+fn focus_refresh_skips_unchanged_gtk4_files_and_runs_on_change() {
+    let root = temp_root("appearance-fingerprint");
+    let config_home = root.join("config");
+    write_gtk4_appearance(&config_home, "close:minimize", Some(true), None);
+    let mut app = App::for_test_deferred(args(), Detection::default());
+    app.set_appearance_config_home_for_test(config_home.clone());
+    let _ = app.update(Message::RefreshSystemAppearance);
+    let first_generation = app.appearance_generation_for_test();
+    assert!(first_generation > 0);
+    assert!(app.run_next_operation(), "initial appearance worker");
+    let layout = app.header_button_layout_for_test();
+    assert_eq!(layout.left, vec![WindowButton::Close]);
+    assert_eq!(layout.right, vec![WindowButton::Minimize]);
+    let applies = app.appearance_apply_count_for_test();
+
+    let _ = app.update(Message::RefreshSystemAppearance);
+    assert_eq!(
+        app.appearance_generation_for_test(),
+        first_generation,
+        "unchanged GTK4 files must skip the focus refresh"
+    );
+    assert!(!app.run_next_operation());
+    assert_eq!(app.appearance_apply_count_for_test(), applies);
+
+    write_gtk4_appearance(&config_home, "close:", Some(true), None);
+    let _ = app.update(Message::RefreshSystemAppearance);
+    assert!(app.appearance_generation_for_test() > first_generation);
+    assert!(app.run_next_operation(), "changed appearance worker");
+    let changed = app.header_button_layout_for_test();
+    assert_eq!(changed.left, vec![WindowButton::Close]);
+    assert!(changed.right.is_empty());
+    assert_eq!(app.appearance_apply_count_for_test(), applies + 1);
+}
+
+#[test]
+fn header_maximize_tracks_state_and_child_windows() {
+    let mut app = app_with(Detection::default());
+    let main = app.main_window().expect("main window");
+    assert!(!app.window_maximized_for_test(main));
+
+    let _ = app.update(Message::HeaderMaximize(main));
+    assert!(app.window_maximized_for_test(main));
+    let _ = app.update(Message::HeaderMaximize(main));
+    assert!(!app.window_maximized_for_test(main));
+
+    let _ = app.update(Message::WindowMaximizedLoaded {
+        window: main,
+        maximized: true,
+    });
+    assert!(app.window_maximized_for_test(main));
+
+    let child = iced::window::Id::unique();
+    let _ = app.update(Message::ChildOpened(child, WindowKind::About));
+    assert!(!app.window_maximized_for_test(child));
+    let _ = app.update(Message::HeaderMaximize(child));
+    assert!(app.window_maximized_for_test(child));
+    let _ = app.update(Message::WindowClosed(child));
+    assert!(!app.window_maximized_for_test(child));
+}
+
+#[test]
+fn window_keyboard_shortcuts_map_alt_fkeys() {
+    fn key_press(
+        named: iced::keyboard::key::Named,
+        modifiers: iced::keyboard::Modifiers,
+        repeat: bool,
+    ) -> iced::keyboard::Event {
+        let key = iced::keyboard::Key::Named(named);
+        iced::keyboard::Event::KeyPressed {
+            modified_key: key.clone(),
+            key,
+            physical_key: iced::keyboard::key::Physical::Unidentified(
+                iced::keyboard::key::NativeCode::Unidentified,
+            ),
+            location: iced::keyboard::Location::Standard,
+            modifiers,
+            text: None,
+            repeat,
+        }
+    }
+
+    let alt = iced::keyboard::Modifiers::ALT;
+    assert_eq!(
+        window_shortcut_for_event(&key_press(iced::keyboard::key::Named::F9, alt, false)),
+        Some(WindowShortcut::Minimize)
+    );
+    assert_eq!(
+        window_shortcut_for_event(&key_press(iced::keyboard::key::Named::F10, alt, false)),
+        Some(WindowShortcut::Maximize)
+    );
+    assert_eq!(
+        window_shortcut_for_event(&key_press(iced::keyboard::key::Named::F4, alt, false)),
+        Some(WindowShortcut::Close)
+    );
+    for event in [
+        key_press(
+            iced::keyboard::key::Named::F4,
+            iced::keyboard::Modifiers::NONE,
+            false,
+        ),
+        key_press(
+            iced::keyboard::key::Named::F4,
+            alt | iced::keyboard::Modifiers::CTRL,
+            false,
+        ),
+        key_press(
+            iced::keyboard::key::Named::F10,
+            alt | iced::keyboard::Modifiers::SHIFT,
+            false,
+        ),
+        key_press(iced::keyboard::key::Named::F9, alt, true),
+        key_press(iced::keyboard::key::Named::F5, alt, false),
+    ] {
+        assert_eq!(window_shortcut_for_event(&event), None);
+    }
 }
 
 #[test]

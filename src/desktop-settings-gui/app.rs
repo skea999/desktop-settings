@@ -277,11 +277,14 @@ pub struct App {
     theming: ThemingState,
     system_appearance: Gtk4Appearance,
     resolved_theme: Theme,
+    appearance_fingerprint: Option<AppearanceFingerprint>,
     appearance_generation: u64,
     appearance_refresh_generation: Option<u64>,
+    appearance_refresh_fingerprint: Option<(u64, AppearanceFingerprint)>,
     appearance_refresh_queued: bool,
     appearance_apply_count: u64,
     appearance_config_home: Option<PathBuf>,
+    window_maximized: BTreeMap<window::Id, bool>,
     locale: Locale,
     translator: Translator,
     editors: BTreeMap<Component, EditorState>,
@@ -2823,6 +2826,12 @@ pub enum Message {
     HeaderMinimize(window::Id),
     HeaderMaximize(window::Id),
     HeaderClose(window::Id),
+    WindowFocused(window::Id),
+    CheckWindowMaximized(window::Id),
+    WindowMaximizedLoaded {
+        window: window::Id,
+        maximized: bool,
+    },
     RefreshSystemAppearance,
     SystemAppearanceLoaded {
         generation: u64,
@@ -3048,23 +3057,149 @@ pub enum Message {
     Quit,
 }
 
+/// Window-control action recognized from a keyboard shortcut.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowShortcut {
+    Minimize,
+    Maximize,
+    Close,
+}
+
+/// Map a keyboard event to a window-control action, exposed for tests.
+#[doc(hidden)]
+#[must_use]
+pub fn window_shortcut_for_event(event: &iced::keyboard::Event) -> Option<WindowShortcut> {
+    let iced::keyboard::Event::KeyPressed {
+        key,
+        modifiers,
+        repeat: false,
+        ..
+    } = event
+    else {
+        return None;
+    };
+    if *modifiers != iced::keyboard::Modifiers::ALT {
+        return None;
+    }
+    let iced::keyboard::Key::Named(named) = key else {
+        return None;
+    };
+    match named {
+        iced::keyboard::key::Named::F4 => Some(WindowShortcut::Close),
+        iced::keyboard::key::Named::F9 => Some(WindowShortcut::Minimize),
+        iced::keyboard::key::Named::F10 => Some(WindowShortcut::Maximize),
+        _ => None,
+    }
+}
+
+fn window_shortcut_message(
+    event: iced::Event,
+    status: iced::event::Status,
+    window: window::Id,
+) -> Option<Message> {
+    if !matches!(status, iced::event::Status::Ignored) {
+        return None;
+    }
+    let iced::Event::Keyboard(event) = event else {
+        return None;
+    };
+    window_shortcut_for_event(&event).map(|shortcut| match shortcut {
+        WindowShortcut::Minimize => Message::HeaderMinimize(window),
+        WindowShortcut::Maximize => Message::HeaderMaximize(window),
+        WindowShortcut::Close => Message::HeaderClose(window),
+    })
+}
+
 fn system_appearance_for_home(home: Option<&Path>) -> Gtk4Appearance {
     system_appearance_for_config_home(home, None)
+}
+
+fn appearance_config_root(
+    home: Option<&Path>,
+    config_home_override: Option<&Path>,
+) -> Option<PathBuf> {
+    if let Some(config_home) = config_home_override {
+        return Some(config_home.to_path_buf());
+    }
+    let home = home?;
+    theming::ThemeRoots::from_env(home)
+        .ok()
+        .map(|roots| roots.config_home)
 }
 
 fn system_appearance_for_config_home(
     home: Option<&Path>,
     config_home_override: Option<&Path>,
 ) -> Gtk4Appearance {
-    if let Some(config_home) = config_home_override {
-        return read_gtk4_appearance(config_home);
+    match appearance_config_root(home, config_home_override) {
+        Some(config_home) => read_gtk4_appearance(&config_home),
+        None => Gtk4Appearance::default(),
     }
-    let Some(home) = home else {
-        return Gtk4Appearance::default();
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct AppearanceFileFingerprint {
+    dev: u64,
+    ino: u64,
+    len: u64,
+    mtime: i64,
+    mtime_nsec: i64,
+    ctime: i64,
+    ctime_nsec: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+struct AppearanceFingerprint {
+    settings: Option<AppearanceFileFingerprint>,
+    css: Option<AppearanceFileFingerprint>,
+}
+
+fn appearance_file_fingerprint(path: &Path) -> Option<AppearanceFileFingerprint> {
+    let metadata = std::fs::symlink_metadata(path).ok()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Some(AppearanceFileFingerprint {
+            dev: metadata.dev(),
+            ino: metadata.ino(),
+            len: metadata.len(),
+            mtime: metadata.mtime(),
+            mtime_nsec: metadata.mtime_nsec(),
+            ctime: metadata.ctime(),
+            ctime_nsec: metadata.ctime_nsec(),
+        })
+    }
+    #[cfg(not(unix))]
+    {
+        let modified = metadata
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |duration| duration.as_nanos() as i64);
+        Some(AppearanceFileFingerprint {
+            dev: 0,
+            ino: 0,
+            len: metadata.len(),
+            mtime: modified,
+            mtime_nsec: 0,
+            ctime: 0,
+            ctime_nsec: 0,
+        })
+    }
+}
+
+fn appearance_fingerprint_for_config_home(
+    home: Option<&Path>,
+    config_home_override: Option<&Path>,
+) -> AppearanceFingerprint {
+    let Some(root) = appearance_config_root(home, config_home_override) else {
+        return AppearanceFingerprint::default();
     };
-    match theming::ThemeRoots::from_env(home) {
-        Ok(roots) => read_gtk4_appearance(&roots.config_home),
-        Err(_) => Gtk4Appearance::default(),
+    let gtk4 = root.join("gtk-4.0");
+    AppearanceFingerprint {
+        settings: appearance_file_fingerprint(&gtk4.join("settings.ini")),
+        css: appearance_file_fingerprint(&gtk4.join("gtk.css")),
     }
 }
 
@@ -3211,10 +3346,15 @@ impl App {
         let home = theming::user_home().ok();
         let system_appearance = system_appearance_for_home(home.as_deref());
         let resolved_theme = iced_headerbar::iced_theme(&system_appearance);
+        let appearance_fingerprint = Some(appearance_fingerprint_for_config_home(
+            home.as_deref(),
+            None,
+        ));
         let (id, open) = window::open(main_window_settings(&system_appearance));
 
         let mut windows = BTreeMap::new();
         windows.insert(id, WindowKind::Main);
+        let window_maximized = BTreeMap::from([(id, false)]);
         let paths = ConfigPaths::resolve(&overrides(&args)).map(|mut paths| {
             if let Some(path) = &args.mimeapps_config {
                 paths.mimeapps = path.clone();
@@ -3240,11 +3380,14 @@ impl App {
             theming: ThemingState::default(),
             system_appearance,
             resolved_theme,
+            appearance_fingerprint,
             appearance_generation: 0,
             appearance_refresh_generation: None,
+            appearance_refresh_fingerprint: None,
             appearance_refresh_queued: false,
             appearance_apply_count: 0,
             appearance_config_home: None,
+            window_maximized,
             locale,
             translator: translator(locale),
             editors: BTreeMap::new(),
@@ -3375,6 +3518,7 @@ impl App {
         let main_window = window::Id::unique();
         let mut windows = BTreeMap::new();
         windows.insert(main_window, WindowKind::Main);
+        let window_maximized = BTreeMap::from([(main_window, false)]);
         let system_appearance = Gtk4Appearance::default();
         let resolved_theme = iced_headerbar::iced_theme(&system_appearance);
         let mut app = Self {
@@ -3389,11 +3533,14 @@ impl App {
             theming: ThemingState::default(),
             system_appearance,
             resolved_theme,
+            appearance_fingerprint: None,
             appearance_generation: 0,
             appearance_refresh_generation: None,
+            appearance_refresh_fingerprint: None,
             appearance_refresh_queued: false,
             appearance_apply_count: 0,
             appearance_config_home: None,
+            window_maximized,
             locale,
             translator: translator(locale),
             editors: BTreeMap::new(),
@@ -3463,10 +3610,12 @@ impl App {
         match message {
             Message::WindowOpened(id) => {
                 self.windows.entry(id).or_insert(WindowKind::Main);
+                self.window_maximized.entry(id).or_insert(false);
                 Task::none()
             }
             Message::ChildOpened(id, kind) => {
                 self.windows.insert(id, kind);
+                self.window_maximized.insert(id, false);
                 match kind {
                     WindowKind::AwwwPicker => self.register_picker_window(id),
                     WindowKind::Confirm(ConfirmKind::Overwrite(Component::Niri)) => {
@@ -3484,6 +3633,7 @@ impl App {
             }
             Message::WindowClosed(id) => {
                 let removed = self.windows.remove(&id);
+                self.window_maximized.remove(&id);
                 self.overwrite_payloads.remove(&id);
                 self.awww_session_payloads.remove(&id);
                 if matches!(removed, Some(WindowKind::AwwwPicker)) {
@@ -3502,8 +3652,17 @@ impl App {
             Message::WindowCloseRequested(id) => self.request_window_close(id),
             Message::HeaderDrag(id) => window::drag(id),
             Message::HeaderMinimize(id) => window::minimize(id, true),
-            Message::HeaderMaximize(id) => window::toggle_maximize(id),
+            Message::HeaderMaximize(id) => self.toggle_window_maximized(id),
             Message::HeaderClose(id) => self.request_window_close(id),
+            Message::WindowFocused(id) => Task::batch([
+                self.request_system_appearance_refresh(),
+                self.check_window_maximized(id),
+            ]),
+            Message::CheckWindowMaximized(id) => self.check_window_maximized(id),
+            Message::WindowMaximizedLoaded { window, maximized } => {
+                self.window_maximized.insert(window, maximized);
+                Task::none()
+            }
             Message::RefreshSystemAppearance => self.request_system_appearance_refresh(),
             Message::SystemAppearanceLoaded {
                 generation,
@@ -4460,12 +4619,16 @@ impl App {
     #[doc(hidden)]
     pub fn set_home_for_test(&mut self, home: PathBuf) {
         self.home = Some(home);
+        self.appearance_fingerprint = None;
+        self.appearance_refresh_fingerprint = None;
     }
 
     /// Override the config root used by appearance and theming probes in tests.
     #[doc(hidden)]
     pub fn set_appearance_config_home_for_test(&mut self, config_home: PathBuf) {
         self.appearance_config_home = Some(config_home);
+        self.appearance_fingerprint = None;
+        self.appearance_refresh_fingerprint = None;
     }
 
     /// Override the home directory used by the GUI theming section in tests.
@@ -4482,7 +4645,20 @@ impl App {
             self.home.as_deref(),
             self.appearance_config_home.as_deref(),
         );
+        let fingerprint = appearance_fingerprint_for_config_home(
+            self.home.as_deref(),
+            self.appearance_config_home.as_deref(),
+        );
         let _ = self.apply_system_appearance(appearance);
+        self.appearance_fingerprint = Some(fingerprint);
+        self.appearance_refresh_fingerprint = None;
+    }
+
+    /// Whether a window is tracked as maximized, exposed for tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn window_maximized_for_test(&self, id: window::Id) -> bool {
+        self.window_maximized.get(&id).copied().unwrap_or(false)
     }
 
     /// Current monotonic appearance generation, exposed for tests.
@@ -5077,6 +5253,19 @@ impl App {
         }
     }
 
+    fn toggle_window_maximized(&mut self, id: window::Id) -> Task<Message> {
+        let maximized = !self.window_maximized.get(&id).copied().unwrap_or(false);
+        self.window_maximized.insert(id, maximized);
+        window::maximize(id, maximized)
+    }
+
+    fn check_window_maximized(&self, id: window::Id) -> Task<Message> {
+        window::is_maximized(id).map(move |maximized| Message::WindowMaximizedLoaded {
+            window: id,
+            maximized,
+        })
+    }
+
     fn request_window_close(&mut self, id: window::Id) -> Task<Message> {
         match self.windows.get(&id).copied() {
             Some(WindowKind::Main) if self.has_pending_work() => {
@@ -5403,6 +5592,7 @@ impl App {
 
     fn invalidate_focus_refresh(&mut self) {
         self.appearance_refresh_generation = None;
+        self.appearance_refresh_fingerprint = None;
         self.appearance_refresh_queued = false;
     }
 
@@ -5447,8 +5637,16 @@ impl App {
             self.appearance_refresh_queued = true;
             return Task::none();
         }
+        let fingerprint = appearance_fingerprint_for_config_home(
+            self.home.as_deref(),
+            self.appearance_config_home.as_deref(),
+        );
+        if self.appearance_fingerprint.as_ref() == Some(&fingerprint) {
+            return Task::none();
+        }
         let generation = self.bump_appearance_generation();
         self.appearance_refresh_generation = Some(generation);
+        self.appearance_refresh_fingerprint = Some((generation, fingerprint));
         self.appearance_refresh_queued = false;
         let home = self.home.clone();
         let config_home = self.appearance_config_home.clone();
@@ -5479,6 +5677,12 @@ impl App {
         }
         if generation != self.appearance_generation {
             return Task::none();
+        }
+        if let Some((pending_generation, _)) = &self.appearance_refresh_fingerprint
+            && *pending_generation == generation
+            && let Some((_, fingerprint)) = self.appearance_refresh_fingerprint.take()
+        {
+            self.appearance_fingerprint = Some(fingerprint);
         }
         let apply_task = if appearance == self.system_appearance {
             Task::none()
@@ -11902,11 +12106,21 @@ impl App {
             Some(WindowKind::Confirm(kind)) => self.view_confirm(window_id, *kind),
             None => container(text("")).into(),
         };
+        let maximized = self
+            .window_maximized
+            .get(&window_id)
+            .copied()
+            .unwrap_or(false);
         let header = HeaderBar::new(
             self.window_title(window_id),
             window_id,
             self.system_appearance.buttons.clone(),
         )
+        .maximized(maximized)
+        .minimize_tooltip(self.tr("window-minimize-tooltip", &[]))
+        .maximize_tooltip(self.tr("window-maximize-tooltip", &[]))
+        .restore_tooltip(self.tr("window-restore-tooltip", &[]))
+        .close_tooltip(self.tr("window-close-tooltip", &[]))
         .on_drag(Message::HeaderDrag(window_id))
         .on_minimize(Message::HeaderMinimize(window_id))
         .on_maximize(Message::HeaderMaximize(window_id))
@@ -22182,10 +22396,12 @@ impl App {
         let mut subscriptions = vec![
             window::close_events().map(Message::WindowClosed),
             window::close_requests().map(Message::WindowCloseRequested),
-            window::events().filter_map(|(_, event)| match event {
-                window::Event::Focused => Some(Message::RefreshSystemAppearance),
+            window::events().filter_map(|(id, event)| match event {
+                window::Event::Focused => Some(Message::WindowFocused(id)),
+                window::Event::Resized(_) => Some(Message::CheckWindowMaximized(id)),
                 _ => None,
             }),
+            iced::event::listen_with(window_shortcut_message),
         ];
         if !self.draft_render_pending.is_empty() {
             let generation = self.draft_edit_generation;

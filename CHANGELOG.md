@@ -2,6 +2,30 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.71.0] — 2026-12-29
+
+### Added
+
+- Window controls show localized tooltips with keyboard shortcuts (Alt+F9
+  minimize, Alt+F10 maximize/restore, Alt+F4 close). `iced-headerbar` v0.3.0
+  supports optional per-control tooltips.
+- The maximize control switches to a restore glyph while maximized, and
+  double-clicking the header bar toggles maximize/restore. Maximize state is
+  tracked per window and synced on focus/resize events.
+
+### Changed
+
+- Window focus refresh now compares a metadata fingerprint of
+  `gtk-4.0/settings.ini` and `gtk-4.0/gtk.css` before spawning a worker or
+  bumping the appearance generation; unchanged focus events skip the re-read
+  entirely.
+
+### Fixed
+
+- `iced-headerbar` `shade(color, factor)` now follows GTK4's HSL lightness
+  scaling semantics instead of multiplying RGB channels, preserving alpha;
+  dependency bumped to `v0.3.0`.
+
 ## [0.70.0] — 2026-12-28
 
 ### Changed

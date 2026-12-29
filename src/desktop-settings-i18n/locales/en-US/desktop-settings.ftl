@@ -1,4 +1,8 @@
 app-title = Desktop Settings
+window-minimize-tooltip = Minimize (Alt+F9)
+window-maximize-tooltip = Maximize (Alt+F10)
+window-restore-tooltip = Restore (Alt+F10)
+window-close-tooltip = Close (Alt+F4)
 status-available = available
 status-missing = not found
 phase-label = Phase 2 core

@@ -5,7 +5,7 @@ A native settings application for **ashell**, **Niri**, **greetd**,
 wallpaper session, written in Rust with iced. It edits configuration files
 directly. No daemon, no IPC, no background service.
 
-**Status:** alpha; v0.70.0 released. The Ashell editor, Niri managed subset,
+**Status:** alpha; v0.71.0 released. The Ashell editor, Niri managed subset,
 greetd, ReGreet, Veila, Stasis, and Raffi config-subset editors, the
 Applications editor, the FeralOS awww wallpaper session, uniform theming from
 the Ashell palette (GUI + CLI), GTK4-only app appearance and header bar
@@ -97,13 +97,17 @@ still have explicitly deferred coverage documented in `docs/coverage/`.
   touching the pre-existing `CosmicComp/v1/decoration_preference` input. The
   Ashell config is never modified.
 - App appearance and the window header bar use GTK4 as the single source of
-  truth through the external `iced-headerbar` crate (`v0.2.0` git tag;
+  truth through the external `iced-headerbar` crate (`v0.3.0` git tag;
   `widget` feature for the header bar and `iced_theme`, default; optional iced
   dependency; `--no-default-features` leaves the pure GTK4 appearance
   reader/layout parser without iced). The GUI uses the crate's COSMIC-style
   client-side iced header bar: transparent 47 px surface with only the top
   corners rounded, centered bold title, and 32 px pill window controls, over a
-  rounded window background painted in `theme.rs`.
+  rounded window background painted in `theme.rs`. Window controls show
+  localized tooltips with keyboard shortcuts (Alt+F9 minimize, Alt+F10
+  maximize/restore, Alt+F4 close), switch to a restore glyph when maximized,
+  and double-clicking the bar maximizes/restores. Focus refreshes skip GTK4
+  re-reads when the config files are unchanged (metadata fingerprint).
   The GUI reads
   `${XDG_CONFIG_HOME:-$HOME/.config}/gtk-4.0/settings.ini` `[Settings]`
   (`gtk-decoration-layout`, `gtk-application-prefer-dark-theme`,
@@ -161,7 +165,7 @@ still have explicitly deferred coverage documented in `docs/coverage/`.
   `dsctl`, `ashell-validate`, `greetd-validate`, `veila-validate`, `stasis-validate`,
   `raffi-validate`)
 - iced 0.14 with wgpu and a tiny-skia fallback
-- External `iced-headerbar` git dependency (`v0.2.0`) for the GTK4 appearance
+- External `iced-headerbar` git dependency (`v0.3.0`) for the GTK4 appearance
   reader, decoration-layout parser, and iced theme conversion (`widget`
   feature, default; optional iced dependency) usable without iced when default
   features are disabled

@@ -6,7 +6,7 @@ Use these terms consistently in code, docs, commits, and conversation.
 
 **Header bar crate**
 `iced-headerbar`: external GPL-3.0-or-later crate (GitHub
-`skea999/iced-headerbar`, pinned tag `v0.2.0`) that provides the pure GTK4
+`skea999/iced-headerbar`, pinned tag `v0.3.0`) that provides the pure GTK4
 appearance reader/layout parser, iced theme conversion behind the default
 `widget` feature (optional iced dependency), and the COSMIC-style reusable
 header bar widget used by desktop-settings-gui. The GUI pairs it with a

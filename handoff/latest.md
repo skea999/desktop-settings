@@ -1,7 +1,7 @@
 # Handoff
 
 **Active state:** `state/session-state.json`
-**Release:** `v0.70.0` (final release commit)
+**Release:** `v0.71.0` (final release commit)
 **Changelog:** `CHANGELOG.md`
 
 ## Current position
@@ -26,15 +26,18 @@ manual. Development rule (ADR 0007): GUI, CLI, man page, and `docs/cli/` must
 always move together; every GUI option needs a CLI equivalent and every CLI
 option/value/alias/gate/behavior needs a `man/dsctl.1` entry. The GUI draws its
 COSMIC-style client-side iced header bar via the external `iced-headerbar` crate
-(`github.com/skea999/iced-headerbar`, GPL-3.0-or-later, pinned tag `v0.2.0`,
+(`github.com/skea999/iced-headerbar`, GPL-3.0-or-later, pinned tag `v0.3.0`,
 widget feature for the shared `HeaderBar` + `iced_theme`) over a transparent
 window with a rounded top-only window background (`theme.rs`), and reads GTK4
 `gtk-4.0/settings.ini` + `gtk-4.0/gtk.css` as its only app
 appearance source, refreshing on startup, theming apply/reload, and window
-focus. The v0.70.0 review pass also routes OS close requests through the
+focus. The v0.70.0 review pass routes OS close requests through the
 dirty/pending close guard (`exit_on_close_request=false`), adds a child-window
 minimum size and taller confirmation window, caches the resolved `Theme`, and
-bounds the `gsettings` color-scheme step via the subprocess helper. COSMIC/KDE remain theming writer destinations only. Theming always
+bounds the `gsettings` color-scheme step via the subprocess helper. v0.71.0
+adds localized control tooltips/keyboard shortcuts (Alt+F9/F10/F4), the
+maximize restore glyph and double-click toggle, per-window maximize tracking,
+and skips unchanged GTK4 focus refreshes via metadata fingerprints; COSMIC/KDE remain theming writer destinations only. Theming always
 generates defaults for microsystem targets (GTK2/3/4, Qt5/6, KDE/Konsole,
 Flatpak, COSMIC, environment.d, Portal) even without apps; Niri requires the
 niri executable on PATH; single-app targets stay presence-gated. Raffi theme target merges Ashell palette into raffi.yaml via lossless model;

@@ -1,3 +1,17 @@
+## 2026-12-29 — v0.71.0 — header interaction polish and focus refresh fingerprint
+
+- Window controls gained localized tooltips with keyboard shortcuts (Alt+F9
+  minimize, Alt+F10 maximize/restore, Alt+F4 close), the maximize control
+  switches to a restore glyph while maximized, and double-clicking the header
+  toggles maximize/restore. Maximize state is tracked per window and synced on
+  focus/resize events.
+- Focus refresh compares a metadata fingerprint of GTK4 `settings.ini` and
+  `gtk.css` first; unchanged files skip the worker and appearance-generation
+  bump.
+- `iced-headerbar` `v0.3.0`: optional per-control tooltips, maximize/restore
+  state, double-click maximize callback, and GTK-compatible HSL `shade()`
+  with alpha preservation.
+
 ## 2026-12-28 — v0.70.0 — COSMIC header bar review and iced-headerbar 0.2.0
 
 - The GUI now uses the COSMIC-style header bar widget from `iced-headerbar`

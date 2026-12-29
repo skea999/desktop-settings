@@ -99,6 +99,11 @@ fn header_bar_renders_title_and_window_controls() {
         ],
     };
     let view: Element<'static, Message> = HeaderBar::new("Title", id, layout)
+        .maximized(true)
+        .minimize_tooltip("Minimize (Alt+F9)")
+        .maximize_tooltip("Maximize (Alt+F10)")
+        .restore_tooltip("Restore (Alt+F10)")
+        .close_tooltip("Close (Alt+F4)")
         .on_drag(Message::Drag)
         .on_minimize(Message::Minimize)
         .on_maximize(Message::Maximize)

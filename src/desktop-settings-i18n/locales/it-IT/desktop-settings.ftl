@@ -1,4 +1,8 @@
 app-title = Impostazioni Desktop
+window-minimize-tooltip = Riduci a icona (Alt+F9)
+window-maximize-tooltip = Massimizza (Alt+F10)
+window-restore-tooltip = Ripristina (Alt+F10)
+window-close-tooltip = Chiudi (Alt+F4)
 status-available = disponibile
 status-missing = non trovato
 phase-label = Nucleo Fase 2

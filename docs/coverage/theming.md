@@ -210,7 +210,11 @@ destinations only, not sources for the app's own appearance or decoration.
   (12 px), centered bold 14 px title, 7/7/8/7 px padding, and 32 px pill window
   controls spaced 8 px apart with text-colour hover/pressed overlays. The
   bottom edge stays flush with the window body; there is no rounded lower bar.
-  Button order comes from GTK4 `gtk-decoration-layout` only. The window
+  Controls show localized tooltips with keyboard shortcuts (Alt+F9 minimize,
+  Alt+F10 maximize/restore, Alt+F4 close); maximize switches to a restore
+  glyph while maximized and double-clicking the bar toggles maximize. Window
+  maximize state is tracked per window and synced on focus/resize. Button
+  order comes from GTK4 `gtk-decoration-layout` only. The window
   background paints the theme background color with matching 12 px top corners
   and square bottom corners; transparent window clearing makes those corners
   visible.
@@ -238,6 +242,9 @@ destinations only, not sources for the app's own appearance or decoration.
   baseline reads back through the same GTK4-only reader; KDE `kdeglobals` and
   GTK3 are no longer read back.
 - Refreshes on startup, Theming/Ashell refresh and Apply, and window focus.
+  Focus refresh compares a metadata fingerprint of `settings.ini` and
+  `gtk.css` first: unchanged files skip the worker/generation bump, while a
+  changed file triggers a re-read.
   `theming apply` writes COSMIC's `CosmicTheme.{Dark,Light}/v2/*` and
   `CosmicTheme.Mode/v1/*` files and never writes
   `CosmicComp/v1/decoration_preference`; the app ignores that file.
@@ -314,9 +321,10 @@ compounding `alpha(color, ratio)` with existing alpha), present/dark
 Light/Dark selection (dark or missing GTK4 appearance means Dark), CSS
 `color-scheme` override, bounded/no-follow/symlink/directory/FIFO read
 rejection, custom palette iced theme conversion and fallbacks, header geometry
-constants, transparent top-only header style, and pill control overlay styles
-across Dark/Light/custom themes. The tests live in the external repository
-(`tests/layout.rs` and `tests/gtk4.rs`).
+constants, transparent top-only header style, pill control overlay styles
+across Dark/Light/custom themes, HSL lightness `shade()` with alpha
+preservation, and maximized/tooltip header construction. The tests live in the
+external repository (`tests/layout.rs` and `tests/gtk4.rs`).
 
 `tests/desktop-settings-cli/cli.rs` covers status/show JSON fields, GTK4
 appearance inputs, default
@@ -338,9 +346,11 @@ deterministic inline/manual executors.
 47 px height/12 px top radius/32 px pill geometry constants, transparent
 top-only header surface over the rounded window background, pill control
 overlay styles across Dark/Light/custom themes, and header-bar view
-construction; `tests/desktop-settings-gui/app.rs` covers GTK4 palette/layout
-reloads, explicit empty layouts, header style updates, and transparent window
-settings (`exit_on_close_request=false`, child minimum size).
+construction with tooltips/maximized state; `tests/desktop-settings-gui/app.rs`
+covers GTK4 palette/layout reloads, explicit empty layouts, header style
+updates, transparent window settings (`exit_on_close_request=false`, child
+minimum size), maximize state tracking, Alt+F4/F9/F10 shortcut mapping, and
+unchanged-GTK4-file focus refresh skipping.
 `tests/desktop-settings-i18n/i18n.rs` asserts every theming key exists in both
 catalogs. All tests use the shared Cargo target temp helper (no host `/tmp`
 writes).

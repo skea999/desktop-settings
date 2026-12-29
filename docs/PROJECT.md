@@ -1,7 +1,7 @@
 # desktop-settings — Product Specification
 
-**Status:** implemented; v0.70.0 released
-**Version:** 0.70.0
+**Status:** implemented; v0.71.0 released
+**Version:** 0.71.0
 **Date:** 2026-12-16
 **Intent:** [`docs/intent/desktop-settings.md`](intent/desktop-settings.md)
 **Plan:** [`docs/TASKS.md`](TASKS.md)
@@ -296,10 +296,18 @@ predicates, split `scroll-factor` forms, invalid gradient forms) are listed in
   reusable COSMIC-style client-side iced header bar on every window: a 47 px
   transparent surface with 12 px top-only corners, centered bold 14 px title,
   32 px pill minimize/maximize/close controls with hover/pressed overlays, and
-  a full-bar drag area. Windows are `transparent=true` with
+  a full-bar drag area. Controls show localized tooltips with keyboard
+  shortcuts (Alt+F9 minimize, Alt+F10 maximize/restore, Alt+F4 close); the
+  maximize control shows a restore glyph when maximized and double-clicking
+  the bar toggles maximize. Window maximize state is tracked per window,
+  synced on focus/resize, and queryable from the windowing backend. Windows
+  are `transparent=true` with
   `decorations=false` and paint a rounded window background in
   `src/desktop-settings-gui/theme.rs` (top corners 12 px, square bottom); there
-  is no decoration-preference mode or server/client switch. App appearance and
+  is no decoration-preference mode or server/client switch. Appearance refresh
+  checks GTK4 file metadata fingerprints before spawning a worker, so focus
+  events skip work when `settings.ini`/`gtk.css` are unchanged; a changed file
+  triggers a re-read. App appearance and
   window-button layout have GTK4 as the single source of truth under
   `${XDG_CONFIG_HOME:-$HOME/.config}/gtk-4.0/`. `settings.ini` `[Settings]`
   supplies `gtk-decoration-layout`, `gtk-application-prefer-dark-theme`,
@@ -912,10 +920,12 @@ Additional application tests:
   readback, pure reader usable without iced, and
   CLI `theming status/show` GTK4 appearance output. Header tests cover the
   47 px height, 12 px top-only radius, 32 px pill controls with
-  hover/pressed overlays, rounded window background, styled theme reloads,
-  transparent window settings, and header-bar view construction; `iced-headerbar`
-  crate tests cover the pure parser, theme conversion, alpha/shade parsing, and
-  widget styles/geometry.
+  hover/pressed overlays, tooltips/maximized view construction, rounded
+  window background, styled theme reloads, transparent window settings,
+  maximize state tracking, Alt+F4/F9/F10 shortcut mapping, and unchanged-file
+  focus refresh skipping; `iced-headerbar` crate tests cover the pure parser,
+  theme conversion, compounding alpha and HSL shade parsing, and widget
+  styles/geometry/tooltips.
 - i18n: en-US and it-IT key parity.
 
 ## 9. Build and Release
