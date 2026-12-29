@@ -1,8 +1,10 @@
 //! Shared widget styles and color parsing.
 
+use iced::theme::palette::{Background as PaletteBackground, Extended, Pair, Primary, Secondary};
+use iced::theme::palette::{Danger, Success, Warning, is_dark, mix};
 use iced::widget::{button, container, pick_list, text_input};
 use iced::{Background, Border, Color, Font, Theme, border::Radius, font::Weight};
-use iced_headerbar::HEADER_RADIUS;
+use iced_headerbar::{Gtk4Appearance, HEADER_RADIUS};
 
 const CONTROL_RADIUS: f32 = 8.0;
 const CARD_RADIUS: f32 = 12.0;
@@ -20,6 +22,97 @@ fn with_alpha(color: Color, alpha: f32) -> Color {
         a: color.a * alpha,
         ..color
     }
+}
+
+fn tinted_surface(background: Color, text: Color, primary: Color, lift: f32, tint: f32) -> Color {
+    mix(mix(background, text, lift), primary, tint)
+}
+
+fn pair(color: Color, text: Color) -> Pair {
+    Pair::new(color, text)
+}
+
+fn extended_palette(palette: iced::theme::Palette) -> Extended {
+    let background = palette.background;
+    let text = palette.text;
+    let primary = palette.primary;
+    let dark = is_dark(background);
+
+    let primary_weak = mix(primary, background, 0.82);
+    let primary_strong = mix(primary, text, 0.14);
+    let secondary_base = tinted_surface(background, text, primary, 0.07, 0.08);
+    let secondary_weak = mix(secondary_base, background, 0.55);
+    let secondary_strong = mix(secondary_base, text, 0.12);
+
+    Extended {
+        background: PaletteBackground {
+            base: pair(background, text),
+            weakest: pair(
+                tinted_surface(background, text, primary, 0.035, 0.025),
+                text,
+            ),
+            weaker: pair(tinted_surface(background, text, primary, 0.055, 0.03), text),
+            weak: pair(tinted_surface(background, text, primary, 0.08, 0.035), text),
+            neutral: pair(
+                tinted_surface(background, text, primary, 0.105, 0.035),
+                text,
+            ),
+            strong: pair(tinted_surface(background, text, primary, 0.15, 0.025), text),
+            stronger: pair(tinted_surface(background, text, primary, 0.19, 0.02), text),
+            strongest: pair(tinted_surface(background, text, primary, 0.25, 0.015), text),
+        },
+        primary: Primary {
+            base: pair(primary, text),
+            weak: pair(primary_weak, text),
+            strong: pair(primary_strong, text),
+        },
+        secondary: Secondary {
+            base: pair(secondary_base, text),
+            weak: pair(secondary_weak, text),
+            strong: pair(secondary_strong, text),
+        },
+        success: Success::generate(palette.success, background, text),
+        warning: Warning::generate(palette.warning, background, text),
+        danger: Danger::generate(palette.danger, background, text),
+        is_dark: dark,
+    }
+}
+
+/// Build the app theme from the full GTK4 palette.
+///
+/// The six extracted GTK4 colors seed a wider surface hierarchy: surfaces are
+/// subtly tinted toward the primary accent and keep readable text pairs. When
+/// no complete GTK4 palette exists, fall back to the shared Light/Dark rule.
+#[must_use]
+pub fn theme_for_appearance(appearance: &Gtk4Appearance) -> Theme {
+    if let Some(colors) = appearance.colors.as_ref()
+        && let (
+            Some(background),
+            Some(text),
+            Some(primary),
+            Some(success),
+            Some(warning),
+            Some(danger),
+        ) = (
+            parse_color(&colors.background),
+            parse_color(&colors.foreground),
+            parse_color(&colors.primary),
+            parse_color(&colors.success),
+            parse_color(&colors.warning),
+            parse_color(&colors.error),
+        )
+    {
+        let palette = iced::theme::Palette {
+            background,
+            text,
+            primary,
+            success,
+            warning,
+            danger,
+        };
+        return Theme::custom_with_fn("gtk4", palette, extended_palette);
+    }
+    iced_headerbar::iced_theme(appearance)
 }
 
 /// Rounded window background painted behind the transparent header bar.
@@ -116,15 +209,16 @@ pub fn muted_text_style(theme: &Theme) -> iced::widget::text::Style {
 #[must_use]
 pub fn nav_button(theme: &Theme, status: button::Status, selected: bool) -> button::Style {
     let palette = theme.extended_palette();
+    let surface = theme.palette().background;
+    let accent = theme.palette().primary;
     let (background, text_color) = if selected {
         match status {
             button::Status::Hovered => {
-                (Some(palette.primary.base.color), palette.primary.base.text)
+                (Some(mix(accent, surface, 0.72)), palette.primary.weak.text)
             }
-            button::Status::Pressed => (
-                Some(palette.primary.strong.color),
-                palette.primary.strong.text,
-            ),
+            button::Status::Pressed => {
+                (Some(mix(accent, surface, 0.58)), palette.primary.weak.text)
+            }
             button::Status::Active => (Some(palette.primary.weak.color), palette.primary.weak.text),
             button::Status::Disabled => (
                 Some(with_alpha(palette.primary.weak.color, DISABLED_ALPHA)),
@@ -303,6 +397,31 @@ pub fn pick_list_style(theme: &Theme, status: pick_list::Status) -> pick_list::S
             ..active
         },
     }
+}
+
+fn tinted_banner(theme: &Theme, accent: Color) -> container::Style {
+    container::Style {
+        background: Some(with_alpha(accent, 0.14).into()),
+        text_color: Some(theme.palette().text),
+        border: Border {
+            color: with_alpha(accent, 0.5),
+            width: 1.0,
+            radius: CONTROL_RADIUS.into(),
+        },
+        ..container::Style::default()
+    }
+}
+
+/// Tinted banner for error messages.
+#[must_use]
+pub fn error_banner(theme: &Theme) -> container::Style {
+    tinted_banner(theme, theme.extended_palette().danger.base.color)
+}
+
+/// Tinted banner for success/notice messages.
+#[must_use]
+pub fn notice_banner(theme: &Theme) -> container::Style {
+    tinted_banner(theme, theme.extended_palette().success.base.color)
 }
 
 /// Parse a normalized `#rgb`/`#rrggbb`/`#rrggbbaa` color into an iced color.

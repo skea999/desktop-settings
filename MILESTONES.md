@@ -1,3 +1,11 @@
+## 2026-12-29 — v0.73.0 — GTK4-tinted theme palette
+
+- Build a custom iced extended palette from the six extracted GTK4 colors:
+  primary-tinted surface hierarchy, softened primary states, tinted
+  secondary controls, and preserved success/warning/error roles.
+- Tinted error/notice banners in theming, settings, and editor views.
+- Softer selected-sidebar hover/pressed accent mixes.
+
 ## 2026-12-29 — v0.72.0 — visual polish for the settings shell
 
 - Grouped scrollable sidebar rail with localized `Components`/`System` labels,

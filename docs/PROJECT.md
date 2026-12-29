@@ -1,7 +1,7 @@
 # desktop-settings — Product Specification
 
-**Status:** implemented; v0.72.0 released
-**Version:** 0.72.0
+**Status:** implemented; v0.73.0 released
+**Version:** 0.73.0
 **Date:** 2026-12-16
 **Intent:** [`docs/intent/desktop-settings.md`](intent/desktop-settings.md)
 **Plan:** [`docs/TASKS.md`](TASKS.md)
@@ -305,7 +305,7 @@ predicates, split `scroll-factor` forms, invalid gradient forms) are listed in
   a primary-tinted selected item, scrollable navigation, and a fixed utility
   footer; content and child windows sit on rounded cards with muted
   subtitles, semibold headings, 8 px rounded buttons, and 6 px rounded inputs
-  and pick lists with a primary focus border. Windows
+  and pick lists with a primary focus border; surfaces carry a subtle primary tint derived from the six GTK4 colors, and errors/notices use tinted semantic banners. Windows
   are `transparent=true` with
   `decorations=false` and paint a rounded window background in
   `src/desktop-settings-gui/theme.rs` (top corners 12 px, square bottom); there

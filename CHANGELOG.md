@@ -2,6 +2,25 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.73.0] — 2026-12-29
+
+### Added
+
+- The app theme now uses the full six-color GTK4 palette extracted by
+  `iced-headerbar` (background, foreground, primary, success, warning, error)
+  through a custom iced extended palette: surfaces carry a subtle primary
+  tint, secondary controls use a tinted neutral, and semantic roles keep
+  their GTK4 colors.
+- Error and notice messages render as tinted banners using the GTK4 error
+  and success colors.
+
+### Changed
+
+- Selected sidebar hover/pressed states use softer accent mixes instead of
+  full-primary fills, keeping navigation sober and close to COSMIC/GNOME.
+- Header/theme fallback still uses the existing Light/Dark rule when no
+  complete GTK4 palette is available.
+
 ## [0.72.0] — 2026-12-29
 
 ### Added

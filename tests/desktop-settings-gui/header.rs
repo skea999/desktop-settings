@@ -1,13 +1,14 @@
 use iced::widget::{button, pick_list, text_input};
 use iced::{Background, Color, Element, Theme, border::Radius, window};
 use iced_headerbar::{
-    CONTROL_RADIUS, CONTROL_SIZE, HEADER_HEIGHT, HEADER_RADIUS, HeaderBar, WindowButton,
-    WindowButtonLayout, header_bar_style, header_button_style,
+    CONTROL_RADIUS, CONTROL_SIZE, Gtk4Appearance, Gtk4Colors, HEADER_HEIGHT, HEADER_RADIUS,
+    HeaderBar, WindowButton, WindowButtonLayout, header_bar_style, header_button_style,
 };
 
 use desktop_settings_gui::theme::{
-    content_card, danger_button, divider, input_style, nav_button, pick_list_style, primary_button,
-    sidebar_button, sidebar_panel, status_bar, window_background_style,
+    content_card, danger_button, divider, error_banner, input_style, nav_button, notice_banner,
+    pick_list_style, primary_button, sidebar_button, sidebar_panel, status_bar,
+    theme_for_appearance, window_background_style,
 };
 
 fn custom_theme() -> Theme {
@@ -52,6 +53,61 @@ fn window_surface_rounds_only_the_header_corners() {
         assert_eq!(header.text_color, Some(palette.text));
         assert_eq!(header.border.radius, radius);
     }
+}
+
+fn gtk_palette_appearance() -> Gtk4Appearance {
+    Gtk4Appearance {
+        present: true,
+        dark: true,
+        colors: Some(Gtk4Colors {
+            background: "#1a1b26".to_owned(),
+            foreground: "#c0caf5".to_owned(),
+            primary: "#7aa2f7".to_owned(),
+            success: "#9ece6a".to_owned(),
+            warning: "#e0af68".to_owned(),
+            error: "#f7768e".to_owned(),
+        }),
+        buttons: WindowButtonLayout::default(),
+        theme_name: None,
+        font_name: None,
+    }
+}
+
+#[test]
+fn gtk_palette_seeds_tinted_surfaces_and_semantic_roles() {
+    let theme = theme_for_appearance(&gtk_palette_appearance());
+    let palette = theme.extended_palette();
+
+    assert_eq!(
+        theme.palette().background,
+        Color::from_rgb8(0x1a, 0x1b, 0x26)
+    );
+    assert_eq!(theme.palette().primary, Color::from_rgb8(0x7a, 0xa2, 0xf7));
+    assert_eq!(
+        palette.success.base.color,
+        Color::from_rgb8(0x9e, 0xce, 0x6a)
+    );
+    assert_eq!(
+        palette.danger.base.color,
+        Color::from_rgb8(0xf7, 0x76, 0x8e)
+    );
+    assert_ne!(palette.background.weak.color, palette.background.base.color);
+    assert_ne!(
+        palette.background.weakest.color,
+        palette.background.base.color
+    );
+    assert_ne!(palette.primary.weak.color, palette.primary.base.color);
+    assert_ne!(palette.primary.strong.color, palette.primary.base.color);
+    assert_ne!(palette.secondary.base.color, palette.background.base.color);
+
+    let error = error_banner(&theme);
+    let notice = notice_banner(&theme);
+    assert_ne!(error.background, notice.background);
+    assert_eq!(error.text_color, Some(theme.palette().text));
+    assert_eq!(notice.text_color, Some(theme.palette().text));
+
+    let fallback = theme_for_appearance(&Gtk4Appearance::default());
+    assert_eq!(fallback, Theme::Dark);
 }
 
 #[test]

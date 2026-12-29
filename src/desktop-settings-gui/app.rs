@@ -3362,7 +3362,7 @@ impl App {
     fn new(args: Args) -> (Self, Task<Message>) {
         let home = theming::user_home().ok();
         let system_appearance = system_appearance_for_home(home.as_deref());
-        let resolved_theme = iced_headerbar::iced_theme(&system_appearance);
+        let resolved_theme = theme::theme_for_appearance(&system_appearance);
         let appearance_fingerprint = Some(appearance_fingerprint_for_config_home(
             home.as_deref(),
             None,
@@ -3537,7 +3537,7 @@ impl App {
         windows.insert(main_window, WindowKind::Main);
         let window_maximized = BTreeMap::from([(main_window, false)]);
         let system_appearance = Gtk4Appearance::default();
-        let resolved_theme = iced_headerbar::iced_theme(&system_appearance);
+        let resolved_theme = theme::theme_for_appearance(&system_appearance);
         let mut app = Self {
             args,
             detection,
@@ -5717,7 +5717,7 @@ impl App {
 
     fn apply_system_appearance(&mut self, appearance: Gtk4Appearance) -> Task<Message> {
         self.appearance_apply_count = self.appearance_apply_count.wrapping_add(1);
-        self.resolved_theme = iced_headerbar::iced_theme(&appearance);
+        self.resolved_theme = theme::theme_for_appearance(&appearance);
         self.system_appearance = appearance;
         Task::none()
     }
@@ -12429,10 +12429,20 @@ impl App {
             items = items.push(text(self.tr("theming-apply-pending", &[])));
         }
         if let Some(error) = &self.theming.error {
-            items = items.push(text(error.clone()));
+            items = items.push(
+                container(text(error.clone()))
+                    .padding([8, 12])
+                    .width(Fill)
+                    .style(theme::error_banner),
+            );
         }
         if let Some(notice) = &self.theming.notice {
-            items = items.push(text(notice.clone()));
+            items = items.push(
+                container(text(notice.clone()))
+                    .padding([8, 12])
+                    .width(Fill)
+                    .style(theme::notice_banner),
+            );
         }
         if !available {
             items = items.push(
@@ -12629,13 +12639,23 @@ impl App {
             ));
         }
         if let Some(error) = &self.settings.error {
-            items = items.push(text(error.clone()));
+            items = items.push(
+                container(text(error.clone()))
+                    .padding([8, 12])
+                    .width(Fill)
+                    .style(theme::error_banner),
+            );
         }
         if pending {
             items = items.push(text(self.tr("settings-pending", &[])));
         }
         if let Some(notice) = &self.settings.notice {
-            items = items.push(text(notice.clone()));
+            items = items.push(
+                container(text(notice.clone()))
+                    .padding([8, 12])
+                    .width(Fill)
+                    .style(theme::notice_banner),
+            );
         }
         for feature in Feature::ALL {
             let checked = self.settings.draft.enabled(feature);
@@ -12677,7 +12697,12 @@ impl App {
             ));
         }
         if let Some(error) = editor.and_then(|editor| editor.read_error.as_deref()) {
-            items = items.push(text(self.tr("read-error", &[("error", error)])));
+            items = items.push(
+                container(text(self.tr("read-error", &[("error", error)])))
+                    .padding([8, 12])
+                    .width(Fill)
+                    .style(theme::error_banner),
+            );
         }
         items = items.push(text(if dirty {
             self.tr("dirty", &[])
@@ -12690,7 +12715,12 @@ impl App {
             items = items.push(text(self.validation_text(state)));
         }
         if let Some(notice) = editor.and_then(|editor| editor.notice.as_deref()) {
-            items = items.push(text(notice.to_owned()));
+            items = items.push(
+                container(text(notice.to_owned()))
+                    .padding([8, 12])
+                    .width(Fill)
+                    .style(theme::notice_banner),
+            );
         }
 
         items.into()

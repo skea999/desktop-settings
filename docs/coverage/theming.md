@@ -278,8 +278,11 @@ them.
   `iced-headerbar` and app theme come from GTK4 `gtk-4.0/settings.ini` and
   `gtk-4.0/gtk.css`, applied through a cached `Theme` copy (`App::theme`) to
   every window and widget; `theme.rs` paints the matching rounded window
-  surface. Extended palette colors derive from the base so sidebar/button
-  styles stay readable. The visual system adds a weak-background sidebar rail
+  surface. Extended palette colors derive from the six GTK4 colors: surfaces are
+  subtly tinted toward the primary accent, secondary roles are tinted neutral,
+  and success/warning/error keep their GTK4 values. Sidebar/button styles stay
+  readable via `Pair::new` contrast selection. Error/notice messages use tinted
+  semantic banners. The visual system adds a weak-background sidebar rail
   with grouped localized labels and a primary-tinted selected item, an elevated
   content card (and matching child-window cards), muted subtitle/caption text,
   semibold headings, a bottom status bar, 8 px rounded action buttons, and
