@@ -396,7 +396,7 @@ Unreleased review blockers addressed:
   source archive tooling exclusions via `.gitattributes` and NOTICE/README,
   newline-preserving upstream checksum verification with self-test, ashell
   tag `0.12.1` metadata, hardened non-root upstream workflow, owner-only
-  artifact directories, musl 1.2.6-r7 and `owned_ttf_parser` 0.25.3 with
+  artifact directories, musl 1.2.6-r9 and `owned_ttf_parser` 0.25.3 with
   `ab_glyph` 0.2.33 updates, and docs/state/CHANGELOG consistency with
   expanded `docs-check`.
 - [x] Review 2.0 low-risk performance pass: TOML readers parse typed values

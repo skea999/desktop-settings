@@ -30,7 +30,7 @@ RUN apk add --no-cache \
     typos taplo zizmor actionlint shellcheck shfmt editorconfig-checker mandoc \
     && rm -rf /var/cache/apk/*
 
-# Edge is used only for tools absent from 3.24 and for the pinned musl 1.2.6-r7
+# Edge is used only for tools absent from 3.24 and for the pinned musl 1.2.6-r9
 # CVE-2026-107891 fix while Alpine 3.24 base still ships musl 1.2.6-r3.
 # Musl packages are pinned to that exact revision; the other @edge tools
 # (gitleaks, cargo-geiger, cargo-machete) are not version-pinned. The pinned
@@ -41,8 +41,8 @@ RUN printf '%s\n' \
       >> /etc/apk/repositories
 
 RUN apk add --no-cache \
-    musl@edge-main=1.2.6-r7 musl-dev@edge-main=1.2.6-r7 \
-    musl-utils@edge-main=1.2.6-r7 \
+    musl@edge-main=1.2.6-r9 musl-dev@edge-main=1.2.6-r9 \
+    musl-utils@edge-main=1.2.6-r9 \
     gitleaks@edge cargo-geiger@edge cargo-machete@edge \
     && rm -rf /var/cache/apk/*
 

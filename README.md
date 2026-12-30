@@ -179,7 +179,7 @@ still have explicitly deferred coverage documented in `docs/coverage/`.
   dependencies for the GTK4 appearance reader, decoration-layout parser, shared
   tinted palette and generic widget styles, and the COSMIC-style header bar;
   both build without iced when `theme`/`widget` features are disabled
-- Alpine 3.24 build container (musl 1.2.6-r7 from edge/main)
+- Alpine 3.24 build container (musl 1.2.6-r9 from edge/main)
 - Nix flake and GitHub release tarball
 - GPL-3.0-or-later (`raffi-validate` embeds Raffi's Apache-2.0 JSON schema;
   the separate `stasis-validate` and `greetd-validate` binaries are GPL-3.0-only; see `NOTICE` and `docs/validators.md`)

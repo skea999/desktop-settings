@@ -946,11 +946,11 @@ Additional application tests:
 - Alpine 3.24 container, pinned Rust 1.89. `ci/Containerfile` installs the
   pinned `niri=25.11-r2` from the Alpine 3.24 base repositories before adding
   the `@edge-main`/`@edge` repositories. `@edge-main` supplies the pinned
-  `musl`/`musl-dev`/`musl-utils` `1.2.6-r7` overlay fixing CVE-2026-107891;
+  `musl`/`musl-dev`/`musl-utils` `1.2.6-r9` overlay fixing CVE-2026-107891;
   other edge tools (gitleaks, cargo-geiger, cargo-machete) are unversioned.
   The image copies the system musl `libc.a`/CRT objects into
   rustup's self-contained musl sysroot so the static-pie release binaries link
-  system musl 1.2.6-r7; `scripts/verify.sh` verifies all seven release binaries
+  system musl 1.2.6-r9; `scripts/verify.sh` verifies all seven release binaries
   are static-pie and rejects legacy musl 1.2.3 strings in the sysroot.
 - `ci/Containerfile` is the single build, test, static-analysis, and packaging
   image. It installs the Rust toolchain under `/opt/rustup` and `/opt/cargo`

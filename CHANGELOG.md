@@ -16,6 +16,8 @@ All notable changes to this project are documented in this file (Keep a Changelo
   palettes still build the custom GTK4-tinted theme.
 - Pinned external crates updated to `iced-headerbar` 0.4.2 and
   `iced-gtk-theme` 0.1.1 (`v0.4.2`), replacing tag `v0.4.1`.
+- CI/dev image pins `musl`/`musl-dev`/`musl-utils` `1.2.6-r9` from
+  `edge/main` (`1.2.6-r7` was removed upstream).
 
 ## [0.76.0] — 2026-12-29
 

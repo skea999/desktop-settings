@@ -99,7 +99,7 @@ Round 5-6 hardening shipped:
 - CI/release: checkout `fetch-depth: 0`, exact workspace SBOM set, aggregate
   `SHA256SUMS` generation/verification and idempotent publish, upstream failure
   condition fix, pinned `niri=25.11-r2` and `musl`/`musl-dev`/`musl-utils`
-  `1.2.6-r7`, verify all seven static-pie release binaries, docs-check in gate,
+  `1.2.6-r9`, verify all seven static-pie release binaries, docs-check in gate,
   `cargo-audit`/`cargo-deny` missing-tool failures, Makefile chmod errors
   enforced.
 

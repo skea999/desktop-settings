@@ -73,7 +73,7 @@ daemon-free GUI that edits both configurations while preserving the files.
   `src/<crate>/`; initial intent was three crates, expanded by ADR 0004 and its
   amendment.
 - Alpine 3.24 container build with pinned `niri=25.11-r2` from the base
-  repositories and pinned `musl`/`musl-dev`/`musl-utils` `1.2.6-r7`
+  repositories and pinned `musl`/`musl-dev`/`musl-utils` `1.2.6-r9`
   CVE-2026-107891 overlay from `@edge-main`; remaining `@edge` tools are
   unversioned.
 - English and Italian Fluent catalogs, ready for more translations.
@@ -108,4 +108,4 @@ daemon-free GUI that edits both configurations while preserving the files.
 | Future | Propose `ashell config validate` upstream; `ashell-validate` may delegate to it |
 | Writes | Lossless, explicit Apply, timestamped backup, atomic replace |
 | Windows | Main window plus child windows for confirmations and long lists |
-| Build | Static-pie musl binaries (system musl 1.2.6-r7), no daemon |
+| Build | Static-pie musl binaries (system musl 1.2.6-r9), no daemon |

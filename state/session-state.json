@@ -15,7 +15,7 @@
     "Repository: public github.com/skea999/desktop-settings, current folder is project root.",
     "License: GPL-3.0-or-later; ashell-derived parser and ported tests in ashell-validate/tests keep upstream attribution and SPDX headers.",
     "Stack: Rust 2024, MSRV 1.89, iced 0.14, multi-window GUI, no daemon, features wgpu + tiny-skia + wayland + tokio; iced fallback renderer is automatic.",
-    "Build: Alpine 3.24 CI image, Rust 1.89.0, pinned niri=25.11-r2 and musl/musl-dev/musl-utils=1.2.6-r7 overlay (other edge tools unversioned), non-root builder UID/GID 1000. Containerfile overlays system musl 1.2.6-r7 and copies system libc/crt into rustup's self-contained sysroot; release binaries are static-pie musl and scripts/verify.sh guards all seven release binaries.",
+    "Build: Alpine 3.24 CI image, Rust 1.89.0, pinned niri=25.11-r2 and musl/musl-dev/musl-utils=1.2.6-r9 overlay (other edge tools unversioned), non-root builder UID/GID 1000. Containerfile overlays system musl 1.2.6-r9 and copies system libc/crt into rustup's self-contained sysroot; release binaries are static-pie musl and scripts/verify.sh guards all seven release binaries.",
     "Gate: full Ursine sequence in the Alpine image; container runs harden source:ro, artifacts:rw, read-only rootfs with tmpfs /tmp, cap-drop ALL, no-new-privileges; artifact dirs owner-only 0700; make fmt formats via artifacts copy.",
     "Advisory ignores: RUSTSEC-2026-0253 (lru via cryoglyph; release panic=abort mitigation), RUSTSEC-2026-0192 (ttf-parser via cosmic-text/winit; unmaintained, no patch), and target-only RUSTSEC-2024-0436 (paste via metal). Advisory checks stay report-only; Reviewed 2026-12-16, review by 2027-06-15; blocking scripts/advisory-review-check.sh gate fails after review-by.",
     "Deny license/bans/sources graph covers x86_64 and aarch64 musl; unused allowed licenses are denied; allowlist pruned to licenses in use.",
@@ -69,7 +69,7 @@
     "Three iced/wgpu dependency advisories are ignored until upstream bumps lru, ttf-parser, and metal/paste; advisory checks remain report-only while blocking advisory-review-check enforces Reviewed 2026-12-16 / review by 2027-06-15 (lru panic=abort mitigation; ttf-parser unmaintained no patch; paste target-only). owned_ttf_parser is updated to 0.25.3 with compatible ab_glyph 0.2.33 (ttf-parser remains 0.25.1).",
     "Full cargo-geiger traversal is too slow for the iced/wgpu graph; the gate uses --forbid-only.",
     "Alpine 3.24 is newer than the generic template default; keep the container and Nix builds reproducible.",
-    "Alpine 3.24 main has shipped musl 1.2.6-r3 (CVE-2026-107891); CI image overlays musl/musl-dev/musl-utils 1.2.6-r7 from edge/main and copies system libc/crt into rustup's self-contained sysroot; scripts/verify.sh guards release binary musl strings until base packages catch up.",
+    "Alpine 3.24 main has shipped musl 1.2.6-r3 (CVE-2026-107891); CI image overlays musl/musl-dev/musl-utils 1.2.6-r9 from edge/main and copies system libc/crt into rustup's self-contained sysroot; scripts/verify.sh guards release binary musl strings until base packages catch up.",
     "The upstream ashell validate command does not exist yet.",
     "Veila validator tracks reference 0.6.0 while FeralOS veila package still pins 0.4.4; Stasis validator aligns with FeralOS 1.6.3 plus reference 1.7.0 lid/game keys and is GPL-3.0-only (separate binary aggregate). Recheck pins on package bumps."
   ],
