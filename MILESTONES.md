@@ -1,3 +1,10 @@
+## 2026-12-30 — v0.76.2 — derived DMS palette tokens
+
+- `iced-gtk-theme` 0.1.2 derives missing `success`/`warning` tokens for DMS
+  palettes (`success = primary`, `warning = mix(error, primary, 0.5)`),
+  restoring the theme primary/selection palette instead of default iced Dark.
+- Updated crate pins and Flake hashes for `v0.4.3`.
+
 ## 2026-12-30 — v0.76.1 — dark theme import fix
 
 - Updated `iced-headerbar` to 0.4.2 and `iced-gtk-theme` to 0.1.1 (`v0.4.2`):

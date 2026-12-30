@@ -5,7 +5,7 @@ A native settings application for **ashell**, **Niri**, **greetd**,
 wallpaper session, written in Rust with iced. It edits configuration files
 directly. No daemon, no IPC, no background service.
 
-**Status:** alpha; v0.76.1 released. The Ashell editor, Niri managed subset,
+**Status:** alpha; v0.76.2 released. The Ashell editor, Niri managed subset,
 greetd, ReGreet, Veila, Stasis, and Raffi config-subset editors, the
 Applications editor, the FeralOS awww wallpaper session, uniform theming from
 the Ashell palette (GUI + CLI), GTK4-only app appearance and header bar
@@ -97,8 +97,8 @@ still have explicitly deferred coverage documented in `docs/coverage/`.
   touching the pre-existing `CosmicComp/v1/decoration_preference` input. The
   Ashell config is never modified.
 - App appearance and the window header bar use GTK4 as the single source of
-  truth through the external `iced-headerbar` (`v0.4.2`) and
-  `iced-gtk-theme` (`v0.1.1`) crates from the same workspace repository.
+  truth through the external `iced-headerbar` (`v0.4.3`) and
+  `iced-gtk-theme` (`v0.1.2`) crates from the same workspace repository.
   `iced-gtk-theme` owns the pure GTK4 appearance reader/layout parser, the
   extended tinted palette, and generic styles for surfaces, cards, navigation,
   buttons, inputs, pick lists, banners, and the status bar; it is independently
@@ -175,7 +175,7 @@ still have explicitly deferred coverage documented in `docs/coverage/`.
   `dsctl`, `ashell-validate`, `greetd-validate`, `veila-validate`, `stasis-validate`,
   `raffi-validate`)
 - iced 0.14 with wgpu and a tiny-skia fallback
-- External `iced-headerbar` (`v0.4.2`) and `iced-gtk-theme` (`v0.1.1`) git
+- External `iced-headerbar` (`v0.4.3`) and `iced-gtk-theme` (`v0.1.2`) git
   dependencies for the GTK4 appearance reader, decoration-layout parser, shared
   tinted palette and generic widget styles, and the COSMIC-style header bar;
   both build without iced when `theme`/`widget` features are disabled

@@ -2,6 +2,17 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.76.2] — 2026-12-30
+
+### Fixed
+
+- GTK4 reader derives missing `success` and `warning` tokens for DMS/Matugen
+  palettes that omit them: `success` falls back to `primary` and `warning`
+  to `mix(error, primary, 0.5)`, matching the shell snapshot derivation.
+  Imported DMS palettes now produce the custom tinted theme (no default iced
+  blue selection) instead of falling back to the stock Dark theme.
+- Pinned `iced-headerbar` 0.4.3 and `iced-gtk-theme` 0.1.2 (`v0.4.3`).
+
 ## [0.76.1] — 2026-12-30
 
 ### Fixed

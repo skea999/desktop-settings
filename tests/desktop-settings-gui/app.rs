@@ -11706,7 +11706,7 @@ fn gtk4_imported_wrapper_palette_selects_dark_and_custom_theme() {
     )
     .expect("write gtk4 settings");
 
-    // Ursine/DMS wrapper: imported palette is dark but lacks success/warning.
+    // Ursine/DMS wrapper: imported palette, success/warning omitted and derived.
     std::fs::write(
         gtk4.join("dank-colors.css"),
         "@define-color window_bg_color #1d211b;\n@define-color window_fg_color #e0e4db;\n@define-color accent_bg_color #4caf50;\n@define-color error_bg_color #f2b8b5;\n",
@@ -11715,7 +11715,14 @@ fn gtk4_imported_wrapper_palette_selects_dark_and_custom_theme() {
     std::fs::write(gtk4.join("gtk.css"), "@import url(\"dank-colors.css\");\n")
         .expect("write gtk wrapper");
     app.reload_system_appearance_for_test();
-    assert_eq!(app.current_theme(), iced::Theme::Dark);
+    assert_eq!(
+        app.current_theme().palette().background,
+        iced::Color::from_rgb8(0x1d, 0x21, 0x1b)
+    );
+    assert_eq!(
+        app.current_theme().palette().primary,
+        iced::Color::from_rgb8(0x4c, 0xaf, 0x50)
+    );
     assert_header_follows_theme(&app);
 
     // A complete imported palette becomes the custom GTK4-tinted theme.

@@ -97,14 +97,14 @@
       };
       desktop-settings = pkgs.rustPlatform.buildRustPackage {
         pname = "desktop-settings";
-        version = "0.76.1";
+        version = "0.76.2";
         inherit src;
 
         cargoLock = {
           lockFile = ./Cargo.lock;
           outputHashes = {
-            "iced-gtk-theme-0.1.1" = "sha256-9xsQq9fADWNCXVs1LflgiSVQJB4qsWaz05x2O0tB5zY=";
-            "iced-headerbar-0.4.2" = "sha256-9xsQq9fADWNCXVs1LflgiSVQJB4qsWaz05x2O0tB5zY=";
+            "iced-gtk-theme-0.1.2" = "sha256-FWFby9frxxZeLqwl+A7f9oHXI0Ilm25GUrzAktOauJ8=";
+            "iced-headerbar-0.4.3" = "sha256-FWFby9frxxZeLqwl+A7f9oHXI0Ilm25GUrzAktOauJ8=";
           };
         };
         cargoBuildFlags = ["--workspace" "--locked"];
