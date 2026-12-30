@@ -75,6 +75,104 @@ fn collect_files(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     files
 }
 
+const REQUIRED_GTK_TOKENS: &[&str] = &[
+    "accent_color",
+    "accent_bg_color",
+    "accent_fg_color",
+    "destructive_color",
+    "destructive_bg_color",
+    "destructive_fg_color",
+    "success_color",
+    "success_bg_color",
+    "success_fg_color",
+    "warning_color",
+    "warning_bg_color",
+    "warning_fg_color",
+    "error_color",
+    "error_bg_color",
+    "error_fg_color",
+    "window_bg_color",
+    "window_fg_color",
+    "view_bg_color",
+    "view_fg_color",
+    "headerbar_bg_color",
+    "headerbar_fg_color",
+    "headerbar_border_color",
+    "headerbar_backdrop_color",
+    "headerbar_shade_color",
+    "headerbar_darker_shade_color",
+    "sidebar_bg_color",
+    "sidebar_fg_color",
+    "sidebar_backdrop_color",
+    "sidebar_shade_color",
+    "sidebar_border_color",
+    "secondary_sidebar_bg_color",
+    "secondary_sidebar_fg_color",
+    "secondary_sidebar_backdrop_color",
+    "secondary_sidebar_shade_color",
+    "secondary_sidebar_border_color",
+    "card_bg_color",
+    "card_fg_color",
+    "card_shade_color",
+    "dialog_bg_color",
+    "dialog_fg_color",
+    "popover_bg_color",
+    "popover_fg_color",
+    "popover_shade_color",
+    "thumbnail_bg_color",
+    "thumbnail_fg_color",
+    "overview_bg_color",
+    "overview_fg_color",
+    "shade_color",
+    "scrollbar_outline_color",
+    "theme_bg_color",
+    "theme_fg_color",
+    "theme_base_color",
+    "theme_text_color",
+    "theme_selected_bg_color",
+    "theme_selected_fg_color",
+    "theme_unfocused_bg_color",
+    "theme_unfocused_fg_color",
+    "theme_unfocused_base_color",
+    "theme_unfocused_text_color",
+    "theme_unfocused_selected_bg_color",
+    "theme_unfocused_selected_fg_color",
+    "borders",
+    "unfocused_borders",
+    "insensitive_bg_color",
+    "insensitive_fg_color",
+    "insensitive_base_color",
+    "unfocused_insensitive_color",
+    "content_view_bg",
+    "text_view_bg",
+    "panel_bg_color",
+    "panel_fg_color",
+    "link_color",
+    "link_visited_color",
+    "wm_bg_a",
+    "wm_bg_b",
+    "wm_border",
+    "wm_borders_edge",
+    "wm_title",
+    "wm_unfocused_title",
+    "wm_unfocused_border",
+    "wm_highlight",
+    "wm_shadow",
+    "wm_button_hover_color_a",
+    "wm_button_hover_color_b",
+    "wm_button_active_color_a",
+    "wm_button_active_color_b",
+    "wm_button_active_color_c",
+];
+
+fn assert_complete_gtk_palette(css: &str) {
+    assert!(!css.contains("@import"), "{css}");
+    for token in REQUIRED_GTK_TOKENS {
+        let needle = format!("@define-color {token} ");
+        assert_eq!(css.matches(&needle).count(), 1, "missing {token}:\n{css}");
+    }
+}
+
 fn prepare_full_home(name: &str) -> (PathBuf, PathBuf) {
     let home = case(name);
     let config = config_in(&home, SIMPLE);
@@ -1250,9 +1348,12 @@ fn apply_writes_all_available_targets_idempotently() {
     assert!(gtk3_css.contains("@define-color window_bg_color #050607;"));
     assert!(gtk3_css.contains("/* Palette source: ashell */"));
     assert!(!gtk3_css.contains("color-scheme:"));
+    assert_complete_gtk_palette(&gtk3_css);
+    assert!(gtk3_css.contains("@define-color accent_color #112233;"));
     assert!(gtk3_css.contains(".titlebar .titlebutton"));
     assert!(!gtk3_css.contains("windowcontrols > button"));
     let gtk4_css = read_to_string(&home.join(".config/gtk-4.0/gtk.css"));
+    assert_complete_gtk_palette(&gtk4_css);
     assert!(gtk4_css.contains("windowcontrols > button"));
     assert!(!gtk4_css.contains(".titlebar .titlebutton"));
     assert!(!gtk4_css.contains("color-scheme:"));

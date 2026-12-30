@@ -2,6 +2,19 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.76.3] — 2026-12-30
+
+### Fixed
+
+- GTK3/GTK4 theming now generates a complete self-contained `gtk.css` palette
+  from the normalized snapshot: every libadwaita named color (including
+  `accent_color`, success/warning/destructive bg/fg/color sets,
+  headerbar/sidebar/secondary sidebar/card/dialog/popover/thumbnail/overview
+  surfaces, borders, backdrops, shades and scrollbar outline) plus GTK3 legacy
+  aliases (`theme_*`, `insensitive_*`, `content_view_bg`, `panel_*`, `link_*`,
+  `wm_*`). Applications no longer fall back to missing default tokens when a
+  palette leaves them out.
+
 ## [0.76.2] — 2026-12-30
 
 ### Fixed

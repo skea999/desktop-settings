@@ -273,65 +273,169 @@ fn gtk_settings(
     Ok(Applied::Wrote(note))
 }
 
-/// Generated CSS: palette variables (shared by GTK3/GTK4) plus the uniform
-/// window-control restyle for the toolkit of this directory (`gtk4` selects
-/// the `windowcontrols` element, GTK3 the `.titlebutton` classes).
+/// Generated CSS: the complete palette for GTK3/GTK4 applications (all
+/// libadwaita named colors + GTK3 legacy aliases) plus the uniform
+/// window-control restyle (`gtk4` selects the `windowcontrols` element, GTK3
+/// the `.titlebutton` classes). The file is self-contained: apps never fall
+/// back to theme defaults for a missing token.
 fn gtk_css(snap: &ThemeSnapshot, gtk4: bool) -> String {
-    let c = &snap.colors;
-    let on_primary = contrast_on(&c.primary);
-    let on_error = contrast_on(&c.error);
-    let muted = c.muted.as_str();
     let mut lines = vec![
         CSS_MARKER.to_string(),
         format!("/* Palette source: {} */", snap.source.as_str()),
-        format!("@define-color theme_bg_color {};", c.background),
-        format!("@define-color theme_fg_color {};", c.foreground),
-        format!("@define-color theme_base_color {};", c.surface),
-        format!("@define-color theme_text_color {};", c.foreground),
-        format!("@define-color theme_selected_bg_color {};", c.primary),
-        format!("@define-color theme_selected_fg_color {on_primary};"),
-        format!("@define-color theme_unfocused_bg_color {};", c.background),
-        format!("@define-color theme_unfocused_fg_color {muted};"),
-        format!("@define-color theme_unfocused_base_color {};", c.surface),
-        format!("@define-color theme_unfocused_text_color {muted};"),
-        format!(
-            "@define-color theme_unfocused_selected_bg_color {};",
-            c.outline
-        ),
-        format!(
-            "@define-color theme_unfocused_selected_fg_color {};",
-            c.foreground
-        ),
-        format!("@define-color borders {};", c.outline),
-        format!("@define-color error_color {};", c.error),
-        format!("@define-color warning_color {};", c.warning),
-        format!("@define-color success_color {};", c.success),
-        format!("@define-color window_bg_color {};", c.background),
-        format!("@define-color window_fg_color {};", c.foreground),
-        format!("@define-color view_bg_color {};", c.surface),
-        format!("@define-color view_fg_color {};", c.foreground),
-        format!("@define-color headerbar_bg_color {};", c.background),
-        format!("@define-color headerbar_fg_color {};", c.foreground),
-        format!("@define-color sidebar_bg_color {};", c.surface),
-        format!("@define-color sidebar_fg_color {};", c.foreground),
-        format!("@define-color card_bg_color {};", c.surface),
-        format!("@define-color card_fg_color {};", c.foreground),
-        format!("@define-color dialog_bg_color {};", c.surface),
-        format!("@define-color dialog_fg_color {};", c.foreground),
-        format!("@define-color popover_bg_color {};", c.surface),
-        format!("@define-color popover_fg_color {};", c.foreground),
-        format!("@define-color accent_bg_color {};", c.primary),
-        format!("@define-color accent_fg_color {on_primary};"),
-        format!("@define-color destructive_bg_color {};", c.error),
-        format!("@define-color destructive_fg_color {on_error};"),
-        format!("@define-color error_bg_color {};", c.error),
-        format!("@define-color error_fg_color {on_error};"),
     ];
+    lines.extend(
+        gtk_palette_tokens(snap)
+            .into_iter()
+            .map(|(name, value)| format!("@define-color {name} {value};")),
+    );
     lines.extend(control_rules(gtk4));
     format!("{}\n", lines.join("\n"))
 }
 
-/// Uniform window-control restyle (shared by generated and wrapper CSS).
+/// Every named color GTK3/libadwaita applications read, derived from the
+/// normalized shell snapshot. Keep in sync with Ursine's palette generator.
+fn gtk_palette_tokens(snap: &ThemeSnapshot) -> Vec<(&'static str, String)> {
+    let c = &snap.colors;
+    let on_primary = contrast_on(&c.primary);
+    let on_error = contrast_on(&c.error);
+    let on_success = contrast_on(&c.success);
+    let on_warning = contrast_on(&c.warning);
+    let muted = c.muted.clone();
+    let shade = if snap.dark {
+        "rgba(0, 0, 6, 0.25)"
+    } else {
+        "rgba(0, 0, 6, 0.07)"
+    };
+    let headerbar_shade = if snap.dark {
+        "rgba(0, 0, 6, 0.36)"
+    } else {
+        "rgba(0, 0, 6, 0.12)"
+    };
+    let headerbar_darker_shade = if snap.dark {
+        "rgba(0, 0, 12, 0.9)"
+    } else {
+        "rgba(0, 0, 6, 0.12)"
+    };
+    let card_shade = if snap.dark {
+        "rgba(0, 0, 6, 0.36)"
+    } else {
+        "rgba(0, 0, 6, 0.07)"
+    };
+    let scrollbar_outline = if snap.dark {
+        "rgba(0, 0, 12, 0.95)"
+    } else {
+        "#ffffff"
+    };
+    vec![
+        ("accent_color", c.primary.clone()),
+        ("accent_bg_color", c.primary.clone()),
+        ("accent_fg_color", on_primary.clone()),
+        ("destructive_color", c.error.clone()),
+        ("destructive_bg_color", c.error.clone()),
+        ("destructive_fg_color", on_error.clone()),
+        ("success_color", c.success.clone()),
+        ("success_bg_color", c.success.clone()),
+        ("success_fg_color", on_success),
+        ("warning_color", c.warning.clone()),
+        ("warning_bg_color", c.warning.clone()),
+        ("warning_fg_color", on_warning),
+        ("error_color", c.error.clone()),
+        ("error_bg_color", c.error.clone()),
+        ("error_fg_color", on_error),
+        ("window_bg_color", c.background.clone()),
+        ("window_fg_color", c.foreground.clone()),
+        ("view_bg_color", c.surface.clone()),
+        ("view_fg_color", c.foreground.clone()),
+        ("headerbar_bg_color", c.background.clone()),
+        ("headerbar_fg_color", c.foreground.clone()),
+        ("headerbar_border_color", c.outline.clone()),
+        ("headerbar_backdrop_color", c.background.clone()),
+        ("headerbar_shade_color", headerbar_shade.to_string()),
+        (
+            "headerbar_darker_shade_color",
+            headerbar_darker_shade.to_string(),
+        ),
+        ("sidebar_bg_color", c.surface.clone()),
+        ("sidebar_fg_color", c.foreground.clone()),
+        ("sidebar_backdrop_color", c.surface.clone()),
+        ("sidebar_shade_color", shade.to_string()),
+        ("sidebar_border_color", c.outline.clone()),
+        ("secondary_sidebar_bg_color", c.background.clone()),
+        ("secondary_sidebar_fg_color", c.foreground.clone()),
+        ("secondary_sidebar_backdrop_color", c.background.clone()),
+        ("secondary_sidebar_shade_color", shade.to_string()),
+        ("secondary_sidebar_border_color", c.outline.clone()),
+        ("card_bg_color", c.surface.clone()),
+        ("card_fg_color", c.foreground.clone()),
+        ("card_shade_color", card_shade.to_string()),
+        ("dialog_bg_color", c.surface.clone()),
+        ("dialog_fg_color", c.foreground.clone()),
+        ("popover_bg_color", c.surface.clone()),
+        ("popover_fg_color", c.foreground.clone()),
+        ("popover_shade_color", shade.to_string()),
+        ("thumbnail_bg_color", c.surface.clone()),
+        ("thumbnail_fg_color", c.foreground.clone()),
+        ("overview_bg_color", c.surface.clone()),
+        ("overview_fg_color", c.foreground.clone()),
+        ("shade_color", shade.to_string()),
+        ("scrollbar_outline_color", scrollbar_outline.to_string()),
+        ("theme_bg_color", c.background.clone()),
+        ("theme_fg_color", c.foreground.clone()),
+        ("theme_base_color", c.surface.clone()),
+        ("theme_text_color", c.foreground.clone()),
+        ("theme_selected_bg_color", c.primary.clone()),
+        ("theme_selected_fg_color", on_primary),
+        ("theme_unfocused_bg_color", c.background.clone()),
+        ("theme_unfocused_fg_color", muted.clone()),
+        ("theme_unfocused_base_color", c.surface.clone()),
+        ("theme_unfocused_text_color", muted.clone()),
+        ("theme_unfocused_selected_bg_color", c.outline.clone()),
+        ("theme_unfocused_selected_fg_color", c.foreground.clone()),
+        ("borders", c.outline.clone()),
+        ("unfocused_borders", c.outline.clone()),
+        ("insensitive_bg_color", c.background.clone()),
+        ("insensitive_fg_color", muted.clone()),
+        ("insensitive_base_color", c.surface.clone()),
+        ("unfocused_insensitive_color", muted.clone()),
+        ("content_view_bg", c.surface.clone()),
+        ("text_view_bg", c.surface.clone()),
+        ("panel_bg_color", c.background.clone()),
+        ("panel_fg_color", c.foreground.clone()),
+        ("link_color", c.primary.clone()),
+        ("link_visited_color", mix(&c.primary, &c.secondary, 0.5)),
+        ("wm_bg_a", c.background.clone()),
+        ("wm_bg_b", mix(&c.background, &c.foreground, 0.06)),
+        ("wm_border", c.outline.clone()),
+        ("wm_borders_edge", mix(&c.background, &c.foreground, 0.5)),
+        ("wm_title", c.foreground.clone()),
+        ("wm_unfocused_title", muted),
+        ("wm_unfocused_border", c.outline.clone()),
+        ("wm_highlight", c.primary.clone()),
+        ("wm_shadow", shade.to_string()),
+        (
+            "wm_button_hover_color_a",
+            mix(&c.background, &c.foreground, 0.12),
+        ),
+        (
+            "wm_button_hover_color_b",
+            mix(&c.background, &c.foreground, 0.16),
+        ),
+        (
+            "wm_button_active_color_a",
+            mix(&c.background, &c.foreground, 0.2),
+        ),
+        (
+            "wm_button_active_color_b",
+            mix(&c.background, &c.foreground, 0.26),
+        ),
+        (
+            "wm_button_active_color_c",
+            mix(&c.background, &c.foreground, 0.32),
+        ),
+    ]
+}
+
+/// Uniform window-control restyle.
 fn control_rules(gtk4: bool) -> Vec<String> {
     let mut lines =
         vec!["/* Uniform window controls: same size, radius and palette alpha */".to_string()];

@@ -1,3 +1,13 @@
+## 2026-12-30 — v0.76.3 — complete generated GTK palette
+
+- GTK3/GTK4 theming now generates a complete self-contained `gtk.css` from
+  the normalized shell snapshot: all libadwaita named colors (accent,
+  destructive/success/warning/error sets, surfaces, borders, backdrops,
+  shades, scrollbar outline, overview/thumbnail) plus GTK3 legacy aliases
+  (`theme_*`, `insensitive_*`, `content_view_bg`, `panel_*`, `link_*`, `wm_*`).
+- Tests assert every required token appears exactly once and never an
+  `@import`; docs updated. Full container gate green.
+
 ## 2026-12-30 — v0.76.2 — derived DMS palette tokens
 
 - `iced-gtk-theme` 0.1.2 derives missing `success`/`warning` tokens for DMS

@@ -1,7 +1,7 @@
 # desktop-settings — Implementation Plan
 
 **Status:** Phases 0–8 and 10–12 complete (Phase 12 includes GUI/CLI theming, GTK4-only app appearance/header bar, COSMIC direct RON writer, safe Wezterm config, and marker-owned LibreOffice XCU merge); Phase 9 backlogged
-**Updated:** 2026-12-22
+**Updated:** 2026-12-30
 **Spec:** [`docs/PROJECT.md`](PROJECT.md)
 
 ## How to use this plan
