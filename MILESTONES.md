@@ -1,3 +1,13 @@
+## 2026-12-30 — v0.76.1 — dark theme import fix
+
+- Updated `iced-headerbar` to 0.4.2 and `iced-gtk-theme` to 0.1.1 (`v0.4.2`):
+  bounded local same-directory CSS `@import` resolution and background-luminance
+  dark-mode inference when `color-scheme` is absent.
+- Partial dark GTK4 CSS now selects the Dark fallback over a light preference;
+  complete imported palettes select the custom GTK4-tinted theme.
+- Added GUI regression coverage for an imported shell wrapper palette and
+  updated the partial-CSS fallback test.
+
 ## 2026-12-29 — v0.76.0 — themed SVG navigation icons
 
 - Added 18 embedded monochrome SVG navigation icons under `assets/icons/nav/`

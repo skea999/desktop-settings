@@ -43,14 +43,13 @@ drift all fail. `scripts/duplicates-gate.sh --self-test` covers those cases.
 | syn | 2.0.119, 3.0.10 | build-only proc-macro generations | no |
 | thiserror | 1.0.69, 2.0.21 | calloop 0.13, gpu-allocator, ndk, kdl 4, miette 5, sctk 0.19 vs modern crates | no |
 | thiserror-impl | 1.0.69, 2.0.21 | follows thiserror | no |
-| unicode-width | 0.1.14, 0.2.3 | miette 5 and 7 vs naga codespan-reporting | no |
 | winnow | 0.6.24, 1.0.5 | kdl 6 exact pin vs toml_parser | name stays duplicated even after unifying toml |
 
 ## What drives the duplicates
 
 - **iced/wgpu/winit/cosmic-text:** calloop, calloop-wayland-source,
   smithay-client-toolkit, rustix, linux-raw-sys, hashbrown, foldhash,
-  font-types, read-fonts, skrifa, rustc-hash, unicode-width 0.2.
+  font-types, read-fonts, skrifa, rustc-hash
 - **iced svg/resvg:** bitflags, kurbo, and miniz_oxide from the SVG icon stack.
 - **Niri KDL v1 support:** kdl 4, miette 5, and part of thiserror 1. KDL v2
   rejects bare `true`, `false`, and `null`; Niri 25.11 uses those tokens, so

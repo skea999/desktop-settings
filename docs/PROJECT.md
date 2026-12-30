@@ -1,7 +1,7 @@
 # desktop-settings — Product Specification
 
-**Status:** implemented; v0.76.0 released
-**Version:** 0.76.0
+**Status:** implemented; v0.76.1 released
+**Version:** 0.76.1
 **Date:** 2026-12-16
 **Intent:** [`docs/intent/desktop-settings.md`](intent/desktop-settings.md)
 **Plan:** [`docs/TASKS.md`](TASKS.md)
@@ -287,8 +287,8 @@ predicates, split `scroll-factor` forms, invalid gradient forms) are listed in
   reports every target result, and reads the persisted config (never an
   unapplied draft). Loading, Reload, Ashell Reload, and successful Ashell
   Apply refresh the section from disk.
-- **DS-088** The external `iced-headerbar` (`v0.4.0`) and `iced-gtk-theme`
-  (`v0.1.0`) crates from `https://github.com/skea999/iced-headerbar` provide
+- **DS-088** The external `iced-headerbar` (`v0.4.2`) and `iced-gtk-theme`
+  (`v0.1.1`) crates from `https://github.com/skea999/iced-headerbar` provide
   the pure GTK4 appearance reader/layout parser, the extended tinted palette
   and generic COSMIC/GNOME-style widget styles (`iced-gtk-theme`, iced behind
   its default `theme` feature), and the COSMIC-style header bar widget
@@ -543,7 +543,7 @@ predicates, split `scroll-factor` forms, invalid gradient forms) are listed in
 
 Cargo workspace with ten crates and seven shipped binaries. Split by
 responsibility: `core` is framework-agnostic, GUI and CLI are thin adapters,
-and the external `iced-headerbar` (`v0.4.0`) / `iced-gtk-theme` (`v0.1.0`)
+and the external `iced-headerbar` (`v0.4.2`) / `iced-gtk-theme` (`v0.1.1`)
 crates are reusable GTK4 appearance/theme and header-bar libraries. See
 [ADR 0004](adr/0004-validator-and-model-workspace.md).
 
@@ -844,12 +844,12 @@ Each crate declares its tests with `[[test]] name = "..." path =
 - Model: `kdl` (`=6.5.0` with `v1-fallback`), `serde`, `thiserror`, `toml`,
   `toml_edit` (`serde`), `yaml-rust2`.
 - i18n: `fluent-bundle`, `thiserror`, `unic-langid`.
-- `iced-gtk-theme` (external git dependency, tag `v0.4.0`, version `0.1.0`):
+- `iced-gtk-theme` (external git dependency, tag `v0.4.2`, version `0.1.1`):
   `rustix`; optional `iced` 0.14 behind the default `theme` feature
   (`--no-default-features` omits iced); owns the pure GTK4 appearance
   reader/layout parser, extended tinted palette, rounded window background, and
   generic COSMIC/GNOME-style widget styles. No GTK/C bindings or unsafe code.
-- `iced-headerbar` (external git dependency, tag `v0.4.0`): depends on
+- `iced-headerbar` (external git dependency, tag `v0.4.2`): depends on
   `iced-gtk-theme`; optional `iced` 0.14 behind the default `widget` feature;
   provides the COSMIC-style `HeaderBar` widget and header styles/re-exports.
 - `ashell-validate`: `hex_color`, `regex`, `serde`, `serde_ignored`,

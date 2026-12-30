@@ -14,8 +14,8 @@ FeralOS awww session. No daemon, no IPC, no background service.
   `desktop-settings-core`, `desktop-settings-model`, and
   `desktop-settings-i18n`. GUI and CLI are thin
   adapters over `core`; `core` is framework-agnostic.
-- External git dependencies `iced-headerbar` (`v0.4.0`) and
-  `iced-gtk-theme` (`v0.1.0`) from repository
+- External git dependencies `iced-headerbar` (`v0.4.2`) and
+  `iced-gtk-theme` (`v0.1.1`) from repository
   `https://github.com/skea999/iced-headerbar` (GPL-3.0-or-later) provide the
   pure GTK4 appearance reader/layout parser, shared tinted palette and generic
   widget styles (`iced-gtk-theme`), and the COSMIC-style reusable header bar
@@ -41,9 +41,11 @@ FeralOS awww session. No daemon, no IPC, no background service.
   `${XDG_CONFIG_HOME:-$HOME/.config}/gtk-4.0/gtk.css` `@define-color` palette
   variables (`headerbar_*`, `window_*`, `theme_*`, `accent_bg_color`,
   `theme_selected_bg_color`, `success_color`, `warning_color`,
-  `destructive_bg_color`, `error_bg_color`). The app theme is a custom palette
-  from `gtk.css` when complete, else Light when GTK4 appearance is present and
-  not dark, and Dark when dark or missing. The GUI always draws the COSMIC-style
+  `destructive_bg_color`, `error_bg_color`), resolving bounded local
+  same-directory CSS `@import` files. The app theme is a custom palette from
+  `gtk.css` when complete; when `color-scheme` is absent, a dark background
+  color selects the dark fallback; otherwise Light when GTK4 appearance is
+  present and not dark, and Dark when dark or missing. The GUI always draws the COSMIC-style
   client-side iced header bar from `iced-headerbar` (a 47 px transparent
   surface with only its top corners rounded, a centered bold title, and 32 px
   pill window controls) over a rounded window background painted by
@@ -88,7 +90,7 @@ FeralOS awww session. No daemon, no IPC, no background service.
   `iced-headerbar -> iced-gtk-theme`; `iced-gtk-theme` depends on no consumer
   crate. `ashell-validate`, `greetd-validate`, `veila-validate`,
   `stasis-validate`, and `raffi-validate` stand alone. Both external crates
-  are pinned to tag `v0.4.0` in the root manifest and `deny.toml`; iced is
+  are pinned to tag `v0.4.2` in the root manifest and `deny.toml`; iced is
   optional in both (`widget` / `theme` features). No cycles.
 - Crate roots live under `src/<crate>/` and hold `Cargo.toml` plus compiled
   source files directly, with no nested `src/`. All tests and fixtures live in

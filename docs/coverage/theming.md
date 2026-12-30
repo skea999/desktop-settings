@@ -9,7 +9,9 @@ schemes are written via marker-owned `registrymodifications.xcu` XML for native
 and Flatpak profiles. App appearance and the GUI header bar read GTK4 only
 through the reusable `iced-gtk-theme` crate, which owns the extended tinted
 palette and generic widget styles; `iced-headerbar` provides the COSMIC-style
-header bar widget and re-exports the reader. `iced-gtk-theme` paints the
+header bar widget and re-exports the reader. The reader resolves bounded local
+same-directory CSS `@import` files and infers dark mode from the palette
+background when `color-scheme` is absent, so foreign wrapper CSS works too. `iced-gtk-theme` paints the
 rounded window background and is independently importable by other iced apps. COSMIC and KDE are writer destinations only.
 
 ## Snapshot source

@@ -11620,7 +11620,7 @@ fn initial_theming_reuses_supplied_appearance_without_second_read() {
 }
 
 #[test]
-fn gtk4_partial_css_and_removal_fall_back_to_light_and_dark_theme() {
+fn gtk4_partial_css_selects_inferred_dark_and_removal_falls_back_to_preference() {
     let (mut app, home, _config) = theming_app("gtk4-fallback-light", THEMING_SOURCE);
     let config_home = home.join(".config");
     let gtk4 = config_home.join("gtk-4.0");
@@ -11631,19 +11631,30 @@ fn gtk4_partial_css_and_removal_fall_back_to_light_and_dark_theme() {
     )
     .expect("write gtk4 settings");
 
-    // Incomplete gtk.css has no complete palette, so fallback uses prefer-dark.
+    // A partial dark palette still infers dark from the background color even
+    // when prefer-dark says false.
     std::fs::write(
         gtk4.join("gtk.css"),
         "@define-color theme_bg_color #0a0b0c;\n@define-color theme_fg_color #eeeeee;\n",
     )
-    .expect("write partial gtk4 css");
+    .expect("write partial dark gtk4 css");
     app.reload_system_appearance_for_test();
-    assert_eq!(app.current_theme(), iced::Theme::Light);
+    assert_eq!(app.current_theme(), iced::Theme::Dark);
     assert_header_follows_theme(&app);
     assert_eq!(
         app.header_button_layout_for_test().left,
         vec![WindowButton::Close]
     );
+
+    // A partial light palette keeps the Light fallback.
+    std::fs::write(
+        gtk4.join("gtk.css"),
+        "@define-color theme_bg_color #faf4ed;\n@define-color theme_fg_color #222222;\n",
+    )
+    .expect("write partial light gtk4 css");
+    app.reload_system_appearance_for_test();
+    assert_eq!(app.current_theme(), iced::Theme::Light);
+    assert_header_follows_theme(&app);
 
     write_gtk4_appearance(
         &config_home,
@@ -11681,6 +11692,43 @@ fn gtk4_partial_css_and_removal_fall_back_to_light_and_dark_theme() {
     std::fs::remove_dir_all(&gtk4).expect("remove gtk4 files");
     app.reload_system_appearance_for_test();
     assert_eq!(app.current_theme(), iced::Theme::Dark);
+    assert_header_follows_theme(&app);
+}
+
+#[test]
+fn gtk4_imported_wrapper_palette_selects_dark_and_custom_theme() {
+    let (mut app, home, _config) = theming_app("gtk4-import", THEMING_SOURCE);
+    let gtk4 = home.join(".config/gtk-4.0");
+    std::fs::create_dir_all(&gtk4).expect("create gtk4 dir");
+    std::fs::write(
+        gtk4.join("settings.ini"),
+        "[Settings]\ngtk-decoration-layout=:maximize,close\n",
+    )
+    .expect("write gtk4 settings");
+
+    // Ursine/DMS wrapper: imported palette is dark but lacks success/warning.
+    std::fs::write(
+        gtk4.join("dank-colors.css"),
+        "@define-color window_bg_color #1d211b;\n@define-color window_fg_color #e0e4db;\n@define-color accent_bg_color #4caf50;\n@define-color error_bg_color #f2b8b5;\n",
+    )
+    .expect("write shell palette");
+    std::fs::write(gtk4.join("gtk.css"), "@import url(\"dank-colors.css\");\n")
+        .expect("write gtk wrapper");
+    app.reload_system_appearance_for_test();
+    assert_eq!(app.current_theme(), iced::Theme::Dark);
+    assert_header_follows_theme(&app);
+
+    // A complete imported palette becomes the custom GTK4-tinted theme.
+    std::fs::write(
+        gtk4.join("dank-colors.css"),
+        "@define-color window_bg_color #1d211b;\n@define-color window_fg_color #e0e4db;\n@define-color accent_bg_color #4caf50;\n@define-color success_color #9ece6a;\n@define-color warning_color #e0af68;\n@define-color error_bg_color #f2b8b5;\n",
+    )
+    .expect("write complete shell palette");
+    app.reload_system_appearance_for_test();
+    assert_eq!(
+        app.current_theme().palette().background,
+        iced::Color::from_rgb8(0x1d, 0x21, 0x1b)
+    );
     assert_header_follows_theme(&app);
 }
 

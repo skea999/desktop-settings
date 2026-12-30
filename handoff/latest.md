@@ -1,12 +1,12 @@
 # Handoff
 
 **Active state:** `state/session-state.json`
-**Release:** `v0.76.0` (final release commit)
+**Release:** `v0.76.1` (final release commit)
 **Changelog:** `CHANGELOG.md`
 
 ## Current position
 
-`v0.76.0` is the release tag for the work below. It adds Raffi and Veila
+`v0.76.1` is the release tag for the work below (dark theme import/dependency fix; see CHANGELOG). `v0.76.0` delivered the work summarized below. It adds Raffi and Veila
 theming targets (26 now including Wayle and DankMaterialShell) with overwrite
 notices and Ashell font propagation across font-capable targets; Raffi theming
 also maps main/muted text colors, a derived accent-tinted selection background,

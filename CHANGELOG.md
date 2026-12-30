@@ -2,6 +2,21 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.76.1] — 2026-12-30
+
+### Fixed
+
+- App appearance now follows a foreign/custom GTK4 `gtk.css` wrapper that
+  imports its palette (for example the Ursine wrapper importing
+  `dank-colors.css`): `iced-headerbar` 0.4.2 / `iced-gtk-theme` 0.1.1 resolve
+  bounded local same-directory CSS `@import` files and infer dark mode from the
+  palette background luminance when `color-scheme` is absent. A partial dark
+  palette with `gtk-application-prefer-dark-theme=false` now selects the dark
+  fallback; light partial palettes keep the Light fallback; complete imported
+  palettes still build the custom GTK4-tinted theme.
+- Pinned external crates updated to `iced-headerbar` 0.4.2 and
+  `iced-gtk-theme` 0.1.1 (`v0.4.2`), replacing tag `v0.4.1`.
+
 ## [0.76.0] — 2026-12-29
 
 ### Changed

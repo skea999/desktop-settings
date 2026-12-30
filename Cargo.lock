@@ -166,7 +166,7 @@ dependencies = [
 
 [[package]]
 name = "ashell-validate"
-version = "0.76.0"
+version = "0.76.1"
 dependencies = [
  "hex_color",
  "regex",
@@ -425,7 +425,7 @@ checksum = "fe6d2e5af09e8c8ad56c969f2157a3d4238cebc7c55f0a517728c38f7b200f81"
 dependencies = [
  "serde",
  "termcolor",
- "unicode-width 0.2.3",
+ "unicode-width",
 ]
 
 [[package]]
@@ -607,7 +607,7 @@ checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
 
 [[package]]
 name = "desktop-settings-cli"
-version = "0.76.0"
+version = "0.76.1"
 dependencies = [
  "clap",
  "desktop-settings-core",
@@ -623,7 +623,7 @@ dependencies = [
 
 [[package]]
 name = "desktop-settings-core"
-version = "0.76.0"
+version = "0.76.1"
 dependencies = [
  "desktop-settings-model",
  "iced-headerbar",
@@ -639,7 +639,7 @@ dependencies = [
 
 [[package]]
 name = "desktop-settings-gui"
-version = "0.76.0"
+version = "0.76.1"
 dependencies = [
  "clap",
  "desktop-settings-core",
@@ -655,7 +655,7 @@ dependencies = [
 
 [[package]]
 name = "desktop-settings-i18n"
-version = "0.76.0"
+version = "0.76.1"
 dependencies = [
  "fluent-bundle",
  "thiserror 2.0.21",
@@ -664,7 +664,7 @@ dependencies = [
 
 [[package]]
 name = "desktop-settings-model"
-version = "0.76.0"
+version = "0.76.1"
 dependencies = [
  "kdl 6.5.0",
  "regex",
@@ -1186,7 +1186,7 @@ dependencies = [
 
 [[package]]
 name = "greetd-validate"
-version = "0.76.0"
+version = "0.76.1"
 dependencies = [
  "enquote",
  "libc",
@@ -1313,8 +1313,8 @@ dependencies = [
 
 [[package]]
 name = "iced-gtk-theme"
-version = "0.1.0"
-source = "git+https://github.com/skea999/iced-headerbar?tag=v0.4.1#f735a7a3710fe6024af7e828b4253a4564811dce"
+version = "0.1.1"
+source = "git+https://github.com/skea999/iced-headerbar?tag=v0.4.2#5256dec50005579de59c9b288aeb15d21a50e64d"
 dependencies = [
  "iced",
  "rustix 1.1.6",
@@ -1322,8 +1322,8 @@ dependencies = [
 
 [[package]]
 name = "iced-headerbar"
-version = "0.4.1"
-source = "git+https://github.com/skea999/iced-headerbar?tag=v0.4.1#f735a7a3710fe6024af7e828b4253a4564811dce"
+version = "0.4.2"
+source = "git+https://github.com/skea999/iced-headerbar?tag=v0.4.2#5256dec50005579de59c9b288aeb15d21a50e64d"
 dependencies = [
  "iced",
  "iced-gtk-theme",
@@ -1867,7 +1867,7 @@ dependencies = [
  "miette-derive",
  "once_cell",
  "thiserror 1.0.69",
- "unicode-width 0.1.14",
+ "unicode-width",
 ]
 
 [[package]]
@@ -1877,7 +1877,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5f98efec8807c63c752b5bd61f862c165c115b0a35685bdcfd9238c7aeb592b7"
 dependencies = [
  "cfg-if",
- "unicode-width 0.1.14",
+ "unicode-width",
 ]
 
 [[package]]
@@ -2589,7 +2589,7 @@ checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 
 [[package]]
 name = "raffi-validate"
-version = "0.76.0"
+version = "0.76.1"
 dependencies = [
  "libc",
  "regex",
@@ -3146,7 +3146,7 @@ dependencies = [
 
 [[package]]
 name = "stasis-validate"
-version = "0.76.0"
+version = "0.76.1"
 dependencies = [
  "libc",
  "regex",
@@ -3517,12 +3517,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7dd6e30e90baa6f72411720665d41d89b9a3d039dc45b8faea1ddd07f617f6af"
 
 [[package]]
-name = "unicode-width"
-version = "0.2.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ca718471876992059f251e33aafc334346ada08042b7661dd1fe313a9bced557"
-
-[[package]]
 name = "usvg"
 version = "0.45.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3557,7 +3551,7 @@ checksum = "06abde3611657adf66d383f00b093d7faecc7fa57071cce2578660c9f1010821"
 
 [[package]]
 name = "veila-validate"
-version = "0.76.0"
+version = "0.76.1"
 dependencies = [
  "libc",
  "serde",
