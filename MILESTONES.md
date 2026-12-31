@@ -1,3 +1,10 @@
+## 2026-12-31 — v0.76.4 — Ursine-style sidebar menu
+
+- Sidebar uses one flat scrollable navigation list, footer with localized
+  version line and compact action buttons, and matching icon rail below
+  900 px; removed group headings and refreshed subtitle copy.
+- Full container gate green.
+
 ## 2026-12-30 — v0.76.3 — complete generated GTK palette
 
 - GTK3/GTK4 theming now generates a complete self-contained `gtk.css` from

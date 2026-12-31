@@ -49,7 +49,7 @@ use desktop_settings_model::veila::{self, Color, VeilaConfig, VeilaValues};
 use iced::widget::{
     button, checkbox, column, container, row, scrollable, space, svg, text, tooltip,
 };
-use iced::{Alignment, Element, Fill, Length, Padding, Size, Subscription, Task, Theme, window};
+use iced::{Alignment, Element, Fill, Length, Size, Subscription, Task, Theme, window};
 use iced_headerbar::{
     Gtk4Appearance, HeaderBar, WindowButton, WindowButtonLayout, read_gtk4_appearance,
 };
@@ -160,9 +160,7 @@ pub fn layout_mode_for_width(width: f32) -> LayoutMode {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum NavGroup {
-    Primary,
-    Components,
-    System,
+    Main,
     Footer,
 }
 
@@ -12313,7 +12311,7 @@ impl App {
     ) -> Element<'_, Message> {
         button(
             row![themed_icon(icon, selected, 16.0), text(label).size(14)]
-                .spacing(8)
+                .spacing(10)
                 .align_y(Alignment::Center),
         )
         .style(move |palette_theme, status| theme::nav_button(palette_theme, status, selected))
@@ -12350,29 +12348,13 @@ impl App {
             .into()
     }
 
-    fn sidebar_group_label(&self, key: &str) -> Element<'_, Message> {
-        container(
-            text(self.tr(key, &[]))
-                .size(11)
-                .font(theme::HEADING_FONT)
-                .style(theme::muted_text_style),
-        )
-        .padding(Padding {
-            top: 8.0,
-            right: 12.0,
-            bottom: 2.0,
-            left: 12.0,
-        })
-        .into()
-    }
-
     fn nav_entries(&self) -> Vec<NavEntry> {
         let mut entries = vec![NavEntry {
             label: self.tr("nav-overview", &[]),
             icon: ICON_OVERVIEW,
             selected: self.section == Section::Overview,
             message: Message::ShowOverview,
-            group: NavGroup::Primary,
+            group: NavGroup::Main,
         }];
         for component in Component::ALL {
             if self.component_available(component) {
@@ -12392,7 +12374,7 @@ impl App {
                     icon,
                     selected: self.section.component() == Some(component),
                     message: Message::SelectComponent(component),
-                    group: NavGroup::Components,
+                    group: NavGroup::Main,
                 });
             }
         }
@@ -12402,7 +12384,7 @@ impl App {
                 icon: ICON_THEMING,
                 selected: self.section == Section::Theming,
                 message: Message::OpenTheming,
-                group: NavGroup::System,
+                group: NavGroup::Main,
             });
         }
         if self.apps_available() {
@@ -12411,7 +12393,7 @@ impl App {
                 icon: ICON_APPS,
                 selected: self.section == Section::Apps,
                 message: Message::OpenApps,
-                group: NavGroup::System,
+                group: NavGroup::Main,
             });
         }
         entries.push(NavEntry {
@@ -12419,14 +12401,14 @@ impl App {
             icon: ICON_SETTINGS,
             selected: self.section == Section::Settings,
             message: Message::OpenSettings,
-            group: NavGroup::System,
+            group: NavGroup::Main,
         });
         entries.push(NavEntry {
             label: self.tr("nav-refresh", &[]),
             icon: ICON_REFRESH,
             selected: false,
             message: Message::RefreshDetection,
-            group: NavGroup::System,
+            group: NavGroup::Main,
         });
         entries.push(NavEntry {
             label: self.tr("nav-about", &[]),
@@ -12452,6 +12434,50 @@ impl App {
         entries
     }
 
+    fn sidebar_footer_item(
+        &self,
+        icon: &'static [u8],
+        label: String,
+        message: Message,
+    ) -> Element<'_, Message> {
+        button(
+            row![themed_icon(icon, false, 16.0), text(label).size(14)]
+                .spacing(10)
+                .align_y(Alignment::Center),
+        )
+        .style(theme::sidebar_button)
+        .width(Fill)
+        .padding([8, 12])
+        .on_press(message)
+        .into()
+    }
+
+    fn rail_footer_item(
+        &self,
+        label: String,
+        icon: &'static [u8],
+        message: Message,
+    ) -> Element<'_, Message> {
+        let button = button(
+            container(themed_icon(icon, false, 18.0))
+                .width(Fill)
+                .height(Fill)
+                .align_x(Alignment::Center)
+                .align_y(Alignment::Center),
+        )
+        .style(theme::sidebar_button)
+        .width(Length::Fixed(44.0))
+        .height(Length::Fixed(40.0))
+        .padding(0)
+        .on_press(message);
+        tooltip::Tooltip::new(button, text(label).size(12), tooltip::Position::Right)
+            .gap(4)
+            .padding(4)
+            .delay(Duration::from_millis(300))
+            .style(container::rounded_box)
+            .into()
+    }
+
     fn view_sidebar(&self) -> Element<'_, Message> {
         let header = column![
             text(self.tr("app-title", &[]))
@@ -12463,56 +12489,41 @@ impl App {
         ]
         .spacing(2);
 
-        let mut primary = column![].spacing(4);
-        let mut components = column![].spacing(4);
-        let mut system = column![].spacing(4);
-        let mut footer = column![].spacing(4);
-        let mut has_primary = false;
-        let mut has_components = false;
-        let mut has_system = false;
-        let mut has_footer = false;
+        let mut nav: Vec<Element<'_, Message>> = Vec::new();
+        let mut footer_items: Vec<Element<'_, Message>> = Vec::new();
         for entry in self.nav_entries() {
-            let item = self.nav_item(entry.icon, entry.label, entry.selected, entry.message);
             match entry.group {
-                NavGroup::Primary => {
-                    primary = primary.push(item);
-                    has_primary = true;
+                NavGroup::Main => {
+                    nav.push(self.nav_item(entry.icon, entry.label, entry.selected, entry.message))
                 }
-                NavGroup::Components => {
-                    components = components.push(item);
-                    has_components = true;
-                }
-                NavGroup::System => {
-                    system = system.push(item);
-                    has_system = true;
-                }
-                NavGroup::Footer => {
-                    footer = footer.push(item);
-                    has_footer = true;
-                }
+                NavGroup::Footer => footer_items.push(self.sidebar_footer_item(
+                    entry.icon,
+                    entry.label,
+                    entry.message,
+                )),
             }
         }
-
-        let mut nav = column![].spacing(10);
-        if has_primary {
-            nav = nav.push(primary);
-        }
-        if has_components {
-            nav = nav.push(self.sidebar_group_label("nav-components"));
-            nav = nav.push(components);
-        }
-        if has_system {
-            nav = nav.push(self.sidebar_group_label("nav-system"));
-            nav = nav.push(system);
-        }
-
+        let has_footer = !footer_items.is_empty();
+        let footer = column![
+            text(format!(
+                "{} v{}",
+                self.tr("app-title", &[]),
+                env!("CARGO_PKG_VERSION")
+            ))
+            .size(12)
+            .style(theme::muted_text_style),
+            column(footer_items).spacing(4),
+        ]
+        .spacing(6);
         let mut items = column![
             header,
             container(space())
                 .height(1)
                 .width(Fill)
                 .style(theme::divider),
-            scrollable(nav).height(Fill).width(Fill),
+            scrollable(column(nav).spacing(4).width(Fill))
+                .height(Fill)
+                .width(Fill),
         ]
         .spacing(10);
         if has_footer {
@@ -12524,7 +12535,6 @@ impl App {
             );
             items = items.push(footer);
         }
-
         container(items)
             .width(Length::Fixed(SIDEBAR_WIDTH))
             .height(Fill)
@@ -12553,52 +12563,31 @@ impl App {
         .delay(Duration::from_millis(300))
         .style(container::rounded_box);
 
-        let mut groups: [Vec<Element<'_, Message>>; 4] = std::array::from_fn(|_| Vec::new());
+        let mut nav: Vec<Element<'_, Message>> = Vec::new();
+        let mut footer_items: Vec<Element<'_, Message>> = Vec::new();
         for entry in self.nav_entries() {
-            let index = match entry.group {
-                NavGroup::Primary => 0,
-                NavGroup::Components => 1,
-                NavGroup::System => 2,
-                NavGroup::Footer => 3,
-            };
-            groups[index].push(self.rail_nav_item(
-                entry.label,
-                entry.icon,
-                entry.selected,
-                entry.message,
-            ));
-        }
-        let mut groups = groups.into_iter();
-        let primary = groups.next().unwrap_or_default();
-        let components = groups.next().unwrap_or_default();
-        let system = groups.next().unwrap_or_default();
-        let footer_items = groups.next().unwrap_or_default();
-        let mut nav_items = Vec::new();
-        for group in [primary, components, system] {
-            if group.is_empty() {
-                continue;
+            match entry.group {
+                NavGroup::Main => nav.push(self.rail_nav_item(
+                    entry.label,
+                    entry.icon,
+                    entry.selected,
+                    entry.message,
+                )),
+                NavGroup::Footer => {
+                    footer_items.push(self.rail_footer_item(entry.label, entry.icon, entry.message))
+                }
             }
-            if !nav_items.is_empty() {
-                nav_items.push(
-                    container(space())
-                        .height(1)
-                        .width(Fill)
-                        .style(theme::divider)
-                        .into(),
-                );
-            }
-            nav_items.extend(group);
         }
-        let nav = iced::widget::Column::with_children(nav_items).spacing(6);
-        let footer_column = iced::widget::Column::with_children(footer_items).spacing(6);
-
+        let footer_column = column(footer_items).spacing(6);
         let items = column![
             brand,
             container(space())
                 .height(1)
                 .width(Fill)
                 .style(theme::divider),
-            scrollable(nav).height(Fill).width(Fill),
+            scrollable(column(nav).spacing(6).width(Fill))
+                .height(Fill)
+                .width(Fill),
             container(space())
                 .height(1)
                 .width(Fill)
@@ -12606,7 +12595,6 @@ impl App {
             footer_column,
         ]
         .spacing(8);
-
         container(items)
             .width(Length::Fixed(NAV_RAIL_WIDTH))
             .height(Fill)

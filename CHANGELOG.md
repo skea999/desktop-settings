@@ -2,6 +2,15 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.76.4] — 2026-12-31
+
+### Changed
+
+- Sidebar menu restyled to match Ursine: flat scrollable navigation list,
+  compact footer with version and icon buttons, and a matching icon rail in
+  compact/narrow layouts. Removed the Components/System group labels;
+  `phase-label` now reads "FeralOS desktop settings".
+
 ## [0.76.3] — 2026-12-30
 
 ### Fixed

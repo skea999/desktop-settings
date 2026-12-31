@@ -1,6 +1,6 @@
 {
   "goal": "desktop-settings: a daemon-free Rust/iced GUI that edits ashell, Niri, Veila, Stasis, and FeralOS desktop configuration with lossless writes, blocking validation, and explicit Apply.",
-  "status": "release-0.76.3",
+  "status": "release-0.76.4",
   "repository": "https://github.com/skea999/desktop-settings",
   "active_goals": [
     "Release v0.68.0 includes Raffi and Veila theming targets with overwrite notices and Ashell font family/weight/scale propagation to every font-capable theming target (absent font_name preserves existing target fonts); full container gate verified.",
@@ -11,6 +11,7 @@
     "All planned FeralOS alignment work complete."
   ],
   "decisions": [
+    "v0.76.4 (2026-12-31): sidebar menu restyled to match Ursine \u2014 flat scrollable navigation list, version footer + compact footer icon buttons, matching icon rail; phase-label now FeralOS desktop settings; Components/System group headings removed.",
     "v0.76.3 (2026-12-30): GTK3/GTK4 theming writes a complete self-contained gtk.css palette from the normalized snapshot (all libadwaita named colors incl. accent_color, success/warning/destructive bg/fg/color, headerbar/sidebar/secondary sidebar/card/dialog/popover/thumbnail/overview, border/backdrop/shade/scrollbar outline, plus GTK3 legacy aliases); no imports, apps never fall back to missing default tokens.",
     "v0.76.2 (2026-12-30): iced-headerbar 0.4.3 / iced-gtk-theme 0.1.2 derive missing DMS success (primary) and warning (mix(error, primary, 0.5)) tokens so imported shell palettes produce the custom tinted theme, not stock Dark.",
     "v0.76.1 (2026-12-30): iced-headerbar 0.4.2 / iced-gtk-theme 0.1.1 resolve bounded local same-directory CSS @import files and infer dark mode from background luminance when color-scheme is absent; foreign/custom gtk.css wrappers (Ursine/DMS) now select dark/custom themes correctly; complete/prefer-dark fallback tests updated.",

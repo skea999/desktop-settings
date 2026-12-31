@@ -1,7 +1,7 @@
 # desktop-settings — Product Specification
 
-**Status:** implemented; v0.76.3 released
-**Version:** 0.76.3
+**Status:** implemented; v0.76.4 released
+**Version:** 0.76.4
 **Date:** 2026-12-16
 **Intent:** [`docs/intent/desktop-settings.md`](intent/desktop-settings.md)
 **Plan:** [`docs/TASKS.md`](TASKS.md)
@@ -304,9 +304,9 @@ predicates, split `scroll-factor` forms, invalid gradient forms) are listed in
   maximize control shows a restore glyph when maximized and double-clicking
   the bar toggles maximize. Window maximize state is tracked per window,
   synced on focus/resize, and queryable from the windowing backend. The main
-  window uses a grouped weak-background sidebar rail with localized labels,
-  a primary-tinted selected item, scrollable navigation, and a fixed utility
-  footer; content and child windows sit on rounded cards with muted
+  window uses a flat weak-background sidebar with localized labels, a
+  primary-tinted selected item, scrollable navigation, and fixed footer actions
+  matching Ursine; content and child windows sit on rounded cards with muted
   subtitles, semibold headings, 8 px rounded buttons, and 6 px rounded inputs
   and pick lists with a primary focus border; surfaces carry a subtle primary tint derived from the six GTK4 colors, and errors/notices use tinted semantic banners. Responsive layout (ADR 0008) uses a `640×480` minimum, wide `>= 900 px`, compact `760–899 px` with a `64 px` monochrome SVG icon rail and localized tooltips, and narrow `< 760 px` with stacked form rows, no fixed MIME column, centered content capped at `1040 px`, and width tracked from window events. Windows
   are `transparent=true` with
