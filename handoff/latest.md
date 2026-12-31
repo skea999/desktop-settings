@@ -1,7 +1,7 @@
 # Handoff
 
 **Active state:** `state/session-state.json`
-**Release:** `v0.76.4` (final release commit)
+**Release:** `v0.77.0` (final release commit)
 **Changelog:** `CHANGELOG.md`
 
 ## Current position
@@ -44,7 +44,7 @@ cards, muted subtitles, semibold heading hierarchy, status bar, rounded
 action buttons, and rounded inputs/pick lists with a primary focus border;
 v0.73.0 builds the extended iced palette from all six GTK4 colors with
 primary-tinted surfaces, softened selected nav states, and tinted error/notice
-banners; v0.74.0 extracts all shared theme code into `iced-gtk-theme` v0.1.0 (`iced-headerbar` v0.4.0 workspace); desktop-settings imports it directly and keeps no local theme module. v0.75.0 adds responsive layout from ADR 0008: `640×480` minimum, wide/compact/narrow breakpoints, `64 px` monochrome icon rail with localized tooltips, stacked narrow form rows, and centered `1040 px` content cap; v0.76.0 replaces navigation glyphs with embedded monochrome symbolic SVG icons tinted from the shared palette (muted idle, primary active) via iced svg/resvg; ADR 0008 updated. COSMIC/KDE remain theming writer destinations only. Theming always
+banners; v0.74.0 extracts all shared theme code into `iced-gtk-theme` v0.1.0 (`iced-headerbar` v0.4.0 workspace); desktop-settings imports it directly and keeps no local theme module. v0.75.0 adds responsive layout from ADR 0008: `640×480` minimum, wide/compact/narrow breakpoints, `64 px` monochrome icon rail with localized tooltips, stacked narrow form rows, and centered `1040 px` content cap; v0.76.0 replaces navigation glyphs with embedded monochrome symbolic SVG icons tinted from the shared palette (muted idle, primary active) via iced svg/resvg; ADR 0008 updated. v0.77.0 fixes Flatpak app theming (KDE keys/mounts/env, LibreOffice config path, Thunderbird/Waterfox Flatpak discovery, LocalSend/Organic Maps/Rclone Manager keys, expanded Mozilla chrome CSS); COSMIC/KDE remain theming writer destinations only. Theming always
 generates defaults for microsystem targets (GTK2/3/4, Qt5/6, KDE/Konsole,
 Flatpak, COSMIC, environment.d, Portal) even without apps; Niri requires the
 niri executable on PATH; single-app targets stay presence-gated. Raffi theme target merges Ashell palette into raffi.yaml via lossless model;

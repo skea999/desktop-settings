@@ -74,7 +74,7 @@ validated `HOME`.
 | GTK2 | `~/.gtkrc-2.0` color scheme + `gtk-font-name` from Ashell UI family + scaled point; custom file without marker preserved | always |
 | Qt5/Qt6 | `${XDG_CONFIG_HOME:-~/.config}/qt5ct/colors/desktop-settings-ashell.conf` and `qt6ct` equivalent + `color_scheme` merged into `qt*ct.conf`; `[Fonts] general` (Ashell UI family/point/weight) and `fixed` (Monospace family/point/weight) merged into `qt*ct.conf` when Ashell exposes `font_name`; OBS Studio `.ovt` variant + `user.ini` merge under `${XDG_CONFIG_HOME:-~/.config}/obs-studio` only when present (attached to Qt6) | always for Qt5/Qt6 defaults; OBS config dir for OBS |
 | KDE | `${XDG_DATA_HOME:-~/.local/share}/color-schemes/desktop-settings-ashell.colors` + merged `${XDG_CONFIG_HOME:-~/.config}/kdeglobals` (`ColorScheme`, `[WM] ButtonsOnLeft=`, `ButtonsOnRight=IAX/AX`, `Font`/`MenuFont`/`ToolBarFont`/`SmallestReadableFont` from Ashell UI family/point/weight and `FixedFont` from Monospace) + Konsole scheme/profile under `${XDG_DATA_HOME:-~/.local/share}/konsole` (profile `[Appearance] Font`) and `DefaultProfile` merged into `${XDG_CONFIG_HOME:-~/.config}/konsolerc` | always |
-| Flatpak | `${XDG_DATA_HOME:-~/.local/share}/flatpak/overrides/global` `[Context] filesystems=` read-only mounts for gtk-3.0/gtk-4.0/qt5ct/qt6ct (propagated fonts reach sandboxed apps through those mounted config dirs) | always |
+| Flatpak | `${XDG_DATA_HOME:-~/.local/share}/flatpak/overrides/global` `[Context] filesystems=` read-only mounts for gtk-3.0/gtk-4.0/kdeglobals/qt5ct/qt6ct/color-schemes plus `[Environment] QT_QPA_PLATFORMTHEME=kde`; writes per-app configs when present: LocalSend `data/org.localsend.localsend_app/shared_preferences.json` (`flutter.ls_theme`, `flutter.ls_color`, `flutter.ls_custom_color`), Organic Maps `config/OrganicMaps/settings.ini` (`NightMode`), Rclone Manager `data/com.rclone.manager/settings.json` (`runtime.theme`) | always; per-app keys when app dir exists |
 | Environment | `${XDG_CONFIG_HOME:-~/.config}/environment.d/95-desktop-settings-theme.conf` (`QT_QPA_PLATFORMTHEME=qt6ct`/`qt5ct` when that tool is available; Qt apps receive the qtct fonts) | always |
 | Portal | no direct file; reported skipped because the portal derives color/font from GTK/Qt/KDE | always |
 | Firefox | every Firefox-family browser (Firefox, Waterfox, LibreWolf, Floorp, Zen) and Thunderbird profile in host, XDG-config, and Flatpak roots (`~/.mozilla/firefox`, `~/.waterfox`, `$XDG_CONFIG_HOME/waterfox`, `~/.var/app/net.waterfox.waterfox/.waterfox`, equivalent LibreWolf/Floorp/Zen roots, `~/.thunderbird`, Flatpak Mozilla/Thunderbird): `chrome/userChrome.css` (marker-owned; custom preserved) + merged `user.js` prefs including `font.name.sans-serif.x-western` (Ashell UI family), `font.name.monospace.x-western` (Monospace), `font.size.variable.x-western` (scaled 16px), and `font.size.monospace.x-western` (scaled 13px) when `font_name` is set; escaped/outside profiles rejected | `profiles.ini` present |
@@ -111,6 +111,14 @@ Checked against FeralOS `internal_rules.yaml` desktop package sets:
   (`KeyRack`, `Flatseal`, `rclone-manager` via the Flatpak GTK mounts) use the
   corresponding targets; `com.logseq.Logseq` uses the Electron GTK4/font
   flags.
+- niriAshell desktop: KDE Flatpaks (`org.kde.okular`, `org.kde.ark`,
+  `org.kde.kcalc`) use KDE color-scheme keys plus mounted `kdeglobals` /
+  `color-schemes` and `QT_QPA_PLATFORMTHEME=kde`; LibreOffice Flatpak writes
+  `config/libreoffice/4/user/registrymodifications.xcu`; Thunderbird Flatpak
+  supports both `org.mozilla.Thunderbird` and `org.mozilla.thunderbird`;
+  Waterfox Flatpak covers `.waterfox`, `config/waterfox`, and legacy
+  `.config/waterfox` plus profile scan fallback; LocalSend, Organic Maps, and
+  Rclone Manager use their per-app keys listed above.
 - COSMIC desktop: `cosmic-*` and `ursine` use the COSMIC target.
 - CLI/TUI tools from `standardPackages` inherit terminal colors from the
   terminal targets.

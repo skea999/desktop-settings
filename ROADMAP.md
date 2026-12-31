@@ -1,6 +1,6 @@
 # Roadmap
 
-**Status:** alpha — v0.76.4 released
+**Status:** alpha — v0.77.0 released
 **Updated:** 2026-12-30
 
 ## Milestones

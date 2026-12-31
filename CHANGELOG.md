@@ -2,6 +2,33 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.77.0] — 2026-12-31
+
+### Fixed
+
+- Flatpak theming now mounts `xdg-config/kdeglobals:ro` and
+  `xdg-data/color-schemes:ro` and sets `[Environment] QT_QPA_PLATFORMTHEME=kde`,
+  fixing KDE Flatpak colors on non-KDE sessions.
+- KDE `.colors` files now write modern KDE5/6 keys (`BackgroundNormal`,
+  `BackgroundAlternate`, `ForegroundNormal/Inactive/Active/Link/Visited/
+  Negative/Neutral/Positive`, `DecorationFocus/Hover`) alongside legacy
+  aliases, plus `[WM]` titlebar colors.
+- LibreOffice Flatpak profile path corrected to
+  `~/.var/app/org.libreoffice.LibreOffice/config/libreoffice/4/user` (legacy
+  `.config` remains supported).
+- Thunderbird Flatpak recognizes both `org.mozilla.Thunderbird` and current
+  `org.mozilla.thunderbird`; Mozilla profile discovery falls back to scanning
+  immediate profile dirs containing `prefs.js` (fixes profiles without
+  `profiles.ini`); Waterfox Flatpak adds `config/waterfox`.
+- Flatpak per-app keys: LocalSend writes `flutter.ls_theme`,
+  `flutter.ls_color`, and `flutter.ls_custom_color` in
+  `data/org.localsend.localsend_app/shared_preferences.json`; Organic Maps
+  writes `NightMode` in `config/OrganicMaps/settings.ini`; Rclone Manager
+  writes `runtime.theme` in `data/com.rclone.manager/settings.json`.
+- Firefox/Thunderbird `userChrome.css` now emits the full browser/toolbar/panel
+  theme variables (`--lwt-*`, `--toolbar-*`, `--tab-*`, `--panel-*`,
+  `--button-*`, `--in-content-*`).
+
 ## [0.76.4] — 2026-12-31
 
 ### Changed

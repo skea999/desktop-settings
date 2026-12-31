@@ -106,26 +106,41 @@ fn profiles_from_root(
     out: &mut Vec<PathBuf>,
 ) -> Result<(), ThemingError> {
     let ini = root.join("profiles.ini");
-    if !ini.is_file() {
-        return Ok(());
-    }
-    let text = read_under_home(home, &ini)?;
-    let mut current_path: Option<String> = None;
-    let mut current_relative = true;
-    for line in text.lines() {
-        let line = line.trim();
-        if line.starts_with('[') {
-            flush_profile(home, root, &mut current_path, current_relative, out);
-            current_relative = true;
-            continue;
+    if ini.is_file() {
+        let text = read_under_home(home, &ini)?;
+        let mut current_path: Option<String> = None;
+        let mut current_relative = true;
+        for line in text.lines() {
+            let line = line.trim();
+            if line.starts_with('[') {
+                flush_profile(home, root, &mut current_path, current_relative, out);
+                current_relative = true;
+                continue;
+            }
+            if let Some(value) = line.strip_prefix("Path=") {
+                current_path = Some(value.trim().to_string());
+            } else if let Some(value) = line.strip_prefix("IsRelative=") {
+                current_relative = value.trim() == "1";
+            }
         }
-        if let Some(value) = line.strip_prefix("Path=") {
-            current_path = Some(value.trim().to_string());
-        } else if let Some(value) = line.strip_prefix("IsRelative=") {
-            current_relative = value.trim() == "1";
+        flush_profile(home, root, &mut current_path, current_relative, out);
+    }
+    if let Ok(entries) = std::fs::read_dir(root) {
+        let mut candidates: Vec<PathBuf> = entries
+            .flatten()
+            .filter_map(|entry| {
+                let path = entry.path();
+                let file_type = entry.file_type().ok()?;
+                (file_type.is_dir() && path.join("prefs.js").is_file()).then_some(path)
+            })
+            .collect();
+        candidates.sort();
+        for profile in candidates {
+            if !out.contains(&profile) {
+                out.push(profile);
+            }
         }
     }
-    flush_profile(home, root, &mut current_path, current_relative, out);
     Ok(())
 }
 
@@ -138,6 +153,7 @@ fn firefox_family_profile_roots(roots: &ThemeRoots) -> Vec<PathBuf> {
         home.join(".waterfox"),
         config.join("waterfox"),
         home.join(".var/app/net.waterfox.waterfox/.waterfox"),
+        home.join(".var/app/net.waterfox.waterfox/config/waterfox"),
         home.join(".var/app/net.waterfox.waterfox/.config/waterfox"),
         home.join(".librewolf"),
         config.join("librewolf"),
@@ -157,6 +173,7 @@ fn thunderbird_profile_roots(roots: &ThemeRoots) -> Vec<PathBuf> {
         home.join(".thunderbird"),
         roots.config_home.join("thunderbird"),
         home.join(".var/app/org.mozilla.Thunderbird/.thunderbird"),
+        home.join(".var/app/org.mozilla.thunderbird/.thunderbird"),
     ]
 }
 
@@ -181,17 +198,126 @@ pub(super) fn mozilla_profiles_exist(roots: &ThemeRoots) -> bool {
     firefox_family_profile_roots(roots)
         .into_iter()
         .chain(thunderbird_profile_roots(roots))
-        .any(|root| root.join("profiles.ini").is_file())
+        .any(|root| {
+            root.join("profiles.ini").is_file()
+                || std::fs::read_dir(&root).is_ok_and(|entries| {
+                    entries.flatten().any(|entry| {
+                        entry.file_type().is_ok_and(|file_type| file_type.is_dir())
+                            && entry.path().join("prefs.js").is_file()
+                    })
+                })
+        })
 }
 
 fn mozilla_css(snap: &ThemeSnapshot) -> String {
     let c = &snap.colors;
     let scheme = if snap.dark { "dark" } else { "light" };
     let on_primary = contrast_on(&c.primary);
+    let hover = mix(&c.primary, &c.foreground, 0.15);
+    let active = mix(&c.primary, &c.background, 0.25);
+    let hover_surface = mix(&c.surface, &c.foreground, 0.10);
     let css_lines = [
         CSS_MARKER.to_string(),
         "/* Uniform Firefox/Thunderbird colors from the Ashell palette. */".to_string(),
-        format!(":root {{ color-scheme: {scheme}; }}"),
+        format!(":root {{ color-scheme: {scheme};"),
+        format!(
+            "  --lwt-accent-color: {}; --lwt-text-color: {};",
+            c.background, c.foreground
+        ),
+        format!(
+            "  --toolbar-bgcolor: {}; --toolbar-color: {};",
+            c.surface, c.foreground
+        ),
+        format!(
+            "  --toolbar-field-background-color: {}; --toolbar-field-color: {};",
+            c.surface, c.foreground
+        ),
+        format!(
+            "  --toolbar-field-border-color: {}; --toolbar-field-focus-background-color: {};",
+            c.outline, c.surface
+        ),
+        format!(
+            "  --toolbar-field-focus-color: {}; --toolbar-field-focus-border-color: {};",
+            c.foreground, c.primary
+        ),
+        format!(
+            "  --toolbarbutton-icon-fill: {}; --toolbarbutton-hover-background: {};",
+            c.foreground, hover_surface
+        ),
+        format!(
+            "  --toolbarbutton-active-background: {};",
+            mix(&c.surface, &c.foreground, 0.20)
+        ),
+        format!(
+            "  --tab-selected-bgcolor: {}; --tab-selected-textcolor: {};",
+            c.surface, c.foreground
+        ),
+        format!(
+            "  --tab-bgcolor: {}; --tab-text-color: {};",
+            c.background, c.foreground
+        ),
+        format!(
+            "  --panel-background: {}; --panel-color: {}; --panel-border-color: {};",
+            c.surface, c.foreground, c.outline
+        ),
+        format!(
+            "  --arrowpanel-background: {}; --arrowpanel-color: {}; --arrowpanel-border-color: {};",
+            c.surface, c.foreground, c.outline
+        ),
+        format!(
+            "  --sidebar-background-color: {}; --sidebar-text-color: {};",
+            c.background, c.foreground
+        ),
+        format!("  --chrome-content-separator-color: {};", c.outline),
+        format!(
+            "  --focus-outline-color: {}; --link-color: {}; --link-color-hover: {};",
+            c.primary, c.primary, hover
+        ),
+        format!(
+            "  --button-bgcolor: {}; --button-hover-bgcolor: {}; --button-active-bgcolor: {};",
+            c.surface, hover_surface, active
+        ),
+        format!(
+            "  --button-color: {}; --button-primary-bgcolor: {}; --button-primary-hover-bgcolor: {};",
+            c.foreground, c.primary, hover
+        ),
+        format!(
+            "  --button-primary-color: {on_primary}; --button-primary-active-bgcolor: {};",
+            active
+        ),
+        format!(
+            "  --in-content-page-background: {}; --in-content-page-color: {};",
+            c.background, c.foreground
+        ),
+        format!(
+            "  --in-content-primary-button-background: {}; --in-content-primary-button-text: {on_primary};",
+            c.primary
+        ),
+        format!(
+            "  --in-content-box-background: {}; --in-content-box-border-color: {};",
+            c.surface, c.outline
+        ),
+        format!(
+            "  --in-content-border-color: {}; --in-content-focus-outline-color: {};",
+            c.outline, c.primary
+        ),
+        format!(
+            "  --in-content-link-color: {}; --in-content-link-color-hover: {};",
+            c.primary, hover
+        ),
+        format!(
+            "  --in-content-accent-color: {}; --in-content-item-selected: {};",
+            c.primary, c.primary
+        ),
+        format!(
+            "  --in-content-item-selected-text: {on_primary}; --in-content-success-color: {};",
+            c.success
+        ),
+        format!(
+            "  --in-content-warning-color: {}; --in-content-error-color: {};",
+            c.warning, c.error
+        ),
+        "}".to_string(),
         "@-moz-document url-prefix(\"about:\") {".to_string(),
         format!(
             "  :root {{ --in-content-page-background: {}; --in-content-page-color: {};",
@@ -1295,4 +1421,134 @@ fn obs_theme(snap: &ThemeSnapshot) -> String {
 /// Hex without the leading `#` (foot/cava color syntax).
 fn no_hash(hex: &str) -> String {
     without_alpha(hex).trim_start_matches('#').to_string()
+}
+
+// -- Flatpak-specific application configs ----------------------------------
+
+/// Per-app Flatpak configs for apps that do not inherit host GTK/Qt settings.
+pub(super) fn apply_flatpak_apps(
+    roots: &ThemeRoots,
+    snap: &ThemeSnapshot,
+) -> Result<Vec<String>, ThemingError> {
+    let mut notes = Vec::new();
+    for result in [
+        localsend(roots, snap),
+        organic_maps(roots, snap),
+        rclone_manager(roots, snap),
+    ] {
+        if let Some(note) = result? {
+            notes.push(note);
+        }
+    }
+    Ok(notes)
+}
+
+fn localsend(roots: &ThemeRoots, snap: &ThemeSnapshot) -> Result<Option<String>, ThemingError> {
+    let mode = if snap.dark { "dark" } else { "light" };
+    let custom = without_alpha(&snap.colors.primary);
+    let custom = custom.trim_start_matches('#').to_ascii_lowercase();
+    let updates = [
+        ("flutter.ls_theme", json!(mode)),
+        ("flutter.ls_color", json!("custom")),
+        ("flutter.ls_custom_color", json!(custom)),
+    ];
+    let mut notes = Vec::new();
+    let flatpak_app = roots.home.join(".var/app/org.localsend.localsend_app");
+    if flatpak_app.is_dir() {
+        let dir = flatpak_app.join("data/org.localsend.localsend_app");
+        mkdir_under_home(&roots.home, &dir)?;
+        let path = dir.join("shared_preferences.json");
+        let existing = read_under_home(&roots.home, &path)?;
+        let merged = merge_json(&existing, &updates)?;
+        write_under_home(&roots.home, &path, merged.as_bytes())?;
+        notes.push("LocalSend flatpak shared_preferences.json".to_string());
+    }
+    let native_dir = roots.data_home.join("org.localsend.localsend_app");
+    if native_dir.is_dir() {
+        let path = native_dir.join("shared_preferences.json");
+        let existing = read_under_home(&roots.data_home, &path)?;
+        let merged = merge_json(&existing, &updates)?;
+        write_under_home(&roots.data_home, &path, merged.as_bytes())?;
+        notes.push("LocalSend shared_preferences.json".to_string());
+    }
+    Ok((!notes.is_empty()).then(|| notes.join(", ")))
+}
+
+fn organic_maps(roots: &ThemeRoots, snap: &ThemeSnapshot) -> Result<Option<String>, ThemingError> {
+    let night_mode = if snap.dark { "1" } else { "0" };
+    let mut notes = Vec::new();
+    let flatpak_app = roots.home.join(".var/app/app.organicmaps.desktop");
+    if flatpak_app.is_dir() {
+        let dir = flatpak_app.join("config/OrganicMaps");
+        mkdir_under_home(&roots.home, &dir)?;
+        let path = dir.join("settings.ini");
+        let existing = read_under_home(&roots.home, &path)?;
+        let merged = merge_key_value(&existing, "NightMode", night_mode);
+        write_under_home(&roots.home, &path, merged.as_bytes())?;
+        notes.push("Organic Maps flatpak settings.ini".to_string());
+    }
+    let native_dir = roots.config_home.join("OrganicMaps");
+    if native_dir.is_dir() {
+        let path = native_dir.join("settings.ini");
+        let existing = read_under_home(&roots.config_home, &path)?;
+        let merged = merge_key_value(&existing, "NightMode", night_mode);
+        write_under_home(&roots.config_home, &path, merged.as_bytes())?;
+        notes.push("Organic Maps settings.ini".to_string());
+    }
+    Ok((!notes.is_empty()).then(|| notes.join(", ")))
+}
+
+fn rclone_manager(
+    roots: &ThemeRoots,
+    snap: &ThemeSnapshot,
+) -> Result<Option<String>, ThemingError> {
+    let mode = if snap.dark { "dark" } else { "light" };
+    let updates = [("runtime", json!({ "theme": mode }))];
+    let mut notes = Vec::new();
+    let flatpak_app = roots
+        .home
+        .join(".var/app/io.github.zarestia_dev.rclone-manager");
+    if flatpak_app.is_dir() {
+        let dir = flatpak_app.join("data/com.rclone.manager");
+        mkdir_under_home(&roots.home, &dir)?;
+        let path = dir.join("settings.json");
+        let existing = read_under_home(&roots.home, &path)?;
+        let merged = merge_json(&existing, &updates)?;
+        write_under_home(&roots.home, &path, merged.as_bytes())?;
+        notes.push("Rclone Manager flatpak settings.json".to_string());
+    }
+    let native_dir = roots.data_home.join("com.rclone.manager");
+    if native_dir.is_dir() {
+        let path = native_dir.join("settings.json");
+        let existing = read_under_home(&roots.data_home, &path)?;
+        let merged = merge_json(&existing, &updates)?;
+        write_under_home(&roots.data_home, &path, merged.as_bytes())?;
+        notes.push("Rclone Manager settings.json".to_string());
+    }
+    Ok((!notes.is_empty()).then(|| notes.join(", ")))
+}
+
+fn merge_key_value(existing: &str, key: &str, value: &str) -> String {
+    let mut out = Vec::new();
+    let mut matched = false;
+    for line in existing.lines() {
+        if let Some((current, _)) = line.split_once('=')
+            && current.trim() == key
+        {
+            if !matched {
+                out.push(format!("{key}={value}"));
+                matched = true;
+            }
+            continue;
+        }
+        out.push(line.to_string());
+    }
+    if !matched {
+        out.push(format!("{key}={value}"));
+    }
+    let mut text = out.join("\n");
+    if !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text
 }

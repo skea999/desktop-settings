@@ -131,7 +131,7 @@ fn write_target(
         ThemingTarget::Qt5 => qtct(roots, snap, "qt5ct"),
         ThemingTarget::Qt6 => qt6(roots, snap),
         ThemingTarget::Kde => kde(roots, show_minimize, snap),
-        ThemingTarget::Flatpak => flatpak(roots),
+        ThemingTarget::Flatpak => flatpak(roots, snap),
         ThemingTarget::Cosmic => cosmic::write(roots, snap),
         ThemingTarget::Niri => niri::write(roots, snap),
         ThemingTarget::Libreoffice => libreoffice::write(roots, snap),
@@ -744,24 +744,79 @@ fn argb(hex: &str) -> u64 {
 
 fn kde_colors(snap: &ThemeSnapshot, scheme: &str) -> String {
     let c = &snap.colors;
-    let section = |name: &str, color: &str, foreground: &str| -> String {
-        format!(
-            "[Colors:{name}]\nColor={}\nForeground={}\nAlternateBackground={}\nDecorationFocus={}\nDecorationHover={}\n",
-            argb(color),
-            argb(foreground),
-            argb(&mix(color, foreground, 0.15)),
-            argb(&c.primary),
-            argb(&c.primary),
-        )
+    let section = |name: &str, background: &str, foreground: &str, alternate: &str| -> String {
+        let inactive = mix(background, foreground, 0.5);
+        let visited = mix(&c.primary, foreground, 0.4);
+        let mut lines = vec![
+            format!("[Colors:{name}]"),
+            format!("BackgroundNormal={}", argb(background)),
+            format!("BackgroundAlternate={}", argb(alternate)),
+            format!("ForegroundNormal={}", argb(foreground)),
+            format!("ForegroundInactive={}", argb(&inactive)),
+            format!("ForegroundActive={}", argb(&c.primary)),
+            format!("ForegroundLink={}", argb(&c.primary)),
+            format!("ForegroundVisited={}", argb(&visited)),
+            format!("ForegroundNegative={}", argb(&c.error)),
+            format!("ForegroundNeutral={}", argb(&c.warning)),
+            format!("ForegroundPositive={}", argb(&c.success)),
+            format!("DecorationFocus={}", argb(&c.primary)),
+            format!("DecorationHover={}", argb(&c.primary)),
+            // Legacy KDE4 keys kept for older clients.
+            format!("Color={}", argb(background)),
+            format!("Foreground={}", argb(foreground)),
+            format!("AlternateBackground={}", argb(alternate)),
+        ];
+        lines.push(String::new());
+        lines.join("\n")
     };
-    format!(
-        "[General]\nColorSchemeName={scheme}\nName={scheme}\nshadeSortColumn=true\n\n{}{}{}{}{}",
-        section("Window", &c.background, &c.foreground),
-        section("View", &c.surface, &c.foreground),
-        section("Button", &c.background, &c.foreground),
-        section("Selection", &c.primary, &contrast_on(&c.primary)),
-        section("ToolTip", &c.surface, &c.foreground),
-    )
+    let on_primary = contrast_on(&c.primary);
+    let mut lines = vec![
+        "[General]".to_string(),
+        format!("ColorSchemeName={scheme}"),
+        format!("Name={scheme}"),
+        "shadeSortColumn=true".to_string(),
+        String::new(),
+    ];
+    lines.push(section(
+        "Window",
+        &c.background,
+        &c.foreground,
+        &mix(&c.background, &c.foreground, 0.15),
+    ));
+    lines.push(section(
+        "View",
+        &c.surface,
+        &c.foreground,
+        &mix(&c.surface, &c.foreground, 0.15),
+    ));
+    lines.push(section(
+        "Button",
+        &c.background,
+        &c.foreground,
+        &mix(&c.background, &c.foreground, 0.15),
+    ));
+    lines.push(section(
+        "Selection",
+        &c.primary,
+        &on_primary,
+        &mix(&c.primary, &on_primary, 0.15),
+    ));
+    lines.push(section(
+        "ToolTip",
+        &c.surface,
+        &c.foreground,
+        &mix(&c.surface, &c.foreground, 0.15),
+    ));
+    lines.push(format!(
+        "[WM]\nactiveBackground={}\nactiveBlend={}\nactiveForeground={}\ninactiveBackground={}\ninactiveBlend={}\ninactiveForeground={}\n",
+        argb(&c.background),
+        argb(&mix(&c.background, &c.primary, 0.15)),
+        argb(&c.foreground),
+        argb(&mix(&c.background, &c.foreground, 0.05)),
+        argb(&mix(&c.background, &c.foreground, 0.1)),
+        argb(&c.muted),
+    ));
+    lines.join("\n")
 }
 
 /// Set `key=value` inside INI `section` (created when missing).
@@ -798,8 +853,10 @@ fn replace_section_value(
     }
 }
 
-/// Flatpak: read-only mounts of the host theme config into every sandbox.
-fn flatpak(roots: &ThemeRoots) -> Result<Applied, ThemingError> {
+/// Flatpak: read-only mounts of the host theme config into every sandbox,
+/// KDE platform-theme env for KDE/Qt Flatpaks, and per-app configs for
+/// Flatpak apps that persist their own theme keys.
+fn flatpak(roots: &ThemeRoots, snap: &ThemeSnapshot) -> Result<Applied, ThemingError> {
     let path = roots.data_home.join("flatpak/overrides/global");
     let parent = path
         .parent()
@@ -811,14 +868,24 @@ fn flatpak(roots: &ThemeRoots) -> Result<Applied, ThemingError> {
         &[
             "xdg-config/gtk-3.0:ro",
             "xdg-config/gtk-4.0:ro",
+            "xdg-config/kdeglobals:ro",
             "xdg-config/qt5ct:ro",
             "xdg-config/qt6ct:ro",
+            "xdg-data/color-schemes:ro",
         ],
     );
+    let merged = merge_flatpak_environment(&merged, "QT_QPA_PLATFORMTHEME", "kde");
     write_under_home(&roots.data_home, &path, merged.as_bytes())?;
-    Ok(Applied::Wrote(
-        "flatpak overrides/global: host theme dirs mounted ro".to_string(),
-    ))
+    let app_notes = apps::apply_flatpak_apps(roots, snap)?;
+    let detail = if app_notes.is_empty() {
+        "flatpak overrides/global: host theme dirs mounted ro (KDE platform theme env)".to_string()
+    } else {
+        format!(
+            "flatpak overrides/global: host theme dirs mounted ro (KDE platform theme env); {}",
+            app_notes.join("; ")
+        )
+    };
+    Ok(Applied::Wrote(detail))
 }
 
 fn merge_flatpak_context(existing: &str, add: &[&str]) -> String {
@@ -854,6 +921,54 @@ fn merge_flatpak_context(existing: &str, add: &[&str]) -> String {
         }
         out.push(header.to_string());
         out.push(format!("filesystems={}", merge_filesystems("", add)));
+    }
+    let mut text = out.join("\n");
+    if !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text
+}
+
+fn merge_flatpak_environment(existing: &str, key: &str, value: &str) -> String {
+    let header = "[Environment]";
+    let mut out: Vec<String> = Vec::new();
+    let mut in_env = false;
+    let mut matched = false;
+    let mut inserted = false;
+    for line in existing.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            if in_env && !matched {
+                out.push(format!("{key}={value}"));
+                matched = true;
+                inserted = true;
+            }
+            in_env = trimmed == header;
+            out.push(line.to_string());
+            continue;
+        }
+        if in_env
+            && let Some((current, _)) = trimmed.split_once('=')
+            && current.trim() == key
+        {
+            if !matched {
+                out.push(format!("{key}={value}"));
+                matched = true;
+            }
+            continue;
+        }
+        out.push(line.to_string());
+    }
+    if in_env && !matched {
+        out.push(format!("{key}={value}"));
+        inserted = true;
+    }
+    if !inserted && !matched {
+        if !out.is_empty() {
+            out.push(String::new());
+        }
+        out.push(header.to_string());
+        out.push(format!("{key}={value}"));
     }
     let mut text = out.join("\n");
     if !text.ends_with('\n') {

@@ -1384,17 +1384,26 @@ fn apply_writes_all_available_targets_idempotently() {
         read_to_string(&home.join(".local/share/color-schemes/desktop-settings-ashell.colors"));
     assert!(kde_scheme.contains("[Colors:Window]"));
     assert!(kde_scheme.contains("[Colors:Selection]"));
+    assert!(kde_scheme.contains("BackgroundNormal="));
+    assert!(kde_scheme.contains("ForegroundNormal="));
+    assert!(kde_scheme.contains("ForegroundActive="));
+    assert!(kde_scheme.contains("DecorationFocus="));
+    assert!(kde_scheme.contains("[WM]"));
 
     let flatpak = read_to_string(&home.join(".local/share/flatpak/overrides/global"));
     assert!(flatpak.contains("[Context]"));
     for mount in [
         "xdg-config/gtk-3.0:ro",
         "xdg-config/gtk-4.0:ro",
+        "xdg-config/kdeglobals:ro",
         "xdg-config/qt5ct:ro",
         "xdg-config/qt6ct:ro",
+        "xdg-data/color-schemes:ro",
     ] {
         assert!(flatpak.contains(mount), "{flatpak}");
     }
+    assert!(flatpak.contains("[Environment]"), "{flatpak}");
+    assert!(flatpak.contains("QT_QPA_PLATFORMTHEME=kde"), "{flatpak}");
 
     let environment =
         read_to_string(&home.join(".config/environment.d/95-desktop-settings-theme.conf"));
@@ -2486,12 +2495,14 @@ fn thunderbird_profiles_relative_absolute_escape_and_clobber_protection() {
     let relative = home.join(".thunderbird/tb-rel");
     let absolute = home.join("tb-absolute");
     let flatpak = home.join(".var/app/org.mozilla.Thunderbird/.thunderbird/flat-tb");
+    let flatpak_lower = home.join(".var/app/org.mozilla.thunderbird/.thunderbird/flat-tb-lower");
     let outside_home = root.join("outside-home");
     let outside_relative = home.join("outside-relative");
     for dir in [
         &relative,
         &absolute,
         &flatpak,
+        &flatpak_lower,
         &outside_home,
         &outside_relative,
     ] {
@@ -2521,6 +2532,10 @@ fn thunderbird_profiles_relative_absolute_escape_and_clobber_protection() {
         &home.join(".var/app/org.mozilla.Thunderbird/.thunderbird/profiles.ini"),
         "[Profile0]\nName=flat\nPath=flat-tb\nIsRelative=1\n",
     );
+    write(
+        &home.join(".var/app/org.mozilla.thunderbird/.thunderbird/profiles.ini"),
+        "[Profile0]\nName=flat-lower\nPath=flat-tb-lower\nIsRelative=1\n",
+    );
 
     let status = theming::status_in_with(&home, &config, &|_| false);
     assert!(available_names(&status).contains(&"firefox"));
@@ -2535,7 +2550,7 @@ fn thunderbird_profiles_relative_absolute_escape_and_clobber_protection() {
             .contains("preserved"),
         "{firefox:?}"
     );
-    for profile in [&absolute, &flatpak] {
+    for profile in [&absolute, &flatpak, &flatpak_lower] {
         let chrome = read_to_string(&profile.join("chrome/userChrome.css"));
         assert!(chrome.contains("/* Written by desktop-settings"));
         assert!(chrome.contains("color-scheme: dark"));
@@ -2578,6 +2593,10 @@ fn waterfox_and_other_firefox_family_profiles_are_themed() {
             ".var/app/net.waterfox.waterfox/.config/waterfox",
             "waterfox-flatpak-xdg",
         ),
+        (
+            ".var/app/net.waterfox.waterfox/config/waterfox",
+            "waterfox-flatpak-config",
+        ),
         (".librewolf", "librewolf-native"),
         (
             ".var/app/io.gitlab.librewolf-community/.librewolf",
@@ -2607,7 +2626,7 @@ fn waterfox_and_other_firefox_family_profiles_are_themed() {
             .detail
             .as_deref()
             .unwrap_or("")
-            .contains("10 Firefox-family profile(s)"),
+            .contains("11 Firefox-family profile(s)"),
         "{firefox:?}"
     );
     for (rel, profile) in roots {
@@ -3025,6 +3044,11 @@ fn libreoffice_missing_profile_is_skipped() {
         "{libreoffice:?}"
     );
     assert!(!home.join(".config/libreoffice").exists());
+    assert!(
+        !home
+            .join(".var/app/org.libreoffice.LibreOffice/.config/libreoffice")
+            .exists()
+    );
 }
 
 #[test]
@@ -3218,7 +3242,7 @@ fn libreoffice_colors_are_normalized_and_xml_escaped() {
 fn libreoffice_flatpak_profile_path_is_supported() {
     let home = case("libreoffice-flatpak");
     let config = config_in(&home, SIMPLE);
-    let flatpak_user = home.join(".var/app/org.libreoffice.LibreOffice/.config/libreoffice/4/user");
+    let flatpak_user = home.join(".var/app/org.libreoffice.LibreOffice/config/libreoffice/4/user");
     fs::create_dir_all(&flatpak_user).expect("create Flatpak profile");
     let status = theming::status_in_with(&home, &config, &|_| false);
     let row = status
@@ -4321,4 +4345,97 @@ fn minimize_baseline_reads_gtk4_decoration_layout_only() {
         "[Settings]\ngtk-decoration-layout=minimize:maximize:close\n",
     );
     assert!(theming::status_in_with(&home, &config, &|_| false).show_minimize);
+}
+
+#[test]
+fn flatpak_app_theme_keys_are_written_and_preserved() {
+    let root = case("flatpak-app-keys");
+    let home = root.join("home");
+    fs::create_dir_all(&home).expect("create home");
+    let config = config_in(&home, SIMPLE);
+    for app in [
+        "org.localsend.localsend_app",
+        "app.organicmaps.desktop",
+        "io.github.zarestia_dev.rclone-manager",
+    ] {
+        fs::create_dir_all(home.join(".var/app").join(app)).expect("create flatpak app dir");
+    }
+    let localsend =
+        home.join(".var/app/org.localsend.localsend_app/data/org.localsend.localsend_app");
+    fs::create_dir_all(&localsend).expect("create LocalSend data dir");
+    write(
+        &localsend.join("shared_preferences.json"),
+        "{\n  \"flutter.ls_alias\": \"keep\"\n}\n",
+    );
+    let organic = home.join(".var/app/app.organicmaps.desktop/config/OrganicMaps");
+    fs::create_dir_all(&organic).expect("create Organic Maps config dir");
+    write(
+        &organic.join("settings.ini"),
+        "Units=1\nNightMode=2\nMapLanguageCode=en\n",
+    );
+    let rclone =
+        home.join(".var/app/io.github.zarestia_dev.rclone-manager/data/com.rclone.manager");
+    fs::create_dir_all(&rclone).expect("create Rclone Manager data dir");
+    write(
+        &rclone.join("settings.json"),
+        "{\n  \"general\": {\"language\": \"en-US\"},\n  \"runtime\": {\"theme\": \"system\"}\n}\n",
+    );
+
+    let report = theming::apply_in_with(&home, &config, true, &|_| false).expect("apply");
+    let flatpak = result(&report, ThemingTarget::Flatpak);
+    assert_eq!(flatpak.outcome, ApplyOutcome::Written, "{flatpak:?}");
+    for needle in ["LocalSend", "Organic Maps", "Rclone Manager"] {
+        assert!(
+            flatpak.detail.as_deref().unwrap_or("").contains(needle),
+            "{flatpak:?}"
+        );
+    }
+
+    let localsend_prefs = read_to_string(&localsend.join("shared_preferences.json"));
+    assert!(localsend_prefs.contains("\"flutter.ls_alias\": \"keep\""));
+    assert!(localsend_prefs.contains("\"flutter.ls_theme\": \"dark\""));
+    assert!(localsend_prefs.contains("\"flutter.ls_color\": \"custom\""));
+    assert!(localsend_prefs.contains("\"flutter.ls_custom_color\": \"112233\""));
+
+    let organic_settings = read_to_string(&organic.join("settings.ini"));
+    assert!(organic_settings.contains("Units=1"));
+    assert!(organic_settings.contains("NightMode=1"));
+    assert!(organic_settings.contains("MapLanguageCode=en"));
+    assert!(!organic_settings.contains("NightMode=2"));
+
+    let rclone_settings = read_to_string(&rclone.join("settings.json"));
+    assert!(rclone_settings.contains("\"language\": \"en-US\""));
+    assert!(rclone_settings.contains("\"theme\": \"dark\""));
+
+    let override_text = read_to_string(&home.join(".local/share/flatpak/overrides/global"));
+    assert!(override_text.contains("xdg-config/kdeglobals:ro"));
+    assert!(override_text.contains("xdg-data/color-schemes:ro"));
+    assert!(override_text.contains("QT_QPA_PLATFORMTHEME=kde"));
+}
+
+#[test]
+fn flatpak_mozilla_profiles_without_profiles_ini_are_discovered() {
+    let root = case("flatpak-mozilla-scan");
+    let home = root.join("home");
+    fs::create_dir_all(&home).expect("create home");
+    let config = config_in(&home, SIMPLE);
+    let waterfox = home.join(".var/app/net.waterfox.waterfox/config/waterfox/wf.default");
+    let thunderbird = home.join(".var/app/org.mozilla.thunderbird/.thunderbird/tb.default");
+    for profile in [&waterfox, &thunderbird] {
+        fs::create_dir_all(profile).expect("create profile");
+        write(&profile.join("prefs.js"), "// keep existing prefs\n");
+    }
+
+    let status = theming::status_in_with(&home, &config, &|_| false);
+    assert!(available_names(&status).contains(&"firefox"));
+    let report = theming::apply_in_with(&home, &config, true, &|_| false).expect("apply");
+    let firefox = result(&report, ThemingTarget::Firefox);
+    assert_eq!(firefox.outcome, ApplyOutcome::Written, "{firefox:?}");
+    for profile in [&waterfox, &thunderbird] {
+        let chrome = read_to_string(&profile.join("chrome/userChrome.css"));
+        assert!(chrome.contains("--in-content-page-background: #050607"));
+        let prefs = read_to_string(&profile.join("user.js"));
+        assert!(prefs.contains("toolkit.legacyUserProfileCustomizations.stylesheets"));
+        assert!(prefs.contains("ui.systemUsesDarkTheme\", 1"));
+    }
 }

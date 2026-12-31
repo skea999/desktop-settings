@@ -1,3 +1,14 @@
+## 2026-12-31 — v0.77.0 — Flatpak app theming paths and keys
+
+- KDE color schemes write modern KDE5/6 keys and `[WM]` colors; Flatpak mounts
+  host `kdeglobals` and `color-schemes` and sets `QT_QPA_PLATFORMTHEME=kde`.
+- Corrected LibreOffice Flatpak path (`config/libreoffice/4/user`), added
+  Thunderbird lowercase app ID and Mozilla profile-scan fallback, Waterfox
+  `config/waterfox`.
+- Added LocalSend/Organic Maps/Rclone Manager Flatpak config keys
+  (`shared_preferences.json`, Organic Maps `NightMode`,
+  Rclone Manager `runtime.theme`), and expanded Mozilla chrome CSS variables.
+
 ## 2026-12-31 — v0.76.4 — Ursine-style sidebar menu
 
 - Sidebar uses one flat scrollable navigation list, footer with localized

@@ -5,7 +5,7 @@ A native settings application for **ashell**, **Niri**, **greetd**,
 wallpaper session, written in Rust with iced. It edits configuration files
 directly. No daemon, no IPC, no background service.
 
-**Status:** alpha; v0.76.4 released. The Ashell editor, Niri managed subset,
+**Status:** alpha; v0.77.0 released. The Ashell editor, Niri managed subset,
 greetd, ReGreet, Veila, Stasis, and Raffi config-subset editors, the
 Applications editor, the FeralOS awww wallpaper session, uniform theming from
 the Ashell palette (GUI + CLI), GTK4-only app appearance and header bar
@@ -95,7 +95,10 @@ still have explicitly deferred coverage documented in `docs/coverage/`.
   runs writes off the UI thread. `theming apply` writes COSMIC's
   `CosmicTheme.{Dark,Light}/v2/*` and `CosmicTheme.Mode/v1/*` files without
   touching the pre-existing `CosmicComp/v1/decoration_preference` input. The
-  Ashell config is never modified.
+  Ashell config is never modified. Flatpak theming mounts GTK/KDE/Qt configs
+  and writes per-app keys for LocalSend, Organic Maps, and Rclone Manager;
+  LibreOffice/Thunderbird/Waterfox Flatpak profiles use their sandbox
+  `config`/`data` paths.
 - App appearance and the window header bar use GTK4 as the single source of
   truth through the external `iced-headerbar` (`v0.4.3`) and
   `iced-gtk-theme` (`v0.1.2`) crates from the same workspace repository.

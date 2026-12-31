@@ -22,7 +22,8 @@ const SCHEME_PREFIX: &str = "desktop-settings-";
 const MAX_SCHEME_NAME: usize = 160;
 
 const NATIVE_PROFILE_DIR: &str = "libreoffice/4/user";
-const FLATPAK_PROFILE_DIR: &str = ".var/app/org.libreoffice.LibreOffice/.config/libreoffice/4/user";
+const FLATPAK_PROFILE_DIR: &str = "config/libreoffice/4/user";
+const LEGACY_FLATPAK_PROFILE_DIR: &str = ".config/libreoffice/4/user";
 
 /// Native LibreOffice profile under the resolved XDG config root.
 pub(super) fn native_profile_dir(roots: &ThemeRoots) -> PathBuf {
@@ -31,15 +32,32 @@ pub(super) fn native_profile_dir(roots: &ThemeRoots) -> PathBuf {
 
 /// Flatpak LibreOffice profile under the app sandbox home.
 pub(super) fn flatpak_profile_dir(roots: &ThemeRoots) -> PathBuf {
-    roots.home.join(FLATPAK_PROFILE_DIR)
+    roots
+        .home
+        .join(".var/app/org.libreoffice.LibreOffice")
+        .join(FLATPAK_PROFILE_DIR)
+}
+
+fn legacy_flatpak_profile_dir(roots: &ThemeRoots) -> PathBuf {
+    roots
+        .home
+        .join(".var/app/org.libreoffice.LibreOffice")
+        .join(LEGACY_FLATPAK_PROFILE_DIR)
 }
 
 /// Available profile paths (existing profile directories only).
 pub(super) fn profile_dirs(roots: &ThemeRoots) -> Vec<PathBuf> {
-    [native_profile_dir(roots), flatpak_profile_dir(roots)]
-        .into_iter()
-        .filter(|path| path.is_dir())
-        .collect()
+    let mut dirs = Vec::new();
+    for path in [
+        native_profile_dir(roots),
+        flatpak_profile_dir(roots),
+        legacy_flatpak_profile_dir(roots),
+    ] {
+        if path.is_dir() && !dirs.contains(&path) {
+            dirs.push(path);
+        }
+    }
+    dirs
 }
 
 /// Write the custom color scheme into every present LibreOffice profile.
@@ -53,13 +71,14 @@ pub(super) fn write(roots: &ThemeRoots, snap: &ThemeSnapshot) -> Result<Applied,
     let block = render_block(snap)?;
     let native = native_profile_dir(roots);
     let flatpak = flatpak_profile_dir(roots);
+    let legacy_flatpak = legacy_flatpak_profile_dir(roots);
     let mut written = 0usize;
     let mut wrote_flatpak = false;
     for profile in &profiles {
         let path = profile.join("registrymodifications.xcu");
         let root = if profile == &native {
             &roots.config_home
-        } else if profile == &flatpak {
+        } else if profile == &flatpak || profile == &legacy_flatpak {
             &roots.home
         } else {
             return Err(ThemingError::Invalid(
@@ -70,7 +89,7 @@ pub(super) fn write(roots: &ThemeRoots, snap: &ThemeSnapshot) -> Result<Applied,
         let merged = merge_registry(&existing, &block)?;
         write_under_home(root, &path, merged.as_bytes())?;
         written += 1;
-        if profile == &flatpak {
+        if profile == &flatpak || profile == &legacy_flatpak {
             wrote_flatpak = true;
         }
     }

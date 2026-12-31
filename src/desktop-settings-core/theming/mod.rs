@@ -672,7 +672,7 @@ pub fn target_statuses_with_roots(
             if native && flatpak {
                 TargetStatus::available(
                     ThemingTarget::Libreoffice,
-                    "~/.config/libreoffice/4/user + Flatpak registrymodifications.xcu",
+                    "~/.config/libreoffice/4/user + Flatpak config/libreoffice/4/user registrymodifications.xcu",
                 )
             } else if native {
                 TargetStatus::available(
@@ -682,7 +682,7 @@ pub fn target_statuses_with_roots(
             } else if flatpak {
                 TargetStatus::available(
                     ThemingTarget::Libreoffice,
-                    "~/.var/app/org.libreoffice.LibreOffice/.config/libreoffice/4/user/registrymodifications.xcu",
+                    "~/.var/app/org.libreoffice.LibreOffice/config/libreoffice/4/user/registrymodifications.xcu",
                 )
             } else {
                 TargetStatus::unavailable(
