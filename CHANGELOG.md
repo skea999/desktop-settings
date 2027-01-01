@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.77.1] — 2026-12-31
+
+### Fixed
+
+- KDE `.colors` values now use KConfig's decimal `r,g,b` triplet format instead
+  of decimal ARGB integers; invalid ARGB values caused KDE apps to render a
+  black background. Added the complete KDE color sections (`Button`,
+  `Complementary`, `Header`, `Header][Inactive`, `Selection`, `Tooltip`,
+  `View`, `Window`), disabled/inactive color effects, and triplet `[WM]` colors.
+
 ## [0.77.0] — 2026-12-31
 
 ### Fixed

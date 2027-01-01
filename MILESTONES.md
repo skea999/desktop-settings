@@ -1,3 +1,9 @@
+## 2026-12-31 — v0.77.1 — KDE RGB triplet color schemes
+
+- KDE `.colors` values switched to decimal `r,g,b` triplets (KConfig/QColor
+  format) and all standard KDE color sections/effects plus `[WM]` colors were
+  added; fixes KDE Flatpak/native apps rendering black backgrounds.
+
 ## 2026-12-31 — v0.77.0 — Flatpak app theming paths and keys
 
 - KDE color schemes write modern KDE5/6 keys and `[WM]` colors; Flatpak mounts

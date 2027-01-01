@@ -734,66 +734,106 @@ fn konsole_colorscheme(snap: &ThemeSnapshot) -> String {
     format!("{}\n", lines.join("\n"))
 }
 
-/// ARGB decimal (`#rrggbb` → `0xAARRGGBB`) for KDE color files.
-fn argb(hex: &str) -> u64 {
+/// KDE color value format: decimal `r,g,b` triplet (KConfig `QColor` format).
+fn kde_rgb(hex: &str) -> String {
     let normalized = without_alpha(hex);
     let body = normalized.trim_start_matches('#');
-    let value = u64::from_str_radix(body, 16).unwrap_or(0);
-    (0xFF << 24) | value
+    let channel = |range: std::ops::Range<usize>| {
+        u8::from_str_radix(body.get(range).unwrap_or("00"), 16).unwrap_or(0)
+    };
+    format!("{},{},{}", channel(0..2), channel(2..4), channel(4..6))
 }
 
 fn kde_colors(snap: &ThemeSnapshot, scheme: &str) -> String {
     let c = &snap.colors;
     let section = |name: &str, background: &str, foreground: &str, alternate: &str| -> String {
         let inactive = mix(background, foreground, 0.5);
-        let visited = mix(&c.primary, foreground, 0.4);
+        let selection = name == "Selection";
+        let active = if selection {
+            foreground.to_string()
+        } else {
+            c.primary.clone()
+        };
+        let visited = if selection {
+            foreground.to_string()
+        } else {
+            mix(&c.primary, foreground, 0.4)
+        };
         let mut lines = vec![
             format!("[Colors:{name}]"),
-            format!("BackgroundNormal={}", argb(background)),
-            format!("BackgroundAlternate={}", argb(alternate)),
-            format!("ForegroundNormal={}", argb(foreground)),
-            format!("ForegroundInactive={}", argb(&inactive)),
-            format!("ForegroundActive={}", argb(&c.primary)),
-            format!("ForegroundLink={}", argb(&c.primary)),
-            format!("ForegroundVisited={}", argb(&visited)),
-            format!("ForegroundNegative={}", argb(&c.error)),
-            format!("ForegroundNeutral={}", argb(&c.warning)),
-            format!("ForegroundPositive={}", argb(&c.success)),
-            format!("DecorationFocus={}", argb(&c.primary)),
-            format!("DecorationHover={}", argb(&c.primary)),
+            format!("BackgroundNormal={}", kde_rgb(background)),
+            format!("BackgroundAlternate={}", kde_rgb(alternate)),
+            format!("ForegroundNormal={}", kde_rgb(foreground)),
+            format!("ForegroundInactive={}", kde_rgb(&inactive)),
+            format!("ForegroundActive={}", kde_rgb(&active)),
+            format!("ForegroundLink={}", kde_rgb(&active)),
+            format!("ForegroundVisited={}", kde_rgb(&visited)),
+            format!("ForegroundNegative={}", kde_rgb(&c.error)),
+            format!("ForegroundNeutral={}", kde_rgb(&c.warning)),
+            format!("ForegroundPositive={}", kde_rgb(&c.success)),
+            format!("DecorationFocus={}", kde_rgb(&c.primary)),
+            format!("DecorationHover={}", kde_rgb(&c.primary)),
             // Legacy KDE4 keys kept for older clients.
-            format!("Color={}", argb(background)),
-            format!("Foreground={}", argb(foreground)),
-            format!("AlternateBackground={}", argb(alternate)),
+            format!("Color={}", kde_rgb(background)),
+            format!("Foreground={}", kde_rgb(foreground)),
+            format!("AlternateBackground={}", kde_rgb(alternate)),
         ];
         lines.push(String::new());
         lines.join("\n")
     };
     let on_primary = contrast_on(&c.primary);
+    let alternate_window = mix(&c.background, &c.foreground, 0.15);
+    let alternate_surface = mix(&c.surface, &c.foreground, 0.15);
     let mut lines = vec![
         "[General]".to_string(),
         format!("ColorSchemeName={scheme}"),
         format!("Name={scheme}"),
         "shadeSortColumn=true".to_string(),
         String::new(),
+        "[ColorEffects:Disabled]".to_string(),
+        format!("Color={}", kde_rgb(&mix(&c.background, &c.foreground, 0.5))),
+        "ColorAmount=0".to_string(),
+        "ColorEffect=0".to_string(),
+        "ContrastAmount=0.65".to_string(),
+        "ContrastEffect=1".to_string(),
+        "IntensityAmount=0.1".to_string(),
+        "IntensityEffect=2".to_string(),
+        String::new(),
+        "[ColorEffects:Inactive]".to_string(),
+        "ChangeSelectionColor=true".to_string(),
+        format!("Color={}", kde_rgb(&c.muted)),
+        "ColorAmount=0.025".to_string(),
+        "ColorEffect=2".to_string(),
+        "ContrastAmount=0.1".to_string(),
+        "ContrastEffect=2".to_string(),
+        "Enable=false".to_string(),
+        "IntensityAmount=0".to_string(),
+        "IntensityEffect=0".to_string(),
+        String::new(),
     ];
-    lines.push(section(
-        "Window",
-        &c.background,
-        &c.foreground,
-        &mix(&c.background, &c.foreground, 0.15),
-    ));
-    lines.push(section(
-        "View",
-        &c.surface,
-        &c.foreground,
-        &mix(&c.surface, &c.foreground, 0.15),
-    ));
     lines.push(section(
         "Button",
         &c.background,
         &c.foreground,
-        &mix(&c.background, &c.foreground, 0.15),
+        &alternate_window,
+    ));
+    lines.push(section(
+        "Complementary",
+        &c.surface,
+        &c.foreground,
+        &alternate_surface,
+    ));
+    lines.push(section(
+        "Header",
+        &c.surface,
+        &c.foreground,
+        &alternate_surface,
+    ));
+    lines.push(section(
+        "Header][Inactive",
+        &c.background,
+        &c.foreground,
+        &alternate_window,
     ));
     lines.push(section(
         "Selection",
@@ -802,19 +842,31 @@ fn kde_colors(snap: &ThemeSnapshot, scheme: &str) -> String {
         &mix(&c.primary, &on_primary, 0.15),
     ));
     lines.push(section(
-        "ToolTip",
+        "Tooltip",
         &c.surface,
         &c.foreground,
-        &mix(&c.surface, &c.foreground, 0.15),
+        &alternate_surface,
+    ));
+    lines.push(section(
+        "View",
+        &c.surface,
+        &c.foreground,
+        &alternate_surface,
+    ));
+    lines.push(section(
+        "Window",
+        &c.background,
+        &c.foreground,
+        &alternate_window,
     ));
     lines.push(format!(
         "[WM]\nactiveBackground={}\nactiveBlend={}\nactiveForeground={}\ninactiveBackground={}\ninactiveBlend={}\ninactiveForeground={}\n",
-        argb(&c.background),
-        argb(&mix(&c.background, &c.primary, 0.15)),
-        argb(&c.foreground),
-        argb(&mix(&c.background, &c.foreground, 0.05)),
-        argb(&mix(&c.background, &c.foreground, 0.1)),
-        argb(&c.muted),
+        kde_rgb(&c.background),
+        kde_rgb(&mix(&c.background, &c.primary, 0.15)),
+        kde_rgb(&c.foreground),
+        kde_rgb(&mix(&c.background, &c.foreground, 0.05)),
+        kde_rgb(&mix(&c.background, &c.foreground, 0.1)),
+        kde_rgb(&c.muted),
     ));
     lines.join("\n")
 }

@@ -1384,10 +1384,14 @@ fn apply_writes_all_available_targets_idempotently() {
         read_to_string(&home.join(".local/share/color-schemes/desktop-settings-ashell.colors"));
     assert!(kde_scheme.contains("[Colors:Window]"));
     assert!(kde_scheme.contains("[Colors:Selection]"));
-    assert!(kde_scheme.contains("BackgroundNormal="));
-    assert!(kde_scheme.contains("ForegroundNormal="));
-    assert!(kde_scheme.contains("ForegroundActive="));
-    assert!(kde_scheme.contains("DecorationFocus="));
+    assert!(kde_scheme.contains("[Colors:Window]\nBackgroundNormal=5,6,7\n"));
+    assert!(kde_scheme.contains("ForegroundNormal=240,240,240"));
+    assert!(kde_scheme.contains("ForegroundActive=17,34,51"));
+    assert!(kde_scheme.contains("DecorationFocus=17,34,51"));
+    assert!(kde_scheme.contains("[Colors:Selection]\nBackgroundNormal=17,34,51\n"));
+    assert!(kde_scheme.contains("[Colors:Header]"));
+    assert!(kde_scheme.contains("[Colors:Complementary]"));
+    assert!(kde_scheme.contains("[ColorEffects:Disabled]"));
     assert!(kde_scheme.contains("[WM]"));
 
     let flatpak = read_to_string(&home.join(".local/share/flatpak/overrides/global"));
