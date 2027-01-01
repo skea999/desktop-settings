@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::fs::atomic::{self, AtomicError};
 use crate::fs::guard::{self, GuardError};
+use crate::wallpaper::ResizeMode;
 
 /// User preferences that survive restarts.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -14,9 +15,18 @@ use crate::fs::guard::{self, GuardError};
 pub struct Preferences {
     /// Interface language tag, such as `en-US` or `it-IT`.
     pub language: Option<String>,
+    /// Selected `awww img --resize` mode; absent uses the default (`crop`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub awww_resize: Option<ResizeMode>,
 }
 
 impl Preferences {
+    /// Selected awww resize mode, defaulting to `crop`.
+    #[must_use]
+    pub fn resize(&self) -> ResizeMode {
+        self.awww_resize.unwrap_or_default()
+    }
+
     /// Load preferences from `path`. A missing file loads defaults.
     pub fn load(path: &Path) -> Result<Self, PrefsError> {
         let Some(bytes) = guard::read_optional(path)? else {

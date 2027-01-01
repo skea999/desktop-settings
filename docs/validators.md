@@ -168,7 +168,7 @@ component at a time and never change a pin silently.
 |---|---|---|---|---|
 | ReGreet `0.5.0` | ReGreet config loader (GPL-3.0-or-later) | `toml`/`serde`; GTK/iced GUI tied config types | Medium | Not extracted. Model keeps strict typed TOML validation; upstream has no validator command. |
 | Wayle | Out of scope (no reference checkout; Wayle integration not implemented) | None | Not applicable | Out of scope; no validator, no section, no config writer. |
-| awww | awww `0.12.1` (GPL-3.0) | No config file; action-only (`awww img -- <path>`) | Not applicable | No config validator needed. FeralOS `awww-session` validates image path and runs the binary after `--`; legacy Niri entries use Niri validation. |
+| awww | awww `0.12.1` (GPL-3.0) | No config file; action-only (`awww img --resize MODE -- <path>`) | Not applicable | No config validator needed. FeralOS `awww-session` validates image path and resize mode (user preference) and runs the binary after `--`; legacy Niri entries use Niri validation. |
 | Niri | `niri` `25.11-r2` (GPL-3.0-or-later) | `niri-config` pulls Smithay/libinput/udev graph | High | External `niri validate -c`; never vendor the crate. |
 
 ## Validator CLI contract

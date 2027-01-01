@@ -1,10 +1,13 @@
 //! Wallpaper changes through `awww img`.
 
+use std::fmt;
 use std::fs::{DirBuilder, File, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
 
 use crate::paths::validate_home_path;
 use crate::subprocess::{self, Limits, SubprocessError};
@@ -15,6 +18,55 @@ const AWWW_OUTPUT_LIMIT: usize = 64 * 1024;
 
 /// FeralOS awww-session seed guard marker relative to `$HOME`.
 pub const SEED_MARKER_RELATIVE: &str = ".config/wayle/.wallpaper-seeded";
+
+/// How `awww img` resizes the wallpaper to the screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ResizeMode {
+    /// Keep the original image size and center it.
+    No,
+    /// Fill the screen, cropping overflow.
+    #[default]
+    Crop,
+    /// Fit inside the screen while preserving aspect ratio.
+    Fit,
+    /// Fill the screen without preserving aspect ratio.
+    Stretch,
+}
+
+impl ResizeMode {
+    /// Dropdown order exposed by the GUI.
+    pub const ALL: [Self; 4] = [Self::Crop, Self::Fit, Self::Stretch, Self::No];
+
+    /// Upstream `awww img --resize` value.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::No => "no",
+            Self::Crop => "crop",
+            Self::Fit => "fit",
+            Self::Stretch => "stretch",
+        }
+    }
+
+    /// Parse an upstream `--resize` value.
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "no" => Some(Self::No),
+            "crop" => Some(Self::Crop),
+            "fit" => Some(Self::Fit),
+            "stretch" => Some(Self::Stretch),
+            _ => None,
+        }
+    }
+}
+
+impl fmt::Display for ResizeMode {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
 
 /// Resolve an image path to a canonical absolute regular file.
 pub fn resolve_image(image: &Path) -> Result<PathBuf, String> {
@@ -28,17 +80,27 @@ pub fn resolve_image(image: &Path) -> Result<PathBuf, String> {
     Ok(resolved)
 }
 
-/// Run `awww img -- <image>` and report a readable failure.
-pub fn set(awww: &Path, image: &Path) -> Result<(), String> {
-    set_with_timeout(awww, image, AWWW_TIMEOUT)
+/// Run `awww img --resize <mode> -- <image>` and report a readable failure.
+pub fn set(awww: &Path, image: &Path, resize: ResizeMode) -> Result<(), String> {
+    set_with_timeout(awww, image, resize, AWWW_TIMEOUT)
 }
 
-/// Run `awww img -- <image>` with an explicit timeout.
+/// Run `awww img --resize <mode> -- <image>` with an explicit timeout.
 #[doc(hidden)]
-pub fn set_with_timeout(awww: &Path, image: &Path, timeout: Duration) -> Result<(), String> {
+pub fn set_with_timeout(
+    awww: &Path,
+    image: &Path,
+    resize: ResizeMode,
+    timeout: Duration,
+) -> Result<(), String> {
     let image = resolve_image(image)?;
     let mut command = Command::new(awww);
-    command.arg("img").arg("--").arg(&image);
+    command
+        .arg("img")
+        .arg("--resize")
+        .arg(resize.as_str())
+        .arg("--")
+        .arg(&image);
     let captured = subprocess::run(
         &mut command,
         Limits {

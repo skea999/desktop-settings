@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use desktop_settings_core::wallpaper;
+use desktop_settings_core::wallpaper::{self, ResizeMode};
 
 #[path = "../support/temp.rs"]
 mod temp;
@@ -80,22 +80,24 @@ fn set_passes_double_dash_and_the_canonical_path() {
     fs::write(
         &fake,
         format!(
-            "#!/bin/sh\n[ \"$#\" -eq 3 ] || exit 2\n[ \"$1\" = img ] || exit 2\n[ \"$2\" = -- ] || exit 2\ncase \"$3\" in /*) ;; *) exit 2;; esac\nprintf '%s\\n' \"$1\" \"$2\" \"$3\" > '{}'\n",
+            "#!/bin/sh\n[ \"$#\" -eq 5 ] || exit 2\n[ \"$1\" = img ] || exit 2\n[ \"$2\" = --resize ] || exit 2\n[ \"$3\" = fit ] || exit 2\n[ \"$4\" = -- ] || exit 2\ncase \"$5\" in /*) ;; *) exit 2;; esac\nprintf '%s\\n' \"$1\" \"$2\" \"$3\" \"$4\" \"$5\" > '{}'\n",
             log.display()
         ),
     )
     .expect("write fake awww");
     executable(&fake);
 
-    wallpaper::set(&fake, &image).expect("set wallpaper");
+    wallpaper::set(&fake, &image, ResizeMode::Fit).expect("set wallpaper");
 
     let logged = fs::read_to_string(&log).expect("read log");
     let lines: Vec<&str> = logged.lines().collect();
-    assert_eq!(lines.len(), 3, "{logged}");
+    assert_eq!(lines.len(), 5, "{logged}");
     assert_eq!(lines[0], "img");
-    assert_eq!(lines[1], "--");
+    assert_eq!(lines[1], "--resize");
+    assert_eq!(lines[2], "fit");
+    assert_eq!(lines[3], "--");
     assert_eq!(
-        PathBuf::from(lines[2]),
+        PathBuf::from(lines[4]),
         fs::canonicalize(&image).expect("canonical")
     );
 }
@@ -290,8 +292,9 @@ fn set_timeout_kills_slow_fake_awww_promptly() {
     executable(&fake);
     let start = Instant::now();
 
-    let error = wallpaper::set_with_timeout(&fake, &image, Duration::from_millis(100))
-        .expect_err("slow awww must time out");
+    let error =
+        wallpaper::set_with_timeout(&fake, &image, ResizeMode::Crop, Duration::from_millis(100))
+            .expect_err("slow awww must time out");
 
     assert!(error.contains("timed out"), "{error}");
     assert!(
@@ -299,4 +302,24 @@ fn set_timeout_kills_slow_fake_awww_promptly() {
         "awww timeout took {:?}",
         start.elapsed()
     );
+}
+
+#[test]
+fn resize_modes_match_upstream_values_and_default_to_crop() {
+    assert_eq!(ResizeMode::default(), ResizeMode::Crop);
+    for (mode, text) in [
+        (ResizeMode::No, "no"),
+        (ResizeMode::Crop, "crop"),
+        (ResizeMode::Fit, "fit"),
+        (ResizeMode::Stretch, "stretch"),
+    ] {
+        assert_eq!(mode.as_str(), text);
+        assert_eq!(ResizeMode::parse(text), Some(mode));
+        assert_eq!(mode.to_string(), text);
+    }
+    assert_eq!(ResizeMode::parse("shrink"), None);
+    for mode in ResizeMode::ALL {
+        assert!(ResizeMode::parse(mode.as_str()).is_some());
+    }
+    assert_eq!(ResizeMode::ALL.len(), 4);
 }

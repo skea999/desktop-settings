@@ -25,7 +25,7 @@ use desktop_settings_core::theming::{
 use desktop_settings_core::validate::{
     self, ASHELL_SCHEMA_VERSION, NIRI_TARGET_VERSION, ValidationReport,
 };
-use desktop_settings_core::wallpaper;
+use desktop_settings_core::wallpaper::{self, ResizeMode};
 use desktop_settings_i18n::{Locale, Translator};
 use desktop_settings_model::TomlRenderCache;
 use desktop_settings_model::ashell::{
@@ -397,6 +397,8 @@ pub struct App {
     veila_form: Option<VeilaForm>,
     stasis_form: Option<StasisForm>,
     raffi_form: Option<RaffiForm>,
+    preferences: Preferences,
+    awww_resize_error: Option<String>,
     awww_path: String,
     awww_pickers: BTreeMap<window::Id, PickerState>,
     awww_picker: Option<window::Id>,
@@ -409,8 +411,8 @@ pub struct App {
     awww_session_path: String,
     awww_session_notice: Option<String>,
     awww_session_error: Option<String>,
-    awww_session_pending: Option<PathBuf>,
-    awww_session_payloads: BTreeMap<window::Id, PathBuf>,
+    awww_session_pending: Option<AwwwSessionRequest>,
+    awww_session_payloads: BTreeMap<window::Id, AwwwSessionRequest>,
     apps_write_pending: Option<u64>,
     apps_load_pending: Option<u64>,
     apps_cache: Option<AppsCache>,
@@ -496,11 +498,13 @@ enum ApplyRequest {
     AwwwApply {
         awww: PathBuf,
         image: PathBuf,
+        resize: ResizeMode,
     },
     AwwwRemove,
     AwwwConfirm {
         awww: PathBuf,
         image: PathBuf,
+        resize: ResizeMode,
     },
     RaffiAddon {
         draft: Vec<u8>,
@@ -521,8 +525,18 @@ impl ApplyRequest {
 
 #[derive(Debug, Clone)]
 enum PendingAwww {
-    Apply { awww: PathBuf, image: PathBuf },
+    Apply {
+        awww: PathBuf,
+        image: PathBuf,
+        resize: ResizeMode,
+    },
     Remove,
+}
+
+#[derive(Debug, Clone)]
+struct AwwwSessionRequest {
+    image: PathBuf,
+    resize: ResizeMode,
 }
 
 #[doc(hidden)]
@@ -3069,6 +3083,7 @@ pub enum Message {
     RaffiChoice(RaffiField, String),
     RaffiAddon(String, bool),
     AwwwPath(String),
+    AwwwResize(ResizeMode),
     AwwwBrowse,
     AwwwEnter(PathBuf),
     AwwwPick(PathBuf),
@@ -3496,6 +3511,11 @@ impl App {
             }
             paths
         });
+        let preferences = paths
+            .as_ref()
+            .ok()
+            .and_then(|paths| Preferences::load(&paths.preferences).ok())
+            .unwrap_or_default();
         let locale = initial_locale(
             &args,
             paths.as_ref().ok().map(|paths| paths.preferences.as_path()),
@@ -3535,6 +3555,8 @@ impl App {
             veila_form: None,
             stasis_form: None,
             raffi_form: None,
+            preferences,
+            awww_resize_error: None,
             awww_path: String::new(),
             awww_pickers: BTreeMap::new(),
             awww_picker: None,
@@ -3690,6 +3712,8 @@ impl App {
             veila_form: None,
             stasis_form: None,
             raffi_form: None,
+            preferences: Preferences::default(),
+            awww_resize_error: None,
             awww_path: String::new(),
             awww_pickers: BTreeMap::new(),
             awww_picker: None,
@@ -4218,6 +4242,10 @@ impl App {
             }
             Message::AwwwPath(value) => {
                 self.awww_path = value;
+                Task::none()
+            }
+            Message::AwwwResize(mode) => {
+                self.set_awww_resize(mode);
                 Task::none()
             }
             Message::AwwwBrowse => self.awww_open_picker(),
@@ -5507,9 +5535,15 @@ impl App {
                         return close;
                     };
                     match payload {
-                        Some(PendingAwww::Apply { awww, image }) => {
-                            ApplyRequest::AwwwConfirm { awww, image }
-                        }
+                        Some(PendingAwww::Apply {
+                            awww,
+                            image,
+                            resize,
+                        }) => ApplyRequest::AwwwConfirm {
+                            awww,
+                            image,
+                            resize,
+                        },
                         Some(PendingAwww::Remove) => ApplyRequest::AwwwRemove,
                         None => ApplyRequest::Overwrite,
                     }
@@ -5562,7 +5596,7 @@ impl App {
                     self.awww_session_payloads.remove(&id);
                     return close;
                 }
-                let Some(image) = self.awww_session_payloads.remove(&id) else {
+                let Some(request) = self.awww_session_payloads.remove(&id) else {
                     let superseded = self.tr("awww-superseded", &[]);
                     self.awww_session_error =
                         Some(self.tr("awww-session-error", &[("error", superseded.as_str())]));
@@ -5577,7 +5611,7 @@ impl App {
                     return close;
                 };
                 let id = self.allocate_operation_id();
-                let task = self.begin_awww_session_runtime(id, awww, image);
+                let task = self.begin_awww_session_runtime(id, awww, request.image, request.resize);
                 Task::batch([close, task])
             }
             ConfirmKind::ApplySettings => {
@@ -6572,6 +6606,7 @@ impl App {
         persisted: bool,
         awww: PathBuf,
         image: PathBuf,
+        resize: ResizeMode,
     ) -> Task<Message> {
         if !self.component_available(Component::Awww) {
             self.awww_notice = None;
@@ -6587,6 +6622,7 @@ impl App {
         );
         let job_awww = awww;
         let job_image = image;
+        let job_resize = resize;
         let timeout = self.awww_timeout;
         let fallback = Message::AwwwRuntimeFinished {
             id,
@@ -6596,7 +6632,8 @@ impl App {
         };
         self.spawn_job(
             move || {
-                let result = wallpaper::set_with_timeout(&job_awww, &job_image, timeout);
+                let result =
+                    wallpaper::set_with_timeout(&job_awww, &job_image, job_resize, timeout);
                 Message::AwwwRuntimeFinished {
                     id,
                     component,
@@ -6757,13 +6794,18 @@ impl App {
                     Task::none()
                 };
                 let follow = match context.request {
-                    ApplyRequest::AwwwApply { awww, image } => {
-                        self.clear_pending_awww();
-                        self.begin_awww_runtime(id, component, true, awww, image)
+                    ApplyRequest::AwwwApply {
+                        awww,
+                        image,
+                        resize,
                     }
-                    ApplyRequest::AwwwConfirm { awww, image } => {
+                    | ApplyRequest::AwwwConfirm {
+                        awww,
+                        image,
+                        resize,
+                    } => {
                         self.clear_pending_awww();
-                        self.begin_awww_runtime(id, component, true, awww, image)
+                        self.begin_awww_runtime(id, component, true, awww, image, resize)
                     }
                     ApplyRequest::AwwwRemove => {
                         self.clear_pending_awww();
@@ -6778,9 +6820,21 @@ impl App {
             }
             ApplyJobResult::ExternalChange => {
                 match context.request {
-                    ApplyRequest::AwwwApply { awww, image }
-                    | ApplyRequest::AwwwConfirm { awww, image } => {
-                        self.pending_awww = Some(PendingAwww::Apply { awww, image });
+                    ApplyRequest::AwwwApply {
+                        awww,
+                        image,
+                        resize,
+                    }
+                    | ApplyRequest::AwwwConfirm {
+                        awww,
+                        image,
+                        resize,
+                    } => {
+                        self.pending_awww = Some(PendingAwww::Apply {
+                            awww,
+                            image,
+                            resize,
+                        });
                     }
                     ApplyRequest::AwwwRemove => {
                         self.pending_awww = Some(PendingAwww::Remove);
@@ -6902,9 +6956,13 @@ impl App {
         request: ApplyRequest,
     ) -> Task<Message> {
         match request {
-            ApplyRequest::AwwwApply { awww, image } => {
+            ApplyRequest::AwwwApply {
+                awww,
+                image,
+                resize,
+            } => {
                 let id = self.allocate_operation_id();
-                self.begin_awww_runtime(id, component, true, awww, image)
+                self.begin_awww_runtime(id, component, true, awww, image, resize)
             }
             ApplyRequest::AwwwRemove => {
                 self.awww_notice = Some(self.tr("awww-removed", &[]));
@@ -10872,7 +10930,10 @@ impl App {
             self.awww_session_error = Some(self.tr("awww-session-not-found", &[]));
             return Task::none();
         }
-        self.awww_session_pending = Some(image);
+        self.awww_session_pending = Some(AwwwSessionRequest {
+            image,
+            resize: self.awww_resize(),
+        });
         self.open_confirm(ConfirmKind::ApplyAwwwSession)
     }
 
@@ -10881,6 +10942,7 @@ impl App {
         id: u64,
         awww: PathBuf,
         image: PathBuf,
+        resize: ResizeMode,
     ) -> Task<Message> {
         if !self.detection.is_available(Component::AwwwSession) {
             self.awww_session_notice = None;
@@ -10902,7 +10964,7 @@ impl App {
         };
         self.spawn_job(
             move || {
-                let result = wallpaper::set_with_timeout(&awww, &image, timeout)
+                let result = wallpaper::set_with_timeout(&awww, &image, resize, timeout)
                     .and_then(|()| {
                         let Some(home) = home.as_deref() else {
                             return Err("HOME is not available".to_owned());
@@ -10987,8 +11049,9 @@ impl App {
                 return Task::none();
             }
             let image_text = image.display().to_string();
+            let resize = self.awww_resize();
             if let Err(error) = self.prepare_niri_wallpaper_draft(|values| {
-                niri::wallpaper::set_image(values, &image_text)
+                niri::wallpaper::set_image(values, &image_text, resize.as_str())
             }) {
                 self.awww_error = Some(error);
                 return Task::none();
@@ -10996,12 +11059,17 @@ impl App {
             return self.start_apply(
                 Component::Niri,
                 false,
-                ApplyRequest::AwwwApply { awww, image },
+                ApplyRequest::AwwwApply {
+                    awww,
+                    image,
+                    resize,
+                },
             );
         }
 
         let id = self.allocate_operation_id();
-        self.begin_awww_runtime(id, Component::Awww, false, awww, image)
+        let resize = self.awww_resize();
+        self.begin_awww_runtime(id, Component::Awww, false, awww, image, resize)
     }
 
     fn prepare_niri_wallpaper_draft(
@@ -12595,12 +12663,29 @@ impl App {
         };
         self.locale = locale;
         self.translator = next;
+        self.preferences.language = Some(locale.tag().to_owned());
         if let Ok(paths) = &self.paths {
-            let preferences = Preferences {
-                language: Some(locale.tag().to_owned()),
-            };
-            let _ = preferences.save(&paths.preferences);
+            let _ = self.preferences.save(&paths.preferences);
         }
+    }
+
+    fn set_awww_resize(&mut self, mode: ResizeMode) {
+        if self.preferences.resize() == mode {
+            return;
+        }
+        self.preferences.awww_resize = Some(mode);
+        self.awww_resize_error = None;
+        let failed = self.paths.as_ref().ok().and_then(|paths| {
+            self.preferences
+                .save(&paths.preferences)
+                .err()
+                .map(|error| error.to_string())
+        });
+        self.awww_resize_error = failed;
+    }
+
+    fn awww_resize(&self) -> ResizeMode {
+        self.preferences.resize()
     }
 
     fn window_title(&self, id: window::Id) -> String {
@@ -15691,6 +15776,31 @@ impl App {
         scrollable(items).height(Fill).into()
     }
 
+    fn awww_resize_control(&self) -> Element<'_, Message> {
+        let mut items = column![
+            self.responsive_field(
+                self.tr("awww-resize", &[]),
+                styled_pick_list(
+                    ResizeMode::ALL,
+                    Some(self.awww_resize()),
+                    Message::AwwwResize,
+                )
+                .width(Fill),
+            ),
+            text(self.tr("awww-resize-help", &[]))
+                .size(12)
+                .style(theme::muted_text_style),
+        ]
+        .spacing(4)
+        .width(Fill);
+        if let Some(error) = &self.awww_resize_error {
+            items = items.push(text(
+                self.tr("awww-resize-save-error", &[("error", error.as_str())]),
+            ));
+        }
+        items.into()
+    }
+
     fn view_awww(&self) -> Element<'_, Message> {
         let current = self
             .niri_form
@@ -15723,6 +15833,7 @@ impl App {
                 .width(Fill),
             ),
         );
+        items = items.push(self.awww_resize_control());
         let pending = self.is_pending_operation(Component::Niri)
             || self.is_pending_operation(Component::Awww);
         items = items.push(
@@ -15780,6 +15891,7 @@ impl App {
                 .size(18)
                 .font(theme::HEADING_FONT),
             image_control,
+            self.awww_resize_control(),
             button(text(self.tr("awww-session-apply", &[])))
                 .style(theme::primary_button)
                 .on_press_maybe((!pending).then_some(Message::AwwwSessionApply)),

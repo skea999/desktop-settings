@@ -3115,7 +3115,10 @@ fn awww_session_sets_wallpaper_logs_marker_and_keeps_niri_config() {
     let canonical = fs::canonicalize(&image).expect("canonical image");
     let logged = fs::read_to_string(&log).expect("read awww log");
     let lines: Vec<&str> = logged.lines().collect();
-    assert_eq!(lines, vec!["img", "--", canonical.to_str().unwrap()]);
+    assert_eq!(
+        lines,
+        vec!["img", "--resize", "crop", "--", canonical.to_str().unwrap()]
+    );
     let marker = home.join(".config/wayle/.wallpaper-seeded");
     assert!(marker.is_file(), "seed guard marker missing");
     assert_eq!(fs::read(&marker).expect("read marker"), b"");
@@ -3154,6 +3157,7 @@ fn awww_session_sets_wallpaper_logs_marker_and_keeps_niri_config() {
             .display()
             .to_string()
     );
+    assert_eq!(value["resize"], "crop");
     assert!(json_log.is_file(), "json run must invoke awww");
 }
 
@@ -3356,9 +3360,17 @@ fn awww_session_help_lists_image_and_json() {
     let text = stdout(&help);
     assert!(text.contains("--image"), "{text}");
     assert!(text.contains("--json"), "{text}");
+    assert!(text.contains("--resize"), "{text}");
+    for mode in ["no", "crop", "fit", "stretch"] {
+        assert!(text.contains(mode), "missing resize mode {mode}: {text}");
+    }
     let legacy = run(&["awww", "--help"]);
     assert!(legacy.status.success(), "{}", stderr(&legacy));
     assert!(stdout(&legacy).contains("legacy_awww"));
+    assert!(stdout(&legacy).contains("--resize"));
+    let prefs = run(&["preferences", "--help"]);
+    assert!(prefs.status.success(), "{}", stderr(&prefs));
+    assert!(stdout(&prefs).contains("--awww-resize"));
 }
 
 #[test]
@@ -3399,9 +3411,14 @@ fn awww_set_changes_the_wallpaper_and_startup_entry() {
     let canonical = fs::canonicalize(&image).expect("canonical image");
     let rendered = fs::read_to_string(&niri).expect("read niri");
     assert!(rendered.contains(canonical.to_str().unwrap()), "{rendered}");
+    assert!(rendered.contains("--resize"), "{rendered}");
+    assert!(rendered.contains("crop"), "{rendered}");
     let logged = fs::read_to_string(&log).expect("read awww log");
     let lines: Vec<&str> = logged.lines().collect();
-    assert_eq!(lines, vec!["img", "--", canonical.to_str().unwrap()]);
+    assert_eq!(
+        lines,
+        vec!["img", "--resize", "crop", "--", canonical.to_str().unwrap()]
+    );
 
     let removed = run_legacy(&["awww", "--remove", "--config", niri.to_str().unwrap()]);
     assert!(removed.status.success(), "{}", stderr(&removed));
@@ -3450,7 +3467,10 @@ fn awww_canonicalizes_a_leading_hyphen_filename() {
     assert!(rendered.contains(canonical.to_str().unwrap()), "{rendered}");
     let logged = fs::read_to_string(&log).expect("read awww log");
     let lines: Vec<&str> = logged.lines().collect();
-    assert_eq!(lines, vec!["img", "--", canonical.to_str().unwrap()]);
+    assert_eq!(
+        lines,
+        vec!["img", "--resize", "crop", "--", canonical.to_str().unwrap()]
+    );
 }
 
 #[test]
@@ -3494,7 +3514,7 @@ fn awww_updates_runtime_when_image_is_already_in_niri_config() {
     let (image, log) = awww_image("recorded");
     let canonical = fs::canonicalize(&image).expect("canonical image");
     let source = format!(
-        "spawn-at-startup \"awww\" \"img\" \"{}\"\n",
+        "spawn-at-startup \"awww\" \"img\" \"--resize\" \"crop\" \"{}\"\n",
         canonical.display()
     );
     let niri = temp_config("awww-recorded", source.as_bytes());
@@ -3526,7 +3546,10 @@ fn awww_updates_runtime_when_image_is_already_in_niri_config() {
     );
     let logged = fs::read_to_string(&log).expect("runtime awww invocation");
     let lines: Vec<&str> = logged.lines().collect();
-    assert_eq!(lines, vec!["img", "--", canonical.to_str().unwrap()]);
+    assert_eq!(
+        lines,
+        vec!["img", "--resize", "crop", "--", canonical.to_str().unwrap()]
+    );
 }
 
 #[test]
@@ -3674,6 +3697,8 @@ fn awww_malformed_startup_entry_keeps_img_and_appends_path() {
         vec![
             "awww".to_owned(),
             "img".to_owned(),
+            "--resize".to_owned(),
+            "crop".to_owned(),
             canonical.to_string_lossy().into_owned()
         ]
     );
@@ -12606,4 +12631,206 @@ enabled = true
             .unwrap()
             .contains("line_cap_bytes = 1024")
     );
+}
+
+#[test]
+fn awww_resize_preference_persists_and_reaches_both_wallpaper_flows() {
+    let home = prefs_home("awww-resize");
+    let preferences = home.join("desktop-settings/preferences.toml");
+    let (image, log) = awww_image("awww-resize");
+    let canonical = fs::canonicalize(&image).expect("canonical resize image");
+    let bin = fake_bin();
+
+    let set_preferences = isolated_command(env!("CARGO_BIN_EXE_dsctl"))
+        .args(["preferences", "--lang", "it-IT", "--awww-resize", "fit"])
+        .env("PATH", &bin)
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", &home)
+        .env_remove("LC_ALL")
+        .env("LC_MESSAGES", "en-US")
+        .env("LANG", "en-US")
+        .output()
+        .expect("run dsctl preferences");
+    assert!(
+        set_preferences.status.success(),
+        "{}",
+        stderr(&set_preferences)
+    );
+    assert_eq!(stdout(&set_preferences).trim(), "it-IT");
+    let saved = fs::read_to_string(&preferences).expect("read preferences");
+    assert!(saved.contains("language = \"it-IT\""), "{saved}");
+    assert!(saved.contains("awww_resize = \"fit\""), "{saved}");
+
+    let session = isolated_command(env!("CARGO_BIN_EXE_dsctl"))
+        .arg("--settings-config")
+        .arg(isolated_settings_file())
+        .args(["awww-session", "--image", image.to_str().unwrap(), "--json"])
+        .env("PATH", &bin)
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", &home)
+        .env("AWWW_LOG", &log)
+        .env_remove("LC_ALL")
+        .env("LC_MESSAGES", "en-US")
+        .env("LANG", "en-US")
+        .output()
+        .expect("run persisted awww-session");
+    assert!(session.status.success(), "{}", stderr(&session));
+    let value: serde_json::Value =
+        serde_json::from_slice(&session.stdout).expect("parse session JSON");
+    assert_eq!(value["resize"], "fit");
+    let logged = fs::read_to_string(&log).expect("read session awww log");
+    let lines: Vec<&str> = logged.lines().collect();
+    assert_eq!(
+        lines,
+        vec!["img", "--resize", "fit", "--", canonical.to_str().unwrap()]
+    );
+
+    let niri = temp_config(
+        "awww-resize-legacy",
+        b"spawn-at-startup \"awww\" \"img\" \"/old.jpg\"\n",
+    );
+    let _ = fs::remove_file(&log);
+    let legacy = isolated_command(env!("CARGO_BIN_EXE_dsctl"))
+        .arg("--settings-config")
+        .arg(legacy_settings_file())
+        .args([
+            "awww",
+            "--image",
+            image.to_str().unwrap(),
+            "--config",
+            niri.to_str().unwrap(),
+        ])
+        .env("PATH", &bin)
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", &home)
+        .env("AWWW_LOG", &log)
+        .env_remove("LC_ALL")
+        .env("LC_MESSAGES", "en-US")
+        .env("LANG", "en-US")
+        .output()
+        .expect("run persisted legacy awww");
+    assert!(legacy.status.success(), "{}", stderr(&legacy));
+    let config =
+        desktop_settings_model::niri::NiriConfig::parse(fs::read_to_string(&niri).unwrap())
+            .expect("parse resized niri config");
+    assert_eq!(
+        config.values().spawn_at_startup[0].command,
+        vec![
+            "awww".to_owned(),
+            "img".to_owned(),
+            "--resize".to_owned(),
+            "fit".to_owned(),
+            canonical.to_string_lossy().into_owned(),
+        ]
+    );
+    let logged = fs::read_to_string(&log).expect("read legacy awww log");
+    let lines: Vec<&str> = logged.lines().collect();
+    assert_eq!(
+        lines,
+        vec!["img", "--resize", "fit", "--", canonical.to_str().unwrap()]
+    );
+
+    let _ = fs::remove_file(&log);
+    let override_session = isolated_command(env!("CARGO_BIN_EXE_dsctl"))
+        .arg("--settings-config")
+        .arg(isolated_settings_file())
+        .args([
+            "awww-session",
+            "--image",
+            image.to_str().unwrap(),
+            "--resize",
+            "stretch",
+        ])
+        .env("PATH", &bin)
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", &home)
+        .env("AWWW_LOG", &log)
+        .env_remove("LC_ALL")
+        .env("LC_MESSAGES", "en-US")
+        .env("LANG", "en-US")
+        .output()
+        .expect("run stretch awww-session");
+    assert!(
+        override_session.status.success(),
+        "{}",
+        stderr(&override_session)
+    );
+    let logged = fs::read_to_string(&log).expect("read stretch log");
+    let lines: Vec<&str> = logged.lines().collect();
+    assert_eq!(
+        lines,
+        vec![
+            "img",
+            "--resize",
+            "stretch",
+            "--",
+            canonical.to_str().unwrap()
+        ]
+    );
+    let saved = fs::read_to_string(&preferences).expect("read updated preferences");
+    assert!(saved.contains("awww_resize = \"stretch\""), "{saved}");
+    assert!(saved.contains("language = \"it-IT\""), "{saved}");
+
+    let _ = fs::remove_file(&log);
+    let override_legacy = isolated_command(env!("CARGO_BIN_EXE_dsctl"))
+        .arg("--settings-config")
+        .arg(legacy_settings_file())
+        .args([
+            "awww",
+            "--image",
+            image.to_str().unwrap(),
+            "--resize",
+            "no",
+            "--config",
+            niri.to_str().unwrap(),
+        ])
+        .env("PATH", &bin)
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", &home)
+        .env("AWWW_LOG", &log)
+        .env_remove("LC_ALL")
+        .env("LC_MESSAGES", "en-US")
+        .env("LANG", "en-US")
+        .output()
+        .expect("run no-resize legacy awww");
+    assert!(
+        override_legacy.status.success(),
+        "{}",
+        stderr(&override_legacy)
+    );
+    let config =
+        desktop_settings_model::niri::NiriConfig::parse(fs::read_to_string(&niri).unwrap())
+            .expect("parse no-resize niri config");
+    assert_eq!(
+        config.values().spawn_at_startup[0].command,
+        vec![
+            "awww".to_owned(),
+            "img".to_owned(),
+            "--resize".to_owned(),
+            "no".to_owned(),
+            canonical.to_string_lossy().into_owned(),
+        ]
+    );
+    let saved = fs::read_to_string(&preferences).expect("read final preferences");
+    assert!(saved.contains("awww_resize = \"no\""), "{saved}");
+
+    let invalid = isolated_command(env!("CARGO_BIN_EXE_dsctl"))
+        .args([
+            "awww-session",
+            "--image",
+            image.to_str().unwrap(),
+            "--resize",
+            "shrink",
+        ])
+        .env("PATH", &bin)
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", &home)
+        .env_remove("LC_ALL")
+        .env("LC_MESSAGES", "en-US")
+        .env("LANG", "en-US")
+        .output()
+        .expect("run invalid resize");
+    assert_eq!(invalid.status.code(), Some(2), "{}", stderr(&invalid));
+    let saved = fs::read_to_string(&preferences).expect("read unchanged preferences");
+    assert!(saved.contains("awww_resize = \"no\""), "{saved}");
 }

@@ -3341,7 +3341,7 @@ fn awww_session_set_wallpaper_confirms_runs_worker_and_creates_marker() {
     assert!(!app.has_pending_work());
 
     let logged = std::fs::read_to_string(&marker).expect("read awww log");
-    let expected = format!("img -- {}", canonical.display());
+    let expected = format!("img --resize crop -- {}", canonical.display());
     assert!(logged.contains(&expected), "{logged}");
     let seed = home.join(".config/wayle/.wallpaper-seeded");
     assert!(seed.is_file(), "seed guard marker missing");
@@ -12390,4 +12390,85 @@ urgency = "normal"
         None,
         "copied config must parse as a valid editor form"
     );
+}
+
+#[test]
+fn awww_resize_dropdown_persists_and_applies_to_session_and_legacy_flows() {
+    use desktop_settings_core::prefs::Preferences;
+    use desktop_settings_core::wallpaper::ResizeMode;
+
+    let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let root = temp_root("awww-resize-dropdown");
+    let home = root.join("home");
+    std::fs::create_dir_all(&home).expect("create home");
+    let prefs = root.join("preferences.toml");
+    let niri = temp_config(
+        "awww-resize-dropdown-niri",
+        b"spawn-at-startup \"awww\" \"img\" \"/old.jpg\"\n",
+    );
+    let session_image = std::fs::canonicalize(test_image("awww-resize-session")).unwrap();
+    let (session_awww, session_log) = fake_awww("awww-resize-session");
+    let legacy_image = std::fs::canonicalize(test_image("awww-resize-legacy")).unwrap();
+    let (legacy_awww, legacy_log) = fake_awww("awww-resize-legacy");
+    let mut test_args = args();
+    test_args.niri_config = Some(niri.clone());
+    let mut app = App::for_test_deferred(
+        test_args,
+        Detection {
+            niri: Some(workspace.join("tests/desktop-settings-cli/fixtures/fake-bin/niri")),
+            awww: Some(legacy_awww),
+            awww_session: Some(session_awww),
+            ..Detection::default().with_feature(Feature::LegacyAwww, true)
+        },
+    );
+    app.set_home_for_test(home);
+    app.set_preferences_path_for_test(prefs.clone());
+
+    let _ = app.update(Message::SelectComponent(Component::AwwwSession));
+    let _ = app.update(Message::AwwwResize(ResizeMode::Fit));
+    let saved = Preferences::load(&prefs).expect("load saved resize");
+    assert_eq!(saved.awww_resize, Some(ResizeMode::Fit));
+    let _ = app.update(Message::AwwwSessionPath(
+        session_image.display().to_string(),
+    ));
+    let _ = app.update(Message::AwwwSessionApply);
+    let confirm = confirm_window(&mut app, ConfirmKind::ApplyAwwwSession);
+    let _ = app.update(Message::Confirm(confirm));
+    while app.run_next_operation() {}
+    let logged = std::fs::read_to_string(&session_log).expect("read session log");
+    let expected = format!("img --resize fit -- {}", session_image.display());
+    assert!(logged.contains(&expected), "{logged}");
+    assert!(app.awww_session_error().is_none());
+    app.render_content_for_test();
+
+    let _ = app.update(Message::SetLanguage("it-IT".to_owned()));
+    let saved = Preferences::load(&prefs).expect("reload after language");
+    assert_eq!(saved.awww_resize, Some(ResizeMode::Fit));
+    assert_eq!(saved.language.as_deref(), Some("it-IT"));
+
+    let _ = app.update(Message::AwwwResize(ResizeMode::Stretch));
+    let saved = Preferences::load(&prefs).expect("reload stretch");
+    assert_eq!(saved.awww_resize, Some(ResizeMode::Stretch));
+    let _ = app.update(Message::SelectComponent(Component::Awww));
+    let _ = app.update(Message::AwwwPath(legacy_image.display().to_string()));
+    let _ = app.update(Message::AwwwApply);
+    while app.run_next_operation() {}
+    let config = desktop_settings_model::niri::NiriConfig::parse(
+        std::fs::read_to_string(&niri).expect("read niri"),
+    )
+    .expect("parse niri");
+    assert_eq!(
+        config.values().spawn_at_startup[0].command,
+        vec![
+            "awww".to_owned(),
+            "img".to_owned(),
+            "--resize".to_owned(),
+            "stretch".to_owned(),
+            legacy_image.to_string_lossy().into_owned(),
+        ]
+    );
+    let logged = std::fs::read_to_string(&legacy_log).expect("read legacy log");
+    let expected = format!("img --resize stretch -- {}", legacy_image.display());
+    assert!(logged.contains(&expected), "{logged}");
+    assert!(app.awww_error().is_none(), "{:?}", app.awww_error());
 }

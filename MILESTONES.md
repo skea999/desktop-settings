@@ -1,3 +1,11 @@
+## 2027-01-01 — v0.79.0 — awww resize modes
+
+- Added resize-mode dropdown (`crop` default, `fit`, `stretch`, `no`) to both
+  awww sections with persisted `preferences.toml` preference; CLI parity via
+  `--resize` and `preferences --awww-resize`; legacy Niri startup entries and
+  runtime invocations carry `--resize`.
+- Full container gate green.
+
 ## 2027-01-01 — v0.78.0 — log-notify integration
 
 - Added userspace-only log-notify configuration editing with GUI/CLI/man

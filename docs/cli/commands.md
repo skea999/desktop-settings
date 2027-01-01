@@ -77,15 +77,19 @@ A Niri version outside the `25.11` range prints a warning to stderr. Exit `0`.
 ## preferences
 
 ```text
-dsctl preferences [--lang LANG]
+dsctl preferences [--lang LANG] [--awww-resize MODE]
 ```
 
-- Without `--lang`: prints the stored language tag, or `en-US` when unset.
-- With `--lang LANG`: validates the supported locale (`en-US`/`it-IT`, plus
+- Without options: prints the stored language tag, or `en-US` when unset.
+- `--lang LANG`: validates the supported locale (`en-US`/`it-IT`, plus
   accepted language prefixes such as `en`/`it`), stores it in
   `${XDG_CONFIG_HOME:-$HOME/.config}/desktop-settings/preferences.toml`, then
   prints the stored canonical tag.
-- Unsupported tag exits `2` and leaves preferences unchanged.
+- `--awww-resize MODE`: stores the awww resize mode (`no`, `crop`, `fit`, or
+  `stretch`; default `crop`). It preserves the stored language and other
+  preferences; the command still prints the stored language.
+- Unsupported language or resize value exits `2` and leaves preferences
+  unchanged. Setting one option preserves the other stored preference.
 
 ## show
 
@@ -600,16 +604,22 @@ See [theming coverage](../coverage/theming.md) for paths and behavior.
 ## awww
 
 ```text
-dsctl awww [--image PATH | --remove] [--config PATH] [--overwrite]
+dsctl awww [--image PATH [--resize MODE] | --remove] [--config PATH] [--overwrite]
 ```
 
 Legacy Niri/awww wallpaper workflow. Requires `features.legacy_awww: true`,
 `awww` on `PATH`, and Niri available (`features.niri` plus `niri` on `PATH`).
 
 - `--image PATH`: resolves the image, writes/updates the Niri startup entry so
-  `awww` starts with the image, validates/applies Niri config, then runs
-  `awww` runtime update.
+  `awww` starts with `--resize MODE` and the image, validates/applies Niri
+  config, then runs the runtime update `awww img --resize MODE -- <image>`.
+- `--resize MODE`: one of `no`, `crop`, `fit`, `stretch`; requires `--image`.
+  When present, it is stored in `preferences.toml`; when absent, the stored
+  preference is used (default `crop`). The mode is written into every matching
+  `awww img`/`swww img` startup entry while preserving other options and
+  normalizing duplicate resize flags.
 - `--remove`: removes the wallpaper/daemon startup entries from Niri config.
+  It conflicts with `--image` and `--resize`.
 - `--image` and `--remove` conflict; exactly one is required (missing both
   exits `2`).
 - `--config PATH` overrides Niri config path.
@@ -621,17 +631,20 @@ Legacy Niri/awww wallpaper workflow. Requires `features.legacy_awww: true`,
 ## awww-session
 
 ```text
-dsctl awww-session --image PATH [--json]
+dsctl awww-session --image PATH [--resize MODE] [--json]
 ```
 
 FeralOS awww session wallpaper without editing Niri config. Requires
 `features.awww_session: true` and `awww` on `PATH`. Validates `HOME` as an
 absolute non-root path and resolves/canonicalizes the image, then runs
-`awww img -- <canonical-image>` and ensures the empty seed-guard marker
-`${HOME}/.config/wayle/.wallpaper-seeded`.
+`awww img --resize MODE -- <canonical-image>` and ensures the empty seed-guard
+marker `${HOME}/.config/wayle/.wallpaper-seeded`.
 
+- `--resize MODE`: one of `no`, `crop`, `fit`, `stretch`; when present it is
+  stored in `preferences.toml`; when absent the stored preference is used
+  (default `crop`).
 - Text output: `wallpaper set: <image>`.
-- `--json` output: `{"image":"<canonical-image>","marker":"<marker-path>"}`.
+- `--json` output: `{"image":"<canonical-image>","marker":"<marker-path>","resize":"<mode>"}`.
 - Runtime or marker failure exits `2`; marker failure message states wallpaper
   changed but marker could not be created.
 - Never edits Niri config or startup entries.

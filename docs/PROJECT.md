@@ -1,7 +1,7 @@
 # desktop-settings — Product Specification
 
-**Status:** implemented; v0.78.0 released
-**Version:** 0.78.0
+**Status:** implemented; v0.79.0 released
+**Version:** 0.79.0
 **Date:** 2027-01-01
 **Intent:** [`docs/intent/desktop-settings.md`](intent/desktop-settings.md)
 **Plan:** [`docs/TASKS.md`](TASKS.md)
@@ -421,7 +421,9 @@ predicates, split `scroll-factor` forms, invalid gradient forms) are listed in
   true` in `${XDG_CONFIG_HOME:-$HOME/.config}/desktop-settings/config.yaml`,
   default false; the previous
   `DESKTOP_SETTINGS_LEGACY_AWWW` environment variable is removed): it validates
-  and persists the Niri startup entry before running `awww img`. Validation or
+  and persists the Niri startup entry with `--resize <mode>` (shared persisted
+  preference, default `crop`; values `no`, `crop`, `fit`, `stretch`) before
+  running `awww img --resize <mode> -- <image>`. Validation or
   external-change failures abort before the runtime update; runtime updates
   still run when the config already records the image, and runtime failures
   after persistence report the partial state clearly. Without the feature,
@@ -475,15 +477,18 @@ predicates, split `scroll-factor` forms, invalid gradient forms) are listed in
   `features.awww_session` (default true): detection is
   `awww` on `PATH` without requiring Niri or legacy markers; the GUI section
   provides image input/picker (resetting directory/entries and stale errors on
-  open), confirmation, pending/error/notice states, and a worker that runs only
-  `awww img -- <canonical path>` without editing Niri config or startup entries.
+  open), resize mode dropdown (`no`, `crop`, `fit`, `stretch`; default `crop`;
+  persisted in `preferences.toml`), confirmation, pending/error/notice states,
+  and a worker that runs only `awww img --resize <mode> -- <canonical path>`
+  without editing Niri config or startup entries.
   After success it ensures the parent (`0700`) and empty
   `~/.config/wayle/.wallpaper-seeded` seed-guard marker (`0600`, opened
   `O_NOFOLLOW|O_CREAT|O_APPEND`, checked regular via `fstat`) and surfaces
   marker errors; HOME must be absolute with only normal components and must not
   be/canonicalize to `/`. CLI parity is `dsctl awww-session --image PATH
-  [--json]` with validation, runtime errors, marker creation/failure, and exit
-  codes.
+  [--resize MODE] [--json]` with validation, runtime errors, marker
+  creation/failure, and exit codes; explicit `--resize` persists the preference
+  and JSON reports `resize`.
 - **DS-079** Privileged helper uploads use a private `0700` directory with
   `0600` files, opened with `O_NOFOLLOW` and checked by `fstat` for regular
   file, owner, and 1 MiB cap. The helper requires a valid `PKEXEC_UID` and

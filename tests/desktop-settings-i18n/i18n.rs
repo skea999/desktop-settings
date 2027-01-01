@@ -415,6 +415,9 @@ fn awww_session_keys_exist_in_both_locales() {
         "awww-session-not-found",
         "awww-session-applied",
         "awww-session-error",
+        "awww-resize",
+        "awww-resize-help",
+        "awww-resize-save-error",
         "confirm-awww-session",
         "confirm-awww-session-action",
     ];

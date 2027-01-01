@@ -27,6 +27,7 @@ fn save_and_load_round_trip() {
     let path = fixture_path("round-trip");
     let preferences = Preferences {
         language: Some("it-IT".to_owned()),
+        awww_resize: None,
     };
 
     preferences.save(&path).expect("save preferences");
@@ -65,6 +66,7 @@ fn save_follows_preferences_symlink_and_keeps_the_link() {
     symlink(&real, &path).expect("create symlink");
     let preferences = Preferences {
         language: Some("it-IT".to_owned()),
+        awww_resize: None,
     };
 
     preferences.save(&path).expect("save through symlink");
@@ -124,11 +126,13 @@ fn save_replaces_content_and_leaves_no_temporary_file() {
     let path = fixture_path("replace");
     Preferences {
         language: Some("en-US".to_owned()),
+        awww_resize: None,
     }
     .save(&path)
     .expect("first save");
     Preferences {
         language: Some("it-IT".to_owned()),
+        awww_resize: None,
     }
     .save(&path)
     .expect("second save");
@@ -152,6 +156,7 @@ fn save_rejects_oversized_preferences_before_writing() {
     let max = usize::try_from(MAX_CONFIG_BYTES).expect("limit fits");
     let preferences = Preferences {
         language: Some("a".repeat(max + 1)),
+        awww_resize: None,
     };
 
     let error = preferences
@@ -170,11 +175,13 @@ fn save_accepts_exactly_max_config_size_and_rejects_one_byte_more() {
     let max = usize::try_from(MAX_CONFIG_BYTES).expect("limit fits");
     let base = toml::to_string_pretty(&Preferences {
         language: Some(String::new()),
+        awww_resize: None,
     })
     .expect("serialize empty language")
     .len();
     let exact = Preferences {
         language: Some("a".repeat(max - base)),
+        awww_resize: None,
     };
     let serialized = toml::to_string_pretty(&exact).expect("serialize exact");
     assert_eq!(serialized.len(), max);
@@ -189,6 +196,7 @@ fn save_accepts_exactly_max_config_size_and_rejects_one_byte_more() {
     let over = fixture_path("save-over-max");
     let too_large = Preferences {
         language: Some("a".repeat(max - base + 1)),
+        awww_resize: None,
     };
     let error = too_large
         .save(&over)
@@ -239,4 +247,37 @@ fn invalid_toml_is_a_parse_error() {
     let error = Preferences::load(&path).expect_err("parse must fail");
 
     assert!(matches!(error, PrefsError::Parse { .. }));
+}
+
+#[test]
+fn awww_resize_round_trips_and_legacy_preferences_default_to_crop() {
+    use desktop_settings_core::wallpaper::ResizeMode;
+
+    let path = fixture_path("awww-resize");
+    let preferences = Preferences {
+        language: Some("en-US".to_owned()),
+        awww_resize: Some(ResizeMode::Fit),
+    };
+    preferences.save(&path).expect("save resize preference");
+    let contents = fs::read_to_string(&path).expect("read preferences");
+    assert!(contents.contains("awww_resize = \"fit\""), "{contents}");
+    assert_eq!(Preferences::load(&path).expect("load"), preferences);
+    assert_eq!(preferences.resize(), ResizeMode::Fit);
+
+    let legacy = fixture_path("legacy-preferences");
+    fs::create_dir_all(legacy.parent().expect("parent")).expect("create parent");
+    fs::write(&legacy, "language = \"it-IT\"\n").expect("write legacy prefs");
+    let loaded = Preferences::load(&legacy).expect("load legacy");
+    assert_eq!(loaded.language.as_deref(), Some("it-IT"));
+    assert_eq!(loaded.awww_resize, None);
+    assert_eq!(loaded.resize(), ResizeMode::Crop);
+}
+
+#[test]
+fn invalid_awww_resize_preference_is_a_parse_error() {
+    let path = fixture_path("invalid-resize");
+    fs::create_dir_all(path.parent().expect("parent")).expect("create parent");
+    fs::write(&path, "awww_resize = \"shrink\"\n").expect("write invalid resize");
+    let error = Preferences::load(&path).expect_err("invalid resize must fail");
+    assert!(matches!(error, PrefsError::Parse { .. }), "{error}");
 }

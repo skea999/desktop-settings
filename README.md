@@ -5,7 +5,7 @@ A native settings application for **ashell**, **Niri**, **greetd**,
 wallpaper session, written in Rust with iced. It edits configuration files
 directly. No daemon, no IPC, no background service.
 
-**Status:** alpha; v0.78.0 released. The Ashell editor, Niri managed subset,
+**Status:** alpha; v0.79.0 released. The Ashell editor, Niri managed subset,
 greetd, ReGreet, Veila, Stasis, Raffi, and log-notify config-subset editors, the
 Applications editor, the FeralOS awww wallpaper session, uniform theming from
 the Ashell palette (GUI + CLI), GTK4-only app appearance and header bar
@@ -41,14 +41,18 @@ still have explicitly deferred coverage documented in `docs/coverage/`.
   `log-notify --config PATH --validate` (log-notify `0.3.0`).
 - FeralOS awww wallpaper session, shown when `awww` is on `PATH` and
   `features.awww_session` is enabled (default true), without requiring Niri:
-  image path input/picker, confirmation, and worker execution of only
-  `awww img -- <canonical path>`; after success it ensures the empty
+  image path input/picker, resize mode dropdown (`no`/`crop`/`fit`/`stretch`,
+  default `crop`, persisted in `preferences.toml`), confirmation, and worker
+  execution of `awww img --resize <mode> -- <canonical path>`; after success it
+  ensures the empty
   `~/.config/wayle/.wallpaper-seeded` seed-guard marker and surfaces marker
   failures. It never edits Niri config or startup entries. Feature availability
   is controlled by `${XDG_CONFIG_HOME:-$HOME/.config}/desktop-settings/config.yaml`
   (`features.awww_session` defaults to true). The legacy awww/Niri `spawn-at-startup` picker remains
-  available only with `features.legacy_awww: true`; otherwise the legacy
-  section is hidden and `dsctl awww` refuses with a clear message.
+  available only with `features.legacy_awww: true`; it shares the resize
+  dropdown/preference and writes `--resize <mode>` into the Niri startup entry;
+  otherwise the legacy section is hidden and `dsctl awww` refuses with a clear
+  message.
 - Feature configuration in
   `${XDG_CONFIG_HOME:-$HOME/.config}/desktop-settings/config.yaml`
   (`features:` booleans, all true by default except `legacy_awww: false`).

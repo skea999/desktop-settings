@@ -291,14 +291,18 @@ JSON apply report example:
 Requires `features.awww_session: true` and `awww` on `PATH`.
 
 ```bash
+dsctl preferences --awww-resize fit
 dsctl awww-session --image /home/user/wallpapers/feral.png
-dsctl awww-session --image /home/user/wallpapers/feral.png --json
+dsctl awww-session --image /home/user/wallpapers/feral.png --resize stretch --json
 ```
 
-- Resolves and canonicalizes the image, runs `awww img -- <canonical>`, and
-  ensures the empty marker `~/.config/wayle/.wallpaper-seeded`.
+- Resolves and canonicalizes the image, runs
+  `awww img --resize <mode> -- <canonical>`, and ensures the empty marker
+  `~/.config/wayle/.wallpaper-seeded`.
+- Resize modes are `no`, `crop` (default), `fit`, and `stretch`; an explicit
+  `--resize` updates the stored preference.
 - Never edits Niri config or startup entries.
-- JSON output: `{"image":"/path/image.png","marker":"/home/user/.config/wayle/.wallpaper-seeded"}`.
+- JSON output: `{"image":"/path/image.png","marker":"/home/user/.config/wayle/.wallpaper-seeded","resize":"fit"}`.
 
 ### Legacy Niri/awww wallpaper entries
 
@@ -307,26 +311,35 @@ Requires `features.legacy_awww: true`, `awww` on `PATH`, and Niri available
 
 ```bash
 dsctl awww --image /home/user/wallpapers/feral.png
+dsctl awww --image /home/user/wallpapers/feral.png --resize stretch
 dsctl awww --remove
-dsctl awww --image /home/user/wallpapers/feral.png --config ./config.kdl --overwrite
+dsctl awww --image /home/user/wallpapers/feral.png --resize fit --config ./config.kdl --overwrite
 ```
 
-Updates Niri startup entries with validation/backup/atomic apply, then runs
-the runtime wallpaper update. A runtime failure after a successful config
-apply reports the saved config and exits `2`.
+Updates every matching Niri startup entry with `--resize <mode>` plus the
+image, validates/backups/atomically applies Niri config, then runs the runtime
+wallpaper update. `--resize` accepts `no`, `crop`, `fit`, or `stretch` and
+persists the preference; when omitted the stored preference is used (default
+`crop`). A runtime failure after a successful config apply reports the saved
+config and exits `2`.
 
 ## Preferences and language
 
 ```bash
 dsctl preferences
 dsctl preferences --lang it-IT
+dsctl preferences --awww-resize fit
+dsctl preferences --lang it-IT --awww-resize stretch
 dsctl --lang it-IT detect
 DESKTOP_SETTINGS_LANG=it-IT dsctl detect
 ```
 
-`preferences --lang` stores the canonical language tag in
+`preferences --lang` stores the canonical language tag and
+`preferences --awww-resize` stores the awww resize mode (`no`, `crop`, `fit`,
+`stretch`) in
 `${XDG_CONFIG_HOME:-$HOME/.config}/desktop-settings/preferences.toml`.
-Unsupported values exit `2`.
+Setting one option preserves the other stored preference. Unsupported values
+exit `2` without changing the file.
 
 ## Scripting patterns
 

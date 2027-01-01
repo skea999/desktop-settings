@@ -24,7 +24,7 @@ use desktop_settings_core::validate::{
     self, ASHELL_SCHEMA_VERSION, GREETD_SCHEMA_VERSION, NIRI_TARGET_VERSION, RAFFI_SCHEMA_VERSION,
     STASIS_SCHEMA_VERSION, VEILA_SCHEMA_VERSION, ValidationReport,
 };
-use desktop_settings_core::wallpaper;
+use desktop_settings_core::wallpaper::{self, ResizeMode};
 use desktop_settings_i18n::{Locale, Translator};
 use desktop_settings_model::ashell::{self, AshellConfig, AshellValues};
 use desktop_settings_model::greetd::{self, GreetdConfig, GreetdValues};
@@ -155,6 +155,15 @@ pub enum Command {
         /// Wallpaper image path.
         #[arg(long, value_name = "PATH", conflicts_with = "remove")]
         image: Option<PathBuf>,
+        /// Resize mode passed to awww img; stored as the user preference.
+        #[arg(
+            long,
+            value_enum,
+            value_name = "MODE",
+            requires = "image",
+            conflicts_with = "remove"
+        )]
+        resize: Option<ResizeArg>,
         /// Remove the wallpaper and daemon startup entries.
         #[arg(long)]
         remove: bool,
@@ -170,6 +179,9 @@ pub enum Command {
         /// Wallpaper image path.
         #[arg(long, value_name = "PATH")]
         image: PathBuf,
+        /// Resize mode passed to awww img; stored as the user preference.
+        #[arg(long, value_enum, value_name = "MODE")]
+        resize: Option<ResizeArg>,
         /// Emit JSON.
         #[arg(long)]
         json: bool,
@@ -259,14 +271,37 @@ pub enum Command {
         #[arg(long)]
         overwrite: bool,
     },
-    /// Read or write the stored interface language.
+    /// Read or write stored preferences.
     Preferences {
         /// Set the language, for example `en-US` or `it-IT`.
         #[arg(long, value_name = "LANG")]
         lang: Option<String>,
+        /// Set the stored awww resize mode.
+        #[arg(long = "awww-resize", value_enum, value_name = "MODE")]
+        awww_resize: Option<ResizeArg>,
     },
     /// Show version, schema, and detected binaries.
     About,
+}
+
+/// awww wallpaper resize mode accepted by subcommands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum ResizeArg {
+    No,
+    Crop,
+    Fit,
+    Stretch,
+}
+
+impl From<ResizeArg> for ResizeMode {
+    fn from(value: ResizeArg) -> Self {
+        match value {
+            ResizeArg::No => Self::No,
+            ResizeArg::Crop => Self::Crop,
+            ResizeArg::Fit => Self::Fit,
+            ResizeArg::Stretch => Self::Stretch,
+        }
+    }
 }
 
 /// Component argument accepted by subcommands.
@@ -675,6 +710,7 @@ fn execute(cli: Cli) -> Result<ExitCode, CliError> {
         ),
         Command::Awww {
             image,
+            resize,
             remove,
             config,
             overwrite,
@@ -690,12 +726,22 @@ fn execute(cli: Cli) -> Result<ExitCode, CliError> {
             if remove {
                 awww_remove(config.as_deref(), overwrite, &detection)
             } else if let Some(image) = image {
-                awww_set(&image, config.as_deref(), overwrite, &detection)
+                awww_set(
+                    &image,
+                    resize.map(Into::into),
+                    config.as_deref(),
+                    overwrite,
+                    &detection,
+                )
             } else {
                 Err(failure("awww needs --image or --remove"))
             }
         }
-        Command::AwwwSession { image, json } => awww_session(&image, json, &settings_path),
+        Command::AwwwSession {
+            image,
+            resize,
+            json,
+        } => awww_session(&image, resize.map(Into::into), json, &settings_path),
         Command::Settings { command } => settings_command(command, &settings_path),
         Command::PrivilegedApply {
             component,
@@ -708,7 +754,9 @@ fn execute(cli: Cli) -> Result<ExitCode, CliError> {
             apps_command(command, &settings_path, mimeapps_config.as_deref())
         }
         Command::Theming { command } => theming_command(command, &settings_path),
-        Command::Preferences { lang } => preferences(lang.as_deref()),
+        Command::Preferences { lang, awww_resize } => {
+            preferences(lang.as_deref(), awww_resize.map(Into::into))
+        }
         Command::About => {
             print_about(&settings_path);
             Ok(ExitCode::SUCCESS)
@@ -4489,7 +4537,31 @@ impl ItemKind {
     }
 }
 
-fn awww_session(image: &Path, json: bool, settings_path: &Path) -> Result<ExitCode, CliError> {
+fn load_preferences() -> Result<(ConfigPaths, Preferences), CliError> {
+    let paths = ConfigPaths::resolve(&PathOverrides::default()).map_err(failure)?;
+    let preferences = Preferences::load(&paths.preferences).map_err(failure)?;
+    Ok((paths, preferences))
+}
+
+fn resolve_resize(
+    explicit: Option<ResizeMode>,
+    paths: &ConfigPaths,
+    preferences: &mut Preferences,
+) -> Result<ResizeMode, CliError> {
+    let Some(mode) = explicit else {
+        return Ok(preferences.resize());
+    };
+    preferences.awww_resize = Some(mode);
+    preferences.save(&paths.preferences).map_err(failure)?;
+    Ok(mode)
+}
+
+fn awww_session(
+    image: &Path,
+    resize: Option<ResizeMode>,
+    json: bool,
+    settings_path: &Path,
+) -> Result<ExitCode, CliError> {
     let detection = Detection::detect_with_settings(settings_path);
     require_system_config(&detection)?;
     if !detection.feature_enabled(Feature::AwwwSession) {
@@ -4508,7 +4580,9 @@ fn awww_session(image: &Path, json: bool, settings_path: &Path) -> Result<ExitCo
         .awww_session
         .clone()
         .ok_or_else(|| failure("awww not found on PATH"))?;
-    wallpaper::set(&awww, &image).map_err(failure)?;
+    let (paths, mut preferences) = load_preferences()?;
+    let resize = resolve_resize(resize, &paths, &mut preferences)?;
+    wallpaper::set(&awww, &image, resize).map_err(failure)?;
     let marker = wallpaper::ensure_seed_marker(&home).map_err(|error| {
         failure(format!(
             "wallpaper changed, but the awww-session marker could not be created: {error}"
@@ -4518,6 +4592,7 @@ fn awww_session(image: &Path, json: bool, settings_path: &Path) -> Result<ExitCo
         let value = serde_json::json!({
             "image": image.display().to_string(),
             "marker": marker.display().to_string(),
+            "resize": resize.as_str(),
         });
         let rendered = serde_json::to_string_pretty(&value).map_err(invalid)?;
         println!("{rendered}");
@@ -4529,6 +4604,7 @@ fn awww_session(image: &Path, json: bool, settings_path: &Path) -> Result<ExitCo
 
 fn awww_set(
     image: &Path,
+    resize: Option<ResizeMode>,
     config: Option<&Path>,
     overwrite: bool,
     detection: &Detection,
@@ -4539,11 +4615,14 @@ fn awww_set(
         .awww
         .clone()
         .ok_or_else(|| failure("awww not found on PATH"))?;
+    let (paths, mut preferences) = load_preferences()?;
+    let explicit_resize = resize;
+    let resize = explicit_resize.unwrap_or_else(|| preferences.resize());
     let (config_path, original, source) = load_source(ComponentArg::Niri, config)?;
     let baseline = NiriConfig::parse(source).map_err(failure)?;
     let mut values = baseline.values().clone();
     let image_text = image.to_string_lossy().into_owned();
-    let changed = niri::wallpaper::set_image(&mut values, &image_text);
+    let changed = niri::wallpaper::set_image(&mut values, &image_text, resize.as_str());
     let proposed = if changed {
         niri::apply::apply_full(&baseline, &values)
             .map_err(failure)?
@@ -4562,7 +4641,17 @@ fn awww_set(
         ApplyProposed::ValidationRejected => return Ok(ExitCode::from(1)),
         ApplyProposed::Applied => {}
     }
-    wallpaper::set(&awww, &image).map_err(|error| {
+    if let Some(mode) = explicit_resize
+        && preferences.awww_resize != Some(mode)
+    {
+        preferences.awww_resize = Some(mode);
+        preferences.save(&paths.preferences).map_err(|error| {
+            failure(format!(
+                "wallpaper config saved, but preferences could not be saved: {error}"
+            ))
+        })?;
+    }
+    wallpaper::set(&awww, &image, resize).map_err(|error| {
         failure(format!(
             "wallpaper config saved, but the running wallpaper could not be updated: {error}"
         ))
@@ -5318,18 +5407,23 @@ fn apps_reset(
     write_mimeapps(&path, &original, &values, &config)
 }
 
-fn preferences(lang: Option<&str>) -> Result<ExitCode, CliError> {
+fn preferences(lang: Option<&str>, awww_resize: Option<ResizeMode>) -> Result<ExitCode, CliError> {
     let paths = ConfigPaths::resolve(&PathOverrides::default()).map_err(failure)?;
+    let mut preferences = Preferences::load(&paths.preferences).map_err(failure)?;
+    let mut changed = false;
     if let Some(lang) = lang {
         let locale = Locale::from_tag(lang)
             .ok_or_else(|| failure(format!("unsupported language: {lang}")))?;
-        Preferences {
-            language: Some(locale.tag().to_owned()),
-        }
-        .save(&paths.preferences)
-        .map_err(failure)?;
+        preferences.language = Some(locale.tag().to_owned());
+        changed = true;
     }
-    let preferences = Preferences::load(&paths.preferences).map_err(failure)?;
+    if let Some(resize) = awww_resize {
+        preferences.awww_resize = Some(resize);
+        changed = true;
+    }
+    if changed {
+        preferences.save(&paths.preferences).map_err(failure)?;
+    }
     println!(
         "{}",
         preferences

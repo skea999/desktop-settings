@@ -1,7 +1,7 @@
 # dsctl CLI reference
 
 Complete reference for `dsctl`, the headless command-line interface of
-`desktop-settings` v0.78.0. `dsctl` exposes every GUI capability for safe,
+`desktop-settings` v0.79.0. `dsctl` exposes every GUI capability for safe,
 lossless configuration editing and validation.
 
 ## Development rule: GUI, CLI, man page, and docs move together
@@ -36,7 +36,7 @@ man page, and documentation all agree. See [ADR 0007](../adr/0007-gui-cli-man-pa
   `share/man/man1/dsctl.1`.
 - Release binaries are static-pie musl executables.
 - Built-in help: `dsctl --help` and `dsctl <command> --help`.
-- Version: `dsctl --version` prints `dsctl 0.78.0`.
+- Version: `dsctl --version` prints `dsctl 0.79.0`.
 
 ## Quick start
 
@@ -106,7 +106,9 @@ to them). Precedence for `dsctl detect` output labels:
 6. `en-US` fallback
 
 `dsctl preferences --lang` stores the canonical tag and rejects unsupported
-values with exit `2`. Most machine-readable command output and errors are
+values with exit `2`. `dsctl preferences --awww-resize MODE` stores the awww
+resize preference (`no`, `crop`, `fit`, `stretch`) without changing the stored
+language. Most machine-readable command output and errors are
 language-neutral English; `detect` status words are localized.
 
 ## Exit codes
@@ -252,7 +254,11 @@ default mimeapps path resolution for `apps show/set/reset`.
   commands and the Raffi GUI theme section show an equivalent notice for Raffi
   theme fields. Veila commands and the Veila GUI theme section show the same
   notice for Veila theme fields.
-- `awww-session --json` emits `{"image":"...","marker":"..."}`.
+- `awww-session --json` emits `{"image":"...","marker":"...","resize":"crop"}`.
+- `awww`/`awww-session` accept `--resize MODE` (`no`, `crop`, `fit`, `stretch`;
+  default stored preference `crop`); the legacy flow writes `--resize MODE`
+  into Niri startup entries, and explicit values persist in
+  `desktop-settings/preferences.toml` (`awww_resize`).
 
 ## Components and validators
 

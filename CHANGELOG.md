@@ -2,6 +2,26 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.79.0] — 2027-01-01
+
+### Added
+
+- awww resize-mode dropdown in both the FeralOS awww session and legacy
+  awww/Niri sections with upstream modes `crop` (default), `fit`, `stretch`,
+  and `no`; the choice is persisted as `awww_resize` in
+  `${XDG_CONFIG_HOME:-$HOME/.config}/desktop-settings/preferences.toml` and
+  reused by later GUI and CLI runs. Changing one preference preserves the
+  stored language (and vice versa).
+- Legacy awww writes `--resize <mode>` into every matching Niri
+  `awww img`/`swww img` startup entry while preserving other flags and
+  normalizing duplicate resize options; runtime updates run
+  `awww img --resize <mode> -- <image>`.
+- CLI/man parity: `dsctl awww --image PATH --resize MODE`,
+  `dsctl awww-session --image PATH --resize MODE` (JSON includes `resize`), and
+  `dsctl preferences --awww-resize MODE`; man page and `docs/cli/` updated.
+- Coverage, validators, and tests updated for resize preference persistence,
+  legacy startup rewriting, both GUI flows, and all four modes.
+
 ## [0.78.0] — 2027-01-01
 
 ### Added

@@ -1,4 +1,4 @@
-.TH DSCTL 1 "2027-01-01" "dsctl 0.78.0" "User Commands"
+.TH DSCTL 1 "2027-01-01" "dsctl 0.79.0" "User Commands"
 .SH NAME
 dsctl \- headless configuration tool for desktop-settings
 .SH SYNOPSIS
@@ -76,6 +76,12 @@ One of:
 .I ROLE
 One of:
 .BR browser ", " mail ", " files ", " image ", " video ", " audio ", " pdf ", " editor .
+.TP
+.I RESIZE
+One of:
+.BR no ", " crop ", " fit ", " stretch .
+Defaults to
+.BR crop .
 .SH COMMANDS
 .SS detect
 .B dsctl detect
@@ -96,6 +102,8 @@ standard error. Exits 0.
 .B dsctl preferences
 .RB [ \-\-lang
 .IR LANG ]
+.RB [ \-\-awww\-resize
+.IR MODE ]
 .PP
 Without
 .BR \-\-lang ,
@@ -105,8 +113,14 @@ when unset. With
 .BR \-\-lang ,
 validates and stores the supported locale in
 .IR \fR${XDG_CONFIG_HOME:-$HOME/.config}/desktop-settings/preferences.toml
-and prints the canonical tag. An unsupported tag exits 2 without changing the
-preferences file.
+and prints the canonical tag. With
+.BR \-\-awww\-resize ,
+stores the awww resize mode
+.RB ( no ", " crop ", " fit ", " or " stretch ;
+default
+.BR crop )
+and preserves the stored language; both options may be combined. An
+unsupported tag or mode exits 2 without changing the preferences file.
 .SS show
 .B dsctl show
 .I COMPONENT
@@ -564,7 +578,9 @@ preserved.
 .SS awww
 .B dsctl awww
 .RB [ \-\-image
-.IR PATH " | " \-\-remove ]
+.IR PATH
+.RB [ \-\-resize
+.IR MODE ] | \-\-remove ]
 .RB [ \-\-config
 .IR PATH ]
 .RB [ \-\-overwrite ]
@@ -578,11 +594,24 @@ or
 .B \-\-remove
 is required.
 .B \-\-image
-writes or updates the Niri startup entry, validates and applies Niri
-configuration, then runs
-.BR "awww img" .
+writes or updates every matching Niri startup entry with
+.B \-\-resize
+.IR MODE ,
+validates and applies Niri configuration, then runs
+.BI "awww img \-\-resize " MODE " \-\- " image .
+.B \-\-resize
+accepts
+.BR no ", " crop ", " fit ", " or " stretch
+and requires
+.BR \-\-image ;
+when supplied it is stored in preferences, otherwise the stored preference is
+used (default
+.BR crop ).
 .B \-\-remove
-removes the wallpaper and daemon entries.
+removes the wallpaper and daemon entries and conflicts with
+.B \-\-image
+and
+.BR \-\-resize .
 .B \-\-config
 overrides the Niri configuration path.
 .B \-\-overwrite
@@ -592,6 +621,8 @@ successful config write exits 2 and states that configuration was saved.
 .B dsctl awww-session
 .B \-\-image
 .I PATH
+.RB [ \-\-resize
+.IR MODE ]
 .RB [ \-\-json ]
 .PP
 Sets the FeralOS awww-session wallpaper without editing Niri configuration.
@@ -599,13 +630,22 @@ Requires
 .B features.awww_session
 and
 .B awww
-on PATH. Text output is
+on PATH. Runs
+.BI "awww img \-\-resize " MODE " \-\- " image .
+.B \-\-resize
+accepts
+.BR no ", " crop ", " fit ", " or " stretch ;
+when supplied it is stored in preferences, otherwise the stored preference is
+used (default
+.BR crop ).
+Text output is
 .BR "wallpaper set: <image>" ;
 .B \-\-json
 emits an object with
-.B image
+.BR image ,
+.BR marker ,
 and
-.BR marker .
+.BR resize .
 Runtime or marker failure exits 2.
 .SS help
 .B dsctl help
