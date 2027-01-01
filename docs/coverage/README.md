@@ -20,6 +20,7 @@ The goal is to move every `partial` row to `complete`, one release at a time.
 | Raffi | current | partial | [raffi.md](raffi.md) |
 | awww | current | action-only (FeralOS awww session default; legacy Niri entry opt-in) | [awww.md](awww.md) |
 | XDG defaults | mimeapps spec | complete | [applications.md](applications.md) |
+| log-notify | `0.3.0` (own project; `--validate`) | complete (userspace config only; copy from `/etc` button/CLI) | [log-notify.md](log-notify.md) |
 | theming | ashell `[appearance]` palette | complete (26 targets including Niri/Raffi/Veila/Wayle/DankMaterialShell, Firefox-family/Waterfox profiles, XDG-root containment, JSONC-preserving merges, COSMIC direct RON, LibreOffice XCU, GTK4-only app appearance/header bar via `iced-headerbar`) | [theming.md](theming.md) |
 | Feature config | `${XDG_CONFIG_HOME:-$HOME/.config}/desktop-settings/config.yaml` | complete (user-owned `0644`; Settings GUI + `dsctl settings` direct writes; invalid config fails closed) | [system-settings.md](../system-settings.md) |
 

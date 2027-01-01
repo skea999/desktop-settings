@@ -19,12 +19,13 @@ pub enum Component {
     Veila,
     Stasis,
     Raffi,
+    LogNotify,
     Awww,
     AwwwSession,
 }
 
 impl Component {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Ashell,
         Self::Niri,
         Self::Greetd,
@@ -32,6 +33,7 @@ impl Component {
         Self::Veila,
         Self::Stasis,
         Self::Raffi,
+        Self::LogNotify,
         Self::Awww,
         Self::AwwwSession,
     ];
@@ -46,6 +48,7 @@ impl Component {
             Self::Veila => "veila",
             Self::Stasis => "stasis",
             Self::Raffi => "raffi",
+            Self::LogNotify => "log-notify",
             Self::Awww | Self::AwwwSession => "awww",
         }
     }
@@ -60,6 +63,7 @@ impl Component {
             Self::Veila => "Veila",
             Self::Stasis => "Stasis",
             Self::Raffi => "Raffi",
+            Self::LogNotify => "log-notify",
             Self::Awww => "awww",
             Self::AwwwSession => "FeralOS awww",
         }
@@ -76,6 +80,7 @@ impl Component {
             Self::Veila => Feature::Veila,
             Self::Stasis => Feature::Stasis,
             Self::Raffi => Feature::Raffi,
+            Self::LogNotify => Feature::LogNotify,
             Self::Awww => Feature::LegacyAwww,
             Self::AwwwSession => Feature::AwwwSession,
         }
@@ -97,6 +102,7 @@ pub struct Detection {
     pub stasis_validate: Option<PathBuf>,
     pub raffi: Option<PathBuf>,
     pub raffi_validate: Option<PathBuf>,
+    pub log_notify: Option<PathBuf>,
     /// Legacy awww binary, reported when found on `PATH`; availability is
     /// gated separately by `features.legacy_awww`.
     pub awww: Option<PathBuf>,
@@ -126,6 +132,7 @@ impl Default for Detection {
             stasis_validate: None,
             raffi: None,
             raffi_validate: None,
+            log_notify: None,
             awww: None,
             awww_session: None,
             system_config: SystemConfig::defaults(),
@@ -214,6 +221,7 @@ impl Detection {
             stasis_validate,
             raffi,
             raffi_validate,
+            log_notify,
             awww,
         ] = find_executables(
             [
@@ -229,6 +237,7 @@ impl Detection {
                 "stasis-validate",
                 Component::Raffi.binary(),
                 "raffi-validate",
+                Component::LogNotify.binary(),
                 "awww",
             ],
             path,
@@ -247,6 +256,7 @@ impl Detection {
             stasis_validate,
             raffi,
             raffi_validate,
+            log_notify,
             awww,
             awww_session,
             system_config: config,
@@ -328,6 +338,7 @@ impl Detection {
             Component::Veila => self.veila.is_some() && self.veila_validate.is_some(),
             Component::Stasis => self.stasis.is_some() && self.stasis_validate.is_some(),
             Component::Raffi => self.raffi.is_some() && self.raffi_validate.is_some(),
+            Component::LogNotify => self.log_notify.is_some(),
             Component::Awww => self.awww.is_some(),
             Component::AwwwSession => self.awww_session.is_some(),
         }
@@ -343,6 +354,7 @@ impl Detection {
             Component::Veila => self.veila.as_deref(),
             Component::Stasis => self.stasis.as_deref(),
             Component::Raffi => self.raffi.as_deref(),
+            Component::LogNotify => self.log_notify.as_deref(),
             Component::Awww => self.awww.as_deref(),
             Component::AwwwSession => self.awww_session.as_deref(),
         }

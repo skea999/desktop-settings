@@ -93,7 +93,7 @@ dsctl preferences [--lang LANG]
 dsctl show <COMPONENT> [--config PATH] [--json]
 ```
 
-Components: `ashell`, `niri`, `greetd`, `regreet`, `veila`, `stasis`, `raffi`.
+Components: `ashell`, `niri`, `greetd`, `regreet`, `veila`, `stasis`, `raffi`, `log-notify`.
 Requires the component feature flag and its binaries/validator.
 
 Reads the config and prints managed values:
@@ -107,8 +107,9 @@ Reads the config and prints managed values:
 | `niri` | Always pretty JSON | Same JSON |
 | `stasis` | Always pretty JSON | Same JSON |
 | `raffi` | Always pretty JSON | Same JSON |
+| `log-notify` | Pretty TOML | Pretty JSON |
 
-- greetd, `veila`, and `stasis` run their standalone validator first; validator exit `0`
+- greetd, `veila`, `stasis`, `raffi`, and `log-notify` run their validator first; validator exit `0`
   proceeds, exit `1` prints the invalid report and exits `1` without printing
   values, and exit `2` or any other non-zero/signal status prints the report
   followed by a runtime error and exits `2`.
@@ -144,6 +145,7 @@ instead of reading the file.
     strict VT/text checks, unknown keys become warnings).
   - Stasis: `stasis-validate` subprocess.
   - Raffi: `raffi-validate` subprocess (unknown keys become warnings).
+  - log-notify: `log-notify --config PATH --validate` subprocess (log-notify `0.3.0`) plus the local model checks.
   - ReGreet: strict built-in parser.
 - Prints validator output passthrough. Validator exit `0` is valid (dsctl exit
   `0`), exit `1` is rejection (dsctl exit `1`), and exit `2` or any other
@@ -197,6 +199,7 @@ Path/value behavior by component:
 - `raffi`: dotted YAML path, including addon toggles
   `addons.<name>.enabled` (for example `addons.clipboard.enabled`; the
   `web_searches` addon is a list edited with `dsctl item raffi web-search`
+- `log-notify`: dotted TOML path (`general.line_cap_bytes`, `general.dropped_log`, `general.dropped_log_max_bytes`, `general.dropped_log_backups`) or `item log-notify sources` for list edits
   instead) and `general.theme_colors.<key>` paths. YAML syntax is validated
   before write. Raffi theme fields are managed by uniform theming; manual theme
   edits can be overwritten by `dsctl theming apply`.
@@ -326,6 +329,19 @@ validation, backing up, and applying. Requires Ashell availability/feature.
 For any other component, exits `2` with
 `reset is only available for ashell; other configs are never emptied`.
 
+## copy-system-config
+
+```sh
+dsctl copy-system-config log-notify [--system-config PATH] [--overwrite]
+```
+
+Copies `/etc/log-notify/log-notify.toml` into the userspace config at
+`${XDG_CONFIG_HOME:-$HOME/.config}/log-notify/log-notify.toml`; the system file
+is never modified. The source is validated with
+`log-notify --config PATH --validate` before writing. An existing user file is
+rejected unless `--overwrite` is given. `--system-config` overrides the source
+path (used by tests and alternate profiles).
+
 ## apps
 
 Default applications editor backed by
@@ -410,6 +426,7 @@ feature. JSON output:
     "veila": true,
     "stasis": true,
     "raffi": true,
+    "log_notify": true,
     "awww_session": true,
     "legacy_awww": false,
     "theming": true,
@@ -432,7 +449,7 @@ file. Prints `applied <path>` or `applied <path> (backup: <backup>)`.
 Unknown feature or invalid value exits `2`.
 
 Feature keys: `ashell`, `niri`, `greetd`, `regreet`, `veila`, `stasis`,
-`raffi`, `awww_session`, `legacy_awww`, `theming`, `applications`.
+`raffi`, `log_notify`, `awww_session`, `legacy_awww`, `theming`, `applications`.
 
 ## theming
 

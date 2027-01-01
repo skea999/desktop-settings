@@ -1,12 +1,12 @@
 # desktop-settings
 
 A native settings application for **ashell**, **Niri**, **greetd**,
-**ReGreet**, **Veila**, **Stasis**, and **Raffi**, plus the FeralOS **awww**
+**ReGreet**, **Veila**, **Stasis**, **Raffi**, and **log-notify**, plus the FeralOS **awww**
 wallpaper session, written in Rust with iced. It edits configuration files
 directly. No daemon, no IPC, no background service.
 
-**Status:** alpha; v0.77.1 released. The Ashell editor, Niri managed subset,
-greetd, ReGreet, Veila, Stasis, and Raffi config-subset editors, the
+**Status:** alpha; v0.78.0 released. The Ashell editor, Niri managed subset,
+greetd, ReGreet, Veila, Stasis, Raffi, and log-notify config-subset editors, the
 Applications editor, the FeralOS awww wallpaper session, uniform theming from
 the Ashell palette (GUI + CLI), GTK4-only app appearance and header bar
 (`iced-headerbar`), validation/apply pipeline, CLI, i18n, packaging, and
@@ -35,6 +35,10 @@ still have explicitly deferred coverage documented in `docs/coverage/`.
 - Editor for the Raffi `~/.config/raffi/raffi.yaml` managed subset, validated
   by the standalone `raffi-validate` binary (Raffi `0.27.0` JSON schema,
   unknown keys as warnings).
+- Editor for the userspace log-notify config
+  `~/.config/log-notify/log-notify.toml` (never `/etc`), with a **Copy system
+  config** button and `dsctl copy-system-config log-notify`, validated by
+  `log-notify --config PATH --validate` (log-notify `0.3.0`).
 - FeralOS awww wallpaper session, shown when `awww` is on `PATH` and
   `features.awww_session` is enabled (default true), without requiring Niri:
   image path input/picker, confirmation, and worker execution of only

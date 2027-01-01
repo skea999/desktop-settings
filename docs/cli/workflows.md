@@ -25,6 +25,14 @@ dsctl --settings-config ./fixture-config.yaml settings show
 
 ## Read and validate configs
 
+Copy the packaged system log-notify config into the user config when needed:
+
+```sh
+dsctl copy-system-config log-notify
+dsctl show log-notify --json
+dsctl validate log-notify
+```
+
 ```bash
 # Human-readable managed values
 dsctl show ashell

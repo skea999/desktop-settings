@@ -277,6 +277,45 @@ pub fn validate_raffi_with(
     validate_raffi_file_with(validator, &temp.path, limits)
 }
 
+/// Validate a log-notify config file with `log-notify --config <path> --validate`.
+pub fn validate_log_notify_file(
+    validator: &Path,
+    config: &Path,
+) -> Result<ValidationReport, ValidationError> {
+    validate_log_notify_file_with(validator, config, ValidationLimits::default())
+}
+
+/// Validate a log-notify config file with explicit limits.
+pub fn validate_log_notify_file_with(
+    validator: &Path,
+    config: &Path,
+    limits: ValidationLimits,
+) -> Result<ValidationReport, ValidationError> {
+    let mut command = Command::new(validator);
+    command.arg("--config");
+    command.arg(config);
+    command.arg("--validate");
+    run(&mut command, limits)
+}
+
+/// Write `content` to a private temp file and validate it with log-notify.
+pub fn validate_log_notify(
+    validator: &Path,
+    content: &[u8],
+) -> Result<ValidationReport, ValidationError> {
+    validate_log_notify_with(validator, content, ValidationLimits::default())
+}
+
+/// Write `content` to a private temp file and validate it with explicit limits.
+pub fn validate_log_notify_with(
+    validator: &Path,
+    content: &[u8],
+    limits: ValidationLimits,
+) -> Result<ValidationReport, ValidationError> {
+    let temp = TempConfig::new(content)?;
+    validate_log_notify_file_with(validator, &temp.path, limits)
+}
+
 fn validate_named_file_with(
     validator: &Path,
     config: &Path,

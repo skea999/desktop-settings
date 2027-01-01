@@ -1,8 +1,8 @@
 # desktop-settings — Product Specification
 
-**Status:** implemented; v0.77.1 released
-**Version:** 0.77.1
-**Date:** 2026-12-16
+**Status:** implemented; v0.78.0 released
+**Version:** 0.78.0
+**Date:** 2027-01-01
 **Intent:** [`docs/intent/desktop-settings.md`](intent/desktop-settings.md)
 **Plan:** [`docs/TASKS.md`](TASKS.md)
 
@@ -803,7 +803,7 @@ Each crate declares its tests with `[[test]] name = "..." path =
   fixture tests.
 - There is no in-process ashell validation in the GUI.
 
-### 7.3.1 greetd, Veila, Stasis, and Raffi integration
+### 7.3.1 greetd, Veila, Stasis, Raffi, and log-notify integration
 
 - `src/greetd-validate` owns the greetd `0.10.3` extracted config/`inish`
   parser and validation adapter (GPL-3.0-only crate); `src/veila-validate` owns the Veila `0.6.0` schema/validation extraction;
@@ -816,6 +816,13 @@ Each crate declares its tests with `[[test]] name = "..." path =
   readers/appliers; the validators remain mandatory for validation.
 - Draft Veila validation passes the original config directory as `--base-dir`
   so relative includes and user themes resolve as on disk.
+- `log-notify` is the owner project (ISC); desktop-settings edits only the
+  userspace config `${XDG_CONFIG_HOME:-$HOME/.config}/log-notify/log-notify.toml`
+  and never writes `/etc/log-notify/log-notify.toml`. The GUI **Copy system
+  config** button and `dsctl copy-system-config log-notify` copy the system
+  file into the user path after validation. Validation runs upstream
+  `log-notify --config PATH --validate` (log-notify `0.3.0`) plus the local
+  lossless model checks.
 - Source pins, licenses, and not-extracted validator decisions are recorded in
   `UPSTREAM.toml`, `NOTICE`, and `docs/validators.md`.
 

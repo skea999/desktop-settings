@@ -1,3 +1,10 @@
+## 2027-01-01 — v0.78.0 — log-notify integration
+
+- Added userspace-only log-notify configuration editing with GUI/CLI/man
+  parity, copy-system-config workflow, and upstream `log-notify --validate`
+  (v0.3.0) plus lossless model validation synced to the current schema.
+- Full container gate green.
+
 ## 2026-12-31 — v0.77.1 — KDE RGB triplet color schemes
 
 - KDE `.colors` values switched to decimal `r,g,b` triplets (KConfig/QColor

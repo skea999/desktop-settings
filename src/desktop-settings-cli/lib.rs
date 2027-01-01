@@ -28,6 +28,7 @@ use desktop_settings_core::wallpaper;
 use desktop_settings_i18n::{Locale, Translator};
 use desktop_settings_model::ashell::{self, AshellConfig, AshellValues};
 use desktop_settings_model::greetd::{self, GreetdConfig, GreetdValues};
+use desktop_settings_model::log_notify::{self, LogNotifyConfig, LogNotifyValues};
 use desktop_settings_model::mimeapps::{self, MimeappsConfig, MimeappsValues, ROLES};
 use desktop_settings_model::niri::{self, NiriConfig, NiriValues};
 use desktop_settings_model::raffi::{self, RaffiConfig, RaffiValues};
@@ -248,6 +249,16 @@ pub enum Command {
         #[arg(long)]
         overwrite: bool,
     },
+    /// Copy the system config into the user config (log-notify only).
+    CopySystemConfig {
+        component: ComponentArg,
+        /// Override the system config source path.
+        #[arg(long, value_name = "PATH")]
+        system_config: Option<PathBuf>,
+        /// Replace an existing user config.
+        #[arg(long)]
+        overwrite: bool,
+    },
     /// Read or write the stored interface language.
     Preferences {
         /// Set the language, for example `en-US` or `it-IT`.
@@ -268,6 +279,7 @@ pub enum ComponentArg {
     Veila,
     Stasis,
     Raffi,
+    LogNotify,
 }
 
 /// Feature configuration subcommands.
@@ -364,6 +376,7 @@ pub enum ItemKind {
     AcActionBlocks,
     BatteryActionBlocks,
     Profiles,
+    Sources,
 }
 
 /// Applications subcommands.
@@ -499,6 +512,7 @@ impl ComponentArg {
             Self::Veila => "veila",
             Self::Stasis => "stasis",
             Self::Raffi => "raffi",
+            Self::LogNotify => "log-notify",
         }
     }
 }
@@ -513,6 +527,7 @@ impl From<ComponentArg> for Component {
             ComponentArg::Veila => Self::Veila,
             ComponentArg::Stasis => Self::Stasis,
             ComponentArg::Raffi => Self::Raffi,
+            ComponentArg::LogNotify => Self::LogNotify,
         }
     }
 }
@@ -648,6 +663,16 @@ fn execute(cli: Cli) -> Result<ExitCode, CliError> {
             config,
             overwrite,
         } => reset_component(component, config.as_deref(), overwrite, &settings_path),
+        Command::CopySystemConfig {
+            component,
+            system_config,
+            overwrite,
+        } => copy_system_config(
+            component,
+            system_config.as_deref(),
+            overwrite,
+            &settings_path,
+        ),
         Command::Awww {
             image,
             remove,
@@ -764,6 +789,14 @@ fn print_detection(detection: &Detection, translator: &Translator) {
         path_or_missing(detection.raffi_validate.as_deref())
     );
     println!("raffi available: {}", availability(Component::Raffi));
+    println!(
+        "log-notify: {}",
+        path_or_missing(detection.log_notify.as_deref())
+    );
+    println!(
+        "log-notify available: {}",
+        availability(Component::LogNotify)
+    );
     println!("awww: {}", path_or_missing(detection.awww.as_deref()));
     println!("awww available: {}", availability(Component::Awww));
     println!(
@@ -820,6 +853,7 @@ fn require_component_available(
         Component::Stasis => "stasis-validate not found on PATH".to_owned(),
         Component::Raffi if detection.raffi.is_none() => "raffi not found on PATH".to_owned(),
         Component::Raffi => "raffi-validate not found on PATH".to_owned(),
+        Component::LogNotify => "log-notify not found on PATH".to_owned(),
         other => format!("{} not found on PATH", other.binary()),
     };
     Err(failure(message))
@@ -908,6 +942,25 @@ fn print_values(
                 }
             }
         }
+        ComponentArg::LogNotify => {
+            let validator = detection
+                .log_notify
+                .as_deref()
+                .ok_or_else(|| failure("log-notify not found on PATH"))?;
+            let report = validate::validate_log_notify_file(validator, &path)
+                .map_err(|error| failure(error.to_string()))?;
+            match validation_outcome(&report) {
+                ValidationOutcome::Valid => {}
+                ValidationOutcome::Rejected => {
+                    print_report(&report);
+                    return Ok(ExitCode::from(1));
+                }
+                ValidationOutcome::Runtime => {
+                    print_report(&report);
+                    return Err(validator_runtime_error(&report));
+                }
+            }
+        }
         _ => {}
     }
     match component {
@@ -961,6 +1014,16 @@ fn print_values(
         }
         ComponentArg::Greetd => {
             let config = GreetdConfig::parse(source).map_err(invalid)?;
+            if json {
+                let rendered = serde_json::to_string_pretty(config.values()).map_err(invalid)?;
+                println!("{rendered}");
+            } else {
+                let rendered = toml::to_string_pretty(config.values()).map_err(invalid)?;
+                print!("{rendered}");
+            }
+        }
+        ComponentArg::LogNotify => {
+            let config = LogNotifyConfig::parse(source).map_err(invalid)?;
             if json {
                 let rendered = serde_json::to_string_pretty(config.values()).map_err(invalid)?;
                 println!("{rendered}");
@@ -1294,7 +1357,10 @@ fn set_component(
     print_app_theming_notice(component);
     let (config_path, original, source) = load_source(component, config)?;
     let proposed = match component {
-        ComponentArg::Ashell | ComponentArg::Greetd | ComponentArg::Regreet => {
+        ComponentArg::Ashell
+        | ComponentArg::Greetd
+        | ComponentArg::Regreet
+        | ComponentArg::LogNotify => {
             let mut document = source
                 .parse::<DocumentMut>()
                 .map_err(|error| failure(format!("cannot parse {config_path:?}: {error}")))?;
@@ -1319,6 +1385,12 @@ fn set_component(
                 )?,
                 ComponentArg::Regreet => reject_new_unknown_toml_paths::<RegreetValues>(
                     &source, &rendered, "ReGreet", path,
+                )?,
+                ComponentArg::LogNotify => reject_new_unknown_toml_paths::<LogNotifyValues>(
+                    &source,
+                    &rendered,
+                    "log-notify",
+                    path,
                 )?,
                 _ => {}
             }
@@ -2762,6 +2834,11 @@ fn item_command(
             serde_json::to_value(baseline.values())
                 .map_err(|error| failure(format!("cannot serialize Raffi values: {error}")))?
         }
+        ComponentArg::LogNotify => {
+            let baseline = LogNotifyConfig::parse(source.clone()).map_err(failure)?;
+            serde_json::to_value(baseline.values())
+                .map_err(|error| failure(format!("cannot serialize log-notify values: {error}")))?
+        }
     };
     if matches!(kind, ItemKind::WindowExcludes | ItemKind::LayerExcludes) {
         mutate_rule_excludes(
@@ -2825,6 +2902,13 @@ fn item_command(
             let values: RaffiValues = deserialize_strict(root, "Raffi item")?;
             let baseline = parse_raffi_baseline(source)?;
             raffi::apply::apply(&baseline, &values)
+                .map_err(failure)?
+                .into_bytes()
+        }
+        ComponentArg::LogNotify => {
+            let values: LogNotifyValues = deserialize_strict(root, "log-notify item")?;
+            let baseline = LogNotifyConfig::parse(source).map_err(failure)?;
+            log_notify::apply::apply(&baseline, &values)
                 .map_err(failure)?
                 .into_bytes()
         }
@@ -3588,6 +3672,7 @@ fn item_key(kind: ItemKind, item: &serde_json::Value) -> Option<String> {
         | ItemKind::AcActionBlocks
         | ItemKind::BatteryActionBlocks => "name",
         ItemKind::Profiles => return None,
+        ItemKind::Sources => "path",
         ItemKind::WindowRules => unreachable!("handled above"),
     };
     item.get(field)?.as_str().map(str::to_owned)
@@ -3844,6 +3929,16 @@ fn parse_appearance_color_item(data: Option<&str>) -> Result<serde_json::Value, 
 }
 
 fn validate_list_item(kind: ItemKind, item: &serde_json::Value) -> Result<(), CliError> {
+    if kind == ItemKind::Sources {
+        let path = item
+            .get("path")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| failure("source item needs a string path"))?;
+        if path.trim().is_empty() {
+            return Err(failure("source item path must not be empty"));
+        }
+        return Ok(());
+    }
     if kind.is_string_list() {
         let text = item
             .as_str()
@@ -4065,6 +4160,7 @@ fn item_key_field(kind: ItemKind) -> Option<&'static str> {
         | ItemKind::ActionBlocks
         | ItemKind::AcActionBlocks
         | ItemKind::BatteryActionBlocks => Some("name"),
+        ItemKind::Sources => Some("path"),
         _ => None,
     }
 }
@@ -4148,6 +4244,7 @@ impl ItemKind {
             Self::AcActionBlocks => "AC action blocks",
             Self::BatteryActionBlocks => "battery action blocks",
             Self::Profiles => "profiles",
+            Self::Sources => "sources",
         }
     }
 
@@ -4212,6 +4309,7 @@ impl ItemKind {
             | Self::AcActionBlocks
             | Self::BatteryActionBlocks
             | Self::Profiles => matches!(component, ComponentArg::Stasis),
+            Self::Sources => matches!(component, ComponentArg::LogNotify),
         }
     }
 
@@ -4272,6 +4370,7 @@ impl ItemKind {
             Self::AcActionBlocks => &["default", "ac"],
             Self::BatteryActionBlocks => &["default", "battery"],
             Self::Profiles => &["profiles"],
+            Self::Sources => &["source"],
         }
     }
 
@@ -4575,6 +4674,14 @@ fn apply_values(
                 .map_err(failure)?
                 .into_bytes()
         }
+        ComponentArg::LogNotify => {
+            let baseline = LogNotifyConfig::parse(text).map_err(failure)?;
+            let values: LogNotifyValues =
+                merge_values(baseline.values(), data, "log-notify", component)?;
+            log_notify::apply::apply(&baseline, &values)
+                .map_err(failure)?
+                .into_bytes()
+        }
     };
     apply_proposed(
         component,
@@ -4608,6 +4715,49 @@ fn reset_component(
         overwrite,
         &detection,
     )
+}
+
+fn copy_system_config(
+    component: ComponentArg,
+    system_config: Option<&Path>,
+    overwrite: bool,
+    settings_path: &Path,
+) -> Result<ExitCode, CliError> {
+    if component != ComponentArg::LogNotify {
+        return Err(failure(
+            "copy-system-config is only available for log-notify",
+        ));
+    }
+    let detection = Detection::detect_with_settings(settings_path);
+    require_component_available(component, &detection)?;
+    let system_path = system_config
+        .unwrap_or_else(|| Path::new(desktop_settings_core::paths::LOG_NOTIFY_SYSTEM_CONFIG));
+    let Some(bytes) = guard::read_optional(system_path).map_err(failure)? else {
+        return Err(failure(format!(
+            "system log-notify config not found: {}",
+            system_path.display()
+        )));
+    };
+    let report =
+        validate_bytes(component, &bytes, Some(system_path), &detection).map_err(failure)?;
+    match validation_outcome(&report) {
+        ValidationOutcome::Valid => {}
+        ValidationOutcome::Rejected => {
+            print_report(&report);
+            return Ok(ExitCode::from(1));
+        }
+        ValidationOutcome::Runtime => return Err(validator_runtime_error(&report)),
+    }
+    let path = config_path(component, None)?;
+    let existing = guard::read_optional(&path).map_err(failure)?;
+    if existing.is_some() && !overwrite {
+        return Err(failure(format!(
+            "user log-notify config already exists: {}; use --overwrite",
+            path.display()
+        )));
+    }
+    let original = existing.unwrap_or_default();
+    apply_proposed(component, &path, &original, &bytes, overwrite, &detection)
 }
 
 fn load_source(
@@ -4797,6 +4947,26 @@ fn validate_bytes(
             if validation_outcome(&report) == ValidationOutcome::Valid
                 && let Ok(text) = std::str::from_utf8(content)
                 && let Err(error) = GreetdConfig::parse(text)
+            {
+                return Ok(ValidationReport {
+                    exit_code: Some(1),
+                    stdout: String::new(),
+                    stderr: error.to_string(),
+                    truncated: false,
+                });
+            }
+            Ok(report)
+        }
+        ComponentArg::LogNotify => {
+            let validator = detection
+                .log_notify
+                .as_deref()
+                .ok_or_else(|| "log-notify not found on PATH".to_owned())?;
+            let report = validate::validate_log_notify(validator, content)
+                .map_err(|error| error.to_string())?;
+            if validation_outcome(&report) == ValidationOutcome::Valid
+                && let Ok(text) = std::str::from_utf8(content)
+                && let Err(error) = LogNotifyConfig::parse(text)
             {
                 return Ok(ValidationReport {
                     exit_code: Some(1),
@@ -5241,6 +5411,7 @@ fn config_path(component: ComponentArg, config: Option<&Path>) -> Result<PathBuf
         ComponentArg::Veila => paths.veila,
         ComponentArg::Stasis => paths.stasis,
         ComponentArg::Raffi => paths.raffi,
+        ComponentArg::LogNotify => paths.log_notify,
     })
 }
 

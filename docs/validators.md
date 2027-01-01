@@ -16,6 +16,7 @@ validation unless an upstream validator is provided.
 | Stasis | `src/config/mod.rs` and `src/core/config.rs`, FeralOS pin `1.6.3` (`v1.6.3`, `aa1dde4d`), plus `1.7.0` (`859cad74`) lid/game keys | GPL-3.0-only (validator crate and binary) | `libc`, `regex`, `serde`, `serde_json` | Complete | Extracted as `stasis-validate`; strict RUNE subset, nesting/variable depth limits, bounded non-blocking opens; no `rune-cfg` dependency |
 | Raffi | `examples/raffi-schema.json`, tag `v0.27.0` (`4664c521`) | Apache-2.0 schema; GPL-3.0-or-later validator crate | `libc`, `regex`, `serde`, `serde_json`, `yaml-rust2` | Complete | Extracted as `raffi-validate`; embedded upstream JSON schema, local schema interpreter, v0 flat migration in memory, unknown keys as warnings, clipboard regex/timeout checks; no `jsonschema` crate dependency |
 | Niri | `niri-config/src`, target `25.11-r2` | GPL-3.0-or-later | Upstream `niri` binary | Complete | External `niri validate -c`; avoids smithay/libinput/udev and `niri-config` drift |
+| log-notify | owner project `log-notify`, tag `v0.3.0` | ISC | Upstream `log-notify` binary | Complete | Added upstream `--validate`; desktop-settings invokes `log-notify --config PATH --validate` plus model checks |
 
 ### Version pins and compatibility notes
 

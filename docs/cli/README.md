@@ -1,7 +1,7 @@
 # dsctl CLI reference
 
 Complete reference for `dsctl`, the headless command-line interface of
-`desktop-settings` v0.68.0. `dsctl` exposes every GUI capability for safe,
+`desktop-settings` v0.78.0. `dsctl` exposes every GUI capability for safe,
 lossless configuration editing and validation.
 
 ## Development rule: GUI, CLI, man page, and docs move together
@@ -36,7 +36,7 @@ man page, and documentation all agree. See [ADR 0007](../adr/0007-gui-cli-man-pa
   `share/man/man1/dsctl.1`.
 - Release binaries are static-pie musl executables.
 - Built-in help: `dsctl --help` and `dsctl <command> --help`.
-- Version: `dsctl --version` prints `dsctl 0.68.0`.
+- Version: `dsctl --version` prints `dsctl 0.78.0`.
 
 ## Quick start
 
@@ -265,6 +265,7 @@ default mimeapps path resolution for `apps show/set/reset`.
 | `veila` | Veila schema `0.6.0` TOML | `veila-validate` subprocess | `veila`, `veila-validate` | [veila.md](../coverage/veila.md) |
 | `stasis` | FeralOS Stasis `1.6.3` RUNE | `stasis-validate` subprocess | `stasis`, `stasis-validate` | [stasis.md](../coverage/stasis.md) |
 | `raffi` | Raffi YAML named subset | `raffi-validate` subprocess | `raffi`, `raffi-validate` | [raffi.md](../coverage/raffi.md) |
+| `log-notify` | log-notify `0.3.0` TOML (userspace config only) | `log-notify --config PATH --validate` + local model | `log-notify` | [log-notify.md](../coverage/log-notify.md) |
 
 Standalone validator CLIs (`ashell-validate`, `greetd-validate`,
 `veila-validate`, `stasis-validate`, `raffi-validate`) accept `<path>` and

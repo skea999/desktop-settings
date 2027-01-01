@@ -10924,12 +10924,13 @@ fn settings_show_and_set_preserve_unknown_content_and_create_0644() {
     let value: serde_json::Value = serde_json::from_slice(&show.stdout).expect("settings JSON");
     assert_eq!(value["path"], missing.display().to_string());
     let features = value["features"].as_object().expect("features object");
-    assert_eq!(features.len(), 11);
+    assert_eq!(features.len(), 12);
     assert_eq!(features["ashell"], true);
     assert_eq!(features["awww_session"], true);
     assert_eq!(features["legacy_awww"], false);
     assert_eq!(features["theming"], true);
     assert_eq!(features["applications"], true);
+    assert_eq!(features["log_notify"], true);
 
     let created = run_settings(&missing, &["settings", "set", "legacy_awww", "true"]);
     assert!(created.status.success(), "{}", stderr(&created));
@@ -12402,5 +12403,207 @@ fn documented_item_examples_execute_on_fixtures() {
     assert!(
         executed >= 25,
         "expected documented item examples, ran {executed}"
+    );
+}
+
+#[test]
+fn log_notify_cli_copy_validate_set_item_and_apply() {
+    let home = prefs_home("log-notify-cli");
+    let system = home.join("system-log-notify.toml");
+    let system_text = r#"
+[general]
+line_cap_bytes = 4096
+dropped_log = "/var/log/log-notify-dropped.log"
+
+[[source]]
+path = "/var/log/app.log"
+pattern = "ERROR"
+summary = "error"
+body = "{line}"
+urgency = "normal"
+cooldown_secs = 0
+queue_capacity = 10
+enabled = true
+"#;
+    fs::write(&system, system_text).expect("write system config");
+    let user = home.join("log-notify/log-notify.toml");
+    let run_home = |args: &[&str]| -> Output {
+        dsctl_command()
+            .args(args)
+            .env("PATH", fake_bin())
+            .env("HOME", &home)
+            .env("XDG_CONFIG_HOME", &home)
+            .env_remove("LC_ALL")
+            .env("LC_MESSAGES", "en-US")
+            .env("LANG", "en-US")
+            .output()
+            .expect("run dsctl")
+    };
+
+    let copy = run_home(&[
+        "copy-system-config",
+        "log-notify",
+        "--system-config",
+        system.to_str().expect("system path"),
+    ]);
+    assert!(copy.status.success(), "{}", stderr(&copy));
+    assert_eq!(
+        fs::read_to_string(&user).expect("read copied config"),
+        system_text
+    );
+    let copy_again = run_home(&[
+        "copy-system-config",
+        "log-notify",
+        "--system-config",
+        system.to_str().expect("system path"),
+    ]);
+    assert!(!copy_again.status.success());
+    assert!(stderr(&copy_again).contains("already exists"));
+
+    let show = run_home(&[
+        "show",
+        "log-notify",
+        "--config",
+        user.to_str().expect("user path"),
+        "--json",
+    ]);
+    assert!(show.status.success(), "{}", stderr(&show));
+    assert!(stdout(&show).contains("\"line_cap_bytes\": 4096"));
+    assert!(stdout(&show).contains("\"/var/log/app.log\""));
+
+    let set = run_home(&[
+        "set",
+        "log-notify",
+        "--path",
+        "general.line_cap_bytes",
+        "--value",
+        "2048",
+        "--config",
+        user.to_str().expect("user path"),
+    ]);
+    assert!(set.status.success(), "{}", stderr(&set));
+    assert!(
+        fs::read_to_string(&user)
+            .unwrap()
+            .contains("line_cap_bytes = 2048")
+    );
+
+    let set_rotation = run_home(&[
+        "set",
+        "log-notify",
+        "--path",
+        "general.dropped_log_max_bytes",
+        "--value",
+        "0",
+        "--config",
+        user.to_str().expect("user path"),
+    ]);
+    assert!(set_rotation.status.success(), "{}", stderr(&set_rotation));
+    let set_backups = run_home(&[
+        "set",
+        "log-notify",
+        "--path",
+        "general.dropped_log_backups",
+        "--value",
+        "5",
+        "--config",
+        user.to_str().expect("user path"),
+    ]);
+    assert!(set_backups.status.success(), "{}", stderr(&set_backups));
+    let after_rotation = fs::read_to_string(&user).expect("read rotation keys");
+    assert!(after_rotation.contains("dropped_log_max_bytes = 0"));
+    assert!(after_rotation.contains("dropped_log_backups = 5"));
+
+    let add = run_home(&[
+        "item",
+        "log-notify",
+        "sources",
+        "add",
+        "--data",
+        r#"{"path":"/var/log/second.log","pattern":"WARN","summary":"warn"}"#,
+        "--config",
+        user.to_str().expect("user path"),
+    ]);
+    assert!(add.status.success(), "{}", stderr(&add));
+    let after_add = fs::read_to_string(&user).expect("read after item add");
+    assert!(after_add.contains("/var/log/second.log"));
+
+    let update = run_home(&[
+        "item",
+        "log-notify",
+        "sources",
+        "update",
+        "--key",
+        "/var/log/second.log",
+        "--data",
+        r#"{"pattern":"WARN+","summary":"warn updated"}"#,
+        "--config",
+        user.to_str().expect("user path"),
+    ]);
+    assert!(update.status.success(), "{}", stderr(&update));
+    let after_update = fs::read_to_string(&user).expect("read after item update");
+    assert!(after_update.contains("WARN+"));
+    assert!(after_update.contains("warn updated"));
+
+    let move_item = run_home(&[
+        "item",
+        "log-notify",
+        "sources",
+        "move",
+        "--index",
+        "1",
+        "--to",
+        "0",
+        "--config",
+        user.to_str().expect("user path"),
+    ]);
+    assert!(move_item.status.success(), "{}", stderr(&move_item));
+    let after_move = fs::read_to_string(&user).expect("read after item move");
+    let first = after_move
+        .find("/var/log/second.log")
+        .expect("second source moved first");
+    let second = after_move
+        .find("/var/log/app.log")
+        .expect("original source moved second");
+    assert!(first < second, "move must reorder the source list");
+
+    let delete = run_home(&[
+        "item",
+        "log-notify",
+        "sources",
+        "delete",
+        "--key",
+        "/var/log/second.log",
+        "--config",
+        user.to_str().expect("user path"),
+    ]);
+    assert!(delete.status.success(), "{}", stderr(&delete));
+    assert!(
+        !fs::read_to_string(&user)
+            .unwrap()
+            .contains("/var/log/second.log")
+    );
+
+    let invalid = run_home(&[
+        "validate",
+        "log-notify",
+        "--data",
+        "[[source]]\npath = \"rel.log\"\npattern = \"INVALID\"\nsummary = \"bad\"\n",
+    ]);
+    assert_eq!(invalid.status.code(), Some(1), "{}", stderr(&invalid));
+
+    let apply = run_home(&[
+        "apply",
+        "log-notify",
+        "--data",
+        r#"{"general":{"line_cap_bytes":1024}}"#,
+        "--config",
+        user.to_str().expect("user path"),
+    ]);
+    assert!(apply.status.success(), "{}", stderr(&apply));
+    assert!(
+        fs::read_to_string(&user)
+            .unwrap()
+            .contains("line_cap_bytes = 1024")
     );
 }

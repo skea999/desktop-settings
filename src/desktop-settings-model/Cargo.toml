@@ -26,6 +26,10 @@ name = "greetd"
 path = "../../tests/desktop-settings-model/greetd.rs"
 
 [[test]]
+name = "log_notify"
+path = "../../tests/desktop-settings-model/log_notify.rs"
+
+[[test]]
 name = "regreet"
 path = "../../tests/desktop-settings-model/regreet.rs"
 

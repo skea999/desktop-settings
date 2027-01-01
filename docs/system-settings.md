@@ -22,6 +22,7 @@ features:
   veila: true
   stasis: true
   raffi: true
+  log_notify: true
   awww_session: true
   legacy_awww: false
   theming: true

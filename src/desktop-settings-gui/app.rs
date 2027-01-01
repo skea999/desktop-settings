@@ -32,6 +32,9 @@ use desktop_settings_model::ashell::{
     self, AshellConfig, AshellValues, CustomButton, CustomModule,
 };
 use desktop_settings_model::greetd::{self, GreetdConfig, GreetdValues};
+use desktop_settings_model::log_notify::{
+    self, LogNotifyConfig, LogNotifyValues, Source as LogNotifySource, Urgency as LogNotifyUrgency,
+};
 use desktop_settings_model::mimeapps::{self, MimeappsConfig, MimeappsValues, ROLES};
 use desktop_settings_model::niri::{
     self, NiriAnimation, NiriBindAction, NiriBindArg, NiriConfig, NiriEnvVar, NiriHotCorners,
@@ -87,6 +90,7 @@ const ICON_REGREET: &[u8] = include_bytes!("../../assets/icons/nav/regreet.svg")
 const ICON_VEILA: &[u8] = include_bytes!("../../assets/icons/nav/veila.svg");
 const ICON_STASIS: &[u8] = include_bytes!("../../assets/icons/nav/stasis.svg");
 const ICON_RAFFI: &[u8] = include_bytes!("../../assets/icons/nav/raffi.svg");
+const ICON_LOG_NOTIFY: &[u8] = include_bytes!("../../assets/icons/nav/log_notify.svg");
 const ICON_AWWW: &[u8] = include_bytes!("../../assets/icons/nav/awww.svg");
 const ICON_AWWW_SESSION: &[u8] = include_bytes!("../../assets/icons/nav/awww_session.svg");
 const ICON_THEMING: &[u8] = include_bytes!("../../assets/icons/nav/theming.svg");
@@ -388,6 +392,7 @@ pub struct App {
     ashell_form: Option<AshellForm>,
     niri_form: Option<NiriForm>,
     greetd_form: Option<GreetdForm>,
+    log_notify_form: Option<LogNotifyForm>,
     regreet_form: Option<RegreetForm>,
     veila_form: Option<VeilaForm>,
     stasis_form: Option<StasisForm>,
@@ -949,6 +954,14 @@ struct GreetdForm {
 }
 
 #[derive(Debug, Clone)]
+struct LogNotifyForm {
+    baseline: LogNotifyConfig,
+    values: LogNotifyValues,
+    render_cache: TomlRenderCache,
+    error: Option<String>,
+}
+
+#[derive(Debug, Clone)]
 struct RegreetForm {
     baseline: RegreetConfig,
     values: RegreetValues,
@@ -1492,6 +1505,22 @@ pub enum GreetdField {
     InitialCommand,
     InitialUser,
     InitialService,
+}
+
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LogNotifyField {
+    GeneralLineCap,
+    GeneralDroppedLog,
+    GeneralDroppedLogMaxBytes,
+    GeneralDroppedLogBackups,
+    SourcePath(usize),
+    SourcePattern(usize),
+    SourceSummary(usize),
+    SourceBody(usize),
+    SourceCooldown(usize),
+    SourceQueueCapacity(usize),
+    SourceUrgency(usize),
 }
 
 #[doc(hidden)]
@@ -2906,6 +2935,7 @@ pub enum Section {
     Veila,
     Stasis,
     Raffi,
+    LogNotify,
     Awww,
     AwwwSession,
     Apps,
@@ -2993,6 +3023,13 @@ pub enum Message {
     NiriClearSpring(NiriAnimationKind),
     GreetdText(GreetdField, String),
     GreetdBool(GreetdField, bool),
+    LogNotifyText(LogNotifyField, String),
+    LogNotifyEnabled(usize, bool),
+    LogNotifyUrgency(usize, String),
+    LogNotifySourceAdd,
+    LogNotifySourceDelete(usize),
+    LogNotifySourceMove(usize, i32),
+    LogNotifyCopySystem,
     RegreetText(RegreetField, String),
     RegreetBool(RegreetField, bool),
     RegreetChoice(RegreetField, String),
@@ -3493,6 +3530,7 @@ impl App {
             ashell_form: None,
             niri_form: None,
             greetd_form: None,
+            log_notify_form: None,
             regreet_form: None,
             veila_form: None,
             stasis_form: None,
@@ -3647,6 +3685,7 @@ impl App {
             ashell_form: None,
             niri_form: None,
             greetd_form: None,
+            log_notify_form: None,
             regreet_form: None,
             veila_form: None,
             stasis_form: None,
@@ -3820,6 +3859,7 @@ impl App {
                         Component::Veila => Section::Veila,
                         Component::Stasis => Section::Stasis,
                         Component::Raffi => Section::Raffi,
+                        Component::LogNotify => Section::LogNotify,
                         Component::Awww => Section::Awww,
                         Component::AwwwSession => Section::AwwwSession,
                     };
@@ -3990,6 +4030,31 @@ impl App {
                 self.update_greetd_bool(field, value);
                 Task::none()
             }
+            Message::LogNotifyText(field, value) => {
+                self.update_log_notify_text(field, &value);
+                Task::none()
+            }
+            Message::LogNotifyEnabled(index, value) => {
+                self.update_log_notify_enabled(index, value);
+                Task::none()
+            }
+            Message::LogNotifyUrgency(index, value) => {
+                self.update_log_notify_urgency(index, &value);
+                Task::none()
+            }
+            Message::LogNotifySourceAdd => {
+                self.add_log_notify_source();
+                Task::none()
+            }
+            Message::LogNotifySourceDelete(index) => {
+                self.delete_log_notify_source(index);
+                Task::none()
+            }
+            Message::LogNotifySourceMove(index, delta) => {
+                self.move_log_notify_source(index, delta);
+                Task::none()
+            }
+            Message::LogNotifyCopySystem => self.copy_log_notify_system_config(),
             Message::RegreetText(field, value) => {
                 self.update_regreet_text(field, &value);
                 Task::none()
@@ -5333,6 +5398,10 @@ impl App {
                 .raffi_form
                 .as_ref()
                 .and_then(|form| form.error.as_deref()),
+            Component::LogNotify => self
+                .log_notify_form
+                .as_ref()
+                .and_then(|form| form.error.as_deref()),
             Component::Awww | Component::AwwwSession => None,
         }
     }
@@ -5369,6 +5438,9 @@ impl App {
         }
         if component == Component::Raffi {
             self.rebuild_raffi_form();
+        }
+        if component == Component::LogNotify {
+            self.rebuild_log_notify_form();
         }
     }
 
@@ -5555,6 +5627,9 @@ impl App {
         if component == Component::Raffi {
             self.rebuild_raffi_form();
         }
+        if component == Component::LogNotify {
+            self.rebuild_log_notify_form();
+        }
     }
 
     fn reload_component(&mut self, component: Component) -> Task<Message> {
@@ -5584,6 +5659,9 @@ impl App {
         }
         if component == Component::Raffi {
             self.rebuild_raffi_form();
+        }
+        if component == Component::LogNotify {
+            self.rebuild_log_notify_form();
         }
         Task::none()
     }
@@ -6111,6 +6189,7 @@ impl App {
             Component::Veila => paths.veila.clone(),
             Component::Stasis => paths.stasis.clone(),
             Component::Raffi => paths.raffi.clone(),
+            Component::LogNotify => paths.log_notify.clone(),
             Component::Awww | Component::AwwwSession => {
                 return Err(self.tr("awww-no-config", &[]));
             }
@@ -6129,6 +6208,7 @@ impl App {
             Component::Veila => self.flush_veila_draft(false),
             Component::Stasis => self.flush_stasis_draft(false),
             Component::Raffi => self.flush_raffi_draft(false),
+            Component::LogNotify => self.flush_log_notify_draft(false),
             Component::Awww | Component::AwwwSession => {
                 self.draft_render_pending.remove(&component);
             }
@@ -7001,6 +7081,7 @@ impl App {
             Component::Veila => self.rebuild_veila_form(),
             Component::Stasis => self.rebuild_stasis_form(),
             Component::Raffi => self.rebuild_raffi_form(),
+            Component::LogNotify => self.rebuild_log_notify_form(),
             Component::Awww | Component::AwwwSession => {}
         }
     }
@@ -8508,6 +8589,337 @@ impl App {
                 }
             }
         }
+    }
+
+    fn rebuild_log_notify_form(&mut self) {
+        self.draft_render_pending.remove(&Component::LogNotify);
+        let Some(editor) = self.editors.get(&Component::LogNotify) else {
+            self.log_notify_form = None;
+            return;
+        };
+        let source = String::from_utf8(editor.draft.clone());
+        let form = match source {
+            Ok(source) => match LogNotifyConfig::parse(source) {
+                Ok(baseline) => {
+                    let values = baseline.values().clone();
+                    let render_cache = TomlRenderCache::from_values(&values).unwrap_or_default();
+                    LogNotifyForm {
+                        baseline,
+                        values,
+                        render_cache,
+                        error: None,
+                    }
+                }
+                Err(error) => {
+                    let baseline = LogNotifyConfig::parse_unvalidated("")
+                        .expect("empty log-notify baseline parses");
+                    let values = LogNotifyValues::default();
+                    let render_cache = TomlRenderCache::from_values(&values).unwrap_or_default();
+                    LogNotifyForm {
+                        baseline,
+                        values,
+                        render_cache,
+                        error: Some(error.to_string()),
+                    }
+                }
+            },
+            Err(error) => {
+                let baseline = LogNotifyConfig::parse_unvalidated("")
+                    .expect("empty log-notify baseline parses");
+                let values = LogNotifyValues::default();
+                let render_cache = TomlRenderCache::from_values(&values).unwrap_or_default();
+                LogNotifyForm {
+                    baseline,
+                    values,
+                    render_cache,
+                    error: Some(error.to_string()),
+                }
+            }
+        };
+        self.log_notify_form = Some(form);
+        *self
+            .form_cache_builds
+            .entry(Component::LogNotify)
+            .or_default() += 1;
+    }
+
+    fn update_log_notify_text(&mut self, field: LogNotifyField, value: &str) {
+        let Some(form) = &mut self.log_notify_form else {
+            return;
+        };
+        match field {
+            LogNotifyField::GeneralLineCap => {
+                if value.trim().is_empty() {
+                    form.values
+                        .general
+                        .get_or_insert_with(Default::default)
+                        .line_cap_bytes = None;
+                } else {
+                    let Ok(parsed) = value.trim().parse::<usize>() else {
+                        form.error = Some("line_cap_bytes must be a positive integer".to_owned());
+                        return;
+                    };
+                    form.values
+                        .general
+                        .get_or_insert_with(Default::default)
+                        .line_cap_bytes = Some(parsed);
+                }
+            }
+            LogNotifyField::GeneralDroppedLog => {
+                let general = form.values.general.get_or_insert_with(Default::default);
+                general.dropped_log = (!value.is_empty()).then(|| value.to_owned());
+            }
+            LogNotifyField::GeneralDroppedLogMaxBytes => {
+                if value.trim().is_empty() {
+                    form.values
+                        .general
+                        .get_or_insert_with(Default::default)
+                        .dropped_log_max_bytes = None;
+                } else {
+                    let Ok(parsed) = value.trim().parse::<usize>() else {
+                        form.error =
+                            Some("dropped_log_max_bytes must be a non-negative integer".to_owned());
+                        return;
+                    };
+                    form.values
+                        .general
+                        .get_or_insert_with(Default::default)
+                        .dropped_log_max_bytes = Some(parsed);
+                }
+            }
+            LogNotifyField::GeneralDroppedLogBackups => {
+                if value.trim().is_empty() {
+                    form.values
+                        .general
+                        .get_or_insert_with(Default::default)
+                        .dropped_log_backups = None;
+                } else {
+                    let Ok(parsed) = value.trim().parse::<usize>() else {
+                        form.error =
+                            Some("dropped_log_backups must be a non-negative integer".to_owned());
+                        return;
+                    };
+                    form.values
+                        .general
+                        .get_or_insert_with(Default::default)
+                        .dropped_log_backups = Some(parsed);
+                }
+            }
+            LogNotifyField::SourcePath(index) => {
+                if let Some(source) = form.values.sources.get_mut(index) {
+                    source.path = Some(value.to_owned());
+                }
+            }
+            LogNotifyField::SourcePattern(index) => {
+                if let Some(source) = form.values.sources.get_mut(index) {
+                    source.pattern = Some(value.to_owned());
+                }
+            }
+            LogNotifyField::SourceSummary(index) => {
+                if let Some(source) = form.values.sources.get_mut(index) {
+                    source.summary = Some(value.to_owned());
+                }
+            }
+            LogNotifyField::SourceBody(index) => {
+                if let Some(source) = form.values.sources.get_mut(index) {
+                    source.body = (!value.is_empty()).then(|| value.to_owned());
+                }
+            }
+            LogNotifyField::SourceCooldown(index) => {
+                let Some(source) = form.values.sources.get_mut(index) else {
+                    return;
+                };
+                if value.trim().is_empty() {
+                    source.cooldown_secs = None;
+                } else {
+                    let Ok(parsed) = value.trim().parse::<u64>() else {
+                        form.error =
+                            Some("cooldown_secs must be a non-negative integer".to_owned());
+                        return;
+                    };
+                    source.cooldown_secs = Some(parsed);
+                }
+            }
+            LogNotifyField::SourceQueueCapacity(index) => {
+                let Some(source) = form.values.sources.get_mut(index) else {
+                    return;
+                };
+                if value.trim().is_empty() {
+                    source.queue_capacity = None;
+                } else {
+                    let Ok(parsed) = value.trim().parse::<usize>() else {
+                        form.error = Some("queue_capacity must be a positive integer".to_owned());
+                        return;
+                    };
+                    source.queue_capacity = Some(parsed);
+                }
+            }
+            LogNotifyField::SourceUrgency(_) => {}
+        }
+        form.error = None;
+        self.render_log_notify_draft();
+    }
+
+    fn update_log_notify_enabled(&mut self, index: usize, value: bool) {
+        if let Some(form) = &mut self.log_notify_form
+            && let Some(source) = form.values.sources.get_mut(index)
+        {
+            source.enabled = Some(value);
+            form.error = None;
+            self.render_log_notify_draft();
+        }
+    }
+
+    fn update_log_notify_urgency(&mut self, index: usize, value: &str) {
+        if let Some(form) = &mut self.log_notify_form
+            && let Some(source) = form.values.sources.get_mut(index)
+        {
+            source.urgency = Some(match value {
+                "low" => LogNotifyUrgency::Low,
+                "critical" => LogNotifyUrgency::Critical,
+                _ => LogNotifyUrgency::Normal,
+            });
+            form.error = None;
+            self.render_log_notify_draft();
+        }
+    }
+
+    fn add_log_notify_source(&mut self) {
+        if let Some(form) = &mut self.log_notify_form {
+            form.values.sources.push(LogNotifySource {
+                path: Some("/var/log/app.log".to_owned()),
+                pattern: Some("ERROR".to_owned()),
+                summary: Some("error".to_owned()),
+                body: Some("{line}".to_owned()),
+                urgency: Some(LogNotifyUrgency::Normal),
+                cooldown_secs: None,
+                queue_capacity: None,
+                enabled: Some(true),
+            });
+            form.error = None;
+            self.render_log_notify_draft();
+        }
+    }
+
+    fn delete_log_notify_source(&mut self, index: usize) {
+        if let Some(form) = &mut self.log_notify_form
+            && index < form.values.sources.len()
+        {
+            form.values.sources.remove(index);
+            form.error = None;
+            self.render_log_notify_draft();
+        }
+    }
+
+    fn move_log_notify_source(&mut self, index: usize, delta: i32) {
+        let Some(form) = &mut self.log_notify_form else {
+            return;
+        };
+        let len = form.values.sources.len();
+        if len < 2 || index >= len {
+            return;
+        }
+        let target = if delta < 0 {
+            index.saturating_sub(1)
+        } else if index + 1 < len {
+            index + 1
+        } else {
+            index
+        };
+        if target != index {
+            form.values.sources.swap(index, target);
+            form.error = None;
+            self.render_log_notify_draft();
+        }
+    }
+
+    fn render_log_notify_draft(&mut self) {
+        if self.in_raw_commit {
+            return;
+        }
+        self.mark_draft_render_pending(Component::LogNotify);
+    }
+
+    fn flush_log_notify_draft(&mut self, clear_error: bool) {
+        self.draft_render_pending.remove(&Component::LogNotify);
+        self.validation_cache.remove(&Component::LogNotify);
+        *self
+            .draft_render_count
+            .entry(Component::LogNotify)
+            .or_default() += 1;
+        let result = {
+            let Some(form) = &mut self.log_notify_form else {
+                return;
+            };
+            let LogNotifyForm {
+                baseline,
+                values,
+                render_cache,
+                ..
+            } = form;
+            log_notify::apply::apply_cached(baseline, render_cache, values)
+        };
+        match result {
+            Ok(draft) => {
+                if let Some(form) = &mut self.log_notify_form
+                    && clear_error
+                {
+                    form.error = None;
+                }
+                if let Some(editor) = self.editors.get_mut(&Component::LogNotify) {
+                    editor.draft = draft.into_bytes();
+                    editor.dirty = editor.draft != editor.original;
+                    editor.notice = None;
+                }
+            }
+            Err(error) => {
+                if let Some(form) = &mut self.log_notify_form {
+                    form.error = Some(error.to_string());
+                }
+            }
+        }
+    }
+
+    fn copy_log_notify_system_config(&mut self) -> Task<Message> {
+        self.ensure_editor(Component::LogNotify);
+        let result: Result<(), String> = (|| {
+            let path = self.component_path(Component::LogNotify)?;
+            let system = self
+                .args
+                .log_notify_system_config
+                .as_deref()
+                .unwrap_or_else(|| {
+                    Path::new(desktop_settings_core::paths::LOG_NOTIFY_SYSTEM_CONFIG)
+                });
+            let bytes = guard::read_optional(system)
+                .map_err(|error| error.to_string())?
+                .ok_or_else(|| format!("system config not found: {}", system.display()))?;
+            let validator = self
+                .detection
+                .log_notify
+                .clone()
+                .ok_or_else(|| "log-notify not found on PATH".to_owned())?;
+            apply::apply(&path, &[], &bytes, false, |proposed| {
+                validate::validate_log_notify(&validator, proposed)
+            })
+            .map_err(|error| error.to_string())?;
+            Ok(())
+        })();
+        match result {
+            Ok(()) => {
+                let _ = self.reload_component(Component::LogNotify);
+                let notice = self.tr("log-notify-copied", &[]);
+                if let Some(editor) = self.editors.get_mut(&Component::LogNotify) {
+                    editor.notice = Some(notice);
+                }
+            }
+            Err(error) => {
+                if let Some(editor) = self.editors.get_mut(&Component::LogNotify) {
+                    editor.read_error = Some(error);
+                }
+            }
+        }
+        Task::none()
     }
 
     fn rebuild_regreet_form(&mut self) {
@@ -12366,6 +12778,7 @@ impl App {
                     Component::Veila => ICON_VEILA,
                     Component::Stasis => ICON_STASIS,
                     Component::Raffi => ICON_RAFFI,
+                    Component::LogNotify => ICON_LOG_NOTIFY,
                     Component::Awww => ICON_AWWW,
                     Component::AwwwSession => ICON_AWWW_SESSION,
                 };
@@ -12613,6 +13026,7 @@ impl App {
             Section::Veila => self.view_veila(),
             Section::Stasis => self.view_stasis(),
             Section::Raffi => self.view_raffi(),
+            Section::LogNotify => self.view_log_notify(),
             Section::Awww => self.view_awww(),
             Section::AwwwSession => self.view_awww_session(),
             Section::Apps => self.view_apps(),
@@ -18495,6 +18909,269 @@ impl App {
         }
     }
 
+    fn view_log_notify(&self) -> Element<'_, Message> {
+        let missing = self
+            .editors
+            .get(&Component::LogNotify)
+            .is_none_or(|editor| editor.original.is_empty() && editor.draft.is_empty());
+        if missing {
+            let mut items = column![
+                text(self.component_name(Component::LogNotify))
+                    .size(30)
+                    .font(theme::HEADING_FONT),
+                text(self.tr("section-log-notify-desc", &[]))
+                    .size(14)
+                    .style(theme::muted_text_style),
+                container(text(self.tr("log-notify-missing", &[])))
+                    .padding([8, 12])
+                    .width(Fill)
+                    .style(theme::notice_banner),
+            ]
+            .spacing(10);
+            if let Some(error) = self
+                .editors
+                .get(&Component::LogNotify)
+                .and_then(|editor| editor.read_error.as_deref())
+            {
+                items = items.push(
+                    container(text(self.tr("read-error", &[("error", error)])))
+                        .padding([8, 12])
+                        .width(Fill)
+                        .style(theme::error_banner),
+                );
+            }
+            items = items.push(
+                button(text(self.tr("log-notify-copy-system", &[])))
+                    .style(theme::primary_button)
+                    .on_press(Message::LogNotifyCopySystem),
+            );
+            return items.into();
+        }
+        let Some(form) = &self.log_notify_form else {
+            return self.view_placeholder(
+                Component::LogNotify,
+                self.tr("section-log-notify-desc", &[]).as_str(),
+                self.args.log_notify_config.as_deref(),
+            );
+        };
+        let values = &form.values;
+        let general = values.general.as_ref();
+        let dirty = self.is_dirty_for_view(Component::LogNotify);
+        let mut items = column![
+            text(self.component_name(Component::LogNotify))
+                .size(30)
+                .font(theme::HEADING_FONT),
+            text(self.tr("section-log-notify-desc", &[]))
+                .size(14)
+                .style(theme::muted_text_style),
+        ]
+        .spacing(10);
+        if let Some(error) = &form.error {
+            items = items.push(
+                container(text(self.tr("read-error", &[("error", error)])))
+                    .padding([8, 12])
+                    .width(Fill)
+                    .style(theme::error_banner),
+            );
+        }
+        if let Some(error) = self
+            .editors
+            .get(&Component::LogNotify)
+            .and_then(|editor| editor.read_error.as_deref())
+        {
+            items = items.push(
+                container(text(self.tr("read-error", &[("error", error)])))
+                    .padding([8, 12])
+                    .width(Fill)
+                    .style(theme::error_banner),
+            );
+        }
+        if let Some(notice) = self
+            .editors
+            .get(&Component::LogNotify)
+            .and_then(|editor| editor.notice.as_deref())
+        {
+            items = items.push(
+                container(text(notice.to_owned()))
+                    .padding([8, 12])
+                    .width(Fill)
+                    .style(theme::notice_banner),
+            );
+        }
+        items = items.push(
+            text(self.tr("log-notify-general", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+        );
+        items = items.push(
+            self.log_notify_text_field(
+                "log-notify-line-cap",
+                general
+                    .and_then(|general| general.line_cap_bytes)
+                    .map(|value| value.to_string())
+                    .unwrap_or_default(),
+                "8192",
+                LogNotifyField::GeneralLineCap,
+            ),
+        );
+        items = items.push(
+            self.log_notify_text_field(
+                "log-notify-dropped-log",
+                general
+                    .and_then(|general| general.dropped_log.as_deref())
+                    .unwrap_or_default(),
+                "$XDG_STATE_HOME/log-notify/dropped.log",
+                LogNotifyField::GeneralDroppedLog,
+            ),
+        );
+        items = items.push(
+            self.log_notify_text_field(
+                "log-notify-dropped-log-max-bytes",
+                general
+                    .and_then(|general| general.dropped_log_max_bytes)
+                    .map(|value| value.to_string())
+                    .unwrap_or_default(),
+                "1048576",
+                LogNotifyField::GeneralDroppedLogMaxBytes,
+            ),
+        );
+        items = items.push(
+            self.log_notify_text_field(
+                "log-notify-dropped-log-backups",
+                general
+                    .and_then(|general| general.dropped_log_backups)
+                    .map(|value| value.to_string())
+                    .unwrap_or_default(),
+                "3",
+                LogNotifyField::GeneralDroppedLogBackups,
+            ),
+        );
+        items = items.push(
+            text(self.tr("log-notify-sources", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+        );
+        for (index, source) in values.sources.iter().enumerate() {
+            let urgency = match source.urgency.unwrap_or(LogNotifyUrgency::Normal) {
+                LogNotifyUrgency::Low => "low",
+                LogNotifyUrgency::Normal => "normal",
+                LogNotifyUrgency::Critical => "critical",
+            };
+            let card = column![
+                row![
+                    text(self.tr(
+                        "log-notify-source-number",
+                        &[("number", &(index + 1).to_string())]
+                    ))
+                    .size(16)
+                    .font(theme::HEADING_FONT),
+                    button(text("↑"))
+                        .style(theme::sidebar_button)
+                        .on_press(Message::LogNotifySourceMove(index, -1)),
+                    button(text("↓"))
+                        .style(theme::sidebar_button)
+                        .on_press(Message::LogNotifySourceMove(index, 1)),
+                    button(text(self.tr("delete", &[])))
+                        .style(theme::danger_button)
+                        .on_press(Message::LogNotifySourceDelete(index)),
+                ]
+                .spacing(8),
+                self.log_notify_text_field(
+                    "log-notify-source-path",
+                    source.path.as_deref().unwrap_or_default(),
+                    "/var/log/app.log",
+                    LogNotifyField::SourcePath(index),
+                ),
+                self.log_notify_text_field(
+                    "log-notify-source-pattern",
+                    source.pattern.as_deref().unwrap_or_default(),
+                    "ERROR",
+                    LogNotifyField::SourcePattern(index),
+                ),
+                self.log_notify_text_field(
+                    "log-notify-source-summary",
+                    source.summary.as_deref().unwrap_or_default(),
+                    "error",
+                    LogNotifyField::SourceSummary(index),
+                ),
+                self.log_notify_text_field(
+                    "log-notify-source-body",
+                    source.body.as_deref().unwrap_or_default(),
+                    "{line}",
+                    LogNotifyField::SourceBody(index),
+                ),
+                self.responsive_field(
+                    self.tr("log-notify-source-urgency", &[]),
+                    styled_pick_list(
+                        vec!["low".to_owned(), "normal".to_owned(), "critical".to_owned()],
+                        Some(urgency.to_owned()),
+                        move |value| Message::LogNotifyUrgency(index, value),
+                    )
+                    .width(Fill),
+                ),
+                self.log_notify_text_field(
+                    "log-notify-source-cooldown",
+                    source
+                        .cooldown_secs
+                        .map(|value| value.to_string())
+                        .unwrap_or_default(),
+                    "0",
+                    LogNotifyField::SourceCooldown(index),
+                ),
+                self.log_notify_text_field(
+                    "log-notify-source-queue",
+                    source
+                        .queue_capacity
+                        .map(|value| value.to_string())
+                        .unwrap_or_default(),
+                    "10",
+                    LogNotifyField::SourceQueueCapacity(index),
+                ),
+                checkbox(source.enabled.unwrap_or(true))
+                    .label(self.tr("log-notify-source-enabled", &[]))
+                    .on_toggle(move |value| Message::LogNotifyEnabled(index, value)),
+            ]
+            .spacing(8);
+            items = items.push(
+                container(card)
+                    .padding(12)
+                    .width(Fill)
+                    .style(theme::content_card),
+            );
+        }
+        items = items.push(
+            button(text(self.tr("log-notify-add-source", &[])))
+                .style(theme::primary_button)
+                .on_press(Message::LogNotifySourceAdd),
+        );
+        items = items.push(self.view_editor_actions(Component::LogNotify, dirty));
+        if let Some(state) = self.validation_for(Component::LogNotify)
+            && !matches!(&state.result, Ok(report) if report.is_valid())
+        {
+            items = items.push(
+                button(text(self.tr("validation-open", &[])))
+                    .style(theme::danger_button)
+                    .on_press(Message::OpenValidation),
+            );
+        }
+        items.into()
+    }
+
+    fn log_notify_text_field(
+        &self,
+        label: &str,
+        value: impl Into<String>,
+        placeholder: &'static str,
+        field: LogNotifyField,
+    ) -> Element<'_, Message> {
+        self.responsive_field(
+            self.tr(label, &[]),
+            styled_input(placeholder, &value.into())
+                .on_input(move |value| Message::LogNotifyText(field, value))
+                .width(Fill),
+        )
+    }
+
     fn view_greetd(&self) -> Element<'_, Message> {
         let Some(form) = &self.greetd_form else {
             return self.view_placeholder(
@@ -23194,6 +23871,7 @@ impl App {
             | ConfirmKind::Overwrite(Component::Veila)
             | ConfirmKind::Overwrite(Component::Stasis)
             | ConfirmKind::Overwrite(Component::Raffi)
+            | ConfirmKind::Overwrite(Component::LogNotify)
             | ConfirmKind::Overwrite(Component::Awww)
             | ConfirmKind::Overwrite(Component::AwwwSession) => (
                 self.tr("confirm-overwrite", &[]),
@@ -23206,6 +23884,7 @@ impl App {
             | ConfirmKind::ResetDefaults(Component::Veila)
             | ConfirmKind::ResetDefaults(Component::Stasis)
             | ConfirmKind::ResetDefaults(Component::Raffi)
+            | ConfirmKind::ResetDefaults(Component::LogNotify)
             | ConfirmKind::ResetDefaults(Component::Awww)
             | ConfirmKind::ResetDefaults(Component::AwwwSession) => (
                 self.tr("confirm-reset", &[]),
@@ -23289,6 +23968,7 @@ impl App {
                 Component::Veila => "section-veila-title",
                 Component::Stasis => "section-stasis-title",
                 Component::Raffi => "section-raffi-title",
+                Component::LogNotify => "section-log-notify-title",
                 Component::Awww => "section-awww-title",
                 Component::AwwwSession => "section-awww-session-title",
             },
@@ -23306,6 +23986,7 @@ impl App {
             Section::Veila => self.detection.is_available(Component::Veila),
             Section::Stasis => self.detection.is_available(Component::Stasis),
             Section::Raffi => self.detection.is_available(Component::Raffi),
+            Section::LogNotify => self.detection.is_available(Component::LogNotify),
             Section::Awww => self.component_available(Component::Awww),
             Section::AwwwSession => self.component_available(Component::AwwwSession),
             Section::Apps => self.apps_available(),
@@ -23468,6 +24149,22 @@ fn run_validation_job(
                     .map_err(|error| error.to_string()),
             ))
         }
+        Component::LogNotify => {
+            let validator = detection
+                .log_notify
+                .as_deref()
+                .ok_or(ValidationFailure::MissingBinary("log-notify"))?;
+            let report = validate::validate_log_notify(validator, content)
+                .map_err(|error| ValidationFailure::Message(error.to_string()))?;
+            if report.exit_code == Some(0) {
+                let text = String::from_utf8_lossy(content);
+                return match LogNotifyConfig::parse(text.as_ref()) {
+                    Ok(_) => Ok(report),
+                    Err(error) => Ok(parse_validation_report(Err(error.to_string()))),
+                };
+            }
+            Ok(report)
+        }
         Component::Greetd => {
             let validator = detection
                 .greetd_validate
@@ -23595,6 +24292,7 @@ impl Section {
             Self::Veila => Some(Component::Veila),
             Self::Stasis => Some(Component::Stasis),
             Self::Raffi => Some(Component::Raffi),
+            Self::LogNotify => Some(Component::LogNotify),
             Self::Awww => Some(Component::Awww),
             Self::AwwwSession => Some(Component::AwwwSession),
             Self::Apps | Self::Theming | Self::Settings => None,
@@ -25695,6 +26393,7 @@ fn feature_label_key(feature: Feature) -> &'static str {
         Feature::Veila => "settings-feature-veila-label",
         Feature::Stasis => "settings-feature-stasis-label",
         Feature::Raffi => "settings-feature-raffi-label",
+        Feature::LogNotify => "settings-feature-log-notify-label",
         Feature::AwwwSession => "settings-feature-awww-session-label",
         Feature::LegacyAwww => "settings-feature-legacy-awww-label",
         Feature::Theming => "settings-feature-theming-label",
@@ -25711,6 +26410,7 @@ fn feature_description_key(feature: Feature) -> &'static str {
         Feature::Veila => "settings-feature-veila-desc",
         Feature::Stasis => "settings-feature-stasis-desc",
         Feature::Raffi => "settings-feature-raffi-desc",
+        Feature::LogNotify => "settings-feature-log-notify-desc",
         Feature::AwwwSession => "settings-feature-awww-session-desc",
         Feature::LegacyAwww => "settings-feature-legacy-awww-desc",
         Feature::Theming => "settings-feature-theming-desc",
@@ -25727,6 +26427,7 @@ fn overrides(args: &Args) -> PathOverrides {
         veila: args.veila_config.clone(),
         stasis: args.stasis_config.clone(),
         raffi: args.raffi_config.clone(),
+        log_notify: args.log_notify_config.clone(),
         settings_config: args.settings_config.clone(),
     }
 }

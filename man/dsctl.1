@@ -1,4 +1,4 @@
-.TH DSCTL 1 "2026-12-31" "dsctl 0.77.1" "User Commands"
+.TH DSCTL 1 "2027-01-01" "dsctl 0.78.0" "User Commands"
 .SH NAME
 dsctl \- headless configuration tool for desktop-settings
 .SH SYNOPSIS
@@ -10,7 +10,7 @@ dsctl \- headless configuration tool for desktop-settings
 [\fIOPTIONS\fR]
 .br
 .B dsctl
-.BR show | validate | set | item | apply | reset
+.BR show | validate | set | item | apply | reset | copy-system-config
 <\fICOMPONENT\fR> [\fIOPTIONS\fR]
 .br
 .B dsctl
@@ -22,7 +22,7 @@ dsctl \- headless configuration tool for desktop-settings
 [\fIOPTIONS\fR]
 .SH DESCRIPTION
 .B dsctl
-inspects and edits ashell, Niri, greetd, ReGreet, Veila, Stasis, and Raffi
+inspects and edits ashell, Niri, greetd, ReGreet, Veila, Stasis, Raffi, and log-notify
 configuration files without a GUI. It detects installed components, validates
 writes with the component validator, creates timestamped backups, and applies
 changes atomically. It also manages XDG default applications, user feature
@@ -66,12 +66,12 @@ environment variable. Default:
 .TP
 .I COMPONENT
 One of:
-.BR ashell ", " niri ", " greetd ", " regreet ", " veila ", " stasis ", " raffi .
+.BR ashell ", " niri ", " greetd ", " regreet ", " veila ", " stasis ", " raffi ", " log-notify .
 .TP
 .I FEATURE
 One of:
 .BR ashell ", " niri ", " greetd ", " regreet ", " veila ", " stasis ", " raffi ,
-.BR awww_session ", " legacy_awww ", " theming ", " applications .
+.BR awww_session ", " legacy_awww ", " theming ", " applications ", " log_notify .
 .TP
 .I ROLE
 One of:
@@ -115,10 +115,10 @@ preferences file.
 .RB [ \-\-json ]
 .PP
 Reads the component configuration and prints managed values. ashell, greetd,
-ReGreet, and Veila print pretty TOML by default and pretty JSON with
+ReGreet, Veila, and log-notify print pretty TOML by default and pretty JSON with
 .BR \-\-json .
-Niri, Stasis, and Raffi always print pretty JSON. greetd, Veila, Stasis, and
-Raffi run their standalone validator first; exit 1 prints the invalid report without values,
+Niri, Stasis, and Raffi always print pretty JSON. greetd, Veila, Stasis,
+Raffi, and log-notify run their validator first; exit 1 prints the invalid report without values,
 and validator runtime errors exit 2.
 .PP
 .B \-\-config
@@ -144,6 +144,7 @@ Validation uses
 .IR veila-validate ,
 .IR stasis-validate ,
 .IR raffi-validate ,
+.BR "log-notify \-\-config PATH \-\-validate" ,
 installed
 .BR "niri validate \-c" ,
 or the built-in strict parser for ReGreet. Exit 0 is valid,
@@ -177,7 +178,7 @@ paths and scalar syntax; Stasis profile paths use
 .B profiles.<name>.<field>
 and may be cleared with an empty value, an explicit
 .B none
-token, or a null JSON value where supported. Raffi uses dotted YAML paths.
+token, or a null JSON value where supported. Raffi uses dotted YAML paths. log-notify uses dotted TOML paths.
 .PP
 .B \-\-path
 is the dotted field path.
@@ -301,6 +302,9 @@ The \fIKIND\fR argument accepts these values and aliases:
 .B Raffi
 .BR web\-search .
 .TP
+.B log-notify
+.BR sources .
+.TP
 .B Veila
 .BR background\-outputs ", " slideshow\-files ", " layered\-blobs ,
 .BR now\-playing\-include ", " now\-playing\-exclude ", " visuals\-backdrop ", " visuals\-layer .
@@ -351,6 +355,31 @@ backing up, and applying. Available only for ashell; other components exit 2.
 overrides the component configuration path.
 .B \-\-overwrite
 bypasses the external-change check before writing.
+.SS copy-system-config
+.B dsctl copy-system-config
+.I COMPONENT
+.RB [ \-\-system\-config
+.IR PATH ]
+.RB [ \-\-overwrite ]
+.PP
+Copies the system configuration into the user configuration without editing
+the system file. Available only for
+.BR log-notify :
+reads
+.IR /etc/log-notify/log-notify.toml ,
+validates it with
+.BR "log-notify \-\-validate" ,
+and writes
+.IR \fR${XDG_CONFIG_HOME:-$HOME/.config}/log-notify/log-notify.toml .
+Without
+.BR \-\-overwrite
+an existing user file is rejected.
+.PP
+.B \-\-system\-config
+overrides the system source path (default
+.IR /etc/log-notify/log-notify.toml ).
+.B \-\-overwrite
+replaces an existing user configuration.
 .SS apps
 .BR "dsctl apps" " subcommands manage XDG default applications in"
 .IR \fR${XDG_CONFIG_HOME:-$HOME/.config}/mimeapps.list .
@@ -648,6 +677,13 @@ Stored interface language.
 .TP
 .IR \fR${XDG_CONFIG_HOME:-$HOME/.config}/mimeapps.list
 XDG default application associations.
+.TP
+.I \fR${XDG_CONFIG_HOME:-$HOME/.config}/log-notify/log-notify.toml
+User log-notify configuration edited by dsctl. The system configuration
+.IR /etc/log-notify/log-notify.toml
+is read-only and is used only as the source for
+.BR copy-system-config .
+
 .SH EXIT STATUS
 .TP
 .B 0

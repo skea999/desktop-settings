@@ -32,6 +32,14 @@ and not dark, and Dark when dark or missing. COSMIC and KDE are theming writer
 destinations, not app appearance sources.
 _Avoid_: global GUI theme, COSMIC app theme, KDE readback.
 
+**log-notify**
+Owner project (`skea999/log-notify`, ISC) that tails configured log files,
+matches regex patterns, and emits desktop notifications. desktop-settings edits
+only the userspace config `${XDG_CONFIG_HOME:-$HOME/.config}/log-notify/log-notify.toml`;
+`/etc/log-notify/log-notify.toml` is a read-only copy source exposed by the
+"Copy system config" button and `dsctl copy-system-config log-notify`.
+_Avoid_: system log-notify edits.
+
 **Component**
 One configurable program: `ashell`, `niri`, `greetd`, `ReGreet`, `Veila`,
 `Stasis`, `Raffi`, or `awww`. A component has a binary, a config path, a

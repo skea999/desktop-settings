@@ -42,6 +42,8 @@ fn args() -> Args {
         veila_config: None,
         stasis_config: None,
         raffi_config: None,
+        log_notify_config: None,
+        log_notify_system_config: None,
         mimeapps_config: None,
         lang: None,
         settings_config: None,
@@ -299,6 +301,8 @@ fn explicit_language_selects_the_catalog() {
         veila_config: None,
         stasis_config: None,
         raffi_config: None,
+        log_notify_config: None,
+        log_notify_system_config: None,
         mimeapps_config: None,
         lang: Some("it-IT".to_owned()),
         settings_config: None,
@@ -472,6 +476,8 @@ fn validation_uses_the_detected_validator() {
             veila_config: None,
             stasis_config: None,
             raffi_config: None,
+            log_notify_config: None,
+            log_notify_system_config: None,
             mimeapps_config: None,
             lang: None,
             settings_config: None,
@@ -767,6 +773,8 @@ fn niri_app(path: PathBuf) -> App {
             veila_config: None,
             stasis_config: None,
             raffi_config: None,
+            log_notify_config: None,
+            log_notify_system_config: None,
             mimeapps_config: None,
             lang: None,
             settings_config: None,
@@ -1290,6 +1298,8 @@ fn greetd_fields_reach_the_file() {
             veila_config: None,
             stasis_config: None,
             raffi_config: None,
+            log_notify_config: None,
+            log_notify_system_config: None,
             mimeapps_config: None,
             lang: None,
             settings_config: None,
@@ -1346,6 +1356,8 @@ fn regreet_fields_and_env_reach_the_file() {
             veila_config: None,
             stasis_config: None,
             raffi_config: None,
+            log_notify_config: None,
+            log_notify_system_config: None,
             mimeapps_config: None,
             lang: None,
             settings_config: None,
@@ -1404,6 +1416,8 @@ fn veila_fields_reach_the_file() {
             veila_config: Some(path.clone()),
             stasis_config: None,
             raffi_config: None,
+            log_notify_config: None,
+            log_notify_system_config: None,
             mimeapps_config: None,
             lang: None,
             settings_config: None,
@@ -2597,6 +2611,8 @@ fn stasis_fields_reach_the_file() {
             veila_config: None,
             stasis_config: Some(path.clone()),
             raffi_config: None,
+            log_notify_config: None,
+            log_notify_system_config: None,
             mimeapps_config: None,
             lang: None,
             settings_config: None,
@@ -2646,6 +2662,8 @@ fn stasis_lists_actions_and_chassis_reach_the_file() {
             veila_config: None,
             stasis_config: Some(path.clone()),
             raffi_config: None,
+            log_notify_config: None,
+            log_notify_system_config: None,
             mimeapps_config: None,
             lang: None,
             settings_config: None,
@@ -2818,6 +2836,8 @@ fn stasis_profile_editor_updates_fields_lists_actions_and_preserves_comments() {
             veila_config: None,
             stasis_config: Some(path.clone()),
             raffi_config: None,
+            log_notify_config: None,
+            log_notify_system_config: None,
             mimeapps_config: None,
             lang: None,
             settings_config: None,
@@ -3000,6 +3020,8 @@ fn stasis_profile_table_adds_renames_and_deletes() {
             veila_config: None,
             stasis_config: Some(path.clone()),
             raffi_config: None,
+            log_notify_config: None,
+            log_notify_system_config: None,
             mimeapps_config: None,
             lang: None,
             settings_config: None,
@@ -3092,6 +3114,8 @@ fn raffi_fields_reach_the_file() {
             veila_config: None,
             stasis_config: None,
             raffi_config: Some(path.clone()),
+            log_notify_config: None,
+            log_notify_system_config: None,
             mimeapps_config: None,
             lang: None,
             settings_config: None,
@@ -3147,6 +3171,8 @@ fn awww_selection_updates_the_niri_startup_entry() {
             veila_config: None,
             stasis_config: None,
             raffi_config: None,
+            log_notify_config: None,
+            log_notify_system_config: None,
             mimeapps_config: None,
             lang: None,
             settings_config: None,
@@ -3198,6 +3224,8 @@ fn awww_requires_niri_and_removes_startup_entries() {
             veila_config: None,
             stasis_config: None,
             raffi_config: None,
+            log_notify_config: None,
+            log_notify_system_config: None,
             mimeapps_config: None,
             lang: None,
             settings_config: None,
@@ -3590,6 +3618,8 @@ fn applications_role_and_type_writes_reach_the_file() {
             veila_config: None,
             stasis_config: None,
             raffi_config: None,
+            log_notify_config: None,
+            log_notify_system_config: None,
             mimeapps_config: Some(mimeapps.clone()),
             lang: None,
             settings_config: None,
@@ -3637,6 +3667,8 @@ fn applications_write_rejects_an_oversized_mimeapps_file() {
             veila_config: None,
             stasis_config: None,
             raffi_config: None,
+            log_notify_config: None,
+            log_notify_system_config: None,
             mimeapps_config: Some(mimeapps.clone()),
             lang: None,
             settings_config: None,
@@ -3844,6 +3876,8 @@ fn raffi_addon_toggle_reaches_the_file() {
             veila_config: None,
             stasis_config: None,
             raffi_config: Some(path.clone()),
+            log_notify_config: None,
+            log_notify_system_config: None,
             mimeapps_config: None,
             lang: None,
             settings_config: None,
@@ -3874,6 +3908,8 @@ fn raffi_new_general_fields_reach_the_file() {
             veila_config: None,
             stasis_config: None,
             raffi_config: Some(path.clone()),
+            log_notify_config: None,
+            log_notify_system_config: None,
             mimeapps_config: None,
             lang: None,
             settings_config: None,
@@ -3912,6 +3948,8 @@ fn raffi_nested_general_fields_reach_the_file() {
             veila_config: None,
             stasis_config: None,
             raffi_config: Some(path.clone()),
+            log_notify_config: None,
+            log_notify_system_config: None,
             mimeapps_config: None,
             lang: None,
             settings_config: None,
@@ -3950,6 +3988,8 @@ fn raffi_list_fields_reach_the_file() {
             veila_config: None,
             stasis_config: None,
             raffi_config: Some(path.clone()),
+            log_notify_config: None,
+            log_notify_system_config: None,
             mimeapps_config: None,
             lang: None,
             settings_config: None,
@@ -3997,6 +4037,8 @@ fn raffi_web_search_edits_reach_the_file() {
             veila_config: None,
             stasis_config: None,
             raffi_config: Some(path.clone()),
+            log_notify_config: None,
+            log_notify_system_config: None,
             mimeapps_config: None,
             lang: None,
             settings_config: None,
@@ -4121,6 +4163,8 @@ fn niri_workspace_edits_reach_the_file() {
             veila_config: None,
             stasis_config: None,
             raffi_config: None,
+            log_notify_config: None,
+            log_notify_system_config: None,
             mimeapps_config: None,
             lang: None,
             settings_config: None,
@@ -4159,6 +4203,8 @@ fn niri_window_rule_edits_reach_the_file() {
             veila_config: None,
             stasis_config: None,
             raffi_config: None,
+            log_notify_config: None,
+            log_notify_system_config: None,
             mimeapps_config: None,
             lang: None,
             settings_config: None,
@@ -4204,6 +4250,8 @@ fn niri_layer_rule_edits_reach_the_file() {
             veila_config: None,
             stasis_config: None,
             raffi_config: None,
+            log_notify_config: None,
+            log_notify_system_config: None,
             mimeapps_config: None,
             lang: None,
             settings_config: None,
@@ -4386,6 +4434,8 @@ fn niri_all_gui_groups_reach_the_file() {
             veila_config: None,
             stasis_config: None,
             raffi_config: None,
+            log_notify_config: None,
+            log_notify_system_config: None,
             mimeapps_config: None,
             lang: None,
             settings_config: None,
@@ -5826,6 +5876,8 @@ fn raffi_invalid_numbers_keep_old_values_and_block_apply() {
     let mut app = App::for_test(
         Args {
             raffi_config: Some(path.clone()),
+            log_notify_config: None,
+            log_notify_system_config: None,
             ..args()
         },
         Detection {
@@ -6114,6 +6166,8 @@ fn raffi_section_comments_and_empty_addons_mapping_are_editable() {
     let mut app = App::for_test(
         Args {
             raffi_config: Some(path.clone()),
+            log_notify_config: None,
+            log_notify_system_config: None,
             ..args()
         },
         Detection {
@@ -6155,6 +6209,8 @@ fn raffi_flow_mapping_is_rejected_in_gui() {
     let mut app = App::for_test(
         Args {
             raffi_config: Some(path.clone()),
+            log_notify_config: None,
+            log_notify_system_config: None,
             ..args()
         },
         Detection {
@@ -8500,7 +8556,7 @@ fn settings_detection(path: &Path) -> Detection {
 #[cfg(unix)]
 #[test]
 fn settings_page_is_accessible_when_all_features_are_disabled_and_shows_load_errors() {
-    let source = "features:\n  ashell: false\n  niri: false\n  greetd: false\n  regreet: false\n  veila: false\n  stasis: false\n  raffi: false\n  awww_session: false\n  legacy_awww: false\n  theming: false\n  applications: false\n";
+    let source = "features:\n  ashell: false\n  niri: false\n  greetd: false\n  regreet: false\n  veila: false\n  stasis: false\n  raffi: false\n  awww_session: false\n  legacy_awww: false\n  theming: false\n  applications: false\n  log_notify: false\n";
     let path = temp_settings("all-disabled", source);
     let mut app_args = args();
     app_args.settings_config = Some(path.clone());
@@ -12279,5 +12335,59 @@ fn validation_dependency_hash_dedups_repeated_include_lines() {
     assert_ne!(
         first, fourth,
         "deduplicated include content changes must change the fingerprint"
+    );
+}
+
+#[test]
+fn log_notify_copy_system_button_creates_user_config() {
+    let root = temp_root("log-notify-copy");
+    let home = root.join("home");
+    let config_home = home.join(".config");
+    let system = root.join("system-log-notify.toml");
+    let system_text = r#"
+[general]
+line_cap_bytes = 4096
+dropped_log = "/var/log/log-notify-dropped.log"
+
+[[source]]
+path = "/var/log/app.log"
+pattern = "ERROR"
+summary = "error"
+body = "{line}"
+urgency = "normal"
+"#;
+    std::fs::create_dir_all(&config_home).expect("create config home");
+    std::fs::write(&system, system_text).expect("write system config");
+    let user = config_home.join("log-notify/log-notify.toml");
+    let fake_bin = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/desktop-settings-cli/fixtures/fake-bin");
+    let mut test_args = args();
+    test_args.log_notify_config = Some(user.clone());
+    test_args.log_notify_system_config = Some(system);
+    let detection = Detection {
+        log_notify: Some(fake_bin.join("log-notify")),
+        ..Detection::default()
+    };
+    let mut app = App::for_test(test_args, detection);
+    let _ = app.update(Message::SelectComponent(Component::LogNotify));
+    assert_eq!(app.section(), Section::LogNotify);
+    app.render_window_for_test(app.main_window().expect("main window"));
+    assert!(!user.exists());
+
+    let _ = app.update(Message::LogNotifyCopySystem);
+    assert_eq!(
+        app.read_error(Component::LogNotify),
+        None,
+        "copy should not leave a read error"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&user).expect("read copied user config"),
+        system_text
+    );
+    app.render_content_for_test();
+    assert_eq!(
+        app.form_error(Component::LogNotify),
+        None,
+        "copied config must parse as a valid editor form"
     );
 }

@@ -5,6 +5,7 @@ pub mod ashell;
 pub mod error;
 pub mod greetd;
 mod lines;
+pub mod log_notify;
 pub mod mimeapps;
 pub mod niri;
 pub mod raffi;

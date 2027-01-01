@@ -2,6 +2,27 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.78.0] — 2027-01-01
+
+### Added
+
+- log-notify integration: a new `log-notify` section edits only the userspace
+  config `${XDG_CONFIG_HOME:-$HOME/.config}/log-notify/log-notify.toml` with
+  lossless TOML writes, source add/delete/move controls, general and source
+  fields, and localized English/Italian strings. When no user config exists,
+  the **Copy system config** button copies `/etc/log-notify/log-notify.toml`
+  after validation; the system file is never modified.
+- `dsctl` parity: `show`, `validate`, `set`, `apply`, `reset`,
+  `item log-notify sources` (add/update/delete/move), and
+  `copy-system-config log-notify [--system-config PATH] [--overwrite]`, plus
+  the `log_notify` feature flag and `log-notify` nav icon.
+- Validation runs upstream `log-notify --config PATH --validate` (log-notify
+  `v0.3.0`, added in the owner project) plus the local lossless model synced to
+  the current schema (`dropped_log_max_bytes`, `dropped_log_backups`,
+  duplicate-path/regex/template/range checks).
+- Coverage, CLI, man page (`man/dsctl.1`), and docs updated for log-notify;
+  `docs/coverage/log-notify.md` records userspace-only scope and validation.
+
 ## [0.77.1] — 2026-12-31
 
 ### Fixed

@@ -104,6 +104,7 @@ fn overrides_replace_only_their_component() {
         veila: None,
         stasis: None,
         raffi: None,
+        log_notify: None,
         settings_config: None,
     };
     let paths = ConfigPaths::from_dirs(

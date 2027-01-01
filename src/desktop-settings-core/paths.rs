@@ -18,6 +18,12 @@ pub const STASIS_CONFIG: &str = "stasis/stasis.rune";
 /// Relative path of the Raffi config under the XDG config directory.
 pub const RAFFI_CONFIG: &str = "raffi/raffi.yaml";
 
+/// Relative path of the user log-notify config under the XDG config directory.
+pub const LOG_NOTIFY_CONFIG: &str = "log-notify/log-notify.toml";
+
+/// System log-notify config used only as a copy source.
+pub const LOG_NOTIFY_SYSTEM_CONFIG: &str = "/etc/log-notify/log-notify.toml";
+
 /// Relative path of the preferences file under the XDG config directory.
 pub const PREFERENCES_FILE: &str = "desktop-settings/preferences.toml";
 
@@ -34,6 +40,7 @@ pub struct PathOverrides {
     pub regreet: Option<PathBuf>,
     pub veila: Option<PathBuf>,
     pub raffi: Option<PathBuf>,
+    pub log_notify: Option<PathBuf>,
     pub settings_config: Option<PathBuf>,
 }
 
@@ -47,6 +54,7 @@ pub struct ConfigPaths {
     pub veila: PathBuf,
     pub stasis: PathBuf,
     pub raffi: PathBuf,
+    pub log_notify: PathBuf,
     pub mimeapps: PathBuf,
     pub preferences: PathBuf,
     pub settings_config: PathBuf,
@@ -107,6 +115,10 @@ impl ConfigPaths {
                 .raffi
                 .clone()
                 .unwrap_or_else(|| config_home.join(RAFFI_CONFIG)),
+            log_notify: overrides
+                .log_notify
+                .clone()
+                .unwrap_or_else(|| config_home.join(LOG_NOTIFY_CONFIG)),
             mimeapps: config_home.join("mimeapps.list"),
             preferences: config_home.join(PREFERENCES_FILE),
             settings_config: overrides

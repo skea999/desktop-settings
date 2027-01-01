@@ -27,6 +27,7 @@ pub enum Feature {
     Veila,
     Stasis,
     Raffi,
+    LogNotify,
     AwwwSession,
     LegacyAwww,
     Theming,
@@ -35,7 +36,7 @@ pub enum Feature {
 
 impl Feature {
     /// Every known feature in stable display order.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Ashell,
         Self::Niri,
         Self::Greetd,
@@ -43,6 +44,7 @@ impl Feature {
         Self::Veila,
         Self::Stasis,
         Self::Raffi,
+        Self::LogNotify,
         Self::AwwwSession,
         Self::LegacyAwww,
         Self::Theming,
@@ -60,6 +62,7 @@ impl Feature {
             Self::Veila => "veila",
             Self::Stasis => "stasis",
             Self::Raffi => "raffi",
+            Self::LogNotify => "log_notify",
             Self::AwwwSession => "awww_session",
             Self::LegacyAwww => "legacy_awww",
             Self::Theming => "theming",

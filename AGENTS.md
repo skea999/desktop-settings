@@ -1,8 +1,8 @@
 # Project Context
 
 `desktop-settings` is a native Rust + iced application that edits the
-configuration of ashell, Niri, greetd, ReGreet, Veila, Stasis, Raffi, and the
-FeralOS awww session. No daemon, no IPC, no background service.
+configuration of ashell, Niri, greetd, ReGreet, Veila, Stasis, Raffi,
+log-notify, and the FeralOS awww session. No daemon, no IPC, no background service.
 
 ## Stack
 
@@ -80,6 +80,11 @@ FeralOS awww session. No daemon, no IPC, no background service.
   greetd needs `greetd` plus `greetd-validate`; Veila needs `veila` plus
   `veila-validate`; Stasis needs `stasis` plus `stasis-validate`; Raffi needs
   `raffi` plus `raffi-validate`; Niri needs `niri`.
+- log-notify: user config only at
+  `${XDG_CONFIG_HOME:-$HOME/.config}/log-notify/log-notify.toml`; `/etc/log-notify/log-notify.toml`
+  is never written and is copied into the user path via the GUI button or
+  `dsctl copy-system-config log-notify`. Validation runs `log-notify --config
+  PATH --validate` (log-notify v0.3.0) plus the local model checks.
 - `desktop-settings` and `dsctl` never contain ashell, greetd, Veila, Stasis,
   or Raffi upstream code.
 - Dependency direction: `gui -> core -> model`; `cli -> core -> model`;

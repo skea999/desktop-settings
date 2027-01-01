@@ -1,0 +1,23 @@
+#!/bin/sh
+file=
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --config)
+            shift
+            file=${1:-}
+            [ "$#" -gt 0 ] && shift
+            ;;
+        --validate)
+            shift
+            ;;
+        *)
+            shift
+            ;;
+    esac
+done
+[ -n "$file" ] && [ -f "$file" ] || exit 2
+if grep -q INVALID "$file"; then
+    echo "log-notify: invalid config" >&2
+    exit 1
+fi
+echo "log-notify: config valid"

@@ -10,7 +10,7 @@ of the file. It is the per-item parity layer required by
 dsctl item <COMPONENT> <KIND> <ACTION> [ITEM OPTIONS]
 ```
 
-Components: `ashell`, `niri`, `greetd`, `regreet`, `veila`, `stasis`, `raffi`.
+Components: `ashell`, `niri`, `greetd`, `regreet`, `veila`, `stasis`, `raffi`, `log-notify`.
 
 Actions: `add`, `update`, `delete`, `move`, `rename`.
 
@@ -245,6 +245,15 @@ dsctl item stasis profiles add --key gaming --data '{"mode":"fresh"}'
 dsctl item stasis profiles rename --key gaming --data '"competitive"'
 dsctl item stasis profiles delete --key competitive
 ```
+
+## log-notify kind
+
+`dsctl item log-notify sources <action>` edits `[[source]]` entries in
+`~/.config/log-notify/log-notify.toml` (the user config only). Item identity is
+the source `path` key; use `--key /var/log/foo.log` or `--index`. `--data` takes
+a JSON object with fields `path`, `pattern`, `summary`, optional `body`,
+`urgency` (`low`/`normal`/`critical`), `cooldown_secs`, `queue_capacity`, and
+`enabled`.
 
 ## Error cases
 

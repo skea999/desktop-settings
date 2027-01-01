@@ -37,6 +37,14 @@ pub struct Args {
     #[arg(long, value_name = "PATH", env = "DESKTOP_SETTINGS_RAFFI_CONFIG")]
     pub raffi_config: Option<PathBuf>,
 
+    /// Override the user log-notify config path for tests or alternate profiles.
+    #[arg(long, value_name = "PATH", env = "DESKTOP_SETTINGS_LOG_NOTIFY_CONFIG")]
+    pub log_notify_config: Option<PathBuf>,
+
+    /// Override the system log-notify config source used by the copy button.
+    #[arg(long, value_name = "PATH")]
+    pub log_notify_system_config: Option<PathBuf>,
+
     /// Override the mimeapps.list path for tests or alternate profiles.
     #[arg(long, value_name = "PATH", env = "DESKTOP_SETTINGS_MIMEAPPS_CONFIG")]
     pub mimeapps_config: Option<PathBuf>,
