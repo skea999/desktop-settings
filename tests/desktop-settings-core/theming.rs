@@ -1343,6 +1343,7 @@ fn apply_writes_all_available_targets_idempotently() {
     assert!(gtk3_ini.contains("gtk-font-name=Noto Sans 14"));
     assert!(gtk3_ini.contains("gtk-application-prefer-dark-theme=true"));
     assert!(gtk3_ini.contains("gtk-decoration-layout=:minimize,maximize,close"));
+    assert!(gtk3_ini.contains("gtk-icon-theme-name=desktop-settings-cosmic"));
     let gtk3_css = read_to_string(&home.join(".config/gtk-3.0/gtk.css"));
     assert!(gtk3_css.contains("Written by desktop-settings"));
     assert!(gtk3_css.contains("@define-color window_bg_color #050607;"));
@@ -1350,6 +1351,8 @@ fn apply_writes_all_available_targets_idempotently() {
     assert!(!gtk3_css.contains("color-scheme:"));
     assert_complete_gtk_palette(&gtk3_css);
     assert!(gtk3_css.contains("@define-color accent_color #112233;"));
+    assert!(gtk3_css.contains("headerbar, headerbar.titlebar, .titlebar {"));
+    assert!(gtk3_css.contains("background-color: @headerbar_bg_color;"));
     assert!(gtk3_css.contains(".titlebar .titlebutton"));
     assert!(!gtk3_css.contains("windowcontrols > button"));
     let gtk4_css = read_to_string(&home.join(".config/gtk-4.0/gtk.css"));
@@ -1360,6 +1363,7 @@ fn apply_writes_all_available_targets_idempotently() {
     let gtk4_ini = read_to_string(&home.join(".config/gtk-4.0/settings.ini"));
     assert!(!gtk4_ini.contains("gtk-application-prefer-dark-theme"));
     assert!(gtk4_ini.contains("gtk-decoration-layout=:minimize,maximize,close"));
+    assert!(gtk4_ini.contains("gtk-icon-theme-name=desktop-settings-cosmic"));
     let gtk2 = read_to_string(&home.join(".gtkrc-2.0"));
     assert!(gtk2.contains("Written by desktop-settings"));
     assert!(gtk2.contains("bg:#050607"));
@@ -1374,25 +1378,51 @@ fn apply_writes_all_available_targets_idempotently() {
     assert!(active.matches(',').count() >= 20);
     let qt_conf = read_to_string(&home.join(".config/qt5ct/qt5ct.conf"));
     assert!(qt_conf.contains("color_scheme=desktop-settings-ashell"));
+    assert!(qt_conf.contains("icon=desktop-settings-cosmic"));
 
     let globals = read_to_string(&home.join(".config/kdeglobals"));
     assert!(globals.contains("ColorScheme=desktop-settings-ashell"));
     assert!(globals.contains("SomeKey=keep"));
     assert!(globals.contains("ButtonsOnLeft="));
     assert!(globals.contains("ButtonsOnRight=IAX"));
+    assert!(globals.contains("Theme=desktop-settings-cosmic"));
+    assert!(!globals.contains("Theme=OldIcon"));
     let kde_scheme =
         read_to_string(&home.join(".local/share/color-schemes/desktop-settings-ashell.colors"));
     assert!(kde_scheme.contains("[Colors:Window]"));
     assert!(kde_scheme.contains("[Colors:Selection]"));
     assert!(kde_scheme.contains("[Colors:Window]\nBackgroundNormal=5,6,7\n"));
     assert!(kde_scheme.contains("ForegroundNormal=240,240,240"));
-    assert!(kde_scheme.contains("ForegroundActive=17,34,51"));
+    assert!(kde_scheme.contains("ForegroundActive=240,240,240"));
+    assert!(kde_scheme.contains("ForegroundInactive=134,135,135"));
+    assert!(kde_scheme.contains("[Colors:Header]\nBackgroundNormal=5,6,7\n"));
     assert!(kde_scheme.contains("DecorationFocus=17,34,51"));
     assert!(kde_scheme.contains("[Colors:Selection]\nBackgroundNormal=17,34,51\n"));
     assert!(kde_scheme.contains("[Colors:Header]"));
     assert!(kde_scheme.contains("[Colors:Complementary]"));
     assert!(kde_scheme.contains("[ColorEffects:Disabled]"));
     assert!(kde_scheme.contains("[WM]"));
+
+    let icon_dir = home.join(".local/share/icons/desktop-settings-cosmic");
+    let index = read_to_string(&icon_dir.join("index.theme"));
+    assert!(index.contains("Inherits=OldIcon,hicolor"), "{index}");
+    let close = read_to_string(&icon_dir.join("scalable/actions/window-close-symbolic.svg"));
+    assert!(close.contains("stroke=\"#f0f0f0\""), "{close}");
+    assert!(close.contains("M4.5 4.5l7 7"), "{close}");
+    let maximize = read_to_string(&icon_dir.join("actions/16/window-maximize.svg"));
+    assert!(maximize.contains("<rect"), "{maximize}");
+    for name in [
+        "window-minimize-symbolic.svg",
+        "window-maximize-symbolic.svg",
+        "window-restore-symbolic.svg",
+        "window-close-symbolic.svg",
+    ] {
+        assert!(
+            icon_dir.join("scalable/actions").join(name).is_file(),
+            "{name}"
+        );
+        assert!(icon_dir.join("actions/16").join(name).is_file(), "{name}");
+    }
 
     let flatpak = read_to_string(&home.join(".local/share/flatpak/overrides/global"));
     assert!(flatpak.contains("[Context]"));
@@ -1403,6 +1433,7 @@ fn apply_writes_all_available_targets_idempotently() {
         "xdg-config/qt5ct:ro",
         "xdg-config/qt6ct:ro",
         "xdg-data/color-schemes:ro",
+        "xdg-data/icons:ro",
     ] {
         assert!(flatpak.contains(mount), "{flatpak}");
     }
@@ -1412,6 +1443,7 @@ fn apply_writes_all_available_targets_idempotently() {
     let environment =
         read_to_string(&home.join(".config/environment.d/95-desktop-settings-theme.conf"));
     assert!(environment.contains("QT_QPA_PLATFORMTHEME=qt6ct"));
+    assert!(environment.contains("ICON_THEME=desktop-settings-cosmic"));
     assert!(environment.contains("Written by desktop-settings"));
 
     let profile = home.join(".mozilla/firefox/abc.default");
@@ -1440,6 +1472,7 @@ fn apply_writes_all_available_targets_idempotently() {
         read_to_string(&home.join(".config/alacritty/desktop-settings-ashell.toml"));
     assert!(alacritty_theme.contains("Written by desktop-settings"));
     assert!(alacritty_theme.contains("[colors.primary]"));
+    assert!(alacritty_theme.contains("[window]\ndecorations_theme_variant = 'Dark'"));
     let alacritty_config = read_to_string(&home.join(".config/alacritty/alacritty.toml"));
     assert!(alacritty_config.contains("desktop-settings-ashell.toml"));
     assert!(alacritty_config.contains("opacity = 0.9"));
@@ -2557,12 +2590,18 @@ fn thunderbird_profiles_relative_absolute_escape_and_clobber_protection() {
     for profile in [&absolute, &flatpak, &flatpak_lower] {
         let chrome = read_to_string(&profile.join("chrome/userChrome.css"));
         assert!(chrome.contains("/* Written by desktop-settings"));
-        assert!(chrome.contains("color-scheme: dark"));
-        assert!(chrome.contains("--in-content-page-background: #050607"));
+        assert!(chrome.contains("color-scheme: dark !important"));
+        assert!(chrome.contains("--in-content-page-background: #050607 !important"));
+        assert!(chrome.contains("--toolbar-bgcolor: #131415 !important"));
+        assert!(chrome.contains("--layout-background-0: #050607 !important"));
+        assert!(chrome.contains("--layout-background-1: #131415 !important"));
+        assert!(chrome.contains("--tree-view-bg: #050607 !important"));
+        assert!(chrome.contains("#messengerWindow"));
         let prefs = read_to_string(&profile.join("user.js"));
         assert!(prefs.contains("toolkit.legacyUserProfileCustomizations.stylesheets\", true"));
         assert!(prefs.contains("ui.systemUsesDarkTheme\", 1"));
         assert!(prefs.contains("browser.theme.content-theme\", 0"));
+        assert!(prefs.contains("browser.theme.toolbar-theme\", 0"));
     }
     assert_eq!(
         read_to_string(&relative.join("chrome/userChrome.css")),
@@ -2640,13 +2679,22 @@ fn waterfox_and_other_firefox_family_profiles_are_themed() {
             chrome.contains("/* Written by desktop-settings"),
             "{chrome}"
         );
-        assert!(chrome.contains("color-scheme: dark"), "{chrome}");
+        assert!(chrome.contains("color-scheme: dark !important"), "{chrome}");
+        assert!(
+            chrome.contains("--toolbar-color: #f0f0f0 !important"),
+            "{chrome}"
+        );
+        assert!(chrome.contains("!important;"), "{chrome}");
         let prefs = read_to_string(&profile.join("user.js"));
         assert!(
             prefs.contains("toolkit.legacyUserProfileCustomizations.stylesheets\", true"),
             "{prefs}"
         );
         assert!(prefs.contains("ui.systemUsesDarkTheme\", 1"), "{prefs}");
+        assert!(
+            prefs.contains("browser.theme.toolbar-theme\", 0"),
+            "{prefs}"
+        );
     }
 }
 
@@ -2866,6 +2914,20 @@ fn electron_flags_cover_logseq_flatpak() {
     assert!(flags.contains("--disable-features=Foo"));
     assert!(flags.contains("# Written by desktop-settings (uniform theming)"));
     assert_eq!(flags.matches("--gtk-version=4").count(), 1);
+    let logseq_config = read_to_string(&home.join(".logseq/config/config.edn"));
+    assert!(
+        logseq_config.contains(":custom-css-url \"/* Written by desktop-settings"),
+        "{logseq_config}"
+    );
+    assert!(
+        logseq_config.contains("--ls-primary-background-color: #050607 !important;"),
+        "{logseq_config}"
+    );
+    assert!(logseq_config.contains("--primary: "), "{logseq_config}");
+    assert!(
+        logseq_config.contains("--ls-font-family:"),
+        "{logseq_config}"
+    );
     let first = collect_files(&home);
     theming::apply_in_with(&home, &config, true, &|_| false).expect("re-apply");
     assert_eq!(collect_files(&home), first);
@@ -2881,6 +2943,62 @@ fn electron_flags_cover_logseq_flatpak() {
         ApplyOutcome::Written
     );
     assert_eq!(read_to_string(&already_flags), "--gtk-version=4\n");
+    assert!(already.join(".logseq/config/config.edn").is_file());
+}
+
+#[test]
+fn logseq_config_merge_preserves_foreign_edn_and_custom_css() {
+    let home = case("logseq-edn");
+    let config = config_in(&home, SIMPLE);
+    fs::create_dir_all(home.join(".var/app/com.logseq.Logseq")).expect("flatpak dir");
+    let path = home.join(".logseq/config/config.edn");
+    write(
+        &path,
+        "{:meta/version 1\n ;; keep this comment\n :preferred-format :org\n :shortcuts {:ui/toggle-theme \"t z\"}}\n",
+    );
+    let report = theming::apply_in_with(&home, &config, true, &|_| false).expect("apply");
+    let electron = result(&report, ThemingTarget::Electron);
+    assert_eq!(electron.outcome, ApplyOutcome::Written, "{electron:?}");
+    let merged = read_to_string(&path);
+    assert!(merged.contains(";; keep this comment"), "{merged}");
+    assert!(merged.contains(":preferred-format :org"), "{merged}");
+    assert!(
+        merged.contains(":shortcuts {:ui/toggle-theme \"t z\"}"),
+        "{merged}"
+    );
+    assert_eq!(merged.matches(":custom-css-url").count(), 1, "{merged}");
+    assert!(
+        merged.contains("/* Written by desktop-settings"),
+        "{merged}"
+    );
+    assert!(
+        merged.contains("--ls-primary-background-color: #050607"),
+        "{merged}"
+    );
+    assert!(merged.ends_with("}\n"), "{merged}");
+
+    // Changing the palette replaces only our own value, keeping exactly one key.
+    let changed = config_in(&home, &SIMPLE.replace("#112233", "#445566"));
+    theming::apply_in_with(&home, &changed, true, &|_| false).expect("re-apply changed");
+    let updated = read_to_string(&path);
+    assert_eq!(updated.matches(":custom-css-url").count(), 1, "{updated}");
+    assert!(updated.contains(";; desktop-settings-theme"), "{updated}");
+    assert!(updated.contains(";; keep this comment"), "{updated}");
+    assert!(updated.contains("#445566"), "{updated}");
+
+    // A foreign custom CSS value is never replaced.
+    let foreign = "{:custom-css-url \".user-css { color: red; }\"\n :meta/version 1}\n";
+    write(&path, foreign);
+    let report = theming::apply_in_with(&home, &changed, true, &|_| false).expect("apply foreign");
+    let electron = result(&report, ThemingTarget::Electron);
+    assert_eq!(electron.outcome, ApplyOutcome::Skipped, "{electron:?}");
+    assert_eq!(read_to_string(&path), foreign);
+
+    // A non-map config file is preserved untouched.
+    let non_map = "[1 2 3]\n";
+    write(&path, non_map);
+    theming::apply_in_with(&home, &changed, true, &|_| false).expect("apply non-map");
+    assert_eq!(read_to_string(&path), non_map);
 }
 
 #[test]
@@ -3095,6 +3213,12 @@ fn libreoffice_creates_minimal_xcu_and_reports_target() {
     assert!(content.contains("<!-- desktop-settings-theme end -->"));
     assert!(content.contains(
         "<item oor:path=\"/org.openoffice.Office.UI/ColorScheme\"><prop oor:name=\"CurrentColorScheme\" oor:op=\"fuse\"><value>desktop-settings-ashell</value></prop></item>"
+    ));
+    assert!(content.contains(
+        "<item oor:path=\"/org.openoffice.Office.Common/Appearance\"><prop oor:name=\"LibreOfficeTheme\" oor:op=\"fuse\"><value>1</value></prop></item>"
+    ));
+    assert!(content.contains(
+        "<item oor:path=\"/org.openoffice.Office.Common/Appearance\"><prop oor:name=\"ApplicationAppearance\" oor:op=\"fuse\"><value>2</value></prop></item>"
     ));
     assert!(content.contains(
         "<item oor:path=\"/org.openoffice.Office.UI/ColorScheme/ColorSchemes\"><node oor:name=\"desktop-settings-ashell\" oor:op=\"replace\">"
@@ -4418,6 +4542,43 @@ fn flatpak_app_theme_keys_are_written_and_preserved() {
 }
 
 #[test]
+fn localsend_flatpak_without_existing_data_dir_is_themed() {
+    let home = case("localsend-installed");
+    let config = config_in(&home, SIMPLE);
+    let install = home.join(".local/share/flatpak/app/org.localsend.localsend_app/current/active");
+    fs::create_dir_all(&install).expect("flatpak install marker");
+    let report = theming::apply_in_with(&home, &config, true, &|_| false).expect("apply");
+    let flatpak = result(&report, ThemingTarget::Flatpak);
+    assert_eq!(flatpak.outcome, ApplyOutcome::Written, "{flatpak:?}");
+    assert!(
+        flatpak
+            .detail
+            .as_deref()
+            .unwrap_or("")
+            .contains("LocalSend"),
+        "{flatpak:?}"
+    );
+    let prefs =
+        home.join(".var/app/org.localsend.localsend_app/data/org.localsend.localsend_app/shared_preferences.json");
+    let text = read_to_string(&prefs);
+    assert!(text.contains("\"flutter.ls_theme\": \"dark\""), "{text}");
+    assert!(text.contains("\"flutter.ls_color\": \"custom\""), "{text}");
+    assert!(
+        text.contains("\"flutter.ls_custom_color\": \"112233\""),
+        "{text}"
+    );
+
+    let absent = case("localsend-absent");
+    let absent_config = config_in(&absent, SIMPLE);
+    let report =
+        theming::apply_in_with(&absent, &absent_config, true, &|_| false).expect("apply absent");
+    assert!(
+        !absent.join(".var/app/org.localsend.localsend_app").exists(),
+        "{report:?}"
+    );
+}
+
+#[test]
 fn flatpak_mozilla_profiles_without_profiles_ini_are_discovered() {
     let root = case("flatpak-mozilla-scan");
     let home = root.join("home");
@@ -4442,4 +4603,123 @@ fn flatpak_mozilla_profiles_without_profiles_ini_are_discovered() {
         assert!(prefs.contains("toolkit.legacyUserProfileCustomizations.stylesheets"));
         assert!(prefs.contains("ui.systemUsesDarkTheme\", 1"));
     }
+}
+
+#[test]
+fn window_button_toggles_and_cosmic_icon_theme() {
+    let home = case("window-buttons");
+    let config = config_in(&home, SIMPLE);
+    let buttons = theming::WindowButtons {
+        minimize: false,
+        maximize: true,
+        close: false,
+    };
+    let report =
+        theming::apply_in_with_buttons(&home, &config, buttons, &|_| false).expect("apply buttons");
+    let gtk4 = read_to_string(&home.join(".config/gtk-4.0/settings.ini"));
+    assert!(gtk4.contains("gtk-decoration-layout=:maximize"), "{gtk4}");
+    let gtk3 = read_to_string(&home.join(".config/gtk-3.0/settings.ini"));
+    assert!(gtk3.contains("gtk-decoration-layout=:maximize"), "{gtk3}");
+    let kde = read_to_string(&home.join(".config/kdeglobals"));
+    assert!(kde.contains("ButtonsOnRight=A\n"), "{kde}");
+    assert!(kde.contains("ButtonsOnLeft=\n"), "{kde}");
+    assert!(
+        kde.contains("Icons\\nTheme=desktop-settings-cosmic")
+            || kde.contains("Theme=desktop-settings-cosmic")
+    );
+
+    let status = theming::status_in_with(&home, &config, &|_| false);
+    assert!(!status.show_minimize);
+    assert!(status.show_maximize);
+    assert!(!status.show_close);
+
+    let all_off = theming::apply_in_with_buttons(
+        &home,
+        &config,
+        theming::WindowButtons {
+            minimize: false,
+            maximize: false,
+            close: false,
+        },
+        &|_| false,
+    )
+    .expect("apply all off");
+    assert!(
+        all_off
+            .results
+            .iter()
+            .all(|r| r.outcome != ApplyOutcome::Failed)
+    );
+    let gtk4 = read_to_string(&home.join(".config/gtk-4.0/settings.ini"));
+    assert!(gtk4.contains("gtk-decoration-layout=:\n"), "{gtk4}");
+    let kde = read_to_string(&home.join(".config/kdeglobals"));
+    assert!(kde.contains("ButtonsOnRight=\n"), "{kde}");
+    let status = theming::status_in_with(&home, &config, &|_| false);
+    assert!(!status.show_minimize && !status.show_maximize && !status.show_close);
+    let _ = report;
+
+    let index =
+        read_to_string(&home.join(".local/share/icons/desktop-settings-cosmic/index.theme"));
+    assert!(index.contains("Inherits=Adwaita,hicolor"), "{index}");
+}
+
+#[test]
+fn icon_theme_inherits_existing_gtk_icon_theme() {
+    let home = case("icon-theme-base");
+    let config = config_in(&home, SIMPLE);
+    write(
+        &home.join(".config/gtk-4.0/settings.ini"),
+        "[Settings]\ngtk-icon-theme-name=FeralOS\n",
+    );
+    theming::apply_in(&home, &config, true).expect("apply");
+    let index =
+        read_to_string(&home.join(".local/share/icons/desktop-settings-cosmic/index.theme"));
+    assert!(index.contains("Inherits=FeralOS,hicolor"), "{index}");
+    let gtk4 = read_to_string(&home.join(".config/gtk-4.0/settings.ini"));
+    assert!(
+        gtk4.contains("gtk-icon-theme-name=desktop-settings-cosmic"),
+        "{gtk4}"
+    );
+    // Re-apply must preserve the detected base theme.
+    theming::apply_in(&home, &config, true).expect("reapply");
+    let index =
+        read_to_string(&home.join(".local/share/icons/desktop-settings-cosmic/index.theme"));
+    assert!(index.contains("Inherits=FeralOS,hicolor"), "{index}");
+}
+
+#[test]
+fn kde_foreground_tokens_match_shared_palette() {
+    let home = case("kde-foregrounds");
+    let config = config_in(&home, SIMPLE);
+    theming::apply_in(&home, &config, true).expect("apply");
+    let scheme =
+        read_to_string(&home.join(".local/share/color-schemes/desktop-settings-ashell.colors"));
+    // #868787 muted -> 134,135,135; foreground #f0f0f0 -> 240,240,240.
+    for section in [
+        "Button",
+        "Complementary",
+        "Header",
+        "Tooltip",
+        "View",
+        "Window",
+    ] {
+        let start = scheme
+            .find(&format!("[Colors:{section}]\n"))
+            .unwrap_or_else(|| panic!("missing {section}"));
+        let end = scheme[start + 1..]
+            .find("\n[")
+            .map_or(scheme.len(), |offset| start + 1 + offset);
+        let block = &scheme[start..end];
+        assert!(block.contains("ForegroundNormal=240,240,240"), "{block}");
+        assert!(block.contains("ForegroundActive=240,240,240"), "{block}");
+        assert!(block.contains("ForegroundInactive=134,135,135"), "{block}");
+    }
+    let header_start = scheme.find("[Colors:Header]\n").expect("header");
+    let header_end = scheme[header_start + 1..]
+        .find("\n[")
+        .map_or(scheme.len(), |offset| header_start + 1 + offset);
+    assert!(
+        scheme[header_start..header_end].contains("BackgroundNormal=5,6,7"),
+        "KDE header background must match GTK headerbar background"
+    );
 }

@@ -1,7 +1,7 @@
 # dsctl CLI reference
 
 Complete reference for `dsctl`, the headless command-line interface of
-`desktop-settings` v0.79.1. `dsctl` exposes every GUI capability for safe,
+`desktop-settings` v0.80.0. `dsctl` exposes every GUI capability for safe,
 lossless configuration editing and validation.
 
 ## Development rule: GUI, CLI, man page, and docs move together
@@ -36,7 +36,7 @@ man page, and documentation all agree. See [ADR 0007](../adr/0007-gui-cli-man-pa
   `share/man/man1/dsctl.1`.
 - Release binaries are static-pie musl executables.
 - Built-in help: `dsctl --help` and `dsctl <command> --help`.
-- Version: `dsctl --version` prints `dsctl 0.79.1`.
+- Version: `dsctl --version` prints `dsctl 0.80.0`.
 
 ## Quick start
 
@@ -254,6 +254,9 @@ default mimeapps path resolution for `apps show/set/reset`.
   commands and the Raffi GUI theme section show an equivalent notice for Raffi
   theme fields. Veila commands and the Veila GUI theme section show the same
   notice for Veila theme fields.
+- Theming writes COSMIC-style window controls (`desktop-settings-cosmic` icon
+  theme) and exposes `show_minimize`/`show_maximize`/`show_close` toggles
+  (fixed minimize, maximize, close order) across GTK/Qt/KDE/Flatpak configs.
 - `awww-session --json` emits `{"image":"...","marker":"...","resize":"crop"}`.
 - `awww`/`awww-session` accept `--resize MODE` (`no`, `crop`, `fit`, `stretch`;
   default stored preference `crop`); the legacy flow writes `--resize MODE`

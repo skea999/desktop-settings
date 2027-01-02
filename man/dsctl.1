@@ -1,4 +1,4 @@
-.TH DSCTL 1 "2027-01-02" "dsctl 0.79.1" "User Commands"
+.TH DSCTL 1 "2027-01-02" "dsctl 0.80.0" "User Commands"
 .SH NAME
 dsctl \- headless configuration tool for desktop-settings
 .SH SYNOPSIS
@@ -507,7 +507,8 @@ detail.
 .IR PATH ]
 .RB [ \-\-json ]
 .PP
-Reports availability, source, show_minimize read from GTK4
+Reports availability, source, the show_minimize/show_maximize/show_close
+window-control toggles read from GTK4
 .BR gtk\-4\.0/settings\.ini ,
 target rows, and effective
 .BR system_appearance .
@@ -525,7 +526,7 @@ emits JSON.
 .RB [ \-\-json ]
 .PP
 Prints the normalized Ashell palette, fonts, weight, scale, dark/light mode,
-radius, workspace colors, target availability, minimize toggle, and
+radius, workspace colors, target availability, window-control toggles, and
 .BR system_appearance .
 .B \-\-config
 overrides the Ashell configuration path.
@@ -539,6 +540,12 @@ emits JSON.
 .RB [ \-\-show\-minimize
 .IR BOOL ]
 .RB [ \-\-no\-minimize ]
+.RB [ \-\-show\-maximize
+.IR BOOL ]
+.RB [ \-\-no\-maximize ]
+.RB [ \-\-show\-close
+.IR BOOL ]
+.RB [ \-\-no\-close ]
 .PP
 Applies the Ashell palette and fonts to every available target with per-target
 reports, backups, markers, and atomic writes under validated HOME,
@@ -550,8 +557,11 @@ VSCodium/Code, Alacritty, Kitty, Ghostty, Foot, Wezterm, Galculator,
 LibreOffice, Raffi, Veila); when
 .B font_name
 is absent, existing target fonts are left unchanged. Writes never escape their
-owning root. Per-target failures exit 1; missing or invalid palette, config,
-or roots exit 2.
+owning root. App propagation also enables LibreOffice's ColorScheme theme,
+pins Alacritty's Wayland CSD variant, writes LocalSend Flatpak preferences when
+installed, and merges Logseq palette/font CSS into its global config; the
+GNOME interface color-scheme GSetting is set to prefer-dark or default.
+Per-target failures exit 1; missing or invalid palette, config, or roots exit 2.
 .PP
 .B \-\-config
 overrides the Ashell configuration path.
@@ -563,18 +573,43 @@ array of objects containing
 .BR outcome ,
 and
 .BR detail .
-.B \-\-show\-minimize
+Each
+.B \-\-show\-minimize ,
+.BR \-\-show\-maximize ,
+or
+.B \-\-show\-close
 accepts
 .B true
 or
 .B false
-and controls written GTK3/GTK4/KDE decoration layouts; the app readback uses
-GTK4.
-.B \-\-no\-minimize
-is an alias for
-.BR "\-\-show\-minimize false" ;
-the two flags conflict. With neither flag, the existing GTK4 minimize state is
-preserved.
+and controls that button in the COSMIC-style window-control set. The order is
+fixed on the right
+.RB ( minimize ", " maximize ", " close ).
+The same toggles drive GTK3/GTK4
+.BR gtk\-decoration\-layout ,
+KDE
+.BR kdeglobals
+.BR WM ButtonsOnRight ,
+and are read back from GTK4
+.BR gtk\-4\.0/settings\.ini .
+The
+.B \-\-no\-minimize ,
+.BR \-\-no\-maximize ,
+and
+.B \-\-no\-close
+aliases are equivalent to the matching
+.B \-\-show\-\-* false
+flags and conflict with them. With a flag omitted, that button's existing GTK4
+state is preserved.
+.PP
+The apply also writes
+.IR \fR${XDG_DATA_HOME:-$HOME/.local/share}/icons/desktop-settings-cosmic/
+with COSMIC-style minimize/maximize/restore/close SVGs that inherit the
+detected active icon theme, selects it in GTK3/GTK4, Qt, KDE, environment.d
+and Flatpak contexts, and mounts
+.B xdg\-data/icons:ro
+into Flatpak. Apps that render hard-coded titlebar controls outside their
+toolkit theme configuration are not forced.
 .SS awww
 .B dsctl awww
 .RB [ \-\-image

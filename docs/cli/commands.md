@@ -533,7 +533,7 @@ Reports availability, source, current minimize setting read from GTK4
 config is reported `available: false` with exit `0`; invalid Home/XDG roots
 exit `2`.
 
-JSON shape: `available`, optional `source`, `show_minimize`, `targets` array
+JSON shape: `available`, optional `source`, `show_minimize`, `show_maximize`, `show_close`, `targets` array
 of `{target, available, detail?}`, and `system_appearance` (shape above).
 Text output prints the status/target lines plus flat `source`, `present`,
 `dark`, `button_layout_left`, `button_layout_right`, `theme_name`,
@@ -550,14 +550,17 @@ dsctl theming show [--config PATH] [--json]
 Prints the normalized palette snapshot (background, foreground, primary,
 secondary, surface, error, success, warning, outline, muted, workspace
 colors, fonts, weight, scale, dark/light, radius) plus target availability,
-the minimize toggle, and effective `system_appearance`. JSON adds `targets`,
-`show_minimize`, and `system_appearance` to the snapshot.
+the window-control toggles, and effective `system_appearance`. JSON adds
+`targets`, `show_minimize`, `show_maximize`, `show_close`, and
+`system_appearance` to the snapshot.
 
 ### theming apply
 
 ```text
 dsctl theming apply [--config PATH] [--json]
   [--show-minimize true|false] [--no-minimize]
+  [--show-maximize true|false] [--no-maximize]
+  [--show-close true|false] [--no-close]
 ```
 
 Applies the palette and fonts to every available target with per-target reports,
@@ -571,11 +574,18 @@ fonts/size/weight, Alacritty/Kitty/Ghostty/Foot/Wezterm font family/size,
 Galculator display/button fonts, LibreOffice Writer `DefaultFont`
 family/height, Raffi general/preview fonts, and Veila widget fonts. When
 `font_name` is absent, existing target fonts stay unchanged. Niri, Cava,
-Flatpak, environment.d, Portal, Wayle, DankMaterialShell, and Electron have no
+Flatpak, environment.d, Portal, Wayle, and DankMaterialShell have no
 direct font key and inherit/derive fonts through their existing
-configs/flags/terminal. Wayle receives the full `[styling.palette]` and
-`theme-provider = "wayle"`; DankMaterialShell receives a custom Material 3
-theme JSON plus `settings.json` `currentThemeName`/`customThemeFile`.
+configs/terminal. Electron appends `--gtk-version=4` and, for Logseq, merges
+an inline palette/font stylesheet into `~/.logseq/config/config.edn`
+`:custom-css-url` (foreign CSS preserved). Wayle receives the full
+`[styling.palette]` and `theme-provider = "wayle"`; DankMaterialShell receives
+a custom Material 3 theme JSON plus `settings.json`
+`currentThemeName`/`customThemeFile`. Apply also sets
+`org.gnome.desktop.interface color-scheme` (`prefer-dark`/`default`), enables
+LibreOffice's `LibreOfficeTheme` plus `ApplicationAppearance`, pins
+Alacritty's `window.decorations_theme_variant` dark/light, and writes LocalSend
+Flatpak preferences when the Flatpak app is installed.
 The GUI's own client-side iced
 header bar and palette read GTK4 appearance only: `gtk-4.0/settings.ini` and
 `gtk-4.0/gtk.css`, refreshing after apply/reload/focus; no separate
@@ -586,19 +596,27 @@ client-side (`decorations=false`). COSMIC remains a theming writer destination
 for its own appearance. `theming apply` never generates or modifies
 `CosmicComp/v1/decoration_preference`.
 
-- `--show-minimize BOOL` controls the written GTK3, GTK4, and KDE decoration
-  layouts; the app's minimize readback uses GTK4 `gtk-decoration-layout` only.
-- `--no-minimize` is an alias for `--show-minimize false`.
-- If both flags are omitted, the existing minimize state is preserved (read
-  from GTK4 `gtk-4.0/settings.ini`).
+- `--show-minimize BOOL`, `--show-maximize BOOL`, and `--show-close BOOL`
+  toggle the COSMIC-style window controls. Button order is fixed on the right:
+  minimize, maximize, close. The toggles drive GTK3/GTK4
+  `gtk-decoration-layout` and KDE `kdeglobals [WM] ButtonsOnRight`; readback
+  uses GTK4 `gtk-4.0/settings.ini` only.
+- `--no-minimize`, `--no-maximize`, and `--no-close` are aliases for the
+  matching `--show-* false`; each conflicts with its positive flag.
+- Omitted toggles preserve the matching existing GTK4 state.
+- Apply writes a user `desktop-settings-cosmic` icon theme containing
+  minimize/maximize/restore/close SVGs and inherits the detected active icon
+  theme; GTK3/GTK4, Qt5/6, KDE, environment.d, and Flatpak select it (Flatpak
+  mounts `xdg-data/icons:ro`). Apps with hard-coded titlebar controls outside
+  toolkit theme configuration are not forced.
 - Target failures are reported per target; any failed target exits `1`.
   Missing/invalid palette, config, or roots exits `2`.
 - `--json` emits `{"results":[{"target":"gtk3","outcome":"written|skipped|failed","detail":"..."}]}`.
 
-Targets (24): `gtk3`, `gtk4`, `gtk2`, `qt5`, `qt6`, `kde`, `flatpak`,
+Targets (26): `gtk3`, `gtk4`, `gtk2`, `qt5`, `qt6`, `kde`, `flatpak`,
 `cosmic`, `niri`, `environment`, `portal`, `firefox`, `vscodium`, `alacritty`,
 `kitty`, `ghostty`, `foot`, `wezterm`, `cava`, `electron`, `galculator`,
-`libreoffice`, `raffi`, `veila`.
+`libreoffice`, `raffi`, `veila`, `wayle`, `dms`.
 See [theming coverage](../coverage/theming.md) for paths and behavior.
 
 ## awww

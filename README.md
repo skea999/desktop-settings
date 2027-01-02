@@ -5,7 +5,7 @@ A native settings application for **ashell**, **Niri**, **greetd**,
 wallpaper session, written in Rust with iced. It edits configuration files
 directly. No daemon, no IPC, no background service.
 
-**Status:** alpha; v0.79.1 released. The Ashell editor, Niri managed subset,
+**Status:** alpha; v0.80.0 released. The Ashell editor, Niri managed subset,
 greetd, ReGreet, Veila, Stasis, Raffi, and log-notify config-subset editors, the
 Applications editor, the FeralOS awww wallpaper session, uniform theming from
 the Ashell palette (GUI + CLI), GTK4-only app appearance and header bar
@@ -83,8 +83,9 @@ still have explicitly deferred coverage documented in `docs/coverage/`.
   (including Flatpak Logseq), OBS Studio, and galculator with marker-protected
   atomic writes, backups, and containment under validated user-owned roots
   (`HOME` plus absolute `XDG_CONFIG_HOME`/`XDG_DATA_HOME` overrides; defaults
-  `~/.config` and `~/.local/share`), a three-button minimize toggle, and
-  per-target reports.
+  `~/.config` and `~/.local/share`), COSMIC-style window controls with
+  minimize/maximize/close toggles and a generated `desktop-settings-cosmic`
+  icon theme applied across toolkit configs, and per-target reports.
   System/toolkit targets (GTK2/3/4, Qt5/6, KDE/Konsole, Flatpak, COSMIC, Niri,
   environment.d, Portal) always generate defaults even when no consuming
   application is installed (Niri runs only when the `niri` executable is on
@@ -146,7 +147,8 @@ still have explicitly deferred coverage documented in `docs/coverage/`.
   There is no
   Ashell-snapshot app theme fallback and no COSMIC/KDE config read for app
   appearance or decoration; COSMIC remains a theming writer destination only,
-  KDE/GTK3 are no longer read back, and `show_minimize` is GTK4-only. Pure text
+  KDE/GTK3 are no longer read back, and the window-control toggles are
+  GTK4-only. Pure text
   readers add no GTK/C bindings or unsafe code. See
   `docs/coverage/theming.md`.
 - Sections are hidden when their required binaries are absent: `ashell` plus

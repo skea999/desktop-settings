@@ -1,3 +1,16 @@
+## 2027-01-02 — v0.80.0 — COSMIC window controls and KDE foreground parity
+
+- Added toggleable minimize/maximize/close COSMIC-style window controls across
+  GTK/Qt/KDE/Flatpak/environment via generated `desktop-settings-cosmic` icon
+  theme and shared decoration layouts; GUI/CLI/man parity.
+- KDE color scheme foreground/header tokens aligned with shared palette.
+- Fixed app theming for Alacritty Wayland CSD variant, LibreOffice enabled
+  ColorScheme, LocalSend Flatpak prefs/titlebar in runtimes without adw-gtk3,
+  Logseq global-config palette/font CSS, Thunderbird/Waterfox/!important
+  Gecko chrome tokens, and the standard `org.gnome.desktop.interface`
+  color-scheme GSetting.
+- Full container gate green.
+
 ## 2027-01-02 — v0.79.1 — desktop-settings Dock icon identity
 
 - Set Wayland `application_id`/X11 WM_CLASS to `desktop-settings` on main and

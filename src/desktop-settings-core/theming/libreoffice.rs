@@ -294,6 +294,16 @@ fn render_block(snap: &ThemeSnapshot) -> Result<String, ThemingError> {
             ));
         }
     }
+    // LibreOffice ships `LibreOfficeTheme=0` (disabled) by default; without
+    // enabling it the selected ColorScheme is never fed into GTK/Qt colors.
+    lines.push(
+        "<item oor:path=\"/org.openoffice.Office.Common/Appearance\"><prop oor:name=\"LibreOfficeTheme\" oor:op=\"fuse\"><value>1</value></prop></item>"
+            .to_string(),
+    );
+    let appearance = if snap.dark { 2 } else { 1 };
+    lines.push(format!(
+        "<item oor:path=\"/org.openoffice.Office.Common/Appearance\"><prop oor:name=\"ApplicationAppearance\" oor:op=\"fuse\"><value>{appearance}</value></prop></item>"
+    ));
     lines.push(format!(
         "<item oor:path=\"/org.openoffice.Office.UI/ColorScheme\"><prop oor:name=\"CurrentColorScheme\" oor:op=\"fuse\"><value>{escaped_scheme}</value></prop></item>"
     ));

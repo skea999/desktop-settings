@@ -69,31 +69,35 @@ validated `HOME`.
 
 | Target | Written artifact | Availability |
 |---|---|---|
-| GTK3 | `${XDG_CONFIG_HOME:-~/.config}/gtk-3.0/settings.ini` (`gtk-theme-name` with adw-gtk3-dark when installed, `gtk-application-prefer-dark-theme`, `gtk-font-name` from Ashell UI family + scaled point, decoration layout) + complete generated `gtk.css` (every libadwaita named color — accent/destructive/success/warning/error bg/fg/color sets, window/view/headerbar/sidebar/secondary-sidebar/card/dialog/popover/thumbnail/overview surfaces, borders/backdrops/shades/scrollbar outline — plus GTK3 legacy aliases (`theme_*`, `insensitive_*`, `content_view_bg`, `panel_*`, `link_*`, `wm_*`) and `.titlebutton` restyle; no top-level `color-scheme` declaration, which GTK rejects as a pseudo-class selector — dark mode comes from `settings.ini`); custom `gtk.css` without marker preserved; existing LibreOffice registry untouched by GTK3; LibreOffice has its own target row | always |
+| GTK3 | `${XDG_CONFIG_HOME:-~/.config}/gtk-3.0/settings.ini` (`gtk-theme-name` with adw-gtk3-dark when installed, `gtk-application-prefer-dark-theme`, `gtk-font-name` from Ashell UI family + scaled point, decoration layout) + complete generated `gtk.css` (every libadwaita named color — accent/destructive/success/warning/error bg/fg/color sets, window/view/headerbar/sidebar/secondary-sidebar/card/dialog/popover/thumbnail/overview surfaces, borders/backdrops/shades/scrollbar outline — plus GTK3 legacy aliases (`theme_*`, `insensitive_*`, `content_view_bg`, `panel_*`, `link_*`, `wm_*`), explicit palette rules for GTK3 fallback themes (window/headerbar/buttons/entries/menus/tooltips), and `.titlebutton` restyle; no top-level `color-scheme` declaration, which GTK rejects as a pseudo-class selector — dark mode comes from `settings.ini`); custom `gtk.css` without marker preserved; existing LibreOffice registry untouched by GTK3; LibreOffice has its own target row | always |
 | GTK4 | `${XDG_CONFIG_HOME:-~/.config}/gtk-4.0/settings.ini` (`gtk-application-prefer-dark-theme`, `gtk-font-name` from Ashell UI family + scaled point, decoration layout) + complete generated `gtk.css` (same full libadwaita palette + legacy aliases; `windowcontrols` restyle; no top-level `color-scheme` declaration); custom `gtk.css` without marker preserved | always |
 | GTK2 | `~/.gtkrc-2.0` color scheme + `gtk-font-name` from Ashell UI family + scaled point; custom file without marker preserved | always |
 | Qt5/Qt6 | `${XDG_CONFIG_HOME:-~/.config}/qt5ct/colors/desktop-settings-ashell.conf` and `qt6ct` equivalent + `color_scheme` merged into `qt*ct.conf`; `[Fonts] general` (Ashell UI family/point/weight) and `fixed` (Monospace family/point/weight) merged into `qt*ct.conf` when Ashell exposes `font_name`; OBS Studio `.ovt` variant + `user.ini` merge under `${XDG_CONFIG_HOME:-~/.config}/obs-studio` only when present (attached to Qt6) | always for Qt5/Qt6 defaults; OBS config dir for OBS |
 | KDE | `${XDG_DATA_HOME:-~/.local/share}/color-schemes/desktop-settings-ashell.colors` + merged `${XDG_CONFIG_HOME:-~/.config}/kdeglobals` (`ColorScheme`, `[WM] ButtonsOnLeft=`, `ButtonsOnRight=IAX/AX`, `Font`/`MenuFont`/`ToolBarFont`/`SmallestReadableFont` from Ashell UI family/point/weight and `FixedFont` from Monospace) + Konsole scheme/profile under `${XDG_DATA_HOME:-~/.local/share}/konsole` (profile `[Appearance] Font`) and `DefaultProfile` merged into `${XDG_CONFIG_HOME:-~/.config}/konsolerc` | always |
-| Flatpak | `${XDG_DATA_HOME:-~/.local/share}/flatpak/overrides/global` `[Context] filesystems=` read-only mounts for gtk-3.0/gtk-4.0/kdeglobals/qt5ct/qt6ct/color-schemes plus `[Environment] QT_QPA_PLATFORMTHEME=kde`; writes per-app configs when present: LocalSend `data/org.localsend.localsend_app/shared_preferences.json` (`flutter.ls_theme`, `flutter.ls_color`, `flutter.ls_custom_color`), Organic Maps `config/OrganicMaps/settings.ini` (`NightMode`), Rclone Manager `data/com.rclone.manager/settings.json` (`runtime.theme`) | always; per-app keys when app dir exists |
+| Flatpak | `${XDG_DATA_HOME:-~/.local/share}/flatpak/overrides/global` `[Context] filesystems=` read-only mounts for gtk-3.0/gtk-4.0/kdeglobals/qt5ct/qt6ct/color-schemes/icons plus `[Environment] QT_QPA_PLATFORMTHEME=kde`; writes per-app configs when present: LocalSend `data/org.localsend.localsend_app/shared_preferences.json` (`flutter.ls_theme`, `flutter.ls_color`, `flutter.ls_custom_color`; created when the Flatpak app is installed even before first launch), Organic Maps `config/OrganicMaps/settings.ini` (`NightMode`), Rclone Manager `data/com.rclone.manager/settings.json` (`runtime.theme`) | always; per-app keys when app data exists or LocalSend Flatpak install is present |
 | Environment | `${XDG_CONFIG_HOME:-~/.config}/environment.d/95-desktop-settings-theme.conf` (`QT_QPA_PLATFORMTHEME=qt6ct`/`qt5ct` when that tool is available; Qt apps receive the qtct fonts) | always |
 | Portal | no direct file; reported skipped because the portal derives color/font from GTK/Qt/KDE | always |
-| Firefox | every Firefox-family browser (Firefox, Waterfox, LibreWolf, Floorp, Zen) and Thunderbird profile in host, XDG-config, and Flatpak roots (`~/.mozilla/firefox`, `~/.waterfox`, `$XDG_CONFIG_HOME/waterfox`, `~/.var/app/net.waterfox.waterfox/.waterfox`, equivalent LibreWolf/Floorp/Zen roots, `~/.thunderbird`, Flatpak Mozilla/Thunderbird): `chrome/userChrome.css` (marker-owned; custom preserved) + merged `user.js` prefs including `font.name.sans-serif.x-western` (Ashell UI family), `font.name.monospace.x-western` (Monospace), `font.size.variable.x-western` (scaled 16px), and `font.size.monospace.x-western` (scaled 13px) when `font_name` is set; escaped/outside profiles rejected | `profiles.ini` present |
+| Firefox | every Firefox-family browser (Firefox, Waterfox, LibreWolf, Floorp, Zen) and Thunderbird profile in host, XDG-config, and Flatpak roots (`~/.mozilla/firefox`, `~/.waterfox`, `$XDG_CONFIG_HOME/waterfox`, `~/.var/app/net.waterfox.waterfox/.waterfox`, equivalent LibreWolf/Floorp/Zen roots including Flatpak `config/librewolf/librewolf`, `~/.thunderbird`, Flatpak Mozilla/Thunderbird): `chrome/userChrome.css` (marker-owned; custom preserved) with `!important` palette tokens for Firefox and Thunderbird 115+/151 (`--layout-*`, `--tree-view-*`, sidebar/tab/button tokens and chrome surfaces) + merged `user.js` prefs (`toolkit.legacyUserProfileCustomizations.stylesheets=true`, `ui.systemUsesDarkTheme`, `browser.theme.content-theme`, `browser.theme.toolbar-theme`, and `font.name.sans-serif.x-western` (Ashell UI family), `font.name.monospace.x-western` (Monospace), `font.size.variable.x-western` (scaled 16px), `font.size.monospace.x-western` (scaled 13px) when `font_name` is set); escaped/outside profiles rejected | `profiles.ini` present |
 | VSCodium/Code | in-place JSONC merge of `User/settings.json` `workbench.colorCustomizations` + terminal palette + `editor.fontFamily`/`editor.fontSize`/`editor.fontWeight` and `terminal.integrated.fontFamily`/`terminal.integrated.fontSize` when `font_name` is set, preserving comments, formatting, trailing commas, key order, and unrelated/duplicate members | `${XDG_CONFIG_HOME:-~/.config}/VSCodium` or `Code` |
-| Alacritty | `${XDG_CONFIG_HOME:-~/.config}/alacritty/desktop-settings-ashell.toml` (`[font] size` + `[font.normal] family` from Ashell when `font_name` is set) + `general.import` entry in `alacritty.toml` | config dir or binary present |
+| Alacritty | `${XDG_CONFIG_HOME:-~/.config}/alacritty/desktop-settings-ashell.toml` (`[font] size` + `[font.normal] family` from Ashell when `font_name` is set, `[window] decorations_theme_variant` = `Dark`/`Light` from the snapshot so the Adwaita CSD header bar matches the mode) + `general.import` entry in `alacritty.toml`; the Wayland CSD header itself only supports the Adwaita dark/light variants, not custom palette colors | config dir or binary present |
 | Kitty | `${XDG_CONFIG_HOME:-~/.config}/kitty/desktop-settings-theme.conf` (`font_family`/`font_size` from Ashell when `font_name` is set) + exact uncommented `include` in `kitty.conf` | config dir or binary present |
 | Ghostty | marker-delimited block in `${XDG_CONFIG_HOME:-~/.config}/ghostty/config` (`font-family`/`font-size` from Ashell when `font_name` is set) | config dir or binary present |
 | Foot | marker-owned `[colors]` section in `${XDG_CONFIG_HOME:-~/.config}/foot/foot.ini` + `[main] font=Family:size=N` (`Family` from Ashell UI font) when `font_name` is set; custom `[colors]` without marker preserves the file and skips the target | config dir or binary present |
 | Wezterm | marker-owned `${XDG_CONFIG_HOME:-~/.config}/wezterm/wezterm.lua` with the Ashell palette, full ANSI palette (no `color_scheme`), and `font = wezterm.font('Family')`/`font_size` when `font_name` is set, created/updated only when no user config exists; existing `WEZTERM_CONFIG_FILE`, resolved XDG, `~/.config/wezterm`, host, or `~/.wezterm.lua` config preserved | config dir, `~/.wezterm.lua`, or binary present |
 | Cava | marker-owned `[color]` section in `${XDG_CONFIG_HOME:-~/.config}/cava/config`; custom section preserved; Cava exposes no font key and uses the terminal font | config dir present |
-| Electron | `--gtk-version=4` appended once to `${XDG_CONFIG_HOME:-~/.config}/electron-flags.conf`, including Flatpak Logseq `~/.var/app/com.logseq.Logseq/config/electron-flags.conf` (GTK4 exposes the propagated GTK fonts) | flags file, Logseq dir, or binary present |
+| Electron | `--gtk-version=4` appended once to `${XDG_CONFIG_HOME:-~/.config}/electron-flags.conf`, including Flatpak Logseq `~/.var/app/com.logseq.Logseq/config/electron-flags.conf` (GTK4 exposes the propagated GTK fonts); when Logseq is detected, merges marker-owned inline palette CSS into `:custom-css-url` in `~/.logseq/config/config.edn` (HSL/Tailwind/Radix and legacy `--ls-*` tokens, fonts/size) preserving comments and unrelated keys, preserving a foreign `:custom-css-url` or non-map file | flags file, `.logseq`/`Logseq` config dir, Logseq Flatpak install, or binary present |
 | Galculator | five `display_*_color` keys merged into `[general]` of `${XDG_CONFIG_HOME:-~/.config}/galculator/galculator.conf` + `display_result_font`/`display_stack_font`/`display_module_font`/`button_font` from Ashell UI family + scaled point when `font_name` is set, other keys preserved | binary or config present |
 | COSMIC | direct RON writer under `${XDG_CONFIG_HOME:-~/.config}/cosmic/com.system76.CosmicTheme.{Dark,Light}/v2/<field>` and `com.system76.CosmicTheme.Mode/v1/{is_dark,auto_switch}`; hand-written libcosmic RON schema with `ColorRepr` `#rrggbbaa` values plus `font`/`mono_font` (`family` from Ashell UI/Monospace and `weight` variant from `font_weight`) when `font_name` is set, no git dependencies, symlink-escape rejection; does not write the pre-existing `com.system76.CosmicComp/v1/decoration_preference` input | always |
 | Niri | lossless KDL color merge in `${XDG_CONFIG_HOME:-~/.config}/niri/config.kdl` using the Niri model: root `layout` background, border/focus-ring/tab-indicator active/inactive/urgent colors + gradients, insert-hint color + gradient, shadow color/inactive-color; `overview` derived darker backdrop and workspace-shadow color; `recent-windows` highlight active/urgent colors; existing output background/backdrop colors and output/workspace layout override colors; existing window-rule border/focus-ring/tab-indicator/shadow colors and layer-rule shadow colors; themed gradient endpoints preserving angle/relative-to/interpolation, translucent shadow and insert-hint colors, and cursor theme/size when the snapshot carries a cursor; Niri has no font configuration key; preserves comments, includes, unknown nodes, non-color fields, and the presence/absence of optional overrides; manual Niri color edits are overwritten by theming apply | `niri` executable on `PATH` |
-| LibreOffice | marker-owned XML block in `${XDG_CONFIG_HOME:-~/.config}/libreoffice/4/user/registrymodifications.xcu` and Flatpak `~/.var/app/org.libreoffice.LibreOffice/.config/libreoffice/4/user/registrymodifications.xcu` defining/selecting `desktop-settings-ashell` ColorScheme (real LO XCU items/colors, decimal RGB) and Writer `DefaultFont` family/height items (Standard/Heading/List/Caption/Index) from Ashell when `font_name` is set, preserving foreign XML/comments; skips when no profile dir exists | native or Flatpak LibreOffice profile dir |
+| LibreOffice | marker-owned XML block in `${XDG_CONFIG_HOME:-~/.config}/libreoffice/4/user/registrymodifications.xcu` and Flatpak `~/.var/app/org.libreoffice.LibreOffice/config/libreoffice/4/user/registrymodifications.xcu` defining/selecting `desktop-settings-ashell` ColorScheme (real LO XCU items/colors, decimal RGB), enabling `Office.Common/Appearance/LibreOfficeTheme=1` with `ApplicationAppearance` dark/light, and Writer `DefaultFont` family/height items (Standard/Heading/List/Caption/Index) from Ashell when `font_name` is set, preserving foreign XML/comments; skips when no profile dir exists | native or Flatpak LibreOffice profile dir |
 | Raffi | lossless YAML merge in `${XDG_CONFIG_HOME:-~/.config}/raffi/raffi.yaml` via the Raffi model: `general.theme` (`dark`/`light`), `general.theme_colors` (`bg_base`, `bg_input`, `accent`, `accent_hover`, `text_main`, `text_muted`, derived accent-tinted `selection_bg`, `border`), `general.preview.colors` (`bg` blended over base, `bg_block`, `text_main`, `text_muted`, `accent`, `border`), and when `font_name` is set `general.font_family`/`general.font_size` plus `general.preview.font_family`/`font_size` (80% of UI point size)/`mono_font_family` from Ashell fonts; preserves comments, addons, unknown keys, lists, and unrelated general settings; manual Raffi theme edits are overwritten by theming apply | `raffi` on `PATH` or `${XDG_CONFIG_HOME:-~/.config}/raffi` present |
 | Veila | lossless TOML merge in `${XDG_CONFIG_HOME:-~/.config}/veila/config.toml` via the Veila model: background `color`, `[visuals.palette]` (`foreground`, `muted`, `pending`, `rejected`), input/avatar/status/power/keyboard/battery/grid/weather/now-playing/username/clock/date/reveal/eye/caps-lock widget colors, and when `font_name` is set text/widget `font_family`/`font_weight`/`font_size` including existing layer rows; preserves comments, includes, unknown keys, theme selection, lock/idle/battery/weather settings, backdrop/layer rows, and unrelated fields; manual Veila theme edits are overwritten by theming apply | `veila` on `PATH` or `${XDG_CONFIG_HOME:-~/.config}/veila` present |
 | Wayle | lossless TOML merge in `${XDG_CONFIG_HOME:-~/.config}/wayle/config.toml`: sets `[styling] theme-provider = "wayle"` and `[styling.palette]` `bg`, `surface`, `elevated`, `fg`, `fg-muted`, `primary`, `red`, `yellow`, `green`, and `blue` from the Ashell palette; preserves bar, modules, comments, and unrelated settings; manual Wayle theme edits are overwritten by theming apply | `wayle` on `PATH` or config dir present |
 | DankMaterialShell | writes `${XDG_CONFIG_HOME:-~/.config}/DankMaterialShell/desktop-settings-ashell.json` (complete dark/light Material 3 color variants derived from Ashell) and merges `currentThemeName = "custom"` + absolute `customThemeFile` into `settings.json` via JSONC-preserving merge; preserves comments, configVersion, plugins, and unrelated settings; manual DMS theme edits are overwritten by theming apply | `dms` on `PATH` or config dir present |
+
+`theming apply` sets the standard `org.gnome.desktop.interface color-scheme`
+GSetting to `prefer-dark` (dark snapshot) or `default` (light) after the target
+writes; xdg-desktop-portal, libadwaita, Electron, and Gecko read that channel.
 
 ## FeralOS desktop application coverage
 
@@ -110,15 +114,16 @@ Checked against FeralOS `internal_rules.yaml` desktop package sets:
   `obs-studio`, `alacritty`, `cosmic-*`, GNOME/GTK apps, and Flatpak GTK apps
   (`KeyRack`, `Flatseal`, `rclone-manager` via the Flatpak GTK mounts) use the
   corresponding targets; `com.logseq.Logseq` uses the Electron GTK4/font
-  flags.
+  flags plus the Logseq global-config palette CSS.
 - niriAshell desktop: KDE Flatpaks (`org.kde.okular`, `org.kde.ark`,
   `org.kde.kcalc`) use KDE color-scheme keys plus mounted `kdeglobals` /
   `color-schemes` and `QT_QPA_PLATFORMTHEME=kde`; LibreOffice Flatpak writes
   `config/libreoffice/4/user/registrymodifications.xcu`; Thunderbird Flatpak
   supports both `org.mozilla.Thunderbird` and `org.mozilla.thunderbird`;
   Waterfox Flatpak covers `.waterfox`, `config/waterfox`, and legacy
-  `.config/waterfox` plus profile scan fallback; LocalSend, Organic Maps, and
-  Rclone Manager use their per-app keys listed above.
+  `.config/waterfox` plus profile scan fallback; LocalSend (preferences created
+  when the Flatpak is installed), Organic Maps, and Rclone Manager use their
+  per-app keys listed above.
 - COSMIC desktop: `cosmic-*` and `ursine` use the COSMIC target.
 - CLI/TUI tools from `standardPackages` inherit terminal colors from the
   terminal targets.
@@ -155,18 +160,33 @@ Checked against FeralOS `internal_rules.yaml` desktop package sets:
   members stay byte-for-byte; the first matching target key is updated, and
   malformed JSONC or invalid UTF-8 fails the target without writing.
 
-## Three-button baseline
+## COSMIC-style window controls
 
-`show_minimize` defaults to true; GTK3/GTK4 write
-`gtk-decoration-layout=:minimize,maximize,close` (or `:maximize,close` when
-false), and KDE writes `ButtonsOnRight=IAX` (or `AX`) with `ButtonsOnLeft=`.
-The state reads back (`show_minimize` is true when the layout contains the
-minimize button) through the same GTK4-only layout reader used for the GUI
-header bar: `[Settings] gtk-decoration-layout` from `gtk-4.0/settings.ini`.
-GTK4 layout values with multiple `:` separators are invalid and fall back to
-the built-in right-side `minimize,maximize,close` default; recognized tokens
-are deduplicated and bounded to minimize/maximize/close. KDE and GTK3 are no
-longer read back, and COSMIC/KDE configs are not read for app appearance.
+The three COSMIC-style window-control toggles (`show_minimize`,
+`show_maximize`, `show_close`; all default true) are fixed on the right in the
+order minimize, maximize, close; they are toggleable but not reorderable. GTK3
+and GTK4 write `gtk-decoration-layout` (`:minimize,maximize,close`, or the
+enabled subset, or `:` for none), and KDE writes
+`kdeglobals [WM] ButtonsOnRight` (`I`, `A`, `X` in that fixed order) with
+`ButtonsOnLeft=` empty. The toggles read back through the same GTK4-only
+layout reader used for the GUI header bar: `[Settings] gtk-decoration-layout`
+from `gtk-4.0/settings.ini`. GTK4 layout values with multiple `:` separators
+are invalid and fall back to the right-side trio; recognized tokens are
+deduplicated and bounded to minimize/maximize/close. KDE and GTK3 are not read
+back, and COSMIC/KDE configs are not read for app appearance.
+
+`theming apply` also writes
+`${XDG_DATA_HOME:-$HOME/.local/share}/icons/desktop-settings-cosmic/` with
+COSMIC-style SVG controls (`window-minimize`, `window-maximize`,
+`window-restore`, `window-close`, plus `-symbolic` variants) colored from the
+snapshot foreground. Its `index.theme` inherits the detected active icon theme
+(GTK4/GTK3 settings, `kdeglobals`, qtct, or the previous custom theme's base;
+fallback `Adwaita`, plus `hicolor`). The theme is selected in GTK3/GTK4
+`gtk-icon-theme-name`, qtct `icon`, `kdeglobals [Icons] Theme`, and
+`environment.d` `ICON_THEME`; Flatpak mounts `xdg-data/icons:ro` so sandboxed
+GTK/Qt/KDE apps see it. Apps resolving standard `window-*` icon names from the
+icon theme pick up the same controls; apps that hard-code titlebar icons
+outside toolkit/icon-theme configuration are not forced.
 
 ## CLI
 
@@ -181,15 +201,16 @@ optional `gtk.css` palette, theme/font names) in text and JSON (see
 `CosmicComp/v1/decoration_preference` and does not feed app appearance.
 
 - `dsctl theming status [--config PATH] [--json]` reports availability,
-  source, the minimize toggle state (read back from GTK4 `gtk-4.0/settings.ini`
-  only), and every target row. A missing config is
+  source, the show_minimize/show_maximize/show_close state (read back from GTK4
+  `gtk-4.0/settings.ini` only), and every target row. A missing config is
   inactive (`available: false`) and exits `0`; invalid or unreadable
   `HOME`/XDG root exits `2`.
 - `dsctl theming show [--config PATH] [--json]` prints the normalized
   snapshot (colors, fonts, weight, scale, dark/light, radius, workspace
-  colors) plus target availability and the minimize toggle.
+  colors) plus target availability and the window-control toggles.
 - `dsctl theming apply [--config PATH] [--json] [--show-minimize true|false]
-  [--no-minimize]` applies to every available target and prints per-target
+  [--no-minimize] [--show-maximize true|false] [--no-maximize]
+  [--show-close true|false] [--no-close]` applies to every available target and prints per-target
   results (`results[].target/outcome/detail` in JSON). Invalid colors, invalid
   parse, missing Ashell config, or an unusable/root `HOME` or XDG root exit
   `2`. A target
@@ -251,7 +272,7 @@ destinations only, not sources for the app's own appearance or decoration.
   button tokens are deduplicated and bounded to the three supported controls;
   syntactically valid layouts with no supported buttons (for example `:` or
   `:menu`) keep an explicit empty layout; missing or invalid values use the
-  default right-side minimize/maximize/close layout. The `show_minimize`
+  default right-side minimize/maximize/close layout. The window-control
   baseline reads back through the same GTK4-only reader; KDE `kdeglobals` and
   GTK3 are no longer read back.
 - Refreshes on startup, Theming/Ashell refresh and Apply, and window focus.
@@ -277,8 +298,20 @@ them.
   reload errors are displayed. The GUI's own theme and header bar follow GTK4
   appearance (see above), independent of the Ashell snapshot.
 - The section renders color swatches and palette values, fonts, dark/light
-  mode, radius, workspace colors, target availability rows, the Show minimize
-  checkbox, Reload, and Apply.
+  mode, radius, workspace colors, target availability rows, the Show
+  minimize/Show maximize/Show close checkboxes (fixed order, right side),
+  Reload, and Apply. The checkboxes are read back from GTK4
+  `gtk-decoration-layout` and applied to GTK3/GTK4/KDE layouts. The same apply
+  generates `${XDG_DATA_HOME:-$HOME/.local/share}/icons/desktop-settings-cosmic/`
+  with COSMIC-style minimize, maximize, restore, and close SVGs that inherit
+  the detected active icon theme, selects it in GTK3/GTK4, Qt5/6, KDE,
+  environment.d, and Flatpak (which mounts `xdg-data/icons:ro`). The icon
+  theme is shared by toolkit stacks that resolve standard `window-*` icon
+  names; apps with hard-coded titlebar icons outside toolkit configuration are
+  not forced. KDE `.colors` foreground tokens use the shared palette:
+  `ForegroundNormal`/`ForegroundActive` use foreground, `ForegroundInactive`
+  uses the shared muted token, and `[Colors:Header]` uses the same background
+  as GTK `headerbar_bg_color`.
 - Apply opens the existing confirmation child window. Confirmed applies run
   through the GUI worker runtime (inline, manual queue, or threaded in tests),
   disable duplicate actions while pending, and report every target result plus

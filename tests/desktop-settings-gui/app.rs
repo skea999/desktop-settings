@@ -8284,7 +8284,10 @@ fn theming_show_minimize_toggle_reaches_gtk_layout() {
     let (mut app, home, _config) = theming_app("minimize", THEMING_SOURCE);
     let _ = app.update(Message::OpenTheming);
     assert!(app.theming_show_minimize());
-    let _ = app.update(Message::ThemingShowMinimize(false));
+    let _ = app.update(Message::ThemingWindowButton(
+        iced_headerbar::WindowButton::Minimize,
+        false,
+    ));
     assert!(!app.theming_show_minimize());
     let confirm = confirm_window(&mut app, ConfirmKind::ApplyTheming);
     let _ = app.update(Message::Confirm(confirm));
@@ -8305,7 +8308,10 @@ fn theming_show_minimize_toggle_reaches_gtk_layout() {
             .contains(WindowButton::Minimize)
     );
 
-    let _ = app.update(Message::ThemingShowMinimize(true));
+    let _ = app.update(Message::ThemingWindowButton(
+        iced_headerbar::WindowButton::Minimize,
+        true,
+    ));
     let confirm = confirm_window(&mut app, ConfirmKind::ApplyTheming);
     let _ = app.update(Message::Confirm(confirm));
     assert!(
@@ -9227,7 +9233,10 @@ fn theming_show_minimize_draft_survives_refresh_and_resets_on_reload_and_apply()
     let _ = app.update(Message::OpenTheming);
     assert!(app.theming_show_minimize());
 
-    let _ = app.update(Message::ThemingShowMinimize(false));
+    let _ = app.update(Message::ThemingWindowButton(
+        iced_headerbar::WindowButton::Minimize,
+        false,
+    ));
     assert!(!app.theming_show_minimize());
     let main = app.main_window().expect("main window");
     let _ = app.update(Message::WindowCloseRequested(main));
@@ -9249,7 +9258,10 @@ fn theming_show_minimize_draft_survives_refresh_and_resets_on_reload_and_apply()
         "explicit reload resets the draft to the persisted baseline"
     );
 
-    let _ = app.update(Message::ThemingShowMinimize(false));
+    let _ = app.update(Message::ThemingWindowButton(
+        iced_headerbar::WindowButton::Minimize,
+        false,
+    ));
     let confirm = confirm_window(&mut app, ConfirmKind::ApplyTheming);
     let _ = app.update(Message::Confirm(confirm));
     assert!(!app.theming_show_minimize());
@@ -9258,7 +9270,10 @@ fn theming_show_minimize_draft_survives_refresh_and_resets_on_reload_and_apply()
             .is_some_and(|status| !status.show_minimize)
     );
 
-    let _ = app.update(Message::ThemingShowMinimize(true));
+    let _ = app.update(Message::ThemingWindowButton(
+        iced_headerbar::WindowButton::Minimize,
+        true,
+    ));
     let discard = confirm_window(&mut app, ConfirmKind::DiscardAndQuit);
     let _ = app.update(Message::Confirm(discard));
     assert!(
@@ -9280,12 +9295,18 @@ fn theming_show_minimize_ignored_while_apply_pending() {
     app.set_theming_home_for_test(home.clone());
     let _ = app.update(Message::OpenTheming);
     assert!(app.run_next_operation(), "drain theming refresh");
-    let _ = app.update(Message::ThemingShowMinimize(false));
+    let _ = app.update(Message::ThemingWindowButton(
+        iced_headerbar::WindowButton::Minimize,
+        false,
+    ));
     let _ = app.update(Message::ApplyTheming);
     let confirm = confirm_window(&mut app, ConfirmKind::ApplyTheming);
     let _ = app.update(Message::Confirm(confirm));
     assert!(app.theming_pending());
-    let _ = app.update(Message::ThemingShowMinimize(true));
+    let _ = app.update(Message::ThemingWindowButton(
+        iced_headerbar::WindowButton::Minimize,
+        true,
+    ));
     assert!(
         !app.theming_show_minimize(),
         "toggle must be ignored while theming apply is pending"
@@ -11441,8 +11462,8 @@ fn appearance_generations_reject_stale_cross_source_completions() {
     let _ = app.update(Message::ThemingDataLoaded {
         generation: theming_generation,
         appearance_generation: theming_appearance_generation,
-        show_minimize_edit_generation: 0,
-        reset_show_minimize: false,
+        window_buttons_edit_generation: 0,
+        reset_window_buttons: false,
         preserve_error: false,
         data: Box::new(stale_fallback),
     });
@@ -11458,6 +11479,8 @@ fn appearance_generations_reject_stale_cross_source_completions() {
             source: None,
             targets: Vec::new(),
             show_minimize: true,
+            show_maximize: true,
+            show_close: true,
         }),
         None,
         None,
@@ -11466,8 +11489,8 @@ fn appearance_generations_reject_stale_cross_source_completions() {
     let _ = app.update(Message::ThemingDataLoaded {
         generation: theming_generation,
         appearance_generation: theming_appearance_generation,
-        show_minimize_edit_generation: 0,
-        reset_show_minimize: false,
+        window_buttons_edit_generation: 0,
+        reset_window_buttons: false,
         preserve_error: false,
         data: Box::new(stale_status),
     });
@@ -11820,7 +11843,10 @@ fn theming_apply_minimize_toggle_updates_header_layout() {
         app.header_button_layout_for_test()
             .contains(WindowButton::Minimize)
     );
-    let _ = app.update(Message::ThemingShowMinimize(false));
+    let _ = app.update(Message::ThemingWindowButton(
+        iced_headerbar::WindowButton::Minimize,
+        false,
+    ));
     let confirm = confirm_window(&mut app, ConfirmKind::ApplyTheming);
     let _ = app.update(Message::Confirm(confirm));
     let layout = app.header_button_layout_for_test();
@@ -11832,7 +11858,10 @@ fn theming_apply_minimize_toggle_updates_header_layout() {
     );
     assert!(home.join(".config/gtk-4.0/settings.ini").is_file());
 
-    let _ = app.update(Message::ThemingShowMinimize(true));
+    let _ = app.update(Message::ThemingWindowButton(
+        iced_headerbar::WindowButton::Minimize,
+        true,
+    ));
     let confirm = confirm_window(&mut app, ConfirmKind::ApplyTheming);
     let _ = app.update(Message::Confirm(confirm));
     let layout = app.header_button_layout_for_test();
@@ -11896,6 +11925,8 @@ fn stale_theming_refresh_does_not_revert_header_layout() {
             source: None,
             targets: Vec::new(),
             show_minimize: true,
+            show_maximize: true,
+            show_close: true,
         }),
         None,
         None,
@@ -11904,8 +11935,8 @@ fn stale_theming_refresh_does_not_revert_header_layout() {
     let _ = app.update(Message::ThemingDataLoaded {
         generation: theming_generation,
         appearance_generation: old_appearance_generation,
-        show_minimize_edit_generation: 0,
-        reset_show_minimize: false,
+        window_buttons_edit_generation: 0,
+        reset_window_buttons: false,
         preserve_error: false,
         data: Box::new(stale),
     });
@@ -12017,7 +12048,10 @@ fn theming_post_apply_refresh_preserves_edit_gates_apply_and_skips_focus() {
     let _ = app.update(Message::OpenTheming);
     assert!(app.run_next_operation(), "initial theming refresh");
 
-    let _ = app.update(Message::ThemingShowMinimize(false));
+    let _ = app.update(Message::ThemingWindowButton(
+        iced_headerbar::WindowButton::Minimize,
+        false,
+    ));
     let _ = app.update(Message::ApplyTheming);
     let confirm = confirm_window(&mut app, ConfirmKind::ApplyTheming);
     let _ = app.update(Message::Confirm(confirm));
@@ -12026,7 +12060,10 @@ fn theming_post_apply_refresh_preserves_edit_gates_apply_and_skips_focus() {
     assert!(app.run_next_operation(), "apply worker completes");
     assert!(app.theming_refresh_pending_for_test());
 
-    let _ = app.update(Message::ThemingShowMinimize(true));
+    let _ = app.update(Message::ThemingWindowButton(
+        iced_headerbar::WindowButton::Minimize,
+        true,
+    ));
     assert!(
         app.theming_show_minimize(),
         "user toggle during post-apply refresh must take effect"
@@ -12488,4 +12525,42 @@ fn awww_resize_dropdown_persists_and_applies_to_session_and_legacy_flows() {
     let expected = format!("img --resize stretch -- {}", legacy_image.display());
     assert!(logged.contains(&expected), "{logged}");
     assert!(app.awww_error().is_none(), "{:?}", app.awww_error());
+}
+
+#[test]
+fn theming_maximize_and_close_toggles_reach_gtk_kde_and_cosmic_icons() {
+    let (mut app, home, _config) = theming_app("window-controls", THEMING_SOURCE);
+    let _ = app.update(Message::OpenTheming);
+    let _ = app.update(Message::ThemingWindowButton(WindowButton::Maximize, false));
+    let _ = app.update(Message::ThemingWindowButton(WindowButton::Close, false));
+    assert_eq!(
+        app.theming_window_buttons(),
+        desktop_settings_core::theming::WindowButtons {
+            minimize: true,
+            maximize: false,
+            close: false,
+        }
+    );
+    app.render_content_for_test();
+    let confirm = confirm_window(&mut app, ConfirmKind::ApplyTheming);
+    let _ = app.update(Message::Confirm(confirm));
+    let gtk4 = std::fs::read_to_string(home.join(".config/gtk-4.0/settings.ini"))
+        .expect("read gtk4 settings");
+    assert!(gtk4.contains("gtk-decoration-layout=:minimize"), "{gtk4}");
+    assert!(
+        gtk4.contains("gtk-icon-theme-name=desktop-settings-cosmic"),
+        "{gtk4}"
+    );
+    let kde = std::fs::read_to_string(home.join(".config/kdeglobals")).expect("read kdeglobals");
+    assert!(kde.contains("ButtonsOnRight=I\n"), "{kde}");
+    assert!(
+        home.join(
+            ".local/share/icons/desktop-settings-cosmic/scalable/actions/window-close-symbolic.svg"
+        )
+        .is_file(),
+        "COSMIC close icon missing"
+    );
+    assert!(app.theming_status().is_some_and(|status| {
+        status.show_minimize && !status.show_maximize && !status.show_close
+    }));
 }

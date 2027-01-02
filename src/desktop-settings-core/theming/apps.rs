@@ -37,7 +37,7 @@ pub(super) fn write_target(
         ThemingTarget::Galculator => galculator(roots, snap),
         ThemingTarget::Wayle => wayle(roots, snap),
         ThemingTarget::Dms => dms(roots, snap),
-        ThemingTarget::Electron => electron(roots),
+        ThemingTarget::Electron => electron(roots, snap),
         _ => Err(ThemingError::Invalid(
             "not an application target".to_string(),
         )),
@@ -152,12 +152,17 @@ fn firefox_family_profile_roots(roots: &ThemeRoots) -> Vec<PathBuf> {
         home.join(".var/app/org.mozilla.firefox/.mozilla/firefox"),
         home.join(".waterfox"),
         config.join("waterfox"),
+        config.join("waterfox/waterfox"),
         home.join(".var/app/net.waterfox.waterfox/.waterfox"),
         home.join(".var/app/net.waterfox.waterfox/config/waterfox"),
+        home.join(".var/app/net.waterfox.waterfox/config/waterfox/waterfox"),
         home.join(".var/app/net.waterfox.waterfox/.config/waterfox"),
         home.join(".librewolf"),
         config.join("librewolf"),
+        config.join("librewolf/librewolf"),
         home.join(".var/app/io.gitlab.librewolf-community/.librewolf"),
+        home.join(".var/app/io.gitlab.librewolf-community/config/librewolf"),
+        home.join(".var/app/io.gitlab.librewolf-community/config/librewolf/librewolf"),
         home.join(".floorp"),
         config.join("floorp"),
         home.join(".var/app/one.ablaze.floorp/.floorp"),
@@ -173,7 +178,9 @@ fn thunderbird_profile_roots(roots: &ThemeRoots) -> Vec<PathBuf> {
         home.join(".thunderbird"),
         roots.config_home.join("thunderbird"),
         home.join(".var/app/org.mozilla.Thunderbird/.thunderbird"),
+        home.join(".var/app/org.mozilla.Thunderbird/config/thunderbird"),
         home.join(".var/app/org.mozilla.thunderbird/.thunderbird"),
+        home.join(".var/app/org.mozilla.thunderbird/config/thunderbird"),
     ]
 }
 
@@ -216,123 +223,226 @@ fn mozilla_css(snap: &ThemeSnapshot) -> String {
     let hover = mix(&c.primary, &c.foreground, 0.15);
     let active = mix(&c.primary, &c.background, 0.25);
     let hover_surface = mix(&c.surface, &c.foreground, 0.10);
-    let css_lines = [
+    let layout_3 = mix(&c.surface, &c.foreground, 0.12);
+    let layout_4 = mix(&c.surface, &c.foreground, 0.22);
+    let border_1 = mix(&c.outline, &c.background, 0.35);
+    // User-origin chrome.css declarations lose to browser author rules without
+    // !important; every token is pinned so both Firefox-family browsers and
+    // Thunderbird's light-dark() layout tokens resolve to the shell palette.
+    let mut lines = vec![
         CSS_MARKER.to_string(),
         "/* Uniform Firefox/Thunderbird colors from the Ashell palette. */".to_string(),
-        format!(":root {{ color-scheme: {scheme};"),
+        format!(":root {{ color-scheme: {scheme} !important;"),
         format!(
-            "  --lwt-accent-color: {}; --lwt-text-color: {};",
+            "  --lwt-accent-color: {} !important; --lwt-text-color: {} !important;",
             c.background, c.foreground
         ),
         format!(
-            "  --toolbar-bgcolor: {}; --toolbar-color: {};",
+            "  --lwt-accent-color-inactive: {} !important; --lwt-tab-text: {} !important;",
+            c.background, c.foreground
+        ),
+        format!(
+            "  --lwt-selected-tab-background-color: {} !important;",
+            c.surface
+        ),
+        format!(
+            "  --toolbar-bgcolor: {} !important; --toolbar-color: {} !important;",
             c.surface, c.foreground
         ),
         format!(
-            "  --toolbar-field-background-color: {}; --toolbar-field-color: {};",
+            "  --toolbar-field-background-color: {} !important; --toolbar-field-color: {} !important;",
             c.surface, c.foreground
         ),
         format!(
-            "  --toolbar-field-border-color: {}; --toolbar-field-focus-background-color: {};",
+            "  --toolbar-field-border-color: {} !important; --toolbar-field-focus-background-color: {} !important;",
             c.outline, c.surface
         ),
         format!(
-            "  --toolbar-field-focus-color: {}; --toolbar-field-focus-border-color: {};",
+            "  --toolbar-field-focus-color: {} !important; --toolbar-field-focus-border-color: {} !important;",
             c.foreground, c.primary
         ),
         format!(
-            "  --toolbarbutton-icon-fill: {}; --toolbarbutton-hover-background: {};",
+            "  --toolbarbutton-icon-fill: {} !important; --toolbarbutton-hover-background: {} !important;",
             c.foreground, hover_surface
         ),
         format!(
-            "  --toolbarbutton-active-background: {};",
+            "  --toolbarbutton-active-background: {} !important;",
             mix(&c.surface, &c.foreground, 0.20)
         ),
         format!(
-            "  --tab-selected-bgcolor: {}; --tab-selected-textcolor: {};",
+            "  --tab-selected-bgcolor: {} !important; --tab-selected-textcolor: {} !important;",
             c.surface, c.foreground
         ),
         format!(
-            "  --tab-bgcolor: {}; --tab-text-color: {};",
+            "  --tab-bgcolor: {} !important; --tab-text-color: {} !important;",
             c.background, c.foreground
         ),
         format!(
-            "  --panel-background: {}; --panel-color: {}; --panel-border-color: {};",
+            "  --panel-background: {} !important; --panel-color: {} !important; --panel-border-color: {} !important;",
             c.surface, c.foreground, c.outline
         ),
         format!(
-            "  --arrowpanel-background: {}; --arrowpanel-color: {}; --arrowpanel-border-color: {};",
+            "  --arrowpanel-background: {} !important; --arrowpanel-color: {} !important; --arrowpanel-border-color: {} !important;",
             c.surface, c.foreground, c.outline
         ),
         format!(
-            "  --sidebar-background-color: {}; --sidebar-text-color: {};",
+            "  --sidebar-background-color: {} !important; --sidebar-text-color: {} !important;",
             c.background, c.foreground
         ),
-        format!("  --chrome-content-separator-color: {};", c.outline),
+        format!("  --sidebar-border-color: {} !important;", c.outline),
         format!(
-            "  --focus-outline-color: {}; --link-color: {}; --link-color-hover: {};",
+            "  --sidebar-highlight-background-color: {} !important; --sidebar-highlight-text-color: {} !important;",
+            c.primary, on_primary
+        ),
+        format!(
+            "  --chrome-content-separator-color: {} !important;",
+            c.outline
+        ),
+        format!(
+            "  --focus-outline-color: {} !important; --link-color: {} !important; --link-color-hover: {} !important;",
             c.primary, c.primary, hover
         ),
         format!(
-            "  --button-bgcolor: {}; --button-hover-bgcolor: {}; --button-active-bgcolor: {};",
+            "  --button-bgcolor: {} !important; --button-hover-bgcolor: {} !important; --button-active-bgcolor: {} !important;",
             c.surface, hover_surface, active
         ),
         format!(
-            "  --button-color: {}; --button-primary-bgcolor: {}; --button-primary-hover-bgcolor: {};",
+            "  --button-color: {} !important; --button-primary-bgcolor: {} !important; --button-primary-hover-bgcolor: {} !important;",
             c.foreground, c.primary, hover
         ),
         format!(
-            "  --button-primary-color: {on_primary}; --button-primary-active-bgcolor: {};",
-            active
+            "  --button-primary-color: {} !important; --button-primary-active-bgcolor: {} !important;",
+            on_primary, active
         ),
         format!(
-            "  --in-content-page-background: {}; --in-content-page-color: {};",
+            "  --in-content-page-background: {} !important; --in-content-page-color: {} !important;",
             c.background, c.foreground
         ),
         format!(
-            "  --in-content-primary-button-background: {}; --in-content-primary-button-text: {on_primary};",
-            c.primary
+            "  --in-content-primary-button-background: {} !important; --in-content-primary-button-text: {} !important;",
+            c.primary, on_primary
         ),
         format!(
-            "  --in-content-box-background: {}; --in-content-box-border-color: {};",
+            "  --in-content-box-background: {} !important; --in-content-box-border-color: {} !important;",
             c.surface, c.outline
         ),
         format!(
-            "  --in-content-border-color: {}; --in-content-focus-outline-color: {};",
+            "  --in-content-border-color: {} !important; --in-content-focus-outline-color: {} !important;",
             c.outline, c.primary
         ),
         format!(
-            "  --in-content-link-color: {}; --in-content-link-color-hover: {};",
+            "  --in-content-link-color: {} !important; --in-content-link-color-hover: {} !important;",
             c.primary, hover
         ),
         format!(
-            "  --in-content-accent-color: {}; --in-content-item-selected: {};",
+            "  --in-content-accent-color: {} !important; --in-content-item-selected: {} !important;",
             c.primary, c.primary
         ),
         format!(
-            "  --in-content-item-selected-text: {on_primary}; --in-content-success-color: {};",
-            c.success
+            "  --in-content-item-selected-text: {} !important; --in-content-success-color: {} !important;",
+            on_primary, c.success
         ),
         format!(
-            "  --in-content-warning-color: {}; --in-content-error-color: {};",
+            "  --in-content-warning-color: {} !important; --in-content-error-color: {} !important;",
             c.warning, c.error
+        ),
+        // Thunderbird 115+/151 layout tokens and light-dark() defaults.
+        format!(
+            "  --layout-background-0: {} !important; --layout-background-1: {} !important;",
+            c.background, c.surface
+        ),
+        format!(
+            "  --layout-background-2: {} !important; --layout-background-3: {} !important; --layout-background-4: {} !important;",
+            mix(&c.surface, &c.background, 0.5),
+            layout_3,
+            layout_4
+        ),
+        format!(
+            "  --layout-color-0: {} !important; --layout-color-1: {} !important;",
+            c.foreground, c.foreground
+        ),
+        format!(
+            "  --layout-color-2: {} !important; --layout-color-3: {} !important;",
+            c.muted, c.muted
+        ),
+        format!(
+            "  --layout-border-0: {} !important; --layout-border-1: {} !important; --layout-border-2: {} !important;",
+            c.outline, border_1, c.outline
+        ),
+        format!(
+            "  --tree-view-bg: {} !important; --tree-view-color: {} !important; --unread-color: {} !important;",
+            c.background, c.foreground, c.primary
+        ),
+        format!(
+            "  --selected-item-color: {} !important; --selected-item-text-color: {} !important;",
+            c.primary, on_primary
+        ),
+        format!(
+            "  --listbox-focused-selected-bg: {} !important; --listbox-selected-color: {} !important;",
+            c.primary, on_primary
+        ),
+        format!(
+            "  --tabs-toolbar-background-color: {} !important; --tabline-color: {} !important;",
+            c.background, c.primary
+        ),
+        format!(
+            "  --button-background-color: {} !important; --button-text-color: {} !important;",
+            c.surface, c.foreground
+        ),
+        format!(
+            "  --button-hover-background-color: {} !important; --button-hover-text-color: {} !important;",
+            hover_surface, c.foreground
+        ),
+        format!(
+            "  --button-border-color: {} !important; --input-border-color: {} !important;",
+            c.outline, c.outline
+        ),
+        format!(
+            "  --button-primary-background-color: {} !important; --button-primary-text-color: {} !important;",
+            c.primary, on_primary
+        ),
+        format!(
+            "  --search-bar-background: {} !important; --search-bar-color: {} !important;",
+            c.surface, c.foreground
         ),
         "}".to_string(),
         "@-moz-document url-prefix(\"about:\") {".to_string(),
         format!(
-            "  :root {{ --in-content-page-background: {}; --in-content-page-color: {};",
+            "  :root {{ --in-content-page-background: {} !important; --in-content-page-color: {} !important;",
             c.background, c.foreground
         ),
-        format!("    --in-content-primary-button-background: {};", c.primary),
-        format!("    --in-content-primary-button-text: {on_primary};"),
-        format!("    --in-content-box-background: {};", c.surface),
-        format!("    --in-content-border-color: {}; }}", c.outline),
+        format!(
+            "    --in-content-primary-button-background: {} !important;",
+            c.primary
+        ),
+        format!("    --in-content-primary-button-text: {on_primary} !important;"),
+        format!("    --in-content-box-background: {} !important;", c.surface),
+        format!(
+            "    --in-content-border-color: {} !important; }}",
+            c.outline
+        ),
         "}".to_string(),
     ];
-    format!("{}\n", css_lines.join("\n"))
+    // Belt-and-braces chrome rules for Thunderbird's XUL surfaces.
+    lines.extend([
+        "#messengerWindow, #mail-toolbox, #navigation-toolbox, #tabmail {".to_string(),
+        format!("  background-color: {} !important;", c.background),
+        format!("  color: {} !important;", c.foreground),
+        "}".to_string(),
+        "#tabmail .tabmail-tab[selected=\"true\"] {".to_string(),
+        format!("  background-color: {} !important;", c.surface),
+        format!("  color: {} !important;", c.foreground),
+        "}".to_string(),
+        "#folderPane, #threadPane, #messagePane {".to_string(),
+        format!("  background-color: {} !important;", c.background),
+        format!("  color: {} !important;", c.foreground),
+        "}".to_string(),
+    ]);
+    format!("{}\n", lines.join("\n"))
 }
 
 fn mozilla_prefs(snap: &ThemeSnapshot) -> Vec<(&'static str, String)> {
+    let theme = if snap.dark { "0" } else { "1" }.to_string();
     let mut prefs = vec![
         (
             "toolkit.legacyUserProfileCustomizations.stylesheets",
@@ -342,10 +452,8 @@ fn mozilla_prefs(snap: &ThemeSnapshot) -> Vec<(&'static str, String)> {
             "ui.systemUsesDarkTheme",
             if snap.dark { "1" } else { "0" }.to_string(),
         ),
-        (
-            "browser.theme.content-theme",
-            if snap.dark { "0" } else { "1" }.to_string(),
-        ),
+        ("browser.theme.content-theme", theme.clone()),
+        ("browser.theme.toolbar-theme", theme),
     ];
     if font_enabled(snap) {
         let quote =
@@ -750,6 +858,13 @@ fn alacritty_colors(snap: &ThemeSnapshot) -> String {
         };
         lines.push(format!("{name} = '{value}'"));
     }
+    // sctk-adwaita's Wayland CSD header bar only offers the Adwaita
+    // light/dark variants; pin the variant to the snapshot mode so the top
+    // bar never follows a stale or missing settings portal.
+    let variant = if snap.dark { "Dark" } else { "Light" };
+    lines.push(String::new());
+    lines.push("[window]".to_string());
+    lines.push(format!("decorations_theme_variant = '{variant}'"));
     format!("{}\n", lines.join("\n"))
 }
 
@@ -1273,7 +1388,7 @@ fn dms_theme(snap: &ThemeSnapshot) -> serde_json::Value {
 /// Electron: keep Chromium on GTK4 so the GTK layers drive its colors.
 /// Electron: keep Chromium on GTK4 so the GTK layers drive its colors.
 /// Also covers the flatpak Logseq app when its config directory exists.
-fn electron(roots: &ThemeRoots) -> Result<Applied, ThemingError> {
+fn electron(roots: &ThemeRoots, snap: &ThemeSnapshot) -> Result<Applied, ThemingError> {
     let mut paths = vec![(
         roots.config_home.clone(),
         roots.config_home.join("electron-flags.conf"),
@@ -1287,6 +1402,7 @@ fn electron(roots: &ThemeRoots) -> Result<Applied, ThemingError> {
         ));
     }
     let mut wrote = false;
+    let mut notes = Vec::new();
     let count = paths.len();
     for (root, path) in &paths {
         let existing = read_under_home(root, path)?;
@@ -1304,19 +1420,26 @@ fn electron(roots: &ThemeRoots) -> Result<Applied, ThemingError> {
         write_under_home(root, path, text.as_bytes())?;
         wrote = true;
     }
-    if !wrote {
-        return Ok(Applied::Kept(
-            "electron-flags.conf already requests GTK4".to_string(),
-        ));
-    }
     if count > 1 {
-        Ok(Applied::Wrote(
-            "electron-flags.conf: --gtk-version=4 appended (+ Logseq flatpak)".to_string(),
-        ))
+        notes.push("electron-flags.conf: --gtk-version=4 (+ Logseq flatpak)".to_string());
     } else {
-        Ok(Applied::Wrote(
-            "electron-flags.conf: --gtk-version=4 appended".to_string(),
-        ))
+        notes.push("electron-flags.conf: --gtk-version=4".to_string());
+    }
+    match super::logseq::write(roots, snap)? {
+        super::logseq::Outcome::Wrote(note) => {
+            wrote = true;
+            notes.push(note);
+        }
+        super::logseq::Outcome::Kept(note) => notes.push(note),
+        super::logseq::Outcome::Absent => {}
+    }
+    if wrote {
+        Ok(Applied::Wrote(notes.join("; ")))
+    } else {
+        Ok(Applied::Kept(format!(
+            "{} already requests GTK4",
+            notes.join("; ")
+        )))
     }
 }
 
@@ -1454,7 +1577,13 @@ fn localsend(roots: &ThemeRoots, snap: &ThemeSnapshot) -> Result<Option<String>,
     ];
     let mut notes = Vec::new();
     let flatpak_app = roots.home.join(".var/app/org.localsend.localsend_app");
-    if flatpak_app.is_dir() {
+    let flatpak_installed = flatpak_app.is_dir()
+        || roots
+            .data_home
+            .join("flatpak/app/org.localsend.localsend_app")
+            .is_dir()
+        || Path::new("/var/lib/flatpak/app/org.localsend.localsend_app").is_dir();
+    if flatpak_installed {
         let dir = flatpak_app.join("data/org.localsend.localsend_app");
         mkdir_under_home(&roots.home, &dir)?;
         let path = dir.join("shared_preferences.json");

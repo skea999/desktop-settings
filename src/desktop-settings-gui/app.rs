@@ -20,7 +20,7 @@ use desktop_settings_core::subprocess::{self, Limits};
 use desktop_settings_core::system_config::{self, Feature, SystemConfig};
 use desktop_settings_core::theming::{
     self, ApplyOutcome as ThemingOutcome, ThemeApplyReport, ThemeSnapshot, ThemingStatus,
-    ThemingTarget,
+    ThemingTarget, WindowButtons,
 };
 use desktop_settings_core::validate::{
     self, ASHELL_SCHEMA_VERSION, NIRI_TARGET_VERSION, ValidationReport,
@@ -256,35 +256,18 @@ where
     iced::widget::pick_list(options, selected, on_selected).style(theme::pick_list_style)
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 struct ThemingState {
     status: Option<ThemingStatus>,
     snapshot: Option<ThemeSnapshot>,
     report: Option<ThemeApplyReport>,
     error: Option<String>,
     notice: Option<String>,
-    show_minimize: bool,
-    show_minimize_baseline: bool,
-    show_minimize_edit_generation: u64,
+    window_buttons: WindowButtons,
+    window_buttons_baseline: WindowButtons,
+    window_buttons_edit_generation: u64,
     pending_apply: Option<u64>,
     refresh_pending: bool,
-}
-
-impl Default for ThemingState {
-    fn default() -> Self {
-        Self {
-            status: None,
-            snapshot: None,
-            report: None,
-            error: None,
-            notice: None,
-            show_minimize: true,
-            show_minimize_baseline: true,
-            show_minimize_edit_generation: 0,
-            pending_apply: None,
-            refresh_pending: false,
-        }
-    }
 }
 
 #[doc(hidden)]
@@ -3136,12 +3119,12 @@ pub enum Message {
     ThemingDataLoaded {
         generation: u64,
         appearance_generation: u64,
-        show_minimize_edit_generation: u64,
-        reset_show_minimize: bool,
+        window_buttons_edit_generation: u64,
+        reset_window_buttons: bool,
         preserve_error: bool,
         data: Box<ThemingData>,
     },
-    ThemingShowMinimize(bool),
+    ThemingWindowButton(WindowButton, bool),
     ApplyTheming,
     ThemingApplyFinished {
         id: u64,
@@ -3386,6 +3369,8 @@ fn theming_status_for(
             source: None,
             targets: Vec::new(),
             show_minimize: true,
+            show_maximize: true,
+            show_close: true,
         },
     }
 }
@@ -3393,20 +3378,20 @@ fn theming_status_for(
 fn apply_theming_with_config_home(
     home: &Path,
     config: &Path,
-    show_minimize: bool,
+    buttons: WindowButtons,
     config_home_override: Option<&Path>,
 ) -> Result<ThemeApplyReport, theming::ThemingError> {
     let Some(config_home) = config_home_override else {
-        return theming::apply_in(home, config, show_minimize);
+        return theming::apply_in_buttons(home, config, buttons);
     };
     let roots = theming::ThemeRoots::resolve(home, Some(config_home), None, None)?;
-    theming::apply_in_with_roots(&roots, config, show_minimize, &theming::system_exists)
+    theming::apply_in_with_roots_buttons(&roots, config, buttons, &theming::system_exists)
 }
 
 fn compute_theming_data(
     home: Option<PathBuf>,
     config: Result<PathBuf, String>,
-    fallback_show_minimize: bool,
+    fallback_window_buttons: WindowButtons,
     config_home_override: Option<PathBuf>,
 ) -> ThemingData {
     let appearance =
@@ -3414,7 +3399,7 @@ fn compute_theming_data(
     compute_theming_data_with_appearance(
         home,
         config,
-        fallback_show_minimize,
+        fallback_window_buttons,
         config_home_override.as_deref(),
         appearance,
     )
@@ -3423,7 +3408,7 @@ fn compute_theming_data(
 fn compute_theming_data_with_appearance(
     home: Option<PathBuf>,
     config: Result<PathBuf, String>,
-    fallback_show_minimize: bool,
+    fallback_window_buttons: WindowButtons,
     config_home_override: Option<&Path>,
     appearance: Gtk4Appearance,
 ) -> ThemingData {
@@ -3451,7 +3436,9 @@ fn compute_theming_data_with_appearance(
             available,
             source: available.then_some(theming::ThemeSource::Ashell),
             targets: Vec::new(),
-            show_minimize: fallback_show_minimize,
+            show_minimize: fallback_window_buttons.minimize,
+            show_maximize: fallback_window_buttons.maximize,
+            show_close: fallback_window_buttons.close,
         }
     };
     ThemingData {
@@ -4009,23 +3996,32 @@ impl App {
             Message::ThemingDataLoaded {
                 generation,
                 appearance_generation,
-                show_minimize_edit_generation,
-                reset_show_minimize,
+                window_buttons_edit_generation,
+                reset_window_buttons,
                 preserve_error,
                 data,
             } => self.handle_theming_data_loaded(
                 generation,
                 appearance_generation,
-                show_minimize_edit_generation,
-                reset_show_minimize,
+                window_buttons_edit_generation,
+                reset_window_buttons,
                 preserve_error,
                 *data,
             ),
-            Message::ThemingShowMinimize(value) => {
-                if self.theming.pending_apply.is_none() && self.theming.show_minimize != value {
-                    self.theming.show_minimize = value;
-                    self.theming.show_minimize_edit_generation =
-                        self.theming.show_minimize_edit_generation.wrapping_add(1);
+            Message::ThemingWindowButton(button, value) => {
+                if self.theming.pending_apply.is_none() {
+                    let mut buttons = self.theming.window_buttons;
+                    let slot = match button {
+                        WindowButton::Minimize => &mut buttons.minimize,
+                        WindowButton::Maximize => &mut buttons.maximize,
+                        WindowButton::Close => &mut buttons.close,
+                    };
+                    if *slot != value {
+                        *slot = value;
+                        self.theming.window_buttons = buttons;
+                        self.theming.window_buttons_edit_generation =
+                            self.theming.window_buttons_edit_generation.wrapping_add(1);
+                    }
                 }
                 Task::none()
             }
@@ -4978,7 +4974,14 @@ impl App {
     #[doc(hidden)]
     #[must_use]
     pub fn theming_show_minimize(&self) -> bool {
-        self.theming.show_minimize
+        self.theming.window_buttons.minimize
+    }
+
+    /// Theming window-control toggles, exposed for tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn theming_window_buttons(&self) -> WindowButtons {
+        self.theming.window_buttons
     }
 
     /// Whether a theming apply worker is pending.
@@ -5646,7 +5649,7 @@ impl App {
                 }
                 self.editors.clear();
                 self.settings.draft = self.settings.config.clone();
-                self.theming.show_minimize = self.theming.show_minimize_baseline;
+                self.theming.window_buttons = self.theming.window_buttons_baseline;
                 Task::batch([close, iced::exit()])
             }
         }
@@ -5849,11 +5852,11 @@ impl App {
         let data = compute_theming_data_with_appearance(
             self.home.clone(),
             self.component_path(Component::Ashell),
-            self.theming.show_minimize_baseline,
+            self.theming.window_buttons_baseline,
             self.appearance_config_home.as_deref(),
             appearance,
         );
-        let edit_generation = self.theming.show_minimize_edit_generation;
+        let edit_generation = self.theming.window_buttons_edit_generation;
         self.apply_theming_data(data, false, false, edit_generation, true)
     }
 
@@ -5871,10 +5874,10 @@ impl App {
         let data = compute_theming_data(
             self.home.clone(),
             self.component_path(Component::Ashell),
-            self.theming.show_minimize_baseline,
+            self.theming.window_buttons_baseline,
             self.appearance_config_home.clone(),
         );
-        let edit_generation = self.theming.show_minimize_edit_generation;
+        let edit_generation = self.theming.window_buttons_edit_generation;
         self.apply_theming_data(data, false, false, edit_generation, true)
     }
 
@@ -5956,7 +5959,7 @@ impl App {
 
     fn request_theming_refresh(
         &mut self,
-        reset_show_minimize: bool,
+        reset_window_buttons: bool,
         preserve_error: bool,
     ) -> Task<Message> {
         self.theming_data_generation = self.theming_data_generation.wrapping_add(1);
@@ -5964,17 +5967,17 @@ impl App {
         self.invalidate_focus_refresh();
         let appearance_generation = self.bump_appearance_generation();
         let generation = self.theming_data_generation;
-        let show_minimize_edit_generation = self.theming.show_minimize_edit_generation;
+        let window_buttons_edit_generation = self.theming.window_buttons_edit_generation;
         let home = self.home.clone();
         let config = self.component_path(Component::Ashell);
         let config_home = self.appearance_config_home.clone();
-        let fallback_show_minimize = self.theming.show_minimize_baseline;
+        let fallback_window_buttons = self.theming.window_buttons_baseline;
         let fallback_appearance = self.system_appearance.clone();
         let fallback = Message::ThemingDataLoaded {
             generation,
             appearance_generation,
-            show_minimize_edit_generation,
-            reset_show_minimize,
+            window_buttons_edit_generation,
+            reset_window_buttons,
             preserve_error,
             data: Box::new(ThemingData {
                 status: None,
@@ -5985,12 +5988,12 @@ impl App {
         };
         self.spawn_job(
             move || {
-                let data = compute_theming_data(home, config, fallback_show_minimize, config_home);
+                let data = compute_theming_data(home, config, fallback_window_buttons, config_home);
                 Message::ThemingDataLoaded {
                     generation,
                     appearance_generation,
-                    show_minimize_edit_generation,
-                    reset_show_minimize,
+                    window_buttons_edit_generation,
+                    reset_window_buttons,
                     preserve_error,
                     data: Box::new(data),
                 }
@@ -6010,9 +6013,9 @@ impl App {
     fn apply_theming_data(
         &mut self,
         data: ThemingData,
-        reset_show_minimize: bool,
+        reset_window_buttons: bool,
         preserve_error: bool,
-        show_minimize_edit_generation: u64,
+        window_buttons_edit_generation: u64,
         apply_appearance: bool,
     ) -> Task<Message> {
         self.theming.status = None;
@@ -6036,12 +6039,13 @@ impl App {
                 Task::none()
             };
         };
-        let was_dirty = self.theming.show_minimize != self.theming.show_minimize_baseline;
+        let was_dirty = self.theming.window_buttons != self.theming.window_buttons_baseline;
         let has_newer_edit =
-            show_minimize_edit_generation != self.theming.show_minimize_edit_generation;
-        self.theming.show_minimize_baseline = status.show_minimize;
-        if !has_newer_edit && (reset_show_minimize || !was_dirty) {
-            self.theming.show_minimize = status.show_minimize;
+            window_buttons_edit_generation != self.theming.window_buttons_edit_generation;
+        let baseline = status.window_buttons();
+        self.theming.window_buttons_baseline = baseline;
+        if !has_newer_edit && (reset_window_buttons || !was_dirty) {
+            self.theming.window_buttons = baseline;
         }
         self.theming.status = Some(status);
         self.theming.snapshot = snapshot;
@@ -6059,8 +6063,8 @@ impl App {
         &mut self,
         generation: u64,
         appearance_generation: u64,
-        show_minimize_edit_generation: u64,
-        reset_show_minimize: bool,
+        window_buttons_edit_generation: u64,
+        reset_window_buttons: bool,
         preserve_error: bool,
         data: ThemingData,
     ) -> Task<Message> {
@@ -6071,9 +6075,9 @@ impl App {
         let apply_appearance = appearance_generation == self.appearance_generation;
         self.apply_theming_data(
             data,
-            reset_show_minimize,
+            reset_window_buttons,
             preserve_error,
-            show_minimize_edit_generation,
+            window_buttons_edit_generation,
             apply_appearance,
         )
     }
@@ -6153,7 +6157,7 @@ impl App {
         self.theming.report = None;
         self.theming.notice = None;
         self.theming.error = None;
-        let show_minimize = self.theming.show_minimize;
+        let buttons = self.theming.window_buttons;
         let worker_error = self.tr("theming-worker-failed", &[]);
         let config_home = self.appearance_config_home.clone();
         let fallback = Message::ThemingApplyFinished {
@@ -6162,13 +6166,9 @@ impl App {
         };
         self.spawn_job(
             move || {
-                let result = apply_theming_with_config_home(
-                    &home,
-                    &config,
-                    show_minimize,
-                    config_home.as_deref(),
-                )
-                .map_err(|error| error.to_string());
+                let result =
+                    apply_theming_with_config_home(&home, &config, buttons, config_home.as_deref())
+                        .map_err(|error| error.to_string());
                 Message::ThemingApplyFinished { id, result }
             },
             fallback,
@@ -12669,7 +12669,7 @@ impl App {
         self.editors.values().any(|editor| editor.dirty)
             || !self.draft_render_pending.is_empty()
             || self.settings.dirty()
-            || self.theming.show_minimize != self.theming.show_minimize_baseline
+            || self.theming.window_buttons != self.theming.window_buttons_baseline
     }
 
     fn set_language(&mut self, tag: &str) {
@@ -13376,14 +13376,27 @@ impl App {
             }
         }
 
-        let minimize_toggle =
-            checkbox(self.theming.show_minimize).label(self.tr("theming-show-minimize", &[]));
-        items = items.push(if pending {
-            minimize_toggle
+        let minimize_toggle = checkbox(self.theming.window_buttons.minimize)
+            .label(self.tr("theming-show-minimize", &[]));
+        let maximize_toggle = checkbox(self.theming.window_buttons.maximize)
+            .label(self.tr("theming-show-maximize", &[]));
+        let close_toggle =
+            checkbox(self.theming.window_buttons.close).label(self.tr("theming-show-close", &[]));
+        let toggles = if pending {
+            column![minimize_toggle, maximize_toggle, close_toggle].spacing(6)
         } else {
-            minimize_toggle.on_toggle(Message::ThemingShowMinimize)
-        });
-        items = items.push(text(self.tr("theming-show-minimize-hint", &[])));
+            column![
+                minimize_toggle
+                    .on_toggle(|value| Message::ThemingWindowButton(WindowButton::Minimize, value)),
+                maximize_toggle
+                    .on_toggle(|value| Message::ThemingWindowButton(WindowButton::Maximize, value)),
+                close_toggle
+                    .on_toggle(|value| Message::ThemingWindowButton(WindowButton::Close, value)),
+            ]
+            .spacing(6)
+        };
+        items = items.push(toggles);
+        items = items.push(text(self.tr("theming-window-buttons-hint", &[])));
 
         if let Some(status) = status
             && !status.targets.is_empty()

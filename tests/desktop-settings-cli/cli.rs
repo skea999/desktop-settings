@@ -9393,6 +9393,80 @@ fn theming_apply_show_minimize_toggle_changes_decorations() {
 }
 
 #[test]
+fn theming_apply_uses_gnome_color_scheme_gsetting() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (home, config) = theming_case("color-scheme");
+    let root = home.parent().unwrap().to_path_buf();
+    let bin = root.join("gsettings-bin");
+    fs::create_dir_all(&bin).expect("create fake gsettings dir");
+    let log = root.join("gsettings.log");
+    let script = format!(
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"{}\"\n",
+        log.display()
+    );
+    let gsettings = bin.join("gsettings");
+    fs::write(&gsettings, script).expect("write fake gsettings");
+    fs::set_permissions(&gsettings, fs::Permissions::from_mode(0o755)).expect("chmod gsettings");
+    let path = format!("{}:{}", bin.display(), fake_bin().display());
+    let config_arg = config.to_str().unwrap();
+
+    let dark = dsctl_command()
+        .args(["theming", "apply", "--config", config_arg, "--json"])
+        .env("PATH", &path)
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", home.join(".config"))
+        .env("LC_MESSAGES", "en-US")
+        .env("LANG", "en-US")
+        .output()
+        .expect("run dark apply");
+    assert!(dark.status.success(), "{}", stderr(&dark));
+    let json = json_output(&dark);
+    assert!(
+        json["color_scheme"]
+            .as_str()
+            .unwrap_or("")
+            .contains("set to prefer-dark"),
+        "{json}"
+    );
+    let calls = fs::read_to_string(&log).expect("read gsettings log");
+    assert!(
+        calls.contains("set org.gnome.desktop.interface color-scheme prefer-dark"),
+        "{calls}"
+    );
+
+    fs::remove_file(&log).expect("clear gsettings log");
+    let light_config = fs::read_to_string(&config)
+        .expect("read config")
+        .replace("#050607", "#f7f7f7")
+        .replace("#f0f0f0", "#111111");
+    fs::write(&config, light_config).expect("write light config");
+    let light = dsctl_command()
+        .args(["theming", "apply", "--config", config_arg, "--json"])
+        .env("PATH", &path)
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", home.join(".config"))
+        .env("LC_MESSAGES", "en-US")
+        .env("LANG", "en-US")
+        .output()
+        .expect("run light apply");
+    assert!(light.status.success(), "{}", stderr(&light));
+    let json = json_output(&light);
+    assert!(
+        json["color_scheme"]
+            .as_str()
+            .unwrap_or("")
+            .contains("set to default"),
+        "{json}"
+    );
+    let calls = fs::read_to_string(&log).expect("read gsettings log");
+    assert!(
+        calls.contains("set org.gnome.desktop.interface color-scheme default"),
+        "{calls}"
+    );
+}
+
+#[test]
 fn theming_invalid_colors_and_missing_config_exit_two() {
     let (home, config) = theming_case("invalid");
     fs::write(&config, "[appearance]\nprimary_color = \"zzzzzz\"\n")
@@ -12833,4 +12907,82 @@ fn awww_resize_preference_persists_and_reaches_both_wallpaper_flows() {
     assert_eq!(invalid.status.code(), Some(2), "{}", stderr(&invalid));
     let saved = fs::read_to_string(&preferences).expect("read unchanged preferences");
     assert!(saved.contains("awww_resize = \"no\""), "{saved}");
+}
+
+#[test]
+fn theming_apply_window_control_toggles_and_cosmic_icons() {
+    let (home, config) = theming_case("window-controls");
+    let config_arg = config.to_str().unwrap();
+    let apply = run_theming(
+        &[
+            "theming",
+            "apply",
+            "--config",
+            config_arg,
+            "--show-minimize",
+            "false",
+            "--show-maximize",
+            "true",
+            "--no-close",
+        ],
+        &home,
+    );
+    assert!(apply.status.success(), "{}", stderr(&apply));
+    let gtk4 =
+        fs::read_to_string(home.join(".config/gtk-4.0/settings.ini")).expect("read gtk4 settings");
+    assert!(gtk4.contains("gtk-decoration-layout=:maximize"), "{gtk4}");
+    assert!(
+        gtk4.contains("gtk-icon-theme-name=desktop-settings-cosmic"),
+        "{gtk4}"
+    );
+    let kde = fs::read_to_string(home.join(".config/kdeglobals")).expect("read kdeglobals");
+    assert!(kde.contains("ButtonsOnRight=A\n"), "{kde}");
+    assert!(kde.contains("Theme=desktop-settings-cosmic"), "{kde}");
+    let icon_dir = home.join(".local/share/icons/desktop-settings-cosmic");
+    let index = fs::read_to_string(icon_dir.join("index.theme")).expect("read icon theme");
+    assert!(index.contains("Inherits="), "{index}");
+    for name in [
+        "window-minimize-symbolic.svg",
+        "window-maximize-symbolic.svg",
+        "window-restore-symbolic.svg",
+        "window-close-symbolic.svg",
+        "window-close.svg",
+    ] {
+        assert!(
+            icon_dir.join("scalable/actions").join(name).is_file(),
+            "missing icon {name}"
+        );
+        assert!(
+            icon_dir.join("actions/16").join(name).is_file(),
+            "missing legacy icon {name}"
+        );
+    }
+    let status = run_theming(
+        &["theming", "status", "--json", "--config", config_arg],
+        &home,
+    );
+    let value = json_output(&status);
+    assert_eq!(value["show_minimize"], false);
+    assert_eq!(value["show_maximize"], true);
+    assert_eq!(value["show_close"], false);
+    let shown = run_theming(
+        &["theming", "show", "--json", "--config", config_arg],
+        &home,
+    );
+    let shown = json_output(&shown);
+    assert_eq!(shown["show_minimize"], false);
+    assert_eq!(shown["show_maximize"], true);
+    assert_eq!(shown["show_close"], false);
+    let environment =
+        fs::read_to_string(home.join(".config/environment.d/95-desktop-settings-theme.conf"))
+            .expect("read environment");
+    assert!(
+        environment.contains("ICON_THEME=desktop-settings-cosmic"),
+        "{environment}"
+    );
+    let flatpak =
+        fs::read_to_string(home.join(".local/share/flatpak/overrides/global")).expect("flatpak");
+    assert!(flatpak.contains("xdg-data/icons:ro"), "{flatpak}");
+    let qt = fs::read_to_string(home.join(".config/qt5ct/qt5ct.conf")).expect("read qt5ct config");
+    assert!(qt.contains("icon=desktop-settings-cosmic"), "{qt}");
 }

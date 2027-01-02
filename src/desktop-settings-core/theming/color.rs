@@ -103,8 +103,8 @@ pub(super) fn sane_ini_value(value: &str) -> bool {
     !value.contains(['\r', '\n', '=']) && !value.bytes().any(|b| b.is_ascii_control())
 }
 
-/// `#rrggbb` → KDE `r,g,b` decimal triplet (alpha ignored).
-pub(super) fn rgb_decimal(hex: &str) -> String {
+/// Parsed 8-bit RGB channels for a normalized hex color (alpha ignored).
+fn rgb_channels(hex: &str) -> (u8, u8, u8) {
     let normalized = normalize_hex(hex).unwrap_or_else(|_| "#000000".to_string());
     let body = normalized.trim_start_matches('#');
     let channel = |start: usize| -> u8 {
@@ -112,5 +112,43 @@ pub(super) fn rgb_decimal(hex: &str) -> String {
             .and_then(|pair| u8::from_str_radix(pair, 16).ok())
             .unwrap_or(0)
     };
-    format!("{},{},{}", channel(0), channel(2), channel(4))
+    (channel(0), channel(2), channel(4))
+}
+
+/// `#rrggbb` → KDE `r,g,b` decimal triplet (alpha ignored).
+pub(super) fn rgb_decimal(hex: &str) -> String {
+    let (r, g, b) = rgb_channels(hex);
+    format!("{r},{g},{b}")
+}
+
+/// `#rrggbb` → CSS HSL triplet (`H S% L%`) for `hsl(var(--token))` consumers.
+#[allow(clippy::cast_precision_loss)] // rounded display percentages
+pub(super) fn hsl_triplet(hex: &str) -> String {
+    let (r, g, b) = rgb_channels(hex);
+    let rf = f64::from(r) / 255.0;
+    let gf = f64::from(g) / 255.0;
+    let bf = f64::from(b) / 255.0;
+    let max = rf.max(gf).max(bf);
+    let min = rf.min(gf).min(bf);
+    let max_channel = r.max(g).max(b);
+    let delta = max - min;
+    let lightness = (max + min) / 2.0;
+    let (hue, saturation) = if delta == 0.0 {
+        (0.0, 0.0)
+    } else {
+        let saturation = delta / (1.0 - (2.0 * lightness - 1.0).abs());
+        let hue = if max_channel == r {
+            ((gf - bf) / delta).rem_euclid(6.0) * 60.0
+        } else if max_channel == g {
+            (((bf - rf) / delta) + 2.0) * 60.0
+        } else {
+            (((rf - gf) / delta) + 4.0) * 60.0
+        };
+        (hue, saturation)
+    };
+    format!(
+        "{hue:.0} {:.1}% {:.1}%",
+        saturation * 100.0,
+        lightness * 100.0
+    )
 }

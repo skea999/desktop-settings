@@ -1,7 +1,7 @@
 # desktop-settings — Product Specification
 
-**Status:** implemented; v0.79.1 released
-**Version:** 0.79.1
+**Status:** implemented; v0.80.0 released
+**Version:** 0.80.0
 **Date:** 2027-01-02
 **Intent:** [`docs/intent/desktop-settings.md`](intent/desktop-settings.md)
 **Plan:** [`docs/TASKS.md`](TASKS.md)
@@ -249,8 +249,10 @@ predicates, split `scroll-factor` forms, invalid gradient forms) are listed in
   native, XDG, and Flatpak locations, VSCodium/Code, Alacritty, Kitty, Ghostty,
   Foot, Wezterm (safe generated config only when no user config exists), Cava,
   Electron (including Flatpak Logseq), and galculator with marker-protected
-  atomic writes, backup rotation, `0600` new files, per-target reports, and a
-  three-button minimize toggle.
+  atomic writes, backup rotation, `0600` new files, per-target reports, and
+  toggleable COSMIC-style minimize/maximize/close controls (`WindowButtons`,
+  fixed right-side order) with a generated `desktop-settings-cosmic` icon
+  theme selected in GTK/Qt/KDE/environment.d/Flatpak.
   Fonts from Ashell `[appearance]` (`font_name`, `font_weight`, `scale_factor`)
   are propagated to target font settings when `font_name` is present (GTK2/3/4
   `gtk-font-name`, Qt5/6 `[Fonts] general/fixed`, KDE `kdeglobals` UI/fixed
@@ -281,8 +283,10 @@ predicates, split `scroll-factor` forms, invalid gradient forms) are listed in
   overrides. Missing configs show an inactive state;
   invalid/reload errors are shown. The GUI's own theme and header bar come
   from GTK4 appearance (DS-088), not from the Ashell snapshot. The section
-  shows palette swatches/values, fonts, dark/light, target availability, the
-  Show minimize checkbox, Reload, and Apply. Apply requires the confirmation
+  shows palette swatches/values, fonts, dark/light, target availability, Show
+  minimize/Show maximize/Show close checkboxes (fixed order), Reload, and
+  Apply. Apply also aligns KDE foreground/background tokens with the shared
+  palette (foreground/muted/header background). Apply requires the confirmation
   child window, runs as a worker operation with pending/stale handling,
   reports every target result, and reads the persisted config (never an
   unapplied draft). Loading, Reload, Ashell Reload, and successful Ashell
@@ -334,14 +338,16 @@ predicates, split `scroll-factor` forms, invalid gradient forms) are listed in
   Dark when dark or when GTK4 appearance is missing. There is no Ashell-snapshot
   app theme fallback and no COSMIC/KDE config reading for app appearance or
   decoration. COSMIC remains a theming writer destination only; KDE and GTK3
-  are no longer read back, and `baseline_show_minimize` reads only GTK4
+  are no longer read back, and `baseline_window_buttons` reads only GTK4
   `settings.ini`. Appearance refreshes at startup, on Theming/Ashell
   refresh/apply, and when a window gains focus. GTK4 is the single source
   because the desktop stack owns appearance; pure text readers avoid GTK/C
   bindings and unsafe code; the crate is reusable.
 - **DS-089** `dsctl theming` provides CLI parity: `status [--config PATH]
   [--json]`, `show [--config PATH] [--json]`, and `apply [--config PATH]
-  [--json] [--show-minimize true|false] [--no-minimize]`. All commands require
+  [--json] [--show-minimize true|false] [--no-minimize]
+  [--show-maximize true|false] [--no-maximize]
+  [--show-close true|false] [--no-close]`. All commands require
   `features.theming` enabled and the Ashell component (`ashell` plus
   `ashell-validate`) like the GUI, resolve
   HOME and `ConfigPaths` with the optional Ashell override, print per-target

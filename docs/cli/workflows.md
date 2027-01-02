@@ -230,6 +230,7 @@ dsctl theming show --config ./config.toml --json
 dsctl theming apply --config ./config.toml --json
 dsctl theming apply --no-minimize
 dsctl theming apply --show-minimize true
+dsctl theming apply --no-maximize --no-close
 ```
 
 - Ashell config is read-only.
@@ -259,12 +260,20 @@ dsctl theming apply --show-minimize true
   `scale_factor`) are applied to every target with font fields when
   `font_name` is present: GTK2/3/4, Qt5/6, KDE/Konsole, COSMIC,
   Firefox-family/Thunderbird, VSCodium/Code, Alacritty, Kitty, Ghostty, Foot, Wezterm,
-  Galculator, LibreOffice, Raffi, and Veila. Absent `font_name` leaves existing
-  target fonts unchanged; Niri, Cava, Flatpak, environment.d, Portal, Wayle,
-  DankMaterialShell, and Electron have no direct font key and inherit/derive fonts through their
-  existing configs/flags/terminal.
-- Omitted `--show-minimize`/`--no-minimize` preserves the existing minimize
-  state read from GTK4 `gtk-4.0/settings.ini` `gtk-decoration-layout`.
+  Galculator, LibreOffice, Raffi, Veila, and Logseq (custom CSS). Absent
+  `font_name` leaves existing target fonts unchanged; Niri, Cava, Flatpak,
+  environment.d, Portal, Wayle, and DankMaterialShell have no direct font key
+  and inherit/derive fonts through their existing configs/terminal.
+- `--show-minimize`/`--no-minimize`, `--show-maximize`/`--no-maximize`, and
+  `--show-close`/`--no-close` toggle the COSMIC-style controls; omitted
+  toggles preserve the matching GTK4 `gtk-4.0/settings.ini`
+  `gtk-decoration-layout` state. Button order is fixed (minimize, maximize,
+  close).
+- Apply writes the `desktop-settings-cosmic` icon theme (inheriting the
+  detected active icon theme), selects it in GTK/Qt/KDE/environment.d and
+  Flatpak, and applies the same toggles to GTK and KDE layout configs. Apps
+  with hard-coded titlebar icons outside toolkit configuration are not
+  forced.
 - Any target failure prints per-target results and exits `1`.
 - Missing/invalid palette or config/roots exits `2`.
 - Targets are confined under validated user-owned roots: `HOME`,

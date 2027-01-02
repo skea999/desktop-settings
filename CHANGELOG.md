@@ -2,6 +2,59 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.80.0] — 2027-01-02
+
+### Added
+
+- Configurable COSMIC-style window controls in the Theming section and CLI:
+  minimize, maximize, and close are individually toggleable (fixed right-side
+  order minimize, maximize, close; not reorderable). The toggles drive GTK3/GTK4
+  `gtk-decoration-layout`, KDE `kdeglobals [WM] ButtonsOnRight`, and the GUI
+  header bar readback.
+- `theming apply` now generates
+  `${XDG_DATA_HOME:-$HOME/.local/share}/icons/desktop-settings-cosmic/` with
+  COSMIC-style minimize/maximize/restore/close SVGs (plain and symbolic), an
+  `index.theme` inheriting the detected active icon theme, and selects that
+  theme in GTK3/GTK4, qt5ct/qt6ct, KDE, environment.d, and Flatpak (new
+  `xdg-data/icons:ro` mount). Stacks and apps resolving standard `window-*`
+  icon names use the same controls.
+- CLI/man parity: `dsctl theming apply [--show-minimize|--show-maximize|--show-close BOOL]`
+  with matching `--no-*` aliases; `theming status/show` report all three toggles.
+- GUI Theming section shows Show minimize, Show maximize, and Show close
+  checkboxes with localized English/Italian labels and hint.
+
+### Fixed
+
+- KDE color scheme now matches the shared palette foreground tokens:
+  `ForegroundNormal` and `ForegroundActive` use the foreground color,
+  `ForegroundInactive` uses the shared muted token, and `[Colors:Header]` uses
+  the same background as GTK `headerbar_bg_color`.
+- `theming apply` now sets the standard
+  `org.gnome.desktop.interface color-scheme` GSetting (`prefer-dark` or
+  `default`) instead of the nonexistent `org.freedesktop.appearance` schema;
+  libadwaita, xdg-desktop-portal, Electron, and Gecko now receive the mode.
+- Generated GTK3 `gtk.css` now carries explicit palette rules for windows,
+  header bars, buttons, entries, menus, and tooltips so GTK3 apps inside
+  Flatpak runtimes without `adw-gtk3-dark` (LocalSend) stay themed.
+- LocalSend Flatpak `shared_preferences.json` (`ls_theme`/`ls_color`/
+  `ls_custom_color`) is now also created when the Flatpak app is installed but
+  its data directory does not exist yet.
+- Firefox-family and Thunderbird `userChrome.css` now marks every palette
+  token `!important`, adds Thunderbird 115+/151 layout/sidebar/tree variables
+  and chrome surfaces, and writes `browser.theme.toolbar-theme`; Thunderbird
+  and Waterfox profiles now pick up the shared palette instead of default
+  colors.
+- LibreOffice XCU now enables `Office.Common/Appearance/LibreOfficeTheme` and
+  sets `ApplicationAppearance` from the snapshot, so the selected ColorScheme
+  is applied instead of staying on the disabled default.
+- Logseq global config (`~/.logseq/config/config.edn`) now receives a
+  marker-owned inline palette/font stylesheet through `:custom-css-url` via a
+  comment-preserving EDN merge; a foreign custom CSS value or non-map config is
+  preserved. Electron `--gtk-version=4` flags remain.
+- Alacritty's generated theme now pins `[window] decorations_theme_variant` to
+  `Dark` or `Light` from the snapshot so its Wayland Adwaita CSD header bar
+  follows the mode.
+
 ## [0.79.1] — 2027-01-02
 
 ### Fixed

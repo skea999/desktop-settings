@@ -14,8 +14,8 @@ use super::write::{
 };
 use super::{
     ApplyOutcome, TargetResult, TargetStatus, ThemeApplyReport, ThemeRoots, ThemeSnapshot,
-    ThemingError, ThemingTarget, font_enabled, font_point, qt_font_string, qtct_tool_installed,
-    target_statuses_with_roots,
+    ThemingError, ThemingTarget, WindowButtons, font_enabled, font_point, qt_font_string,
+    qtct_tool_installed, target_statuses_with_roots,
 };
 use crate::subprocess::{self, Limits};
 
@@ -28,22 +28,35 @@ pub(super) const CSS_MARKER: &str = "/* Written by desktop-settings (uniform the
 pub(super) const BEGIN: &str = "# desktop-settings-theme begin";
 pub(super) const END: &str = "# desktop-settings-theme end";
 
+/// User icon theme that overlays COSMIC-style window controls on the active
+/// icon theme through `Inherits`.
+pub(super) const WINDOW_ICON_THEME: &str = "desktop-settings-cosmic";
+
 pub(super) fn run_blocking(
     roots: &ThemeRoots,
     snapshot: &ThemeSnapshot,
-    show_minimize: bool,
+    buttons: WindowButtons,
     exists: &dyn Fn(&str) -> bool,
 ) -> ThemeApplyReport {
     let statuses = target_statuses_with_roots(roots, exists);
     let qt5_ready = qtct_tool_installed(exists, "qt5ct");
     let qt6_ready = qtct_tool_installed(exists, "qt6ct");
+    let icon_theme_result = write_window_icon_theme(roots, snapshot);
+    let icon_theme_error = icon_theme_result.as_ref().err().map(ToString::to_string);
+    let icon_theme = if icon_theme_result.is_ok() {
+        Some(WINDOW_ICON_THEME)
+    } else {
+        snapshot.icon_theme.as_deref()
+    };
     let mut results = Vec::with_capacity(statuses.len());
     for status in &statuses {
         results.push(write_target(
             status,
             roots,
-            show_minimize,
+            buttons,
             snapshot,
+            icon_theme,
+            icon_theme_error.as_deref(),
             qt5_ready,
             qt6_ready,
             exists,
@@ -60,8 +73,8 @@ pub(super) fn run_blocking(
     }
 }
 
-/// The non-deprecated GTK4/libadwaita dark channel: the
-/// `org.freedesktop.appearance color-scheme` GSetting (libadwaita reads it
+/// The non-deprecated GTK4/libadwaita dark channel: the GNOME interface
+/// `color-scheme` GSetting (libadwaita and xdg-desktop-portal read it
 /// natively; the settings.ini key for GTK4 is the deprecated channel that
 /// libadwaita rejects — see `gtk_settings`). Runs in the CALLER's session
 /// (the apply = in-session for dsctl and the GUI); best-effort with a LOUD
@@ -72,7 +85,7 @@ fn color_scheme_gsetting(dark: bool) -> Result<String, String> {
     let mut command = std::process::Command::new("gsettings");
     command
         .arg("set")
-        .arg("org.freedesktop.appearance")
+        .arg("org.gnome.desktop.interface")
         .arg("color-scheme")
         .arg(scheme);
     if let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR") {
@@ -107,11 +120,14 @@ pub(super) enum Applied {
     Kept(String),
 }
 
+#[allow(clippy::too_many_arguments)]
 fn write_target(
     status: &TargetStatus,
     roots: &ThemeRoots,
-    show_minimize: bool,
+    buttons: WindowButtons,
     snap: &ThemeSnapshot,
+    icon_theme: Option<&str>,
+    icon_theme_error: Option<&str>,
     qt5_ready: bool,
     qt6_ready: bool,
     exists: &dyn Fn(&str) -> bool,
@@ -125,19 +141,22 @@ fn write_target(
         };
     }
     let outcome = match target {
-        ThemingTarget::Gtk3 => gtk_settings(roots, show_minimize, snap, "gtk-3.0", exists),
-        ThemingTarget::Gtk4 => gtk_settings(roots, show_minimize, snap, "gtk-4.0", exists),
+        ThemingTarget::Gtk3 => gtk_settings(roots, buttons, snap, icon_theme, "gtk-3.0", exists),
+        ThemingTarget::Gtk4 => gtk_settings(roots, buttons, snap, icon_theme, "gtk-4.0", exists),
         ThemingTarget::Gtk2 => gtk2(roots, snap),
-        ThemingTarget::Qt5 => qtct(roots, snap, "qt5ct"),
-        ThemingTarget::Qt6 => qt6(roots, snap),
-        ThemingTarget::Kde => kde(roots, show_minimize, snap),
+        ThemingTarget::Qt5 => qtct(roots, snap, icon_theme, "qt5ct"),
+        ThemingTarget::Qt6 => qt6(roots, snap, icon_theme),
+        ThemingTarget::Kde => kde(roots, buttons, snap, icon_theme),
         ThemingTarget::Flatpak => flatpak(roots, snap),
         ThemingTarget::Cosmic => cosmic::write(roots, snap),
         ThemingTarget::Niri => niri::write(roots, snap),
         ThemingTarget::Libreoffice => libreoffice::write(roots, snap),
         ThemingTarget::Raffi => raffi::write(roots, snap),
         ThemingTarget::Veila => veila::write(roots, snap),
-        ThemingTarget::Environment => environment(roots, snap, qt5_ready, qt6_ready),
+        ThemingTarget::Environment => match icon_theme_error {
+            Some(error) => Err(ThemingError::Io(error.to_owned())),
+            None => environment(roots, snap, icon_theme, qt5_ready, qt6_ready),
+        },
         ThemingTarget::Portal => Ok(Applied::Kept(
             "settings portal derives color/font from the GTK/Qt/KDE layers".to_string(),
         )),
@@ -181,13 +200,133 @@ fn config_dir(roots: &ThemeRoots, dir_name: &str) -> Result<PathBuf, ThemingErro
     Ok(dir)
 }
 
-/// GTK3/GTK4: `settings.ini` (theme/font/icon/cursor) + colors CSS.
+fn ini_value(existing: &str, section: &str, key: &str) -> Option<String> {
+    let header = format!("[{section}]");
+    let mut in_section = false;
+    for line in existing.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            in_section = trimmed == header;
+            continue;
+        }
+        if in_section
+            && let Some((current, value)) = trimmed.split_once('=')
+            && current.trim() == key
+        {
+            let value = value.trim();
+            if !value.is_empty() {
+                return Some(value.to_owned());
+            }
+        }
+    }
+    None
+}
+
+fn safe_theme_inherit(value: &str) -> bool {
+    super::color::sane_label(value) && !value.contains(',') && value != WINDOW_ICON_THEME
+}
+
+fn base_icon_theme(roots: &ThemeRoots, snap: &ThemeSnapshot) -> String {
+    if let Some(icon) = snap
+        .icon_theme
+        .as_deref()
+        .filter(|icon| safe_theme_inherit(icon))
+    {
+        return icon.to_owned();
+    }
+    let configs = [
+        ("gtk-4.0/settings.ini", "Settings", "gtk-icon-theme-name"),
+        ("gtk-3.0/settings.ini", "Settings", "gtk-icon-theme-name"),
+        ("kdeglobals", "Icons", "Theme"),
+        ("qt6ct/qt6ct.conf", "Appearance", "icon"),
+        ("qt5ct/qt5ct.conf", "Appearance", "icon"),
+    ];
+    for (relative, section, key) in configs {
+        let path = roots.config_home.join(relative);
+        let existing = read_under_home(&roots.config_home, &path).unwrap_or_default();
+        if let Some(value) = ini_value(&existing, section, key)
+            && safe_theme_inherit(&value)
+        {
+            return value;
+        }
+    }
+    let index = roots
+        .data_home
+        .join("icons")
+        .join(WINDOW_ICON_THEME)
+        .join("index.theme");
+    let existing = read_under_home(&roots.data_home, &index).unwrap_or_default();
+    if let Some(inherits) = ini_value(&existing, "Icon Theme", "Inherits")
+        && let Some(first) = inherits.split(',').next()
+        && safe_theme_inherit(first)
+    {
+        return first.to_owned();
+    }
+    "Adwaita".to_string()
+}
+
+fn window_icon_svg(kind: &str, foreground: &str) -> String {
+    let head = format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"{foreground}\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\">"
+    );
+    let body = match kind {
+        "minimize" => "<path d=\"M4.5 11.5h7\"/>",
+        "maximize" => "<rect x=\"4.75\" y=\"4.75\" width=\"6.5\" height=\"6.5\" rx=\"1.25\"/>",
+        "restore" => {
+            "<rect x=\"3.5\" y=\"6.5\" width=\"6\" height=\"6\" rx=\"1.25\"/><path d=\"M6.5 3.5h4.75A1.25 1.25 0 0 1 12.5 4.75V9.5\"/>"
+        }
+        "close" => "<path d=\"M4.5 4.5l7 7M11.5 4.5l-7 7\"/>",
+        _ => "",
+    };
+    format!("{head}{body}</svg>\n")
+}
+
+fn write_window_icon_theme(roots: &ThemeRoots, snap: &ThemeSnapshot) -> Result<(), ThemingError> {
+    let base = base_icon_theme(roots, snap);
+    let icons_root = roots.data_home.join("icons");
+    let theme_dir = icons_root.join(WINDOW_ICON_THEME);
+    mkdir_under_home(&roots.data_home, &theme_dir)?;
+    let index = format!(
+        "[Icon Theme]\nName=Desktop Settings COSMIC\nComment=COSMIC-style window controls from desktop-settings\nInherits={base},hicolor\nDirectories=scalable/actions,actions/16\n\n[scalable/actions]\nSize=16\nContext=Actions\nType=Scalable\nMinSize=8\nMaxSize=512\n\n[actions/16]\nSize=16\nContext=Actions\nType=Fixed\n"
+    );
+    write_under_home(
+        &roots.data_home,
+        &theme_dir.join("index.theme"),
+        index.as_bytes(),
+    )?;
+    let foreground = without_alpha(&snap.colors.foreground);
+    for directory in ["scalable/actions", "actions/16"] {
+        let dir = theme_dir.join(directory);
+        mkdir_under_home(&roots.data_home, &dir)?;
+        for (name, kind) in [
+            ("window-minimize-symbolic", "minimize"),
+            ("window-minimize", "minimize"),
+            ("window-maximize-symbolic", "maximize"),
+            ("window-maximize", "maximize"),
+            ("window-restore-symbolic", "restore"),
+            ("window-restore", "restore"),
+            ("window-close-symbolic", "close"),
+            ("window-close", "close"),
+        ] {
+            let path = dir.join(format!("{name}.svg"));
+            write_under_home(
+                &roots.data_home,
+                &path,
+                window_icon_svg(kind, &foreground).as_bytes(),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// GTK3/GTK4: `settings.ini` (theme/font/icon/cursor) + colors CSS./// GTK3/GTK4: `settings.ini` (theme/font/icon/cursor) + colors CSS.
 /// An existing `gtk.css` without our marker (shell or hand-written) is never
 /// clobbered.
 fn gtk_settings(
     roots: &ThemeRoots,
-    show_minimize: bool,
+    buttons: WindowButtons,
     snap: &ThemeSnapshot,
+    icon_theme: Option<&str>,
     dir_name: &str,
     exists: &dyn Fn(&str) -> bool,
 ) -> Result<Applied, ThemingError> {
@@ -201,14 +340,7 @@ fn gtk_settings(
     };
     let mut updates: Vec<(&str, String)> = vec![
         ("gtk-theme-name", gtk3_theme.to_string()),
-        (
-            "gtk-decoration-layout",
-            if show_minimize {
-                ":minimize,maximize,close".to_string()
-            } else {
-                ":maximize,close".to_string()
-            },
-        ),
+        ("gtk-decoration-layout", buttons.gtk_layout()),
     ];
     // The dark switch = ONLY for GTK3: the key is valid there (adw-gtk3 and
     // the GTK3 apps honor it). In a gtk-4.0 settings.ini the key is the
@@ -216,7 +348,7 @@ fn gtk_settings(
     // logs "Using GtkSettings:gtk-application-prefer-dark-theme with
     // libadwaita is unsupported" (key-rack, flatseal — the
     // 2026-12-25T01-49-35Z sweep). The GTK4 dark channel = the
-    // org.freedesktop.appearance color-scheme GSetting applied by
+    // org.gnome.desktop.interface color-scheme GSetting applied by
     // run_blocking (the non-deprecated key, libadwaita reads it natively).
     if dir_name == "gtk-3.0" {
         updates.push((
@@ -229,8 +361,8 @@ fn gtk_settings(
         let font = format!("{} {}", snap.fonts.ui, font_point(snap.fonts.scale));
         updates.push(("gtk-font-name", font));
     }
-    if let Some(icon) = &snap.icon_theme {
-        updates.push(("gtk-icon-theme-name", icon.clone()));
+    if let Some(icon) = icon_theme {
+        updates.push(("gtk-icon-theme-name", icon.to_string()));
     }
     if let Some(cursor) = &snap.cursor {
         updates.push(("gtk-cursor-theme-name", cursor.name.clone()));
@@ -439,6 +571,74 @@ fn gtk_palette_tokens(snap: &ThemeSnapshot) -> Vec<(&'static str, String)> {
 fn control_rules(gtk4: bool) -> Vec<String> {
     let mut lines =
         vec!["/* Uniform window controls: same size, radius and palette alpha */".to_string()];
+    if !gtk4 {
+        // Flatpak runtimes often do not ship adw-gtk3-dark, so the GTK3
+        // fallback theme (Default/Adwaita) needs explicit palette surfaces.
+        lines.extend(
+            [
+                "/* Palette chrome for GTK3 themes that lack adw-gtk3 */",
+                "window.background, window.csd, .background {",
+                "  background-color: @window_bg_color;",
+                "  color: @window_fg_color;",
+                "}",
+                "headerbar, headerbar.titlebar, .titlebar {",
+                "  background-image: none;",
+                "  background-color: @headerbar_bg_color;",
+                "  color: @headerbar_fg_color;",
+                "  border-color: @headerbar_border_color;",
+                "  box-shadow: none;",
+                "}",
+                "headerbar:backdrop, .titlebar:backdrop {",
+                "  background-image: none;",
+                "  background-color: @headerbar_backdrop_color;",
+                "}",
+                "headerbar label, headerbar .title, .titlebar .title {",
+                "  color: @headerbar_fg_color;",
+                "}",
+                "headerbar button, .titlebar button {",
+                "  background-image: none;",
+                "  background-color: transparent;",
+                "  color: @headerbar_fg_color;",
+                "  border-color: transparent;",
+                "  box-shadow: none;",
+                "}",
+                "headerbar button:hover, .titlebar button:hover {",
+                "  background-color: @wm_button_hover_color_a;",
+                "}",
+                "button {",
+                "  background-image: none;",
+                "  background-color: @theme_bg_color;",
+                "  color: @theme_fg_color;",
+                "  border-color: @borders;",
+                "}",
+                "button:hover {",
+                "  background-color: @wm_button_hover_color_a;",
+                "}",
+                "entry {",
+                "  background-image: none;",
+                "  background-color: @theme_base_color;",
+                "  color: @theme_text_color;",
+                "  border-color: @borders;",
+                "}",
+                "menu, .menu, .context-menu {",
+                "  background-color: @popover_bg_color;",
+                "  color: @popover_fg_color;",
+                "  border-color: @borders;",
+                "}",
+                "menuitem:hover {",
+                "  background-color: @theme_selected_bg_color;",
+                "  color: @theme_selected_fg_color;",
+                "}",
+                "tooltip {",
+                "  background-color: @popover_bg_color;",
+                "  color: @popover_fg_color;",
+                "  border-color: @borders;",
+                "}",
+            ]
+            .into_iter()
+            .map(ToString::to_string),
+        );
+    }
     let controls = [
         "  min-width: 24px;",
         "  min-height: 24px;",
@@ -512,7 +712,12 @@ fn gtk2(roots: &ThemeRoots, snap: &ThemeSnapshot) -> Result<Applied, ThemingErro
 }
 
 /// qt5ct/qt6ct: scheme file + `color_scheme=` selection.
-fn qtct(roots: &ThemeRoots, snap: &ThemeSnapshot, dir_name: &str) -> Result<Applied, ThemingError> {
+fn qtct(
+    roots: &ThemeRoots,
+    snap: &ThemeSnapshot,
+    icon_theme: Option<&str>,
+    dir_name: &str,
+) -> Result<Applied, ThemingError> {
     let dir = config_dir(roots, dir_name)?;
     let scheme = format!("desktop-settings-{}", snap.source.as_str());
     let colors_path = dir.join("colors").join(format!("{scheme}.conf"));
@@ -529,7 +734,7 @@ fn qtct(roots: &ThemeRoots, snap: &ThemeSnapshot, dir_name: &str) -> Result<Appl
     let conf_path = dir.join(format!("{dir_name}.conf"));
     // Never reset an icon selection the snapshot does not carry.
     let mut updates: Vec<(&str, &str)> = vec![("color_scheme", scheme.as_str())];
-    if let Some(icon) = snap.icon_theme.as_deref() {
+    if let Some(icon) = icon_theme {
         updates.push(("icon", icon));
     }
     let existing = read_under_home(&roots.config_home, &conf_path)?;
@@ -558,9 +763,13 @@ fn qtct(roots: &ThemeRoots, snap: &ThemeSnapshot, dir_name: &str) -> Result<Appl
 
 /// Qt6 target: qt6ct config always generated, plus OBS Studio themes when
 /// its config directory exists.
-fn qt6(roots: &ThemeRoots, snap: &ThemeSnapshot) -> Result<Applied, ThemingError> {
+fn qt6(
+    roots: &ThemeRoots,
+    snap: &ThemeSnapshot,
+    icon_theme: Option<&str>,
+) -> Result<Applied, ThemingError> {
     let mut notes: Vec<String> = Vec::new();
-    match qtct(roots, snap, "qt6ct")? {
+    match qtct(roots, snap, icon_theme, "qt6ct")? {
         Applied::Wrote(detail) => notes.push(detail),
         Applied::Kept(detail) => notes.push(detail),
     }
@@ -616,8 +825,9 @@ fn qtct_colors(snap: &ThemeSnapshot) -> String {
 /// KDE: write our `.colors` scheme and select it in `kdeglobals` (merged).
 fn kde(
     roots: &ThemeRoots,
-    show_minimize: bool,
+    buttons: WindowButtons,
     snap: &ThemeSnapshot,
+    icon_theme: Option<&str>,
 ) -> Result<Applied, ThemingError> {
     let scheme = format!("desktop-settings-{}", snap.source.as_str());
     let colors_dir = roots.data_home.join("color-schemes");
@@ -635,9 +845,9 @@ fn kde(
     // Classic set on kwin titlebars (KDecoration letters: I=minimize,
     // A=maximize, X=close); left side emptied for right-aligned uniformity.
     merged = replace_section_value(&merged, "WM", "ButtonsOnLeft", "")?;
-    let right_buttons = if show_minimize { "IAX" } else { "AX" };
-    merged = replace_section_value(&merged, "WM", "ButtonsOnRight", right_buttons)?;
-    if let Some(icon) = &snap.icon_theme {
+    let right_buttons = buttons.kde_buttons();
+    merged = replace_section_value(&merged, "WM", "ButtonsOnRight", &right_buttons)?;
+    if let Some(icon) = icon_theme {
         merged = replace_section_value(&merged, "Icons", "Theme", icon)?;
     }
     if let Some(cursor) = &snap.cursor {
@@ -747,12 +957,11 @@ fn kde_rgb(hex: &str) -> String {
 fn kde_colors(snap: &ThemeSnapshot, scheme: &str) -> String {
     let c = &snap.colors;
     let section = |name: &str, background: &str, foreground: &str, alternate: &str| -> String {
-        let inactive = mix(background, foreground, 0.5);
         let selection = name == "Selection";
-        let active = if selection {
-            foreground.to_string()
+        let link = if selection {
+            foreground
         } else {
-            c.primary.clone()
+            c.primary.as_str()
         };
         let visited = if selection {
             foreground.to_string()
@@ -764,9 +973,9 @@ fn kde_colors(snap: &ThemeSnapshot, scheme: &str) -> String {
             format!("BackgroundNormal={}", kde_rgb(background)),
             format!("BackgroundAlternate={}", kde_rgb(alternate)),
             format!("ForegroundNormal={}", kde_rgb(foreground)),
-            format!("ForegroundInactive={}", kde_rgb(&inactive)),
-            format!("ForegroundActive={}", kde_rgb(&active)),
-            format!("ForegroundLink={}", kde_rgb(&active)),
+            format!("ForegroundInactive={}", kde_rgb(&c.muted)),
+            format!("ForegroundActive={}", kde_rgb(foreground)),
+            format!("ForegroundLink={}", kde_rgb(link)),
             format!("ForegroundVisited={}", kde_rgb(&visited)),
             format!("ForegroundNegative={}", kde_rgb(&c.error)),
             format!("ForegroundNeutral={}", kde_rgb(&c.warning)),
@@ -825,9 +1034,9 @@ fn kde_colors(snap: &ThemeSnapshot, scheme: &str) -> String {
     ));
     lines.push(section(
         "Header",
-        &c.surface,
+        &c.background,
         &c.foreground,
-        &alternate_surface,
+        &alternate_window,
     ));
     lines.push(section(
         "Header][Inactive",
@@ -924,6 +1133,7 @@ fn flatpak(roots: &ThemeRoots, snap: &ThemeSnapshot) -> Result<Applied, ThemingE
             "xdg-config/qt5ct:ro",
             "xdg-config/qt6ct:ro",
             "xdg-data/color-schemes:ro",
+            "xdg-data/icons:ro",
         ],
     );
     let merged = merge_flatpak_environment(&merged, "QT_QPA_PLATFORMTHEME", "kde");
@@ -1033,6 +1243,7 @@ fn merge_flatpak_environment(existing: &str, key: &str, value: &str) -> String {
 fn environment(
     roots: &ThemeRoots,
     snap: &ThemeSnapshot,
+    icon_theme: Option<&str>,
     qt5_ready: bool,
     qt6_ready: bool,
 ) -> Result<Applied, ThemingError> {
@@ -1048,7 +1259,7 @@ fn environment(
         lines.push(format!("XCURSOR_THEME={}", cursor.name));
         lines.push(format!("XCURSOR_SIZE={}", cursor.size));
     }
-    if let Some(icon) = &snap.icon_theme {
+    if let Some(icon) = icon_theme {
         if !super::color::sane_ini_value(icon) {
             return Err(ThemingError::Invalid("unsafe ICON_THEME value".to_string()));
         }

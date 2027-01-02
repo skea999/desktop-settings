@@ -512,8 +512,7 @@ pub enum ThemingCommand {
         /// Emit JSON.
         #[arg(long)]
         json: bool,
-        /// Include the minimize button in the written GTK and KDE decoration
-        /// layouts (the app's readback uses GTK4).
+        /// Include the minimize button in the COSMIC-style window controls.
         #[arg(
             long,
             value_name = "BOOL",
@@ -524,6 +523,28 @@ pub enum ThemingCommand {
         /// Alias for `--show-minimize false`.
         #[arg(long, conflicts_with = "show_minimize")]
         no_minimize: bool,
+        /// Include the maximize button in the COSMIC-style window controls.
+        #[arg(
+            long,
+            value_name = "BOOL",
+            value_parser = clap::value_parser!(bool),
+            conflicts_with = "no_maximize"
+        )]
+        show_maximize: Option<bool>,
+        /// Alias for `--show-maximize false`.
+        #[arg(long, conflicts_with = "show_maximize")]
+        no_maximize: bool,
+        /// Include the close button in the COSMIC-style window controls.
+        #[arg(
+            long,
+            value_name = "BOOL",
+            value_parser = clap::value_parser!(bool),
+            conflicts_with = "no_close"
+        )]
+        show_close: Option<bool>,
+        /// Alias for `--show-close false`.
+        #[arg(long, conflicts_with = "show_close")]
+        no_close: bool,
     },
 }
 
@@ -1223,6 +1244,14 @@ fn theming_command(command: ThemingCommand, settings_path: &Path) -> Result<Exit
                     "show_minimize".to_owned(),
                     serde_json::Value::Bool(status.show_minimize),
                 );
+                object.insert(
+                    "show_maximize".to_owned(),
+                    serde_json::Value::Bool(status.show_maximize),
+                );
+                object.insert(
+                    "show_close".to_owned(),
+                    serde_json::Value::Bool(status.show_close),
+                );
                 insert_system_appearance(object, &appearance);
                 let rendered = serde_json::to_string_pretty(&value).map_err(invalid)?;
                 println!("{rendered}");
@@ -1237,18 +1266,31 @@ fn theming_command(command: ThemingCommand, settings_path: &Path) -> Result<Exit
             json,
             show_minimize,
             no_minimize,
+            show_maximize,
+            no_maximize,
+            show_close,
+            no_close,
         } => {
             let overrides = theming_overrides(config.as_deref());
-            let show_minimize = if no_minimize {
-                false
-            } else if let Some(show_minimize) = show_minimize {
-                show_minimize
-            } else {
-                theming::current_status_with(&overrides)
-                    .map_err(failure)?
-                    .show_minimize
-            };
-            let report = theming::apply_current_with(&overrides, show_minimize).map_err(failure)?;
+            let status = theming::current_status_with(&overrides).map_err(failure)?;
+            let mut buttons = status.window_buttons();
+            if no_minimize {
+                buttons.minimize = false;
+            } else if let Some(value) = show_minimize {
+                buttons.minimize = value;
+            }
+            if no_maximize {
+                buttons.maximize = false;
+            } else if let Some(value) = show_maximize {
+                buttons.maximize = value;
+            }
+            if no_close {
+                buttons.close = false;
+            } else if let Some(value) = show_close {
+                buttons.close = value;
+            }
+            let report =
+                theming::apply_current_with_buttons(&overrides, buttons).map_err(failure)?;
             if json {
                 let rendered = serde_json::to_string_pretty(&report).map_err(invalid)?;
                 println!("{rendered}");
@@ -1298,6 +1340,8 @@ fn print_theming_status(status: &ThemingStatus) {
         status.source.map_or("none", theming::ThemeSource::as_str)
     );
     println!("show_minimize: {}", status.show_minimize);
+    println!("show_maximize: {}", status.show_maximize);
+    println!("show_close: {}", status.show_close);
     print_theming_targets(status);
 }
 
@@ -1352,6 +1396,8 @@ fn print_theming_snapshot(snapshot: &theming::ThemeSnapshot, status: &ThemingSta
         );
     }
     println!("show_minimize: {}", status.show_minimize);
+    println!("show_maximize: {}", status.show_maximize);
+    println!("show_close: {}", status.show_close);
     print_theming_targets(status);
 }
 

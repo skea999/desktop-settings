@@ -1,6 +1,6 @@
 {
   "goal": "desktop-settings: a daemon-free Rust/iced GUI that edits ashell, Niri, Veila, Stasis, and FeralOS desktop configuration with lossless writes, blocking validation, and explicit Apply.",
-  "status": "release-0.79.1",
+  "status": "release-0.80.0",
   "repository": "https://github.com/skea999/desktop-settings",
   "active_goals": [
     "Release v0.68.0 includes Raffi and Veila theming targets with overwrite notices and Ashell font family/weight/scale propagation to every font-capable theming target (absent font_name preserves existing target fonts); full container gate verified.",
@@ -11,6 +11,7 @@
     "All planned FeralOS alignment work complete."
   ],
   "decisions": [
+    "v0.80.0 (2027-01-02): COSMIC-style window controls (minimize/maximize/close toggles, fixed right-side order) with generated desktop-settings-cosmic icon theme selected in GTK/Qt/KDE/environment.d/Flatpak; KDE ForegroundActive/Inactive/Header tokens aligned with shared palette; app theming fixes for Alacritty CSD dark/light variant, LibreOffice LibreOfficeTheme/ApplicationAppearance, LocalSend Flatpak prefs + GTK3 Fallback chrome CSS, Logseq global-config CSS, Thunderbird/Waterfox Chrome CSS tokens, and org.gnome.desktop.interface color-scheme GSetting.",
     "v0.79.1 (2027-01-02): set iced window Wayland application_id/WM_CLASS desktop-settings, StartupWMClass and SVG intrinsic size, and declare hicolor-icon-theme runtime dependency so ashell Dock resolves the desktop-settings icon.",
     "v0.79.0 (2027-01-01): awww resize mode (crop default, fit, stretch, no) dropdown in both FeralOS session and legacy Niri sections; persisted as preferences.toml awww_resize via GUI/CLI preferences; legacy startup entries and runtime use awww img --resize <mode>; full GUI/CLI/man/docs parity.",
     "v0.78.0 (2027-01-01): log-notify integration edits only userspace ${XDG_CONFIG_HOME:-$HOME/.config}/log-notify/log-notify.toml with lossless TOML, GUI/CLI/man parity, copy-system-config from /etc via button/dsctl, and validation through upstream log-notify 0.3.0 --validate plus local model checks.",

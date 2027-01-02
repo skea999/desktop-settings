@@ -24,6 +24,7 @@ mod ashell;
 mod color;
 mod cosmic;
 mod libreoffice;
+mod logseq;
 mod niri;
 mod raffi;
 mod veila;
@@ -145,6 +146,60 @@ impl ThemingTarget {
     }
 }
 
+/// The supported window controls, always rendered on the right in this fixed
+/// order: minimize, maximize, close.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WindowButtons {
+    pub minimize: bool,
+    pub maximize: bool,
+    pub close: bool,
+}
+
+impl Default for WindowButtons {
+    fn default() -> Self {
+        Self {
+            minimize: true,
+            maximize: true,
+            close: true,
+        }
+    }
+}
+
+impl WindowButtons {
+    /// GTK3/GTK4 `gtk-decoration-layout` value (right side only).
+    #[must_use]
+    pub fn gtk_layout(self) -> String {
+        let mut tokens = Vec::with_capacity(3);
+        if self.minimize {
+            tokens.push("minimize");
+        }
+        if self.maximize {
+            tokens.push("maximize");
+        }
+        if self.close {
+            tokens.push("close");
+        }
+        format!(":{}", tokens.join(","))
+    }
+
+    /// KDE `kdeglobals` `[WM] ButtonsOnRight` letters (`I`, `A`, `X`).
+    #[must_use]
+    pub fn kde_buttons(self) -> String {
+        let mut letters = String::new();
+        if self.minimize {
+            letters.push('I');
+        }
+        if self.maximize {
+            letters.push('A');
+        }
+        if self.close {
+            letters.push('X');
+        }
+        letters
+    }
+}
+
 /// Availability of one target for the current user (detected, not applied).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TargetStatus {
@@ -185,14 +240,32 @@ pub struct ThemingStatus {
     pub source: Option<ThemeSource>,
     /// Per-target availability for the target user's home.
     pub targets: Vec<TargetStatus>,
-    /// Whether the three-button baseline currently includes minimize
-    /// (initialized from GTK4 `gtk-decoration-layout`; GUI checkbox source).
-    #[serde(default = "default_show_minimize")]
+    /// Whether the COSMIC-style window-control baseline includes minimize
+    /// (read from GTK4 `gtk-decoration-layout`; GUI checkbox source).
+    #[serde(default = "default_show_button")]
     pub show_minimize: bool,
+    /// Whether the COSMIC-style window-control baseline includes maximize.
+    #[serde(default = "default_show_button")]
+    pub show_maximize: bool,
+    /// Whether the COSMIC-style window-control baseline includes close.
+    #[serde(default = "default_show_button")]
+    pub show_close: bool,
 }
 
-/// Wire default: the classic trio starts enabled.
-fn default_show_minimize() -> bool {
+impl ThemingStatus {
+    /// Selected window-control toggles derived from the status fields.
+    #[must_use]
+    pub const fn window_buttons(&self) -> WindowButtons {
+        WindowButtons {
+            minimize: self.show_minimize,
+            maximize: self.show_maximize,
+            close: self.show_close,
+        }
+    }
+}
+
+/// Wire default: each window-control toggle starts enabled.
+const fn default_show_button() -> bool {
     true
 }
 
@@ -422,7 +495,7 @@ pub struct TargetResult {
 pub struct ThemeApplyReport {
     pub results: Vec<TargetResult>,
     /// The non-deprecated GTK4 dark channel: the
-    /// `org.freedesktop.appearance color-scheme` GSetting applied after the
+    /// `org.gnome.desktop.interface color-scheme` GSetting applied after the
     /// targets. `None` = the caller skipped the apply. A FAILED note = the
     /// gsettings step could not run (no session bus) — visible, never
     /// silent.
@@ -478,6 +551,8 @@ fn unavailable_status() -> ThemingStatus {
         source: None,
         targets: Vec::new(),
         show_minimize: true,
+        show_maximize: true,
+        show_close: true,
     }
 }
 
@@ -529,7 +604,9 @@ pub fn status_in_with_roots(
         } else {
             Vec::new()
         },
-        show_minimize: baseline_show_minimize(roots),
+        show_minimize: baseline_window_buttons(roots).minimize,
+        show_maximize: baseline_window_buttons(roots).maximize,
+        show_close: baseline_window_buttons(roots).close,
     }
 }
 
@@ -652,12 +729,19 @@ pub fn target_statuses_with_roots(
             TargetStatus::unavailable(ThemingTarget::Cava, "cava not configured")
         },
         if has_config("electron-flags.conf")
+            || has_config("Logseq")
+            || has_home(".logseq")
             || has_home(".var/app/com.logseq.Logseq")
+            || has_home(".local/share/flatpak/app/com.logseq.Logseq")
+            || exists("/var/lib/flatpak/app/com.logseq.Logseq")
             || exists("/usr/bin/electron")
             || exists("/usr/bin/electron30")
             || exists("/usr/bin/electron28")
         {
-            TargetStatus::available(ThemingTarget::Electron, "electron-flags.conf + Logseq")
+            TargetStatus::available(
+                ThemingTarget::Electron,
+                "electron-flags.conf + Logseq custom CSS",
+            )
         } else {
             TargetStatus::unavailable(ThemingTarget::Electron, "no Electron app detected")
         },
@@ -868,8 +952,24 @@ pub fn apply_in(
     ashell_config: &Path,
     show_minimize: bool,
 ) -> Result<ThemeApplyReport, ThemingError> {
+    apply_in_buttons(
+        home,
+        ashell_config,
+        WindowButtons {
+            minimize: show_minimize,
+            ..WindowButtons::default()
+        },
+    )
+}
+
+/// Apply with explicit window-control toggles.
+pub fn apply_in_buttons(
+    home: &Path,
+    ashell_config: &Path,
+    buttons: WindowButtons,
+) -> Result<ThemeApplyReport, ThemingError> {
     let roots = ThemeRoots::from_env(home)?;
-    apply_in_with_roots(&roots, ashell_config, show_minimize, &system_exists)
+    apply_in_with_roots_buttons(&roots, ashell_config, buttons, &system_exists)
 }
 
 /// Apply with an injectable system-path probe (test seam).
@@ -883,8 +983,27 @@ pub fn apply_in_with(
     show_minimize: bool,
     exists: &dyn Fn(&str) -> bool,
 ) -> Result<ThemeApplyReport, ThemingError> {
+    apply_in_with_buttons(
+        home,
+        ashell_config,
+        WindowButtons {
+            minimize: show_minimize,
+            ..WindowButtons::default()
+        },
+        exists,
+    )
+}
+
+/// Apply with explicit toggles and an injectable system-path probe.
+#[doc(hidden)]
+pub fn apply_in_with_buttons(
+    home: &Path,
+    ashell_config: &Path,
+    buttons: WindowButtons,
+    exists: &dyn Fn(&str) -> bool,
+) -> Result<ThemeApplyReport, ThemingError> {
     let roots = ThemeRoots::resolve(home, None, None, None)?;
-    apply_in_with_roots(&roots, ashell_config, show_minimize, exists)
+    apply_in_with_roots_buttons(&roots, ashell_config, buttons, exists)
 }
 
 /// Root-aware apply with an injectable system-path probe (test seam).
@@ -895,9 +1014,28 @@ pub fn apply_in_with_roots(
     show_minimize: bool,
     exists: &dyn Fn(&str) -> bool,
 ) -> Result<ThemeApplyReport, ThemingError> {
+    apply_in_with_roots_buttons(
+        roots,
+        ashell_config,
+        WindowButtons {
+            minimize: show_minimize,
+            ..WindowButtons::default()
+        },
+        exists,
+    )
+}
+
+/// Root-aware apply with explicit window-control toggles.
+#[doc(hidden)]
+pub fn apply_in_with_roots_buttons(
+    roots: &ThemeRoots,
+    ashell_config: &Path,
+    buttons: WindowButtons,
+    exists: &dyn Fn(&str) -> bool,
+) -> Result<ThemeApplyReport, ThemingError> {
     roots.validate()?;
     let snapshot = snapshot_in(ashell_config)?;
-    apply_snapshot_with_roots(roots, &snapshot, show_minimize, exists)
+    apply_snapshot_with_roots_buttons(roots, &snapshot, buttons, exists)
 }
 
 /// Apply a pre-built snapshot into `home` using real probes.
@@ -906,8 +1044,24 @@ pub fn apply_snapshot_in(
     snapshot: &ThemeSnapshot,
     show_minimize: bool,
 ) -> Result<ThemeApplyReport, ThemingError> {
+    apply_snapshot_in_buttons(
+        home,
+        snapshot,
+        WindowButtons {
+            minimize: show_minimize,
+            ..WindowButtons::default()
+        },
+    )
+}
+
+/// Apply a pre-built snapshot with explicit window-control toggles.
+pub fn apply_snapshot_in_buttons(
+    home: &Path,
+    snapshot: &ThemeSnapshot,
+    buttons: WindowButtons,
+) -> Result<ThemeApplyReport, ThemingError> {
     let roots = ThemeRoots::from_env(home)?;
-    apply_snapshot_with_roots(&roots, snapshot, show_minimize, &system_exists)
+    apply_snapshot_with_roots_buttons(&roots, snapshot, buttons, &system_exists)
 }
 
 /// Apply a pre-built snapshot with an injectable system-path probe.
@@ -918,8 +1072,27 @@ pub fn apply_snapshot_with(
     show_minimize: bool,
     exists: &dyn Fn(&str) -> bool,
 ) -> Result<ThemeApplyReport, ThemingError> {
+    apply_snapshot_with_buttons(
+        home,
+        snapshot,
+        WindowButtons {
+            minimize: show_minimize,
+            ..WindowButtons::default()
+        },
+        exists,
+    )
+}
+
+/// Apply a pre-built snapshot with explicit toggles and injectable probe.
+#[doc(hidden)]
+pub fn apply_snapshot_with_buttons(
+    home: &Path,
+    snapshot: &ThemeSnapshot,
+    buttons: WindowButtons,
+    exists: &dyn Fn(&str) -> bool,
+) -> Result<ThemeApplyReport, ThemingError> {
     let roots = ThemeRoots::resolve(home, None, None, None)?;
-    apply_snapshot_with_roots(&roots, snapshot, show_minimize, exists)
+    apply_snapshot_with_roots_buttons(&roots, snapshot, buttons, exists)
 }
 
 /// Root-aware apply of a pre-built snapshot with an injectable probe seam.
@@ -930,9 +1103,28 @@ pub fn apply_snapshot_with_roots(
     show_minimize: bool,
     exists: &dyn Fn(&str) -> bool,
 ) -> Result<ThemeApplyReport, ThemingError> {
+    apply_snapshot_with_roots_buttons(
+        roots,
+        snapshot,
+        WindowButtons {
+            minimize: show_minimize,
+            ..WindowButtons::default()
+        },
+        exists,
+    )
+}
+
+/// Root-aware apply of a pre-built snapshot with explicit toggles.
+#[doc(hidden)]
+pub fn apply_snapshot_with_roots_buttons(
+    roots: &ThemeRoots,
+    snapshot: &ThemeSnapshot,
+    buttons: WindowButtons,
+    exists: &dyn Fn(&str) -> bool,
+) -> Result<ThemeApplyReport, ThemingError> {
     roots.validate()?;
     let snapshot = normalize_snapshot(snapshot)?;
-    Ok(apply::run_blocking(roots, &snapshot, show_minimize, exists))
+    Ok(apply::run_blocking(roots, &snapshot, buttons, exists))
 }
 
 /// Lua single-quoted string escaping, exposed for tests.
@@ -1018,10 +1210,24 @@ pub fn apply_current_with(
     overrides: &PathOverrides,
     show_minimize: bool,
 ) -> Result<ThemeApplyReport, ThemingError> {
+    apply_current_with_buttons(
+        overrides,
+        WindowButtons {
+            minimize: show_minimize,
+            ..WindowButtons::default()
+        },
+    )
+}
+
+/// Apply wrapper with explicit window-control toggles.
+pub fn apply_current_with_buttons(
+    overrides: &PathOverrides,
+    buttons: WindowButtons,
+) -> Result<ThemeApplyReport, ThemingError> {
     let home = user_home()?;
     let roots = ThemeRoots::from_env(&home)?;
     let paths = ConfigPaths::resolve(overrides)?;
-    apply_in_with_roots(&roots, &paths.ashell, show_minimize, &system_exists)
+    apply_in_with_roots_buttons(&roots, &paths.ashell, buttons, &system_exists)
 }
 
 fn read_ashell_source(ashell_config: &Path) -> Result<String, ThemingError> {
@@ -1040,13 +1246,16 @@ fn read_ashell_source(ashell_config: &Path) -> Result<String, ThemingError> {
     })
 }
 
-/// Current state of the minimize toggle: read back from GTK4 settings.ini
+/// Current window-control toggles: read back from GTK4 settings.ini
 /// (`gtk-decoration-layout`) so the app uses the same GTK4-only appearance
 /// source as its header bar; absent or invalid layout = trio on.
-fn baseline_show_minimize(roots: &ThemeRoots) -> bool {
-    iced_headerbar::read_gtk4_appearance(&roots.config_home)
-        .buttons
-        .contains(iced_headerbar::WindowButton::Minimize)
+fn baseline_window_buttons(roots: &ThemeRoots) -> WindowButtons {
+    let buttons = iced_headerbar::read_gtk4_appearance(&roots.config_home).buttons;
+    WindowButtons {
+        minimize: buttons.contains(iced_headerbar::WindowButton::Minimize),
+        maximize: buttons.contains(iced_headerbar::WindowButton::Maximize),
+        close: buttons.contains(iced_headerbar::WindowButton::Close),
+    }
 }
 
 /// Real filesystem/PATH probe used by the public theming wrappers.
