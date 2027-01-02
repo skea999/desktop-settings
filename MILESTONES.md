@@ -1,3 +1,10 @@
+## 2027-01-02 — v0.79.1 — desktop-settings Dock icon identity
+
+- Set Wayland `application_id`/X11 WM_CLASS to `desktop-settings` on main and
+  child windows, added `StartupWMClass`, and declared SVG intrinsic size so the
+  ashell Dock resolves the desktop-settings icon like Ursine.
+- Full container gate green.
+
 ## 2027-01-01 — v0.79.0 — awww resize modes
 
 - Added resize-mode dropdown (`crop` default, `fit`, `stretch`, `no`) to both

@@ -11097,6 +11097,23 @@ fn window_settings_route_close_requests_and_enable_transparency() {
     assert!(child.closeable);
     assert!(!child.minimizable);
     assert_eq!(child.min_size, Some(iced::Size::new(260.0, 160.0)));
+
+    #[cfg(target_os = "linux")]
+    {
+        assert_eq!(main.platform_specific.application_id, "desktop-settings");
+        assert_eq!(child.platform_specific.application_id, "desktop-settings");
+    }
+}
+
+#[test]
+fn desktop_entry_matches_window_application_id_and_icon() {
+    let entry = include_str!("../../assets/desktop-settings.desktop");
+    assert!(entry.contains("Icon=desktop-settings"));
+    assert!(entry.contains("StartupWMClass=desktop-settings"));
+    assert!(entry.contains("Exec=desktop-settings"));
+    let icon =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/desktop-settings.svg");
+    assert!(icon.is_file(), "missing desktop-settings icon asset");
 }
 
 #[test]

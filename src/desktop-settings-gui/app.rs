@@ -75,6 +75,8 @@ const MAIN_WINDOW_WIDTH: f32 = 1080.0;
 const MAIN_WINDOW_HEIGHT: f32 = 720.0;
 const MAIN_MIN_WIDTH: f32 = 640.0;
 const MAIN_MIN_HEIGHT: f32 = 480.0;
+/// Wayland application id / X11 WM_CLASS matching the desktop entry and icon.
+const APP_ID: &str = "desktop-settings";
 const RAIL_BREAKPOINT_WIDTH: f32 = 900.0;
 const STACK_BREAKPOINT_WIDTH: f32 = 760.0;
 const SIDEBAR_WIDTH: f32 = 244.0;
@@ -176,6 +178,20 @@ struct NavEntry {
     group: NavGroup,
 }
 
+fn platform_specific() -> window::settings::PlatformSpecific {
+    #[cfg(target_os = "linux")]
+    {
+        window::settings::PlatformSpecific {
+            application_id: APP_ID.to_owned(),
+            ..window::settings::PlatformSpecific::default()
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        window::settings::PlatformSpecific::default()
+    }
+}
+
 fn main_window_settings(appearance: &Gtk4Appearance) -> window::Settings {
     window::Settings {
         size: Size::new(MAIN_WINDOW_WIDTH, MAIN_WINDOW_HEIGHT),
@@ -185,6 +201,7 @@ fn main_window_settings(appearance: &Gtk4Appearance) -> window::Settings {
         exit_on_close_request: false,
         closeable: appearance.buttons.contains(WindowButton::Close),
         minimizable: appearance.buttons.contains(WindowButton::Minimize),
+        platform_specific: platform_specific(),
         ..window::Settings::default()
     }
 }
@@ -198,6 +215,7 @@ fn child_window_settings(appearance: &Gtk4Appearance, size: (f32, f32)) -> windo
         exit_on_close_request: false,
         closeable: appearance.buttons.contains(WindowButton::Close),
         minimizable: appearance.buttons.contains(WindowButton::Minimize),
+        platform_specific: platform_specific(),
         ..window::Settings::default()
     }
 }

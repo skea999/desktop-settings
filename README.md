@@ -5,7 +5,7 @@ A native settings application for **ashell**, **Niri**, **greetd**,
 wallpaper session, written in Rust with iced. It edits configuration files
 directly. No daemon, no IPC, no background service.
 
-**Status:** alpha; v0.79.0 released. The Ashell editor, Niri managed subset,
+**Status:** alpha; v0.79.1 released. The Ashell editor, Niri managed subset,
 greetd, ReGreet, Veila, Stasis, Raffi, and log-notify config-subset editors, the
 Applications editor, the FeralOS awww wallpaper session, uniform theming from
 the Ashell palette (GUI + CLI), GTK4-only app appearance and header bar
@@ -140,6 +140,9 @@ still have explicitly deferred coverage documented in `docs/coverage/`.
   palette when complete, else Light when GTK4 appearance is present and not
   dark, and Dark when dark or missing. The GUI always draws its COSMIC-style
   client-side iced header bar with `transparent=true` and `decorations=false`.
+  Its windows set the Wayland application id and X11 WM_CLASS to
+  `desktop-settings`, matching the desktop entry and icon so panels such as the
+  ashell Dock resolve the app icon.
   There is no
   Ashell-snapshot app theme fallback and no COSMIC/KDE config read for app
   appearance or decoration; COSMIC remains a theming writer destination only,

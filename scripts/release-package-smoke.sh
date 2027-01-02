@@ -127,6 +127,12 @@ expect_mode "$PKG/share/applications/desktop-settings.desktop" 644
 expect_mode "$PKG/share/icons/hicolor/scalable/apps/desktop-settings.svg" 644
 expect_mode "$PKG/share/man/man1/dsctl.1" 644
 expect_mode "$PKG/share/polkit-1/actions/org.desktop-settings.policy" 644
+grep -q '^Icon=desktop-settings$' "$PKG/share/applications/desktop-settings.desktop" ||
+  fail "packaged desktop entry Icon does not match the app id and icon file"
+grep -q '^StartupWMClass=desktop-settings$' "$PKG/share/applications/desktop-settings.desktop" ||
+  fail "packaged desktop entry StartupWMClass does not match the app id"
+grep -q 'width="64" height="64"' "$PKG/share/icons/hicolor/scalable/apps/desktop-settings.svg" ||
+  fail "packaged desktop-settings icon has no intrinsic size"
 expect_mode "$PKG/README.md" 644
 expect_mode "$PKG/LICENSE" 644
 expect_mode "$PKG/NOTICE" 644

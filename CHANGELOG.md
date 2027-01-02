@@ -2,6 +2,20 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.79.1] — 2027-01-02
+
+### Fixed
+
+- The iced main and child windows now set the Linux Wayland application id
+  (and X11 WM_CLASS) to `desktop-settings`, matching the desktop entry, icon
+  file, and `StartupWMClass`. Previously the default empty application id made
+  the ashell Dock unable to match the running window to `desktop-settings` and
+  resolve its icon, leaving a generic fallback instead.
+- `desktop-settings.desktop` now declares `StartupWMClass=desktop-settings`, and
+  the SVG icon declares its intrinsic `64×64` size for icon-theme consumers.
+- FeralOS packaging declares the runtime `hicolor-icon-theme` dependency used
+  by the desktop entry/icon lookup (matching Ursine).
+
 ## [0.79.0] — 2027-01-01
 
 ### Added

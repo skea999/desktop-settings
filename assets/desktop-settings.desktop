@@ -7,4 +7,5 @@ Icon=desktop-settings
 Terminal=false
 Categories=Settings;DesktopSettings;
 Keywords=ashell;niri;wayland;config;
+StartupWMClass=desktop-settings
 StartupNotify=true
