@@ -298,6 +298,9 @@ fn write_window_icon_theme(roots: &ThemeRoots, snap: &ThemeSnapshot) -> Result<(
     for directory in ["scalable/actions", "actions/16"] {
         let dir = theme_dir.join(directory);
         mkdir_under_home(&roots.data_home, &dir)?;
+        // Canonical GTK/libadwaita names first, then the alias names the
+        // Qt/KDE/Breeze channels request so every headerbar resolves the
+        // same COSMIC glyphs from one icon theme.
         for (name, kind) in [
             ("window-minimize-symbolic", "minimize"),
             ("window-minimize", "minimize"),
@@ -307,6 +310,26 @@ fn write_window_icon_theme(roots: &ThemeRoots, snap: &ThemeSnapshot) -> Result<(
             ("window-restore", "restore"),
             ("window-close-symbolic", "close"),
             ("window-close", "close"),
+            ("minimize", "minimize"),
+            ("minimize-symbolic", "minimize"),
+            ("maximize", "maximize"),
+            ("maximize-symbolic", "maximize"),
+            ("restore", "restore"),
+            ("restore-symbolic", "restore"),
+            ("unmaximize", "restore"),
+            ("unmaximize-symbolic", "restore"),
+            ("close", "close"),
+            ("close-symbolic", "close"),
+            ("draw-minimize", "minimize"),
+            ("draw-minimize-symbolic", "minimize"),
+            ("draw-maximize", "maximize"),
+            ("draw-maximize-symbolic", "maximize"),
+            ("draw-restore", "restore"),
+            ("draw-restore-symbolic", "restore"),
+            ("draw-unmaximize", "restore"),
+            ("draw-unmaximize-symbolic", "restore"),
+            ("draw-close", "close"),
+            ("draw-close-symbolic", "close"),
         ] {
             let path = dir.join(format!("{name}.svg"));
             write_under_home(

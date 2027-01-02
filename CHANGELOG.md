@@ -2,6 +2,47 @@
 
 All notable changes to this project are documented in this file (Keep a Changelog format, newest first). Policy: `.opencode/rules/workflow.md`.
 
+## [0.81.0] — 2027-01-02
+
+### Fixed
+
+- KDE/Qt apps now show the same headerbar icons as everyone else: the
+  generated `desktop-settings-cosmic` icon theme publishes every window
+  control glyph under the plain names (`close`, `minimize`, `maximize`,
+  `restore`, `unmaximize`, plus `-symbolic`) and the Breeze decoration names
+  (`draw-close`, `draw-minimize`, `draw-maximize`, `draw-restore`,
+  `draw-unmaximize`, plus `-symbolic`) with byte-identical content to the
+  canonical `window-*` icons, so any Qt/KDE decoration lookup resolves the
+  identical COSMIC controls.
+
+### Added
+
+- Visual palette pickers for every editable color: Ashell theme colors
+  (background, primary, success, warning, danger, text, bar border), Ashell
+  workspace/special workspace color list entries (per-swatch pick, add,
+  delete), Niri main colors and gradient From/To endpoints (border, focus
+  ring, shadow, tab indicator, insert hint, background, recent windows,
+  overview), Niri output background/backdrop, output/workspace layout colors
+  and gradient endpoints, window-rule colors and gradient endpoints,
+  layer-rule shadow colors, Raffi theme/preview colors, and Veila color
+  paths and row colors. Each control shows the current color as a swatch and
+  opens an inline 8×5 palette grid; no numeric or hex entry remains for
+  colors. Clearing is offered only where safe (gradient endpoints always keep
+  the other endpoint; clear replaces the picked endpoint on the existing
+  gradient, creating a template gradient when absent).
+- Niri resolution section at the top of the Niri view: one dropdown per
+  output with a localized "Preferred (automatic)" sentinel that clears the
+  mode, resolution presets, and the current custom value when present; Mode
+  now renders before Name in the outputs window and the Mode field itself is
+  a dropdown.
+
+### Changed
+
+- Ashell view order: theme colors (including per-entry workspace color
+  swatches with add/delete) render at the top, before the general and
+  appearance sections; gradient text inputs across Niri views are replaced by
+  From/To palette triggers that preserve angle/relative-to/in on pick.
+
 ## [0.80.0] — 2027-01-02
 
 ### Added

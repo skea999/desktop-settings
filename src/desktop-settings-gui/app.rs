@@ -311,6 +311,88 @@ enum PickerTarget {
     Session,
 }
 
+/// Gradient endpoint targeted by a palette picker.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GradientEnd {
+    From,
+    To,
+}
+
+/// Field targeted by the visual color palette picker.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ColorTarget {
+    AshellColor(AshellField),
+    AshellWorkspaceColor {
+        special: bool,
+        index: usize,
+    },
+    NiriMain(NiriField),
+    NiriGradient {
+        field: NiriField,
+        end: GradientEnd,
+    },
+    NiriOutput {
+        index: usize,
+        field: NiriOutputField,
+    },
+    NiriWindowRule {
+        index: usize,
+        field: NiriWindowRuleField,
+    },
+    NiriWindowRuleGradient {
+        index: usize,
+        field: NiriWindowRuleField,
+        end: GradientEnd,
+    },
+    NiriLayerRule {
+        index: usize,
+        field: NiriLayerRuleField,
+    },
+    NiriOutputLayout {
+        index: usize,
+        field: NiriLayoutField,
+    },
+    NiriOutputLayoutGradient {
+        index: usize,
+        field: NiriLayoutField,
+        end: GradientEnd,
+    },
+    NiriWorkspaceLayout {
+        index: usize,
+        field: NiriLayoutField,
+    },
+    NiriWorkspaceLayoutGradient {
+        index: usize,
+        field: NiriLayoutField,
+        end: GradientEnd,
+    },
+    RaffiThemeColor(usize),
+    RaffiPreviewColor(usize),
+    VeilaPath(&'static str),
+    VeilaRow {
+        base: &'static str,
+        index: usize,
+        field: &'static str,
+    },
+}
+
+impl ColorTarget {
+    /// Whether the picker offers a clear/default action for this target.
+    #[must_use]
+    pub fn allows_clear(self) -> bool {
+        !matches!(
+            self,
+            Self::AshellWorkspaceColor { .. }
+                | Self::NiriGradient { .. }
+                | Self::NiriWindowRuleGradient { .. }
+                | Self::NiriOutputLayoutGradient { .. }
+                | Self::NiriWorkspaceLayoutGradient { .. }
+        )
+    }
+}
+
 #[derive(Debug, Clone)]
 struct PickerState {
     target: PickerTarget,
@@ -398,6 +480,7 @@ pub struct App {
     veila_form: Option<VeilaForm>,
     stasis_form: Option<StasisForm>,
     raffi_form: Option<RaffiForm>,
+    active_color_picker: Option<ColorTarget>,
     preferences: Preferences,
     awww_resize_error: Option<String>,
     awww_path: String,
@@ -3033,6 +3116,11 @@ pub enum Message {
     AshellText(AshellField, String),
     AshellBool(AshellField, bool),
     AshellOutputs(String),
+    AshellWorkspaceColorAdd(bool),
+    AshellWorkspaceColorDelete(bool, usize),
+    ColorPickerToggle(ColorTarget),
+    ColorPickerClose,
+    ColorPicked(ColorTarget, String),
     NiriText(NiriField, String),
     NiriBool(NiriField, bool),
     NiriClearSpring(NiriAnimationKind),
@@ -3560,6 +3648,7 @@ impl App {
             veila_form: None,
             stasis_form: None,
             raffi_form: None,
+            active_color_picker: None,
             preferences,
             awww_resize_error: None,
             awww_path: String::new(),
@@ -3717,6 +3806,7 @@ impl App {
             veila_form: None,
             stasis_form: None,
             raffi_form: None,
+            active_color_picker: None,
             preferences: Preferences::default(),
             awww_resize_error: None,
             awww_path: String::new(),
@@ -4046,6 +4136,30 @@ impl App {
             }
             Message::AshellOutputs(value) => {
                 self.update_ashell_outputs(&value);
+                Task::none()
+            }
+            Message::AshellWorkspaceColorAdd(special) => {
+                self.add_ashell_workspace_color(special);
+                Task::none()
+            }
+            Message::AshellWorkspaceColorDelete(special, index) => {
+                self.delete_ashell_workspace_color(special, index);
+                Task::none()
+            }
+            Message::ColorPickerToggle(target) => {
+                self.active_color_picker = if self.active_color_picker == Some(target) {
+                    None
+                } else {
+                    Some(target)
+                };
+                Task::none()
+            }
+            Message::ColorPickerClose => {
+                self.active_color_picker = None;
+                Task::none()
+            }
+            Message::ColorPicked(target, value) => {
+                self.apply_color_pick(target, &value);
                 Task::none()
             }
             Message::NiriText(field, value) => {
@@ -12563,6 +12677,332 @@ impl App {
         self.render_ashell_draft();
     }
 
+    fn apply_ashell_color_now(&mut self, field: AshellField, value: &str) {
+        if let Some(form) = &mut self.ashell_form {
+            let key = ashell_raw_key(field);
+            form.raw.remove(&key);
+            form.raw_dirty.remove(&key);
+            let color = (!value.trim().is_empty()).then(|| toml::Value::String(value.to_owned()));
+            let appearance = form.values.appearance.get_or_insert_with(Default::default);
+            match field {
+                AshellField::AppearanceBackgroundColor => appearance.background_color = color,
+                AshellField::AppearancePrimaryColor => appearance.primary_color = color,
+                AshellField::AppearanceSuccessColor => appearance.success_color = color,
+                AshellField::AppearanceWarningColor => appearance.warning_color = color,
+                AshellField::AppearanceDangerColor => appearance.danger_color = color,
+                AshellField::AppearanceTextColor => appearance.text_color = color,
+                AshellField::AppearanceBarBorderColor => {
+                    appearance
+                        .bar
+                        .get_or_insert_with(Default::default)
+                        .border
+                        .get_or_insert_with(Default::default)
+                        .color = (!value.trim().is_empty()).then(|| value.to_owned());
+                }
+                _ => {}
+            }
+        }
+        self.render_ashell_draft();
+    }
+
+    fn add_ashell_workspace_color(&mut self, special: bool) {
+        if let Some(form) = &mut self.ashell_form {
+            let key = ashell_workspace_list_key(special);
+            form.raw.remove(&key);
+            form.raw_dirty.remove(&key);
+            let appearance = form.values.appearance.get_or_insert_with(Default::default);
+            let list = if special {
+                &mut appearance.special_workspace_colors
+            } else {
+                &mut appearance.workspace_colors
+            };
+            list.get_or_insert_with(Vec::new)
+                .push(toml::Value::String(DEFAULT_WORKSPACE_COLOR.to_owned()));
+        }
+        self.render_ashell_draft();
+    }
+
+    fn delete_ashell_workspace_color(&mut self, special: bool, index: usize) {
+        if let Some(form) = &mut self.ashell_form {
+            let key = ashell_workspace_list_key(special);
+            form.raw.remove(&key);
+            form.raw_dirty.remove(&key);
+            let appearance = form.values.appearance.get_or_insert_with(Default::default);
+            let list = if special {
+                &mut appearance.special_workspace_colors
+            } else {
+                &mut appearance.workspace_colors
+            };
+            if let Some(list) = list.as_mut()
+                && index < list.len()
+            {
+                list.remove(index);
+            }
+        }
+        self.render_ashell_draft();
+    }
+
+    fn apply_color_pick(&mut self, target: ColorTarget, value: &str) {
+        match target {
+            ColorTarget::AshellColor(field) => self.apply_ashell_color_now(field, value),
+            ColorTarget::AshellWorkspaceColor { special, index } => {
+                self.apply_ashell_workspace_color_now(special, index, value);
+            }
+            ColorTarget::NiriMain(field) => self.apply_niri_main_color_now(field, value),
+            ColorTarget::NiriGradient { field, end } => {
+                self.apply_niri_gradient_endpoint_now(field, end, value);
+            }
+            ColorTarget::NiriOutput { index, field } => {
+                self.apply_niri_output_color_now(index, field, value);
+            }
+            ColorTarget::NiriWindowRule { index, field } => {
+                self.apply_niri_window_rule_color_now(index, field, None, value);
+            }
+            ColorTarget::NiriWindowRuleGradient { index, field, end } => {
+                self.apply_niri_window_rule_color_now(index, field, Some(end), value);
+            }
+            ColorTarget::NiriLayerRule { index, field } => {
+                self.apply_niri_layer_rule_color_now(index, field, value);
+            }
+            ColorTarget::NiriOutputLayout { index, field } => {
+                self.apply_niri_output_layout_color_now(index, field, None, value);
+            }
+            ColorTarget::NiriOutputLayoutGradient { index, field, end } => {
+                self.apply_niri_output_layout_color_now(index, field, Some(end), value);
+            }
+            ColorTarget::NiriWorkspaceLayout { index, field } => {
+                self.apply_niri_workspace_layout_color_now(index, field, None, value);
+            }
+            ColorTarget::NiriWorkspaceLayoutGradient { index, field, end } => {
+                self.apply_niri_workspace_layout_color_now(index, field, Some(end), value);
+            }
+            ColorTarget::RaffiThemeColor(index) => self.apply_raffi_color_now(true, index, value),
+            ColorTarget::RaffiPreviewColor(index) => {
+                self.apply_raffi_color_now(false, index, value);
+            }
+            ColorTarget::VeilaPath(_) | ColorTarget::VeilaRow { .. } => {
+                self.apply_veila_color_now(target, value);
+            }
+        }
+        self.active_color_picker = None;
+    }
+
+    fn apply_ashell_workspace_color_now(&mut self, special: bool, index: usize, value: &str) {
+        if let Some(form) = &mut self.ashell_form {
+            let key = ashell_workspace_list_key(special);
+            form.raw.remove(&key);
+            form.raw_dirty.remove(&key);
+            let appearance = form.values.appearance.get_or_insert_with(Default::default);
+            let list = if special {
+                &mut appearance.special_workspace_colors
+            } else {
+                &mut appearance.workspace_colors
+            };
+            if let Some(list) = list.as_mut()
+                && index < list.len()
+            {
+                list[index] = toml::Value::String(value.to_owned());
+            }
+        }
+        self.render_ashell_draft();
+    }
+
+    fn apply_niri_main_color_now(&mut self, field: NiriField, value: &str) {
+        if let Some(form) = &mut self.niri_form {
+            let key = niri_raw_key(field);
+            form.raw_main.remove(&key);
+            form.raw_dirty_main.remove(&key);
+        }
+        self.apply_niri_text_now(field, value);
+    }
+
+    fn apply_niri_gradient_endpoint_now(
+        &mut self,
+        field: NiriField,
+        end: GradientEnd,
+        value: &str,
+    ) {
+        let mut applied = false;
+        if let Some(form) = &mut self.niri_form {
+            let key = niri_raw_key(field);
+            form.raw_main.remove(&key);
+            form.raw_dirty_main.remove(&key);
+            let NiriForm { values, error, .. } = form;
+            if let Some(slot) = niri_gradient_mut(values, field) {
+                let slot_field = if end == GradientEnd::From {
+                    "from"
+                } else {
+                    "to"
+                };
+                let gradient = slot.get_or_insert_with(niri::NiriGradient::template);
+                match gradient.set_field(slot_field, value) {
+                    Ok(()) => applied = true,
+                    Err(message) => *error = Some(message),
+                }
+            }
+        }
+        if applied {
+            self.render_niri_draft();
+        }
+    }
+
+    fn apply_niri_output_color_now(&mut self, index: usize, field: NiriOutputField, value: &str) {
+        if let Some(form) = &mut self.niri_form {
+            form.raw_outputs.remove(&(index, field));
+            form.raw_dirty_outputs.remove(&(index, field));
+        }
+        self.apply_niri_output_now(index, field, value);
+    }
+
+    fn apply_niri_window_rule_color_now(
+        &mut self,
+        index: usize,
+        field: NiriWindowRuleField,
+        end: Option<GradientEnd>,
+        value: &str,
+    ) {
+        let mut applied = false;
+        if let Some(form) = &mut self.niri_form {
+            form.raw_window_rules.remove(&(index, field));
+            form.raw_dirty_window_rules.remove(&(index, field));
+            let NiriForm { values, error, .. } = form;
+            if let Some(rule) = values.window_rules.get_mut(index) {
+                if let Some(end) = end {
+                    if let Some(slot) = window_rule_gradient_mut(rule, field) {
+                        let slot_field = if end == GradientEnd::From {
+                            "from"
+                        } else {
+                            "to"
+                        };
+                        let gradient = slot.get_or_insert_with(niri::NiriGradient::template);
+                        match gradient.set_field(slot_field, value) {
+                            Ok(()) => applied = true,
+                            Err(message) => *error = Some(message),
+                        }
+                    }
+                } else {
+                    applied = apply_window_rule_color(rule, field, value, error);
+                }
+            }
+        }
+        if applied {
+            self.render_niri_draft();
+        }
+    }
+
+    fn apply_niri_layer_rule_color_now(
+        &mut self,
+        index: usize,
+        field: NiriLayerRuleField,
+        value: &str,
+    ) {
+        let mut applied = false;
+        if let Some(form) = &mut self.niri_form {
+            form.raw_layer_rules.remove(&(index, field));
+            form.raw_dirty_layer_rules.remove(&(index, field));
+            if field == NiriLayerRuleField::ShadowColor
+                && let Some(rule) = form.values.layer_rules.get_mut(index)
+            {
+                rule.shadow.get_or_insert_with(Default::default).color =
+                    (!value.is_empty()).then(|| value.to_owned());
+                applied = true;
+            }
+        }
+        if applied {
+            self.render_niri_draft();
+        }
+    }
+
+    fn apply_niri_output_layout_color_now(
+        &mut self,
+        index: usize,
+        field: NiriLayoutField,
+        end: Option<GradientEnd>,
+        value: &str,
+    ) {
+        let mut applied = false;
+        if let Some(form) = &mut self.niri_form {
+            form.raw_output_layouts.remove(&(index, field));
+            form.raw_dirty_output_layouts.remove(&(index, field));
+            let NiriForm { values, error, .. } = form;
+            if let Some(output) = values.outputs.get_mut(index) {
+                applied = apply_layout_part_color(&mut output.layout, field, end, value, error);
+            }
+        }
+        if applied {
+            self.render_niri_draft();
+        }
+    }
+
+    fn apply_niri_workspace_layout_color_now(
+        &mut self,
+        index: usize,
+        field: NiriLayoutField,
+        end: Option<GradientEnd>,
+        value: &str,
+    ) {
+        let mut applied = false;
+        if let Some(form) = &mut self.niri_form {
+            form.raw_workspace_layouts.remove(&(index, field));
+            form.raw_dirty_workspace_layouts.remove(&(index, field));
+            let NiriForm { values, error, .. } = form;
+            if let Some(workspace) = values.workspaces.get_mut(index) {
+                applied = apply_layout_part_color(&mut workspace.layout, field, end, value, error);
+            }
+        }
+        if applied {
+            self.render_niri_draft();
+        }
+    }
+
+    fn apply_raffi_color_now(&mut self, theme: bool, index: usize, value: &str) {
+        if let Some(form) = &mut self.raffi_form {
+            let option = (!value.trim().is_empty()).then(|| value.to_owned());
+            let general = &mut form.values.general;
+            if theme {
+                set_theme_color(
+                    general.theme_colors.get_or_insert_with(Default::default),
+                    index,
+                    option,
+                );
+            } else {
+                let preview = general.preview.get_or_insert_with(Default::default);
+                set_preview_color(
+                    preview.colors.get_or_insert_with(Default::default),
+                    index,
+                    option,
+                );
+            }
+        }
+        self.render_raffi_draft();
+    }
+
+    fn apply_veila_color_now(&mut self, target: ColorTarget, value: &str) {
+        let parsed = if value.trim().is_empty() {
+            Ok(None)
+        } else {
+            Color::parse_text(value)
+                .map_err(|error| format!("invalid Veila color: {error}"))
+                .and_then(|color| {
+                    serde_json::to_value(color)
+                        .map(Some)
+                        .map_err(|error| format!("cannot serialize Veila color: {error}"))
+                })
+        };
+        match (target, parsed) {
+            (ColorTarget::VeilaPath(path), Ok(json)) => self.set_veila_path_value(path, json),
+            (ColorTarget::VeilaRow { base, index, field }, Ok(json)) => {
+                self.set_veila_row_value(base, index, field, json)
+            }
+            (_, Err(message)) => {
+                if let Some(form) = &mut self.veila_form {
+                    form.error = Some(message);
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn render_ashell_draft(&mut self) {
         if self.in_raw_commit {
             return;
@@ -14308,7 +14748,7 @@ impl App {
     }
 
     fn update_niri_output(&mut self, index: usize, field: NiriOutputField, value: &str) {
-        if field.options().is_some() {
+        if field.options().is_some() || field == NiriOutputField::Mode {
             self.apply_niri_output_now(index, field, value);
             return;
         }
@@ -14487,6 +14927,39 @@ impl App {
             .as_ref()
             .and_then(|form| form.raw_outputs.get(&(index, field)).cloned())
             .unwrap_or_else(|| value.into());
+        if field == NiriOutputField::Mode {
+            let preferred = self.tr("niri-output-mode-preferred", &[]);
+            let options = niri_mode_options(&value, &preferred);
+            let selected = if value.trim().is_empty() {
+                Some(preferred.clone())
+            } else {
+                Some(value.clone())
+            };
+            return self.responsive_field(
+                self.tr(label, &[]),
+                styled_pick_list(options, selected, move |selected| {
+                    if selected == preferred {
+                        Message::NiriOutputText(index, NiriOutputField::Mode, String::new())
+                    } else {
+                        Message::NiriOutputText(index, NiriOutputField::Mode, selected)
+                    }
+                })
+                .width(Fill),
+            );
+        }
+        if matches!(
+            field,
+            NiriOutputField::BackgroundColor | NiriOutputField::BackdropColor
+        ) {
+            return self.responsive_field(
+                self.tr(label, &[]),
+                self.color_swatch_trigger(
+                    Some(value.clone()),
+                    "color-not-set",
+                    ColorTarget::NiriOutput { index, field },
+                ),
+            );
+        }
         if let Some(options) = field.options() {
             let options: Vec<String> = options.iter().map(|option| (*option).to_owned()).collect();
             let selected = (!value.is_empty()).then_some(value);
@@ -14506,6 +14979,7 @@ impl App {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn niri_layout_part_controls<'a>(
         &'a self,
         part: Option<&NiriLayoutPart>,
@@ -14514,6 +14988,7 @@ impl App {
         index: usize,
         text_message: impl Fn(NiriLayoutField, String) -> Message + Copy + 'a,
         bool_message: impl Fn(NiriLayoutField, bool) -> Message + Copy + 'a,
+        color_target: impl Fn(NiriLayoutField, Option<GradientEnd>) -> ColorTarget + Copy + 'a,
     ) -> Vec<Element<'a, Message>> {
         let mut items = Vec::new();
         for &field in NiriLayoutField::all() {
@@ -14535,14 +15010,22 @@ impl App {
                         part.map(|part| part.display_path(field.path()))
                             .unwrap_or_default()
                     });
-                items.push(
-                    self.responsive_field(
-                        self.tr(field.label(), &[]),
-                        styled_input(field.placeholder(), &value)
-                            .on_input(move |value| text_message(field, value))
-                            .width(Fill),
-                    ),
-                );
+                let control: Element<'a, Message> = if niri_layout_field_is_gradient(field) {
+                    self.gradient_endpoint_triggers(&value, move |end| {
+                        color_target(field, Some(end))
+                    })
+                } else if niri_layout_field_is_color(field) {
+                    self.color_swatch_trigger(
+                        Some(value.clone()),
+                        "color-not-set",
+                        color_target(field, None),
+                    )
+                } else {
+                    styled_input(field.placeholder(), &value)
+                        .on_input(move |value| text_message(field, value))
+                        .into()
+                };
+                items.push(self.responsive_field(self.tr(field.label(), &[]), control));
             }
         }
         items
@@ -15154,16 +15637,16 @@ impl App {
                     .font(theme::HEADING_FONT),
             );
             items = items.push(self.niri_output_field(
-                "niri-output-name",
-                &output.name,
-                index,
-                NiriOutputField::Name,
-            ));
-            items = items.push(self.niri_output_field(
                 "niri-output-mode",
                 output.mode.clone().unwrap_or_default(),
                 index,
                 NiriOutputField::Mode,
+            ));
+            items = items.push(self.niri_output_field(
+                "niri-output-name",
+                &output.name,
+                index,
+                NiriOutputField::Name,
             ));
             items = items.push(self.niri_output_field(
                 "niri-output-scale",
@@ -15270,6 +15753,10 @@ impl App {
                 index,
                 move |field, value| Message::NiriOutputLayoutText(index, field, value),
                 move |field, value| Message::NiriOutputLayoutBool(index, field, value),
+                move |field, end| match end {
+                    None => ColorTarget::NiriOutputLayout { index, field },
+                    Some(end) => ColorTarget::NiriOutputLayoutGradient { index, field, end },
+                },
             ) {
                 items = items.push(control);
             }
@@ -15468,9 +15955,13 @@ impl App {
             let value = general
                 .theme_colors
                 .as_ref()
-                .and_then(|colors| theme_color(colors, index))
-                .unwrap_or_default();
-            items = items.push(self.raffi_text_field(key, value, RaffiField::ThemeColor(index)));
+                .and_then(|colors| theme_color(colors, index));
+            items = items.push(self.color_swatch_row(
+                key,
+                value,
+                "color-not-set",
+                ColorTarget::RaffiThemeColor(index),
+            ));
         }
         items = items.push(
             text(self.tr("raffi-preview", &[]))
@@ -15529,9 +16020,13 @@ impl App {
                 .preview
                 .as_ref()
                 .and_then(|preview| preview.colors.as_ref())
-                .and_then(|colors| preview_color(colors, index))
-                .unwrap_or_default();
-            items = items.push(self.raffi_text_field(key, value, RaffiField::PreviewColor(index)));
+                .and_then(|colors| preview_color(colors, index));
+            items = items.push(self.color_swatch_row(
+                key,
+                value,
+                "color-not-set",
+                ColorTarget::RaffiPreviewColor(index),
+            ));
         }
         items = items.push(
             text(self.tr("raffi-lists", &[]))
@@ -18638,6 +19133,16 @@ impl App {
         json: &JsonValue,
     ) -> Element<'_, Message> {
         let value = json_text(json, path);
+        if is_veila_color_path(path) {
+            return self.responsive_field(
+                self.tr(label, &[]),
+                self.color_swatch_trigger(
+                    Some(value.clone()),
+                    "color-not-set",
+                    ColorTarget::VeilaPath(path),
+                ),
+            );
+        }
         let field = make(path);
         self.responsive_field(
             self.tr(label, &[]),
@@ -18690,6 +19195,21 @@ impl App {
         json: &JsonValue,
     ) -> Element<'_, Message> {
         let value = json_row_text(json, base, index, field_name);
+        let row_path = veila_row_path(base, index, field_name);
+        if is_veila_color_path(&row_path) {
+            return self.responsive_field(
+                self.tr(label, &[]),
+                self.color_swatch_trigger(
+                    Some(value.clone()),
+                    "color-not-set",
+                    ColorTarget::VeilaRow {
+                        base,
+                        index,
+                        field: field_name,
+                    },
+                ),
+            );
+        }
         let field = make(base, index, field_name);
         self.responsive_field(
             self.tr(label, &[]),
@@ -19661,6 +20181,47 @@ impl App {
             ));
         }
         items = items.push(text(self.tr("niri-theming-overwrite-notice", &[])));
+        items = items.push(
+            text(self.tr("niri-resolution", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+        );
+        for (index, output) in values.outputs.iter().enumerate() {
+            let mode_value = self
+                .niri_form
+                .as_ref()
+                .and_then(|form| {
+                    form.raw_outputs
+                        .get(&(index, NiriOutputField::Mode))
+                        .cloned()
+                })
+                .unwrap_or_else(|| output.mode.clone().unwrap_or_default());
+            let preferred = self.tr("niri-output-mode-preferred", &[]);
+            let options = niri_mode_options(&mode_value, &preferred);
+            let selected = if mode_value.trim().is_empty() {
+                Some(preferred.clone())
+            } else {
+                Some(mode_value.clone())
+            };
+            let label = if output.name.is_empty() {
+                format!("#{}", index + 1)
+            } else {
+                output.name.clone()
+            };
+            items = items.push(
+                self.responsive_field(
+                    label,
+                    styled_pick_list(options, selected, move |selected| {
+                        if selected == preferred {
+                            Message::NiriOutputText(index, NiriOutputField::Mode, String::new())
+                        } else {
+                            Message::NiriOutputText(index, NiriOutputField::Mode, selected)
+                        }
+                    })
+                    .width(Fill),
+                ),
+            );
+        }
         for (label, value, field) in [
             (
                 "niri-gaps",
@@ -21210,6 +21771,10 @@ impl App {
                 index,
                 move |field, value| Message::NiriWorkspaceLayoutText(index, field, value),
                 move |field, value| Message::NiriWorkspaceLayoutBool(index, field, value),
+                move |field, end| match end {
+                    None => ColorTarget::NiriWorkspaceLayout { index, field },
+                    Some(end) => ColorTarget::NiriWorkspaceLayoutGradient { index, field, end },
+                },
             ) {
                 items = items.push(control);
             }
@@ -21501,14 +22066,22 @@ impl App {
                     .as_ref()
                     .and_then(|form| form.raw_window_rules.get(&(index, field)).cloned())
                     .unwrap_or(value);
-                items = items.push(
-                    self.responsive_field(
-                        self.tr(label, &[]),
-                        styled_input(field.placeholder(), &value)
-                            .on_input(move |value| Message::NiriWindowRuleText(index, field, value))
-                            .width(Fill),
-                    ),
-                );
+                let control: Element<'_, Message> = if niri_window_rule_field_is_gradient(field) {
+                    self.gradient_endpoint_triggers(&value, move |end| {
+                        ColorTarget::NiriWindowRuleGradient { index, field, end }
+                    })
+                } else if niri_window_rule_field_is_color(field) {
+                    self.color_swatch_trigger(
+                        Some(value.clone()),
+                        "color-not-set",
+                        ColorTarget::NiriWindowRule { index, field },
+                    )
+                } else {
+                    styled_input(field.placeholder(), &value)
+                        .on_input(move |value| Message::NiriWindowRuleText(index, field, value))
+                        .into()
+                };
+                items = items.push(self.responsive_field(self.tr(label, &[]), control));
             }
             items = items.push(
                 checkbox(
@@ -21713,14 +22286,18 @@ impl App {
                     .as_ref()
                     .and_then(|form| form.raw_layer_rules.get(&(index, field)).cloned())
                     .unwrap_or(value);
-                items = items.push(
-                    self.responsive_field(
-                        self.tr(label, &[]),
-                        styled_input(field.placeholder(), &value)
-                            .on_input(move |value| Message::NiriLayerRuleText(index, field, value))
-                            .width(Fill),
-                    ),
-                );
+                let control: Element<'_, Message> = if niri_layer_rule_field_is_color(field) {
+                    self.color_swatch_trigger(
+                        Some(value.clone()),
+                        "color-not-set",
+                        ColorTarget::NiriLayerRule { index, field },
+                    )
+                } else {
+                    styled_input(field.placeholder(), &value)
+                        .on_input(move |value| Message::NiriLayerRuleText(index, field, value))
+                        .into()
+                };
+                items = items.push(self.responsive_field(self.tr(label, &[]), control));
             }
             for (label, checked, field) in [
                 (
@@ -21884,6 +22461,25 @@ impl App {
                     .map(|(_, value)| value.clone())
             })
             .unwrap_or_else(|| value.into());
+        if niri_field_is_gradient(field) {
+            return self.responsive_field(
+                self.tr(label, &[]),
+                self.gradient_endpoint_triggers(&value, move |end| ColorTarget::NiriGradient {
+                    field,
+                    end,
+                }),
+            );
+        }
+        if niri_field_is_color(field) {
+            return self.responsive_field(
+                self.tr(label, &[]),
+                self.color_swatch_trigger(
+                    Some(value.clone()),
+                    "color-not-set",
+                    ColorTarget::NiriMain(field),
+                ),
+            );
+        }
         if let Some(options) = field.options() {
             let options: Vec<String> = options.iter().map(|option| (*option).to_owned()).collect();
             let selected = (!value.is_empty()).then_some(value);
@@ -21937,6 +22533,120 @@ impl App {
             items = items.push(text(
                 self.tr("section-override", &[("path", &path.display().to_string())]),
             ));
+        }
+
+        items = items.push(
+            text(self.tr("ashell-theme-colors", &[]))
+                .size(18)
+                .font(theme::HEADING_FONT),
+        );
+        for (label, value, field) in [
+            (
+                "ashell-appearance-background",
+                values
+                    .appearance
+                    .as_ref()
+                    .and_then(|appearance| appearance.background_color.as_ref()),
+                AshellField::AppearanceBackgroundColor,
+            ),
+            (
+                "ashell-appearance-primary",
+                values
+                    .appearance
+                    .as_ref()
+                    .and_then(|appearance| appearance.primary_color.as_ref()),
+                AshellField::AppearancePrimaryColor,
+            ),
+            (
+                "ashell-appearance-success",
+                values
+                    .appearance
+                    .as_ref()
+                    .and_then(|appearance| appearance.success_color.as_ref()),
+                AshellField::AppearanceSuccessColor,
+            ),
+            (
+                "ashell-appearance-warning",
+                values
+                    .appearance
+                    .as_ref()
+                    .and_then(|appearance| appearance.warning_color.as_ref()),
+                AshellField::AppearanceWarningColor,
+            ),
+            (
+                "ashell-appearance-danger",
+                values
+                    .appearance
+                    .as_ref()
+                    .and_then(|appearance| appearance.danger_color.as_ref()),
+                AshellField::AppearanceDangerColor,
+            ),
+            (
+                "ashell-appearance-text",
+                values
+                    .appearance
+                    .as_ref()
+                    .and_then(|appearance| appearance.text_color.as_ref()),
+                AshellField::AppearanceTextColor,
+            ),
+        ] {
+            let current = toml_color_text(value);
+            items = items.push(self.color_swatch_row(
+                label,
+                current,
+                "color-default",
+                ColorTarget::AshellColor(field),
+            ));
+        }
+        items = items.push(
+            self.color_swatch_row(
+                "ashell-appearance-border-color",
+                values
+                    .appearance
+                    .as_ref()
+                    .and_then(|appearance| appearance.bar.as_ref())
+                    .and_then(|bar| bar.border.as_ref())
+                    .and_then(|border| border.color.clone()),
+                "color-default",
+                ColorTarget::AshellColor(AshellField::AppearanceBarBorderColor),
+            ),
+        );
+        for (list_label, special) in [
+            ("ashell-appearance-workspace-colors", false),
+            ("ashell-appearance-special-colors", true),
+        ] {
+            let colors = values.appearance.as_ref().and_then(|appearance| {
+                if special {
+                    appearance.special_workspace_colors.as_ref()
+                } else {
+                    appearance.workspace_colors.as_ref()
+                }
+            });
+            items = items.push(text(self.tr(list_label, &[])).size(14));
+            let mut colors_row = row![].spacing(6);
+            if let Some(colors) = colors {
+                for (index, color) in colors.iter().enumerate() {
+                    let current = toml_color_text(Some(color));
+                    let mut entry = row![].spacing(2);
+                    entry = entry.push(self.color_swatch_trigger(
+                        current,
+                        "color-not-set",
+                        ColorTarget::AshellWorkspaceColor { special, index },
+                    ));
+                    entry = entry.push(
+                        button(text(self.tr("delete", &[])).size(10))
+                            .style(theme::danger_button)
+                            .on_press(Message::AshellWorkspaceColorDelete(special, index)),
+                    );
+                    colors_row = colors_row.push(entry);
+                }
+            }
+            colors_row = colors_row.push(
+                button(text(self.tr("ashell-workspace-color-add", &[])).size(12))
+                    .style(theme::primary_button)
+                    .on_press(Message::AshellWorkspaceColorAdd(special)),
+            );
+            items = items.push(colors_row.wrap());
         }
 
         items = items.push(self.text_field(
@@ -23256,86 +23966,6 @@ impl App {
                 AshellField::AppearanceOpacity,
             ),
             (
-                "ashell-appearance-background",
-                toml_display(
-                    values
-                        .appearance
-                        .as_ref()
-                        .and_then(|appearance| appearance.background_color.as_ref()),
-                ),
-                AshellField::AppearanceBackgroundColor,
-            ),
-            (
-                "ashell-appearance-primary",
-                toml_display(
-                    values
-                        .appearance
-                        .as_ref()
-                        .and_then(|appearance| appearance.primary_color.as_ref()),
-                ),
-                AshellField::AppearancePrimaryColor,
-            ),
-            (
-                "ashell-appearance-success",
-                toml_display(
-                    values
-                        .appearance
-                        .as_ref()
-                        .and_then(|appearance| appearance.success_color.as_ref()),
-                ),
-                AshellField::AppearanceSuccessColor,
-            ),
-            (
-                "ashell-appearance-warning",
-                toml_display(
-                    values
-                        .appearance
-                        .as_ref()
-                        .and_then(|appearance| appearance.warning_color.as_ref()),
-                ),
-                AshellField::AppearanceWarningColor,
-            ),
-            (
-                "ashell-appearance-danger",
-                toml_display(
-                    values
-                        .appearance
-                        .as_ref()
-                        .and_then(|appearance| appearance.danger_color.as_ref()),
-                ),
-                AshellField::AppearanceDangerColor,
-            ),
-            (
-                "ashell-appearance-text",
-                toml_display(
-                    values
-                        .appearance
-                        .as_ref()
-                        .and_then(|appearance| appearance.text_color.as_ref()),
-                ),
-                AshellField::AppearanceTextColor,
-            ),
-            (
-                "ashell-appearance-workspace-colors",
-                toml_list_display(
-                    values
-                        .appearance
-                        .as_ref()
-                        .and_then(|appearance| appearance.workspace_colors.as_ref()),
-                ),
-                AshellField::AppearanceWorkspaceColors,
-            ),
-            (
-                "ashell-appearance-special-colors",
-                toml_list_display(
-                    values
-                        .appearance
-                        .as_ref()
-                        .and_then(|appearance| appearance.special_workspace_colors.as_ref()),
-                ),
-                AshellField::AppearanceSpecialWorkspaceColors,
-            ),
-            (
                 "ashell-appearance-blur",
                 values
                     .appearance
@@ -23410,18 +24040,6 @@ impl App {
                     .map(|width| width.to_string())
                     .unwrap_or_default(),
                 AshellField::AppearanceBarBorderWidth,
-            ),
-            (
-                "ashell-appearance-border-color",
-                values
-                    .appearance
-                    .as_ref()
-                    .and_then(|appearance| appearance.bar.as_ref())
-                    .and_then(|bar| bar.border.as_ref())
-                    .and_then(|border| border.color.as_deref())
-                    .unwrap_or_default()
-                    .to_owned(),
-                AshellField::AppearanceBarBorderColor,
             ),
             (
                 "ashell-appearance-menu-backdrop",
@@ -23502,6 +24120,143 @@ impl App {
                 .on_input(move |value| Message::AshellText(field, value))
                 .width(Fill),
         )
+    }
+
+    /// One swatch trigger row for a translated color field label.
+    /// Active inline color picker target, exposed for tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn active_color_picker_for_test(&self) -> Option<ColorTarget> {
+        self.active_color_picker
+    }
+
+    /// One swatch trigger row for a translated color field label.
+    fn color_swatch_row<'a>(
+        &self,
+        label: &'static str,
+        current: Option<String>,
+        empty_label: &'static str,
+        target: ColorTarget,
+    ) -> Element<'a, Message> {
+        self.responsive_field(
+            self.tr(label, &[]),
+            self.color_swatch_trigger(current, empty_label, target),
+        )
+    }
+
+    /// Swatch trigger button, with the inline palette while this target is open.
+    fn color_swatch_trigger<'a>(
+        &self,
+        current: Option<String>,
+        empty_label: &'static str,
+        target: ColorTarget,
+    ) -> Element<'a, Message> {
+        let is_set = current
+            .as_deref()
+            .is_some_and(|value| !value.trim().is_empty());
+        let label = if is_set {
+            self.tr("color-custom", &[])
+        } else {
+            self.tr(empty_label, &[])
+        };
+        let trigger = button(
+            row![
+                swatch_view(current.as_deref().and_then(parse_display_color)),
+                text(label).size(12)
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        )
+        .style(theme::sidebar_button)
+        .padding([4, 8])
+        .on_press(Message::ColorPickerToggle(target));
+        if self.active_color_picker == Some(target) {
+            return column![trigger, self.color_picker_grid(target)]
+                .spacing(6)
+                .into();
+        }
+        trigger.into()
+    }
+
+    /// Inline palette grid for one open color target.
+    fn color_picker_grid<'a>(&self, target: ColorTarget) -> Element<'a, Message> {
+        let mut picker = column![text(self.tr("color-choose", &[])).size(12)].spacing(4);
+        for chunk in PALETTE_COLORS.chunks(8) {
+            let mut grid = row![].spacing(4);
+            for hex in chunk {
+                let Some(color) = parse_display_color(hex) else {
+                    continue;
+                };
+                grid = grid.push(
+                    button(space().width(20).height(20))
+                        .width(20)
+                        .height(20)
+                        .padding(0)
+                        .style(palette_button_style(color))
+                        .on_press(Message::ColorPicked(target, (*hex).to_owned())),
+                );
+            }
+            picker = picker.push(grid);
+        }
+        let mut actions = row![].spacing(6);
+        if target.allows_clear() {
+            let empty_label = if matches!(target, ColorTarget::AshellColor(_)) {
+                "color-default"
+            } else {
+                "color-not-set"
+            };
+            actions = actions.push(
+                button(text(self.tr(empty_label, &[])).size(12))
+                    .style(theme::sidebar_button)
+                    .on_press(Message::ColorPicked(target, String::new())),
+            );
+        }
+        actions = actions.push(
+            button(text(self.tr("color-close", &[])).size(12))
+                .style(theme::sidebar_button)
+                .on_press(Message::ColorPickerClose),
+        );
+        picker = picker.push(actions);
+        container(picker)
+            .padding(6)
+            .style(theme::notice_banner)
+            .into()
+    }
+
+    /// From/To palette triggers for one gradient field.
+    fn gradient_endpoint_triggers<'a>(
+        &self,
+        spec: &str,
+        make: impl Fn(GradientEnd) -> ColorTarget + Copy + 'a,
+    ) -> Element<'a, Message> {
+        let parsed = niri::NiriGradient::parse_spec(spec).ok();
+        let endpoint = |end: GradientEnd| {
+            let mut cell = column![
+                text(self.tr(
+                    if end == GradientEnd::From {
+                        "color-from"
+                    } else {
+                        "color-to"
+                    },
+                    &[],
+                ))
+                .size(10)
+            ]
+            .spacing(2);
+            let current = parsed.as_ref().and_then(|gradient| {
+                if end == GradientEnd::From {
+                    gradient.from.clone()
+                } else {
+                    gradient.to.clone()
+                }
+            });
+            cell = cell.push(self.color_swatch_trigger(current, "color-not-set", make(end)));
+            cell
+        };
+        row![endpoint(GradientEnd::From), endpoint(GradientEnd::To)]
+            .spacing(8)
+            .align_y(Alignment::Start)
+            .into()
     }
 
     fn view_about(&self, id: window::Id) -> Element<'_, Message> {
@@ -24624,6 +25379,178 @@ fn split_actions(value: &str) -> Vec<&str> {
     actions
 }
 
+/// Visual palette rows offered by the color picker (8 columns x 5 rows).
+const PALETTE_COLORS: [&str; 40] = [
+    "#000000", "#595959", "#808080", "#bfbfbf", "#ffffff", "#8b0000", "#ff0000", "#ffa500",
+    "#ffff00", "#006400", "#00ff00", "#00ffff", "#0000ff", "#00008b", "#800080", "#ff00ff",
+    "#a52a2a", "#dc143c", "#ff6347", "#ff8c00", "#ffd700", "#adff2f", "#00fa9a", "#20b2aa",
+    "#40e0d0", "#87ceeb", "#1e90ff", "#4169e1", "#6a5acd", "#9370db", "#ff69b4", "#ffc0cb",
+    "#f5f5dc", "#deb887", "#d2691e", "#8fbc8f", "#2f4f4f", "#708090", "#363636", "#c7c7c7",
+];
+
+/// Default hex color used for newly added Ashell workspace list entries.
+const DEFAULT_WORKSPACE_COLOR: &str = "#89b4fa";
+
+/// Resolution presets offered by the Niri output mode dropdown.
+pub const NIRI_MODE_PRESETS: [&str; 8] = [
+    "1920x1080",
+    "2560x1440",
+    "3840x2160",
+    "1366x768",
+    "1600x900",
+    "2560x1080",
+    "3440x1440",
+    "1280x800",
+];
+
+/// Parse GUI-displayed color text into an iced color for swatches.
+///
+/// Accepts `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb()`/`rgba()`, and
+/// Veila-style `[r, g, b]` arrays. Returns `None` for unparsable text.
+#[doc(hidden)]
+#[must_use]
+pub fn parse_display_color(value: &str) -> Option<iced::Color> {
+    let trimmed = value.trim();
+    let rgb_alpha = parse_display_rgb_alpha(trimmed)?;
+    Some(iced::Color::from_rgba8(
+        rgb_alpha.0,
+        rgb_alpha.1,
+        rgb_alpha.2,
+        rgb_alpha.3,
+    ))
+}
+
+fn parse_display_rgb_alpha(value: &str) -> Option<(u8, u8, u8, f32)> {
+    let trimmed = value.trim();
+    if let Some(rest) = trimmed.strip_prefix('#') {
+        let digits: Vec<u32> = rest
+            .chars()
+            .map(|c| c.to_digit(16))
+            .collect::<Option<_>>()?;
+        let byte = |index: usize| -> Option<u8> {
+            u8::try_from(digits.get(index).copied().unwrap_or(0)).ok()
+        };
+        return match digits.len() {
+            3 => Some((byte(0)? * 17, byte(1)? * 17, byte(2)? * 17, 1.0)),
+            4 => Some((
+                byte(0)? * 17,
+                byte(1)? * 17,
+                byte(2)? * 17,
+                f32::from(byte(3)? * 17) / 255.0,
+            )),
+            6 => Some((
+                (byte(0)? << 4) | byte(1)?,
+                (byte(2)? << 4) | byte(3)?,
+                (byte(4)? << 4) | byte(5)?,
+                1.0,
+            )),
+            8 => Some((
+                (byte(0)? << 4) | byte(1)?,
+                (byte(2)? << 4) | byte(3)?,
+                (byte(4)? << 4) | byte(5)?,
+                f32::from((byte(6)? << 4) | byte(7)?) / 255.0,
+            )),
+            _ => None,
+        };
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if let Some(rest) = lower
+        .strip_prefix("rgba(")
+        .and_then(|rest| rest.strip_suffix(')'))
+    {
+        return parse_rgb_body(rest, true);
+    }
+    if let Some(rest) = lower
+        .strip_prefix("rgb(")
+        .and_then(|rest| rest.strip_suffix(')'))
+    {
+        return parse_rgb_body(rest, false);
+    }
+    if let Some(rest) = lower
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+    {
+        return parse_rgb_body(rest, false);
+    }
+    None
+}
+
+fn parse_rgb_body(body: &str, with_alpha: bool) -> Option<(u8, u8, u8, f32)> {
+    let parts: Vec<&str> = body.split(',').map(str::trim).collect();
+    if parts.len() != if with_alpha { 4 } else { 3 } {
+        return None;
+    }
+    let red = parts[0].parse::<u16>().ok()?;
+    let green = parts[1].parse::<u16>().ok()?;
+    let blue = parts[2].parse::<u16>().ok()?;
+    if red > 255 || green > 255 || blue > 255 {
+        return None;
+    }
+    let alpha = if with_alpha {
+        let alpha = parts[3].parse::<f32>().ok()?;
+        if !(0.0..=1.0).contains(&alpha) {
+            return None;
+        }
+        alpha
+    } else {
+        1.0
+    };
+    Some((red as u8, green as u8, blue as u8, alpha))
+}
+
+/// Extract a color string from an Ashell TOML color value (string or `base` table).
+fn toml_color_text(value: Option<&toml::Value>) -> Option<String> {
+    match value? {
+        toml::Value::String(value) => Some(value.clone()),
+        toml::Value::Table(table) => table
+            .get("base")
+            .and_then(toml::Value::as_str)
+            .map(str::to_owned),
+        _ => None,
+    }
+}
+
+fn swatch_style(
+    color: Option<iced::Color>,
+) -> impl Fn(&iced::Theme) -> iced::widget::container::Style {
+    move |_| iced::widget::container::Style {
+        background: Some(
+            color
+                .unwrap_or(iced::Color::from_rgba(0.0, 0.0, 0.0, 0.0))
+                .into(),
+        ),
+        border: iced::Border {
+            radius: 3.0.into(),
+            width: 1.0,
+            color: iced::Color::from_rgb(0.55, 0.55, 0.55),
+        },
+        ..Default::default()
+    }
+}
+
+fn palette_button_style(
+    color: iced::Color,
+) -> impl Fn(&iced::Theme, iced::widget::button::Status) -> iced::widget::button::Style {
+    move |_, _| iced::widget::button::Style {
+        background: Some(color.into()),
+        text_color: iced::Color::WHITE,
+        border: iced::Border {
+            radius: 4.0.into(),
+            width: 1.0,
+            color: iced::Color::from_rgb(0.0, 0.0, 0.0),
+        },
+        shadow: Default::default(),
+        ..Default::default()
+    }
+}
+
+fn swatch_view(color: Option<iced::Color>) -> iced::widget::Container<'static, Message> {
+    container(space().width(16).height(16))
+        .width(16)
+        .height(16)
+        .style(swatch_style(color))
+}
+
 /// Bounds for one page; returns `(start, end, page_count)`.
 #[doc(hidden)]
 #[must_use]
@@ -24856,6 +25783,196 @@ fn niri_gradient_mut(
         NiriField::LayoutInsertHintGradient => Some(&mut values.layout_insert_hint_gradient),
         _ => None,
     }
+}
+
+/// True when a Niri main-view field renders a plain color swatch.
+fn niri_field_is_color(field: NiriField) -> bool {
+    field.placeholder().starts_with("e.g. #")
+}
+
+/// True when a Niri main-view field renders From/To palette endpoints.
+fn niri_field_is_gradient(field: NiriField) -> bool {
+    field.placeholder().starts_with("from=")
+}
+
+/// True when a window-rule field renders a plain color swatch.
+fn niri_window_rule_field_is_color(field: NiriWindowRuleField) -> bool {
+    matches!(field.placeholder(), "e.g. #ff0000" | "e.g. #000000")
+}
+
+/// True when a window-rule field renders From/To palette endpoints.
+fn niri_window_rule_field_is_gradient(field: NiriWindowRuleField) -> bool {
+    field.placeholder().starts_with("from=")
+}
+
+/// True when a layer-rule field renders a plain color swatch.
+fn niri_layer_rule_field_is_color(field: NiriLayerRuleField) -> bool {
+    field == NiriLayerRuleField::ShadowColor
+}
+
+/// True when a layout-part field renders a plain color swatch.
+fn niri_layout_field_is_color(field: NiriLayoutField) -> bool {
+    field.placeholder() == "#rrggbb"
+}
+
+/// True when a layout-part field renders From/To palette endpoints.
+fn niri_layout_field_is_gradient(field: NiriLayoutField) -> bool {
+    field.placeholder().starts_with("from=")
+}
+
+/// Mutable gradient slot on a window rule for one gradient field.
+fn window_rule_gradient_mut(
+    rule: &mut NiriWindowRule,
+    field: NiriWindowRuleField,
+) -> Option<&mut Option<niri::NiriGradient>> {
+    match field {
+        NiriWindowRuleField::BorderActiveGradient => Some(&mut rule.border_active_gradient),
+        NiriWindowRuleField::BorderInactiveGradient => Some(&mut rule.border_inactive_gradient),
+        NiriWindowRuleField::BorderUrgentGradient => Some(&mut rule.border_urgent_gradient),
+        NiriWindowRuleField::FocusRingActiveGradient => Some(&mut rule.focus_ring_active_gradient),
+        NiriWindowRuleField::FocusRingInactiveGradient => {
+            Some(&mut rule.focus_ring_inactive_gradient)
+        }
+        NiriWindowRuleField::FocusRingUrgentGradient => Some(&mut rule.focus_ring_urgent_gradient),
+        NiriWindowRuleField::TabIndicatorActiveGradient => {
+            Some(&mut rule.tab_indicator.get_or_insert_default().active_gradient)
+        }
+        NiriWindowRuleField::TabIndicatorInactiveGradient => {
+            Some(&mut rule.tab_indicator.get_or_insert_default().inactive_gradient)
+        }
+        NiriWindowRuleField::TabIndicatorUrgentGradient => {
+            Some(&mut rule.tab_indicator.get_or_insert_default().urgent_gradient)
+        }
+        _ => None,
+    }
+}
+
+/// Write one picked color onto a window rule; empty value clears.
+fn apply_window_rule_color(
+    rule: &mut NiriWindowRule,
+    field: NiriWindowRuleField,
+    value: &str,
+    error: &mut Option<String>,
+) -> bool {
+    let text = (!value.trim().is_empty()).then(|| value.to_owned());
+    match field {
+        NiriWindowRuleField::BorderActiveColor => rule.border_active_color = text,
+        NiriWindowRuleField::BorderInactiveColor => rule.border_inactive_color = text,
+        NiriWindowRuleField::BorderUrgentColor => rule.border_urgent_color = text,
+        NiriWindowRuleField::FocusRingActiveColor => rule.focus_ring_active_color = text,
+        NiriWindowRuleField::FocusRingInactiveColor => rule.focus_ring_inactive_color = text,
+        NiriWindowRuleField::FocusRingUrgentColor => rule.focus_ring_urgent_color = text,
+        NiriWindowRuleField::TabIndicatorActiveColor => {
+            rule.tab_indicator.get_or_insert_default().active_color = text;
+        }
+        NiriWindowRuleField::TabIndicatorInactiveColor => {
+            rule.tab_indicator.get_or_insert_default().inactive_color = text;
+        }
+        NiriWindowRuleField::TabIndicatorUrgentColor => {
+            rule.tab_indicator.get_or_insert_default().urgent_color = text;
+        }
+        NiriWindowRuleField::ShadowColor => {
+            rule.shadow.get_or_insert_with(Default::default).color = text;
+        }
+        _ => {
+            *error = Some("unsupported window-rule color field".to_owned());
+            return false;
+        }
+    }
+    true
+}
+
+/// Mutable gradient slot on a layout part for one gradient field.
+fn layout_part_gradient_slot_mut(
+    part: &mut NiriLayoutPart,
+    field: NiriLayoutField,
+) -> Option<&mut Option<niri::NiriGradient>> {
+    match field {
+        NiriLayoutField::BorderActiveGradient => {
+            Some(&mut part.border.get_or_insert_default().active_gradient)
+        }
+        NiriLayoutField::BorderInactiveGradient => {
+            Some(&mut part.border.get_or_insert_default().inactive_gradient)
+        }
+        NiriLayoutField::BorderUrgentGradient => {
+            Some(&mut part.border.get_or_insert_default().urgent_gradient)
+        }
+        NiriLayoutField::FocusRingActiveGradient => {
+            Some(&mut part.focus_ring.get_or_insert_default().active_gradient)
+        }
+        NiriLayoutField::FocusRingInactiveGradient => {
+            Some(&mut part.focus_ring.get_or_insert_default().inactive_gradient)
+        }
+        NiriLayoutField::FocusRingUrgentGradient => {
+            Some(&mut part.focus_ring.get_or_insert_default().urgent_gradient)
+        }
+        NiriLayoutField::TabIndicatorActiveGradient => {
+            Some(&mut part.tab_indicator.get_or_insert_default().active_gradient)
+        }
+        NiriLayoutField::TabIndicatorInactiveGradient => {
+            Some(&mut part.tab_indicator.get_or_insert_default().inactive_gradient)
+        }
+        NiriLayoutField::TabIndicatorUrgentGradient => {
+            Some(&mut part.tab_indicator.get_or_insert_default().urgent_gradient)
+        }
+        NiriLayoutField::InsertHintGradient => {
+            Some(&mut part.insert_hint.get_or_insert_default().gradient)
+        }
+        _ => None,
+    }
+}
+
+/// Write one picked color (or gradient endpoint) onto a layout part.
+fn apply_layout_part_color(
+    part: &mut Option<NiriLayoutPart>,
+    field: NiriLayoutField,
+    end: Option<GradientEnd>,
+    value: &str,
+    error: &mut Option<String>,
+) -> bool {
+    if let Some(end) = end {
+        let slot_field = if end == GradientEnd::From {
+            "from"
+        } else {
+            "to"
+        };
+        let next = part.get_or_insert_with(Default::default);
+        let Some(slot) = layout_part_gradient_slot_mut(next, field) else {
+            return false;
+        };
+        let gradient = slot.get_or_insert_with(niri::NiriGradient::template);
+        if let Err(message) = gradient.set_field(slot_field, value) {
+            *error = Some(format!("layout.{}: {message}", field.path()));
+            return false;
+        }
+        return true;
+    }
+    update_layout_part_text(part, field, value, error, false)
+}
+
+/// Build the Niri output mode dropdown options.
+///
+/// The localized "preferred" sentinel comes first, then presets, then the
+/// current custom value when it matches neither.
+#[doc(hidden)]
+#[must_use]
+pub fn niri_mode_options(current: &str, preferred: &str) -> Vec<String> {
+    let mut options = vec![preferred.to_owned()];
+    options.extend(NIRI_MODE_PRESETS.iter().map(|preset| (*preset).to_owned()));
+    let current = current.trim();
+    if !current.is_empty() && !options.iter().any(|option| option == current) {
+        options.push(current.to_owned());
+    }
+    options
+}
+
+/// Raw-map key for one Ashell workspace color list.
+fn ashell_workspace_list_key(special: bool) -> String {
+    ashell_raw_key(if special {
+        AshellField::AppearanceSpecialWorkspaceColors
+    } else {
+        AshellField::AppearanceWorkspaceColors
+    })
 }
 
 fn set_rule_tab_gradient(
@@ -26405,21 +27522,6 @@ fn update_layout_part_bool(
 
 fn number_text<T: std::fmt::Display>(value: Option<T>) -> String {
     value.map(|value| value.to_string()).unwrap_or_default()
-}
-
-fn toml_list_display(value: Option<&Vec<toml::Value>>) -> String {
-    value
-        .map(|values| {
-            values
-                .iter()
-                .map(|value| match value {
-                    toml::Value::String(value) => format!("\"{value}\""),
-                    value => toml::to_string(value).unwrap_or_default().trim().to_owned(),
-                })
-                .collect::<Vec<_>>()
-                .join(", ")
-        })
-        .unwrap_or_default()
 }
 
 fn toml_display(value: Option<&toml::Value>) -> String {

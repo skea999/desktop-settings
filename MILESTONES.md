@@ -1,3 +1,15 @@
+## 2027-01-02 — v0.81.0 — Visual palette pickers, Niri resolution dropdown, KDE headerbar icon parity
+
+- GUI-only color UX: inline visual palette pickers replace every numeric/hex color entry
+  across Ashell, Niri, Raffi, and Veila; Ashell theme colors moved to the top of its view
+  with per-entry workspace color swatches (add/delete); Niri view starts with a per-output
+  resolution dropdown (preferred sentinel clears mode, presets, custom value) and Mode
+  renders before Name in the outputs window.
+- `desktop-settings-cosmic` icon theme publishes each window-control glyph under plain
+  names and Breeze `draw-*` decoration names byte-identical to the canonical `window-*`
+  icons, so KDE/Qt headerbars render the same COSMIC controls as GTK.
+- Repo tooling: opencode plugin pinned to `opencode-rules@latest`.
+
 ## 2027-01-02 — v0.80.0 — COSMIC window controls and KDE foreground parity
 
 - Added toggleable minimize/maximize/close COSMIC-style window controls across

@@ -7,15 +7,15 @@ use desktop_settings_core::detect::{Component, Detection};
 use desktop_settings_core::system_config::{Feature, SystemConfig};
 use desktop_settings_core::theming::ThemingStatus;
 use desktop_settings_gui::app::{
-    AshellField, ButtonField, ConfirmKind, CustomModuleField, GreetdField, LayoutMode,
-    NiriAnimationField, NiriAnimationKind, NiriEnvField, NiriField, NiriLayerRuleField,
-    NiriLayoutField, NiriOutputField, NiriRecentBindField, NiriRuleMatchField, NiriWindowRuleField,
-    NiriWorkspaceField, PendingPhase, RaffiField, RegreetField, StasisActionField,
-    StasisActionScope, StasisField, StasisListKind, ThemingData, ValidationPurpose, VeilaField,
-    VeilaListKind, WebSearchField, WindowKind, WindowShortcut, child_window_settings_for_test,
-    layout_mode_for_width, main_window_settings_for_test, page_bounds,
-    validation_dependencies_complete_for_test, validation_dependencies_hash_for_test,
-    window_shortcut_for_event,
+    AshellField, ButtonField, ColorTarget, ConfirmKind, CustomModuleField, GradientEnd,
+    GreetdField, LayoutMode, NiriAnimationField, NiriAnimationKind, NiriEnvField, NiriField,
+    NiriLayerRuleField, NiriLayoutField, NiriOutputField, NiriRecentBindField, NiriRuleMatchField,
+    NiriWindowRuleField, NiriWorkspaceField, PendingPhase, RaffiField, RegreetField,
+    StasisActionField, StasisActionScope, StasisField, StasisListKind, ThemingData,
+    ValidationPurpose, VeilaField, VeilaListKind, WebSearchField, WindowKind, WindowShortcut,
+    child_window_settings_for_test, layout_mode_for_width, main_window_settings_for_test,
+    niri_mode_options, page_bounds, parse_display_color, validation_dependencies_complete_for_test,
+    validation_dependencies_hash_for_test, window_shortcut_for_event,
 };
 use desktop_settings_gui::{App, Args, Message, Section};
 use desktop_settings_model::ashell::AshellConfig;
@@ -12563,4 +12563,406 @@ fn theming_maximize_and_close_toggles_reach_gtk_kde_and_cosmic_icons() {
     assert!(app.theming_status().is_some_and(|status| {
         status.show_minimize && !status.show_maximize && !status.show_close
     }));
+}
+
+#[test]
+fn color_picker_toggles_single_target_and_closes() {
+    let mut app = app_with(Detection::default());
+    let target = ColorTarget::NiriMain(NiriField::LayoutBorderActiveColor);
+    let _ = app.update(Message::ColorPickerToggle(target));
+    assert_eq!(app.active_color_picker_for_test(), Some(target));
+
+    let other = ColorTarget::RaffiThemeColor(0);
+    let _ = app.update(Message::ColorPickerToggle(other));
+    assert_eq!(app.active_color_picker_for_test(), Some(other));
+    let _ = app.update(Message::ColorPickerToggle(other));
+    assert_eq!(app.active_color_picker_for_test(), None);
+
+    let _ = app.update(Message::ColorPickerToggle(other));
+    let _ = app.update(Message::ColorPickerClose);
+    assert_eq!(app.active_color_picker_for_test(), None);
+}
+
+#[test]
+fn color_targets_only_clear_where_clear_is_safe() {
+    assert!(ColorTarget::NiriMain(NiriField::LayoutBackgroundColor).allows_clear());
+    assert!(ColorTarget::RaffiPreviewColor(3).allows_clear());
+    assert!(
+        !ColorTarget::NiriGradient {
+            field: NiriField::LayoutBorderActiveGradient,
+            end: GradientEnd::From,
+        }
+        .allows_clear()
+    );
+    assert!(
+        !ColorTarget::AshellWorkspaceColor {
+            special: false,
+            index: 0,
+        }
+        .allows_clear()
+    );
+}
+
+#[test]
+fn display_color_parser_accepts_hex_rgb_and_veila_arrays() {
+    assert_eq!(
+        parse_display_color("#7fc8ff"),
+        Some(iced::Color::from_rgb8(0x7f, 0xc8, 0xff))
+    );
+    assert_eq!(
+        parse_display_color("#7c8"),
+        Some(iced::Color::from_rgb8(0x77, 0xcc, 0x88))
+    );
+    let rgba = parse_display_color("#7fc8ff40").expect("rgba hex");
+    assert_eq!(rgba.into_rgba8()[3], 0x40);
+    assert_eq!(
+        parse_display_color("rgb(1, 2, 3)"),
+        Some(iced::Color::from_rgb8(1, 2, 3))
+    );
+    let alpha = parse_display_color("rgba(1, 2, 3, 0.5)").expect("rgba()");
+    assert!((alpha.a - 0.5).abs() < f32::EPSILON);
+    assert_eq!(
+        parse_display_color("[10, 20, 30]"),
+        Some(iced::Color::from_rgb8(10, 20, 30))
+    );
+    assert_eq!(parse_display_color("nope"), None);
+    assert_eq!(parse_display_color("#12345"), None);
+    assert_eq!(parse_display_color("rgb(300, 0, 0)"), None);
+}
+
+#[test]
+fn niri_mode_options_preferred_first_presets_then_custom() {
+    let options = niri_mode_options("1234x567@60", "Preferred");
+    assert_eq!(options.first().map(String::as_str), Some("Preferred"));
+    assert!(options.contains(&"1920x1080".to_owned()));
+    assert!(options.contains(&"3840x2160".to_owned()));
+    assert_eq!(
+        options
+            .iter()
+            .filter(|option| **option == "1234x567@60")
+            .count(),
+        1
+    );
+    let options = niri_mode_options("1920x1080", "Preferred");
+    assert_eq!(
+        options
+            .iter()
+            .filter(|option| **option == "1920x1080")
+            .count(),
+        1
+    );
+    let options = niri_mode_options("", "Preferred");
+    assert_eq!(
+        options
+            .iter()
+            .filter(|option| **option == "Preferred")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn ashell_color_pick_reaches_the_file() {
+    let (mut app, path) = ashell_app_selected("ashell-color", b"position = \"Top\"\n");
+    let _ = app.update(Message::ColorPicked(
+        ColorTarget::AshellColor(AshellField::AppearanceBackgroundColor),
+        "#112233".to_owned(),
+    ));
+    assert!(app.is_dirty(Component::Ashell));
+    let _ = app.update(Message::Apply(Component::Ashell));
+    let rendered = std::fs::read_to_string(&path).expect("read applied config");
+    assert!(
+        rendered.contains("background_color = \"#112233\""),
+        "{rendered}"
+    );
+
+    let _ = app.update(Message::ColorPicked(
+        ColorTarget::AshellColor(AshellField::AppearanceBackgroundColor),
+        String::new(),
+    ));
+    let _ = app.update(Message::Apply(Component::Ashell));
+    let rendered = std::fs::read_to_string(&path).expect("read cleared config");
+    assert!(!rendered.contains("background_color"), "{rendered}");
+}
+
+#[test]
+fn ashell_bar_border_color_pick_reaches_the_file() {
+    let (mut app, path) = ashell_app_selected("ashell-border-color", b"[appearance]\n");
+    let _ = app.update(Message::ColorPicked(
+        ColorTarget::AshellColor(AshellField::AppearanceBarBorderColor),
+        "#123456".to_owned(),
+    ));
+    let _ = app.update(Message::Apply(Component::Ashell));
+    let rendered = std::fs::read_to_string(&path).expect("read applied config");
+    assert!(rendered.contains("[appearance.bar.border]"), "{rendered}");
+    assert!(rendered.contains("color = \"#123456\""), "{rendered}");
+}
+
+#[test]
+fn ashell_workspace_color_lists_add_edit_delete_reach_the_file() {
+    let (mut app, path) = ashell_app_selected("ashell-workspace-colors", b"[appearance]\n");
+    let _ = app.update(Message::AshellWorkspaceColorAdd(false));
+    let _ = app.update(Message::AshellWorkspaceColorAdd(false));
+    let _ = app.update(Message::AshellWorkspaceColorAdd(true));
+    let _ = app.update(Message::ColorPicked(
+        ColorTarget::AshellWorkspaceColor {
+            special: false,
+            index: 0,
+        },
+        "#ff0000".to_owned(),
+    ));
+    let _ = app.update(Message::Apply(Component::Ashell));
+    let rendered = std::fs::read_to_string(&path).expect("read applied config");
+    assert!(rendered.contains("\"#ff0000\""), "{rendered}");
+    assert!(rendered.contains("\"#89b4fa\""), "{rendered}");
+    assert!(rendered.contains("special_workspace_colors"), "{rendered}");
+
+    let _ = app.update(Message::AshellWorkspaceColorDelete(false, 0));
+    let _ = app.update(Message::Apply(Component::Ashell));
+    let rendered = std::fs::read_to_string(&path).expect("read deleted config");
+    assert!(!rendered.contains("\"#ff0000\""), "{rendered}");
+    assert!(rendered.contains("\"#89b4fa\""), "{rendered}");
+}
+
+#[test]
+fn niri_main_color_and_gradient_endpoints_reach_the_file() {
+    let path = temp_niri(
+        "niri-colors",
+        b"layout {\n    border {\n        active-color \"#000000\"\n        active-gradient from=\"#000000\" to=\"#ffffff\" angle=90\n    }\n}\n",
+    );
+    let mut app = niri_app(path.clone());
+    let _ = app.update(Message::SelectComponent(Component::Niri));
+    let _ = app.update(Message::ColorPicked(
+        ColorTarget::NiriMain(NiriField::LayoutBorderActiveColor),
+        "#112233".to_owned(),
+    ));
+    let _ = app.update(Message::ColorPicked(
+        ColorTarget::NiriGradient {
+            field: NiriField::LayoutBorderActiveGradient,
+            end: GradientEnd::To,
+        },
+        "#aabbcc".to_owned(),
+    ));
+    assert!(app.is_dirty(Component::Niri));
+    let _ = app.update(Message::Apply(Component::Niri));
+    let rendered = std::fs::read_to_string(&path).expect("read applied niri config");
+    assert!(rendered.contains("active-color \"#112233\""), "{rendered}");
+    assert!(rendered.contains("to=\"#aabbcc\""), "{rendered}");
+    assert!(rendered.contains("angle=90"), "{rendered}");
+    assert!(rendered.contains("from=\"#000000\""), "{rendered}");
+}
+
+#[test]
+fn niri_output_mode_dropdown_applies_and_preferred_clears() {
+    let path = temp_niri(
+        "niri-mode",
+        b"output \"eDP-1\" {\n    mode \"1920x1080\"\n}\n",
+    );
+    let mut app = niri_app(path.clone());
+    let _ = app.update(Message::SelectComponent(Component::Niri));
+    let _ = app.update(Message::NiriOutputText(
+        0,
+        NiriOutputField::Mode,
+        "2560x1440".to_owned(),
+    ));
+    let _ = app.update(Message::Apply(Component::Niri));
+    let rendered = std::fs::read_to_string(&path).expect("read applied niri config");
+    assert!(rendered.contains("2560x1440"), "{rendered}");
+    assert!(!rendered.contains("1920x1080"), "{rendered}");
+
+    let _ = app.update(Message::NiriOutputText(
+        0,
+        NiriOutputField::Mode,
+        String::new(),
+    ));
+    let _ = app.update(Message::Apply(Component::Niri));
+    let rendered = std::fs::read_to_string(&path).expect("read cleared niri config");
+    assert!(!rendered.contains("mode"), "{rendered}");
+}
+
+#[test]
+fn niri_output_color_pick_reaches_the_file() {
+    let path = temp_niri("niri-output-color", b"output \"DP-1\" {\n}\n");
+    let mut app = niri_app(path.clone());
+    let _ = app.update(Message::SelectComponent(Component::Niri));
+    let _ = app.update(Message::ColorPicked(
+        ColorTarget::NiriOutput {
+            index: 0,
+            field: NiriOutputField::BackgroundColor,
+        },
+        "#0a0b0c".to_owned(),
+    ));
+    let _ = app.update(Message::Apply(Component::Niri));
+    let rendered = std::fs::read_to_string(&path).expect("read applied niri config");
+    assert!(
+        rendered.contains("background-color \"#0a0b0c\""),
+        "{rendered}"
+    );
+}
+
+#[test]
+fn niri_output_layout_gradient_endpoint_reaches_the_file() {
+    let path = temp_niri(
+        "niri-output-layout-gradient",
+        b"output \"DP-1\" {\n    layout {\n        border {\n            active-gradient from=\"#000000\" to=\"#ffffff\"\n        }\n    }\n}\n",
+    );
+    let mut app = niri_app(path.clone());
+    let _ = app.update(Message::SelectComponent(Component::Niri));
+    let _ = app.update(Message::ColorPicked(
+        ColorTarget::NiriOutputLayoutGradient {
+            index: 0,
+            field: NiriLayoutField::BorderActiveGradient,
+            end: GradientEnd::From,
+        },
+        "#010203".to_owned(),
+    ));
+    let _ = app.update(Message::Apply(Component::Niri));
+    let rendered = std::fs::read_to_string(&path).expect("read applied niri config");
+    assert!(rendered.contains("from=\"#010203\""), "{rendered}");
+    assert!(rendered.contains("to=\"#ffffff\""), "{rendered}");
+}
+
+#[test]
+fn niri_workspace_layout_color_pick_reaches_the_file() {
+    let path = temp_niri(
+        "niri-workspace-layout-color",
+        b"workspace \"web\" {\n    layout {\n        background-color \"#000000\"\n    }\n}\n",
+    );
+    let mut app = niri_app(path.clone());
+    let _ = app.update(Message::SelectComponent(Component::Niri));
+    let _ = app.update(Message::ColorPicked(
+        ColorTarget::NiriWorkspaceLayout {
+            index: 0,
+            field: NiriLayoutField::BackgroundColor,
+        },
+        "#121212".to_owned(),
+    ));
+    let _ = app.update(Message::Apply(Component::Niri));
+    let rendered = std::fs::read_to_string(&path).expect("read applied niri config");
+    assert!(
+        rendered.contains("background-color \"#121212\""),
+        "{rendered}"
+    );
+}
+
+#[test]
+fn niri_window_rule_gradient_endpoint_and_colors_reach_the_file() {
+    let path = temp_niri(
+        "niri-rule-colors",
+        b"window-rule {\n    match app-id=\"firefox\"\n    border {\n        active-gradient from=\"#000000\" to=\"#ffffff\" angle=45\n    }\n    shadow {\n        color \"#000000\"\n    }\n}\n",
+    );
+    let mut app = niri_app(path.clone());
+    let _ = app.update(Message::SelectComponent(Component::Niri));
+    let _ = app.update(Message::ColorPicked(
+        ColorTarget::NiriWindowRuleGradient {
+            index: 0,
+            field: NiriWindowRuleField::BorderActiveGradient,
+            end: GradientEnd::To,
+        },
+        "#0a0b0c".to_owned(),
+    ));
+    let _ = app.update(Message::ColorPicked(
+        ColorTarget::NiriWindowRule {
+            index: 0,
+            field: NiriWindowRuleField::ShadowColor,
+        },
+        "#111213".to_owned(),
+    ));
+    let _ = app.update(Message::Apply(Component::Niri));
+    let rendered = std::fs::read_to_string(&path).expect("read applied niri config");
+    assert!(rendered.contains("to=\"#0a0b0c\""), "{rendered}");
+    assert!(rendered.contains("angle=45"), "{rendered}");
+    assert!(rendered.contains("color \"#111213\""), "{rendered}");
+}
+
+#[test]
+fn niri_layer_rule_shadow_color_pick_reaches_the_file() {
+    let path = temp_niri(
+        "niri-layer-color",
+        b"layer-rule {\n    match namespace=\"notifications\"\n    shadow {\n        color \"#000000\"\n    }\n}\n",
+    );
+    let mut app = niri_app(path.clone());
+    let _ = app.update(Message::SelectComponent(Component::Niri));
+    let _ = app.update(Message::ColorPicked(
+        ColorTarget::NiriLayerRule {
+            index: 0,
+            field: NiriLayerRuleField::ShadowColor,
+        },
+        "#202122".to_owned(),
+    ));
+    let _ = app.update(Message::Apply(Component::Niri));
+    let rendered = std::fs::read_to_string(&path).expect("read applied niri config");
+    assert!(rendered.contains("color \"#202122\""), "{rendered}");
+}
+
+#[test]
+fn raffi_theme_and_preview_color_picks_reach_the_file() {
+    let (mut app, path) = raffi_app(
+        "raffi-colors",
+        b"version: 1\n\ngeneral:\n  theme_colors:\n    bg_base: \"#010101\"\n    accent: \"#020202\"\n",
+    );
+    let _ = app.update(Message::ColorPicked(
+        ColorTarget::RaffiThemeColor(0),
+        "#a0b0c0".to_owned(),
+    ));
+    let _ = app.update(Message::ColorPicked(
+        ColorTarget::RaffiPreviewColor(2),
+        "#d0e0f0".to_owned(),
+    ));
+    let _ = app.update(Message::Apply(Component::Raffi));
+    let config = RaffiConfig::parse(std::fs::read_to_string(&path).unwrap()).unwrap();
+    let general = &config.values().general;
+    let theme_colors = general.theme_colors.as_ref().expect("theme colors");
+    assert_eq!(theme_colors.bg_base.as_deref(), Some("#a0b0c0"));
+    assert_eq!(theme_colors.accent.as_deref(), Some("#020202"));
+    let preview = general.preview.as_ref().expect("preview");
+    let preview_colors = preview.colors.as_ref().expect("preview colors");
+    assert_eq!(preview_colors.text_main.as_deref(), Some("#d0e0f0"));
+
+    let _ = app.update(Message::ColorPicked(
+        ColorTarget::RaffiThemeColor(0),
+        String::new(),
+    ));
+    let _ = app.update(Message::Apply(Component::Raffi));
+    let config = RaffiConfig::parse(std::fs::read_to_string(&path).unwrap()).unwrap();
+    let theme_colors = config
+        .values()
+        .general
+        .theme_colors
+        .as_ref()
+        .expect("theme colors");
+    assert_eq!(theme_colors.bg_base, None);
+}
+
+#[test]
+fn veila_path_and_row_color_picks_reach_the_file() {
+    let (mut app, path) = veila_app(
+        "veila-colors",
+        b"[background]\nmode = \"solid\"\ncolor = \"#102030\"\n",
+    );
+    let _ = app.update(Message::ColorPicked(
+        ColorTarget::VeilaPath("background.color"),
+        "#0a0b0c".to_owned(),
+    ));
+    let _ = app.update(Message::VeilaListAdd(VeilaListKind::LayeredBlobs));
+    let _ = app.update(Message::ColorPicked(
+        ColorTarget::VeilaRow {
+            base: "background.layered.blobs",
+            index: 0,
+            field: "color",
+        },
+        "#445566".to_owned(),
+    ));
+    let _ = app.update(Message::Apply(Component::Veila));
+    let rendered = std::fs::read_to_string(&path).expect("read applied Veila config");
+    assert!(rendered.contains("\"#0a0b0c\""), "{rendered}");
+    assert!(rendered.contains("\"#445566\""), "{rendered}");
+
+    let _ = app.update(Message::ColorPicked(
+        ColorTarget::VeilaPath("background.color"),
+        String::new(),
+    ));
+    let _ = app.update(Message::Apply(Component::Veila));
+    let rendered = std::fs::read_to_string(&path).expect("read cleared Veila config");
+    assert!(!rendered.contains("#0a0b0c"), "{rendered}");
 }

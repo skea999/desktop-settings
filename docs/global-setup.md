@@ -19,7 +19,7 @@ Last verified: 2026-11-13.
 | universal skills (project `.agents/skills/`) | 40 via skills-lock.json (`npx skills update`) |
 | global skills (`~/.agents/skills/`) | caveman suite (23) + ast-grep, ast-grep-outline |
 | context-mode | 2.2.3 (plugin hooks + `mcp.context-mode` tools) |
-| opencode-rules | 2.0.0 (pinned) |
+| opencode-rules | 2.0.0 (`@latest`) |
 | ast-grep | apk (Alpine, lags upstream) / nixpkgs#ast-grep (current) |
 
 ## Prerequisites
@@ -141,14 +141,14 @@ v1/v2 key invariant and blocks installer merges):
     }
   },
   "plugins": [
-    "opencode-rules@2.0.0",
+    "opencode-rules@latest",
     { "package": "/home/<user>/.config/opencode/plugins/caveman" },
     "context-mode"
   ]
 }
 ```
 
-Plugins auto-download on first launch. `opencode-rules` is pinned to `2.0.0`; update deliberately. The caveman entry must be the absolute directory path (relative global paths are not resolved).
+Plugins auto-download on first launch. Use the same `opencode-rules` spec (`@latest`) in the global config and every project `opencode.json`; two different specs for the same package load two plugin instances in OpenCode v2. The caveman entry must be the absolute directory path (relative global paths are not resolved).
 
 ## 3. context-mode
 

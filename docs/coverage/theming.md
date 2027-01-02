@@ -179,9 +179,14 @@ back, and COSMIC/KDE configs are not read for app appearance.
 `${XDG_DATA_HOME:-$HOME/.local/share}/icons/desktop-settings-cosmic/` with
 COSMIC-style SVG controls (`window-minimize`, `window-maximize`,
 `window-restore`, `window-close`, plus `-symbolic` variants) colored from the
-snapshot foreground. Its `index.theme` inherits the detected active icon theme
-(GTK4/GTK3 settings, `kdeglobals`, qtct, or the previous custom theme's base;
-fallback `Adwaita`, plus `hicolor`). The theme is selected in GTK3/GTK4
+snapshot foreground. Each glyph is additionally published under the plain
+names (`close`, `minimize`, `maximize`, `restore`, `unmaximize`, plus
+`-symbolic`) and the Breeze decoration names (`draw-close`, `draw-minimize`,
+`draw-maximize`, `draw-restore`, `draw-unmaximize`, plus `-symbolic`) with
+byte-identical content, so Qt/KDE headerbars that look those names up resolve
+the same controls as GTK. Its `index.theme` inherits the detected active icon
+theme (GTK4/GTK3 settings, `kdeglobals`, qtct, or the previous custom theme's
+base; fallback `Adwaita`, plus `hicolor`). The theme is selected in GTK3/GTK4
 `gtk-icon-theme-name`, qtct `icon`, `kdeglobals [Icons] Theme`, and
 `environment.d` `ICON_THEME`; Flatpak mounts `xdg-data/icons:ro` so sandboxed
 GTK/Qt/KDE apps see it. Apps resolving standard `window-*` icon names from the

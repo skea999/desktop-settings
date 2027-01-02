@@ -1,7 +1,7 @@
 # desktop-settings — Product Specification
 
-**Status:** implemented; v0.80.0 released
-**Version:** 0.80.0
+**Status:** implemented; v0.81.0 released
+**Version:** 0.81.0
 **Date:** 2027-01-02
 **Intent:** [`docs/intent/desktop-settings.md`](intent/desktop-settings.md)
 **Plan:** [`docs/TASKS.md`](TASKS.md)
@@ -252,7 +252,9 @@ predicates, split `scroll-factor` forms, invalid gradient forms) are listed in
   atomic writes, backup rotation, `0600` new files, per-target reports, and
   toggleable COSMIC-style minimize/maximize/close controls (`WindowButtons`,
   fixed right-side order) with a generated `desktop-settings-cosmic` icon
-  theme selected in GTK/Qt/KDE/environment.d/Flatpak.
+  theme selected in GTK/Qt/KDE/environment.d/Flatpak; the theme also publishes
+  each glyph under the plain and Breeze `draw-*` decoration names with
+  byte-identical content so KDE/Qt headerbars render the same controls.
   Fonts from Ashell `[appearance]` (`font_name`, `font_weight`, `scale_factor`)
   are propagated to target font settings when `font_name` is present (GTK2/3/4
   `gtk-font-name`, Qt5/6 `[Fonts] general/fixed`, KDE `kdeglobals` UI/fixed
@@ -312,7 +314,7 @@ predicates, split `scroll-factor` forms, invalid gradient forms) are listed in
   primary-tinted selected item, scrollable navigation, and fixed footer actions
   matching Ursine; content and child windows sit on rounded cards with muted
   subtitles, semibold headings, 8 px rounded buttons, and 6 px rounded inputs
-  and pick lists with a primary focus border; surfaces carry a subtle primary tint derived from the six GTK4 colors, and errors/notices use tinted semantic banners. Responsive layout (ADR 0008) uses a `640×480` minimum, wide `>= 900 px`, compact `760–899 px` with a `64 px` monochrome SVG icon rail and localized tooltips, and narrow `< 760 px` with stacked form rows, no fixed MIME column, centered content capped at `1040 px`, and width tracked from window events. Windows
+  and pick lists with a primary focus border; editable colors across Ashell, Niri, Raffi, and Veila use inline visual palette pickers (swatch triggers with an 8×5 grid, clear where safe, no numeric or hex entry, one palette open at a time), Ashell lists theme colors and per-entry workspace color swatches at the top of its view, and the Niri view starts with a resolution dropdown per output (localized preferred sentinel, presets, current custom value) with Mode before Name in the outputs window; surfaces carry a subtle primary tint derived from the six GTK4 colors, and errors/notices use tinted semantic banners. Responsive layout (ADR 0008) uses a `640×480` minimum, wide `>= 900 px`, compact `760–899 px` with a `64 px` monochrome SVG icon rail and localized tooltips, and narrow `< 760 px` with stacked form rows, no fixed MIME column, centered content capped at `1040 px`, and width tracked from window events. Windows
   are `transparent=true` with
   `decorations=false` and paint a rounded window background through
   `iced-gtk-theme` (`window_background_style`; top corners 12 px, square

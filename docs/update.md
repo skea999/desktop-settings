@@ -113,7 +113,7 @@ Removed from this procedure on purpose.
 
 ## Project plugins (opencode.json)
 
-- `opencode-rules@2.0.0` — pinned v2-native release (avoid `@latest`)
+- `opencode-rules@latest` — matches the global plugin spec and avoids a duplicate plugin load (two different specs for the same package load two instances in OpenCode v2)
 - `agents-opencode` — loaded from `.opencode/plugins/agents-opencode.ts` (pack), updated above
 
 ## Global rules / AGENTS.md

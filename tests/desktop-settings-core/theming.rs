@@ -1423,6 +1423,29 @@ fn apply_writes_all_available_targets_idempotently() {
         );
         assert!(icon_dir.join("actions/16").join(name).is_file(), "{name}");
     }
+    // Toolkit alias names (plain Qt, KDE/Breeze decoration lookups) resolve
+    // to the same glyph bytes as the canonical window-* icons so every
+    // headerbar renders identical COSMIC controls.
+    let aliases: [(&str, &str); 8] = [
+        ("close.svg", "window-close.svg"),
+        ("close-symbolic.svg", "window-close-symbolic.svg"),
+        ("draw-close.svg", "window-close.svg"),
+        ("draw-close-symbolic.svg", "window-close-symbolic.svg"),
+        ("draw-minimize.svg", "window-minimize.svg"),
+        ("draw-maximize.svg", "window-maximize.svg"),
+        ("draw-unmaximize.svg", "window-restore.svg"),
+        ("unmaximize-symbolic.svg", "window-restore-symbolic.svg"),
+    ];
+    for (alias, canonical) in aliases {
+        let alias_path = icon_dir.join("scalable/actions").join(alias);
+        assert!(alias_path.is_file(), "{alias}");
+        assert_eq!(
+            std::fs::read(&alias_path).expect("read alias icon"),
+            std::fs::read(icon_dir.join("scalable/actions").join(canonical))
+                .expect("read canonical icon"),
+            "{alias} glyph differs from {canonical}"
+        );
+    }
 
     let flatpak = read_to_string(&home.join(".local/share/flatpak/overrides/global"));
     assert!(flatpak.contains("[Context]"));
